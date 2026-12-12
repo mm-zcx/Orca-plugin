@@ -3,5 +3,50 @@
   "catalogVersion": 2,
   "name": "mm-zcx Orca Plugins",
   "owner": "mm-zcx",
-  "plugins": []
+  "plugins": [
+    {
+      "id": "mm-zcx.team-agent-router",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/mm-zcx/Orca-plugin.git",
+        "ref": "main",
+        "path": "plugins/team-agent-router"
+      },
+      "ownerId": 23428120,
+      "description": "Multi-agent team router for Orca with prompt roster, dynamic DAG planning, SkillLens diagnostics, and approval-gated SkillOpt workflows.",
+      "releases": [
+        {
+          "version": "0.3.0",
+          "commit": "bc45b2b5b1da7c90e9d17bec817ae3cee586ecb3",
+          "contentHash": "fe3404095a89d369cfe351721724c3b68ffdb21e57910d53572d0b45859a24d3",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.300",
+          "name": "Team Agent Router",
+          "contributes": [
+            { "kind": "panels", "name": "Team Agent Router" },
+            { "kind": "commands", "name": "Team Agent Router: Toggle Workspace Team Mode" },
+            { "kind": "commands", "name": "Team Agent Router: Reload Prompt Roster" },
+            { "kind": "commands", "name": "Team Agent Router: Run SkillLens $0 Diagnostics" },
+            { "kind": "events", "name": "workspace.changed" },
+            { "kind": "events", "name": "agent.status.changed" },
+            { "kind": "hooks", "name": "agent.prompt.before" },
+            { "kind": "hooks", "name": "agent.tool.after" },
+            { "kind": "statusBarItems", "name": "Team: OFF" },
+            { "kind": "mcpServers", "name": "team-agent-router", "detail": "Node.js MCP server for team routing, prompt management, dispatch, and SkillOpt workflows." }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "workspace:create",
+            "agent:read",
+            "agent:launch",
+            "history:read",
+            "automation:read",
+            "automation:write",
+            "notifications:show",
+            "settings:own"
+          ]
+        }
+      ]
+    }
+  ]
 }
