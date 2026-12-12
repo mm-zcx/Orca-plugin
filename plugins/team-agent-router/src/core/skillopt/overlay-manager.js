@@ -1,0 +1,1527 @@
+import crypto from 'node:crypto';
+import nodeFs from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  WINDOWS_RETRY_DELAYS_MS,
+  atomicWriteJson,
+  atomicWriteText,
+  enqueueFileTx,
+  readTextWithRetry,
+  renameWithRetry,
+} from '../atomic-fs.js';
+import { parseFrontmatter } from '../prompt-registry.js';
+import { generateUnifiedDiff } from './gate-evaluator.js';
+import { getHarvestSummaryPath } from './harvester.js';
+import { getProposal, updateProposalStatus } from './proposal-store.js';
+
+export const DEFAULT_PACKAGE_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  '..',
+);
+
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const MEMBER_KEY_RE = /^([A-Za-z0-9._-]{1,128})\/([A-Za-z0-9._-]{1,128})$/;
+const STANDARD_SKILL_SUBDIRS = ['scripts', 'references', 'examples'];
+const RELATIVE_SUBDIR_REF_RE = /(?:^|[\s("'`\[<])\.\/([A-Za-z0-9._-]+)\//g;
+const SKILL_FILE_NAME = 'SKILL.md';
+// Only these subdirectories of dataDir may receive adopted content; dataDir root
+// (config.json, worker-ipc.json) and everything else stay untouchable. "skills"
+// only matters when globalSkillsDir was configured to live inside dataDir, and is
+// still gated by the skills-root whitelist above.
+const MANAGED_DATA_SUBDIRS = [['prompts', 'overrides'], ['skillopt', 'patches'], ['skills']];
+
+function resolveDefaultGlobalSkillsDir() {
+  return path.join(os.homedir(), '.agents', 'skills');
+}
+
+function sha256Hex(content) {
+  if (Buffer.isBuffer(content)) {
+    return crypto.createHash('sha256').update(content).digest('hex');
+  }
+  return crypto.createHash('sha256').update(String(content ?? ''), 'utf8').digest('hex');
+}
+
+function isSafeSegment(value) {
+  return typeof value === 'string' && SAFE_SEGMENT_RE.test(value) && value !== '.' && value !== '..';
+}
+
+function normalizePathKey(targetPath) {
+  const resolved = path.resolve(targetPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function isPathInside(candidatePath, parentDir) {
+  if (!candidatePath || !parentDir) return false;
+  const child = normalizePathKey(candidatePath);
+  const parent = normalizePathKey(parentDir);
+  const rel = path.relative(parent, child);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function isSkillsJsonPath(targetPath) {
+  return path.basename(path.resolve(targetPath)).toLowerCase() === 'skills.json';
+}
+
+function isStrictlyInside(candidatePath, parentDir) {
+  return Boolean(candidatePath && parentDir)
+    && isPathInside(candidatePath, parentDir)
+    && normalizePathKey(candidatePath) !== normalizePathKey(parentDir);
+}
+
+function realpathOrResolve(targetPath) {
+  let current = path.resolve(targetPath);
+  const missingSegments = [];
+  for (;;) {
+    try {
+      return path.join(nodeFs.realpathSync(current), ...missingSegments);
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.join(current, ...missingSegments);
+      missingSegments.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isForbiddenDataDirWrite(targetPath, resolvedDataDir) {
+  const realTargetDir = realpathOrResolve(path.dirname(path.resolve(targetPath)));
+  const realDataDir = realpathOrResolve(resolvedDataDir);
+  const probes = [path.resolve(targetPath), path.join(realTargetDir, path.basename(targetPath))];
+  if (!probes.some((probe) => isStrictlyInside(probe, resolvedDataDir) || isStrictlyInside(probe, realDataDir))) {
+    return false;
+  }
+  return !MANAGED_DATA_SUBDIRS.some((segments) => {
+    const managed = path.join(resolvedDataDir, ...segments);
+    return probes.some((probe) => isStrictlyInside(probe, managed));
+  });
+}
+
+function collectSkillRoots({ globalSkillsDir, workspace }) {
+  const roots = new Set();
+  const add = (value) => {
+    if (typeof value === 'string' && value.trim()) roots.add(path.resolve(value.trim()));
+  };
+  add(globalSkillsDir);
+  add(path.join(os.homedir(), '.agents', 'skills'));
+  add(path.join(os.homedir(), '.claude', 'skills'));
+  for (const dir of ['.agents', '.claude']) {
+    add(path.join(workspace, dir, 'skills'));
+  }
+  return [...roots];
+}
+
+function validateTierBSkillPath(targetPath, { globalSkillsDir, workspace }) {
+  const resolved = path.resolve(targetPath);
+  const skillDir = path.dirname(resolved);
+  const skillName = path.basename(skillDir);
+  const forbidden = (detail) => ({
+    ok: false,
+    code: 'FORBIDDEN_TARGET_PATH',
+    error: `Tier B may only overwrite <skills-root>/<skill-name>/SKILL.md (${detail}): "${resolved}"`,
+  });
+
+  if (path.basename(resolved) !== SKILL_FILE_NAME) {
+    return forbidden('file name must be SKILL.md');
+  }
+  if (!isSafeSegment(skillName)) {
+    return forbidden('skill directory name is unsafe');
+  }
+  for (const root of collectSkillRoots({ globalSkillsDir, workspace })) {
+    if (normalizePathKey(realpathOrResolve(skillDir)) === normalizePathKey(path.join(realpathOrResolve(root), skillName))) {
+      return null;
+    }
+  }
+  return forbidden('not inside a global or workspace skills directory, or reached through a symlink');
+}
+
+async function atomicWriteBuffer(targetPath, buffer) {
+  const dir = path.dirname(targetPath);
+  await fs.mkdir(dir, { recursive: true });
+  const tmpPath = `${targetPath}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    await fs.writeFile(tmpPath, buffer);
+    await renameWithRetry(tmpPath, targetPath, { delays: WINDOWS_RETRY_DELAYS_MS });
+  } finally {
+    await fs.rm(tmpPath, { force: true }).catch(() => {});
+  }
+}
+
+async function readJsonSafe(filePath, fallback = null) {
+  try {
+    const raw = await readTextWithRetry(filePath);
+    return JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch {
+    return fallback;
+  }
+}
+
+async function fileExists(targetPath) {
+  try {
+    await fs.stat(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeScope(rawScope, assetClass, targetType) {
+  const s = String(rawScope ?? '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'workspace' || s === 'workspace-overlay' || s === 'l3-workspace') return 'workspace';
+  if (s === 'global' || s === 'global-overlay' || s === 'l2-global') return 'global';
+  if (s === 'patch') return 'patch';
+  if (s === 'l2-override') {
+    return assetClass === 'C' && targetType === 'skill' ? 'patch' : 'global';
+  }
+  return s;
+}
+
+function inferAssetClass(proposal) {
+  const raw = String(proposal?.assetClass ?? '').trim().toUpperCase();
+  if (raw === 'A' || raw === 'B' || raw === 'C' || raw === 'D') {
+    return raw;
+  }
+  if (proposal?.targetType === 'prompt') {
+    const key = String(proposal?.memberKey ?? '').trim();
+    return key.startsWith('builtin/') ? 'C' : 'D';
+  }
+  return '';
+}
+
+function deriveSkillName(proposal) {
+  const fromTarget = String(proposal?.targetName ?? '').trim();
+  if (isSafeSegment(fromTarget)) return fromTarget;
+
+  const cand = String(proposal?.candidateContent ?? '');
+  if (cand) {
+    const fm = parseFrontmatter(cand);
+    const fromFm = typeof fm?.data?.name === 'string' ? fm.data.name.trim() : '';
+    if (isSafeSegment(fromFm)) return fromFm;
+  }
+
+  if (proposal?.sourcePath) {
+    const parentName = path.basename(path.dirname(path.resolve(proposal.sourcePath)));
+    if (isSafeSegment(parentName)) return parentName;
+  }
+
+  return '';
+}
+
+function parseMemberKey(rawKey) {
+  const key = String(rawKey ?? '').trim();
+  const match = MEMBER_KEY_RE.exec(key);
+  if (!match) return null;
+  const [, ns, slug] = match;
+  if (!isSafeSegment(ns) || !isSafeSegment(slug)) return null;
+  return { ns, slug, key: `${ns}/${slug}` };
+}
+
+/**
+ * Resolve and validate the exact write target path for A/B/C/D Asset Write Tiers.
+ */
+export function resolveApplyTarget({
+  proposal,
+  scope = '',
+  workspace = '',
+  globalSkillsDir = '',
+  dataDir,
+  pluginRoot = DEFAULT_PACKAGE_DIR,
+} = {}) {
+  if (!dataDir) {
+    return { ok: false, code: 'MISSING_DATA_DIR', error: 'resolveApplyTarget requires dataDir' };
+  }
+  if (!proposal || typeof proposal !== 'object') {
+    return { ok: false, code: 'INVALID_PROPOSAL', error: 'proposal object is required' };
+  }
+
+  const assetClass = inferAssetClass(proposal);
+  if (!assetClass) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_ASSET_CLASS',
+      error: `Unsupported or missing assetClass "${String(proposal.assetClass ?? '')}"`,
+    };
+  }
+
+  const targetType = proposal.targetType;
+  if (targetType !== 'skill' && targetType !== 'prompt') {
+    return {
+      ok: false,
+      code: 'INVALID_TARGET_TYPE',
+      error: `Invalid targetType "${String(targetType)}"; expected "skill" or "prompt"`,
+    };
+  }
+
+  const resolvedDataDir = path.resolve(dataDir);
+  const resolvedPluginRoot = path.resolve(pluginRoot || DEFAULT_PACKAGE_DIR);
+  const resolvedWorkspace = typeof workspace === 'string' && workspace.trim()
+    ? path.resolve(workspace.trim())
+    : '';
+  const effectiveGlobalSkillsDir = globalSkillsDir && typeof globalSkillsDir === 'string' && globalSkillsDir.trim()
+    ? path.resolve(globalSkillsDir.trim())
+    : resolveDefaultGlobalSkillsDir();
+
+  // Priority 5 trap guard
+  if (isSkillsJsonPath(effectiveGlobalSkillsDir)) {
+    return {
+      ok: false,
+      code: 'FORBIDDEN_TARGET_PATH',
+      error: 'Refusing Priority 5 ~/.gemini/config/skills.json target',
+    };
+  }
+
+  const normScope = normalizeScope(scope, assetClass, targetType);
+  const sourcePathResolved = proposal.sourcePath ? path.resolve(proposal.sourcePath) : '';
+
+  const validateSafety = (targetPath, { allowSameAsSource = false } = {}) => {
+    const resolvedTarget = path.resolve(targetPath);
+    if (isSkillsJsonPath(resolvedTarget)) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN_TARGET_PATH',
+        error: 'Refusing Priority 5 skills.json target',
+      };
+    }
+    if (isPathInside(resolvedTarget, resolvedPluginRoot)) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN_PLUGIN_ROOT_WRITE',
+        error: `Refusing write inside pluginRoot "${resolvedPluginRoot}": "${resolvedTarget}"`,
+      };
+    }
+    if (isForbiddenDataDirWrite(resolvedTarget, resolvedDataDir)) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN_DATA_DIR_WRITE',
+        error: `Refusing write inside dataDir "${resolvedDataDir}" outside managed override/patch directories: "${resolvedTarget}"`,
+      };
+    }
+    if (!allowSameAsSource && sourcePathResolved && normalizePathKey(resolvedTarget) === normalizePathKey(sourcePathResolved)) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN_SOURCE_MUTATION',
+        error: `Tier ${assetClass} must not mutate sourcePath "${sourcePathResolved}" in place`,
+      };
+    }
+    const packsDir = path.join(resolvedDataDir, 'prompts', 'packs');
+    if (isPathInside(resolvedTarget, packsDir)) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN_SOURCE_MUTATION',
+        error: `Refusing write inside managed snapshot pack directory "${packsDir}"`,
+      };
+    }
+    return null;
+  };
+
+  if (assetClass === 'A') {
+    if (targetType !== 'skill') {
+      return { ok: false, code: 'INVALID_TARGET_TYPE', error: 'Tier A only supports skill targets' };
+    }
+    const skillName = deriveSkillName(proposal);
+    if (!skillName) {
+      return { ok: false, code: 'INVALID_TARGET_NAME', error: 'Skill proposal requires a safe targetName' };
+    }
+    const resolvedScope = normScope || (resolvedWorkspace ? 'workspace' : 'global');
+    if (resolvedScope !== 'workspace' && resolvedScope !== 'global') {
+      return { ok: false, code: 'INVALID_SCOPE', error: `Invalid Tier A scope "${resolvedScope}"` };
+    }
+    if (resolvedScope === 'workspace' && !resolvedWorkspace) {
+      return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
+    }
+
+    const targetDir = resolvedScope === 'workspace'
+      ? path.join(resolvedWorkspace, '.agents', 'skills', skillName)
+      : path.join(effectiveGlobalSkillsDir, skillName);
+    const targetPath = path.join(targetDir, 'SKILL.md');
+    const guardErr = validateSafety(targetPath, { allowSameAsSource: false });
+    if (guardErr) return guardErr;
+
+    return {
+      ok: true,
+      assetClass,
+      targetType,
+      scope: resolvedScope,
+      mode: 'overlay',
+      targetDir,
+      targetPath,
+      skillName,
+      memberKey: '',
+      workspace: resolvedScope === 'workspace' ? resolvedWorkspace : '',
+    };
+  }
+
+  if (assetClass === 'B') {
+    if (targetType !== 'skill') {
+      return { ok: false, code: 'INVALID_TARGET_TYPE', error: 'Tier B only supports skill targets' };
+    }
+    const skillName = deriveSkillName(proposal);
+    let targetPath = sourcePathResolved;
+    let targetDir = targetPath ? path.dirname(targetPath) : '';
+    let resolvedScope = normScope || 'inplace';
+
+    if (!targetPath) {
+      if (!skillName) {
+        return { ok: false, code: 'INVALID_TARGET_NAME', error: 'Tier B skill requires sourcePath or safe targetName' };
+      }
+      resolvedScope = normScope || (resolvedWorkspace ? 'workspace' : 'global');
+      if (resolvedScope === 'workspace') {
+        if (!resolvedWorkspace) {
+          return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
+        }
+        targetDir = path.join(resolvedWorkspace, '.agents', 'skills', skillName);
+      } else if (resolvedScope === 'global') {
+        targetDir = path.join(effectiveGlobalSkillsDir, skillName);
+      } else {
+        return { ok: false, code: 'INVALID_SCOPE', error: `Invalid Tier B scope "${resolvedScope}"` };
+      }
+      targetPath = path.join(targetDir, 'SKILL.md');
+    }
+
+    const guardErr = validateSafety(targetPath, { allowSameAsSource: true })
+      || validateTierBSkillPath(targetPath, { globalSkillsDir: effectiveGlobalSkillsDir, workspace: resolvedWorkspace });
+    if (guardErr) return guardErr;
+
+    return {
+      ok: true,
+      assetClass,
+      targetType,
+      scope: resolvedScope,
+      mode: 'inplace',
+      targetDir,
+      targetPath,
+      skillName,
+      memberKey: '',
+      workspace: resolvedWorkspace,
+    };
+  }
+
+  if (assetClass === 'C') {
+    if (targetType === 'prompt') {
+      const parsedKey = parseMemberKey(proposal.memberKey);
+      if (!parsedKey || parsedKey.ns !== 'builtin') {
+        return {
+          ok: false,
+          code: 'INVALID_MEMBER_KEY',
+          error: `Tier C prompt requires a "builtin/<slug>" memberKey, got "${String(proposal.memberKey ?? '')}"`,
+        };
+      }
+      if (normScope && normScope !== 'global') {
+        return {
+          ok: false,
+          code: 'INVALID_SCOPE',
+          error: `Tier C builtin/* prompt must write to L2 global override, got scope "${normScope}"`,
+        };
+      }
+      const targetDir = path.join(resolvedDataDir, 'prompts', 'overrides', 'builtin');
+      const targetPath = path.join(targetDir, `${parsedKey.slug}.md`);
+      const guardErr = validateSafety(targetPath, { allowSameAsSource: false });
+      if (guardErr) return guardErr;
+
+      return {
+        ok: true,
+        assetClass,
+        targetType,
+        scope: 'global',
+        mode: 'l2-override',
+        targetDir,
+        targetPath,
+        skillName: '',
+        memberKey: parsedKey.key,
+        workspace: '',
+      };
+    }
+
+    // Tier C skill
+    const skillName = deriveSkillName(proposal);
+    if (!skillName) {
+      return { ok: false, code: 'INVALID_TARGET_NAME', error: 'Tier C skill requires a safe targetName' };
+    }
+    const resolvedScope = normScope || 'patch';
+    if (resolvedScope !== 'patch' && resolvedScope !== 'workspace' && resolvedScope !== 'global') {
+      return { ok: false, code: 'INVALID_SCOPE', error: `Invalid Tier C skill scope "${resolvedScope}"` };
+    }
+    if (resolvedScope === 'workspace' && !resolvedWorkspace) {
+      return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
+    }
+
+    let targetDir;
+    let targetPath;
+    let mode;
+    if (resolvedScope === 'patch') {
+      mode = 'patch';
+      targetDir = path.join(resolvedDataDir, 'skillopt', 'patches');
+      targetPath = path.join(targetDir, `${proposal.runId}-${proposal.proposalId}.patch`);
+    } else if (resolvedScope === 'workspace') {
+      mode = 'overlay';
+      targetDir = path.join(resolvedWorkspace, '.agents', 'skills', skillName);
+      targetPath = path.join(targetDir, 'SKILL.md');
+    } else {
+      mode = 'overlay';
+      targetDir = path.join(effectiveGlobalSkillsDir, skillName);
+      targetPath = path.join(targetDir, 'SKILL.md');
+    }
+
+    const guardErr = validateSafety(targetPath, { allowSameAsSource: false });
+    if (guardErr) return guardErr;
+
+    return {
+      ok: true,
+      assetClass,
+      targetType,
+      scope: resolvedScope,
+      mode,
+      targetDir,
+      targetPath,
+      skillName,
+      memberKey: '',
+      workspace: resolvedScope === 'workspace' ? resolvedWorkspace : '',
+    };
+  }
+
+  // Tier D (user-imported prompts)
+  if (targetType !== 'prompt') {
+    return { ok: false, code: 'INVALID_TARGET_TYPE', error: 'Tier D only supports prompt targets' };
+  }
+  const parsedKey = parseMemberKey(proposal.memberKey);
+  if (!parsedKey) {
+    return {
+      ok: false,
+      code: 'INVALID_MEMBER_KEY',
+      error: `Tier D prompt requires a valid "<namespace>/<slug>" memberKey, got "${String(proposal.memberKey ?? '')}"`,
+    };
+  }
+  const resolvedScope = normScope || 'global';
+  if (resolvedScope !== 'global' && resolvedScope !== 'workspace') {
+    return { ok: false, code: 'INVALID_SCOPE', error: `Invalid Tier D scope "${resolvedScope}"` };
+  }
+  if (resolvedScope === 'workspace' && !resolvedWorkspace) {
+    return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
+  }
+
+  const targetDir = resolvedScope === 'workspace'
+    ? path.join(resolvedWorkspace, '.tar', 'prompts', parsedKey.ns)
+    : path.join(resolvedDataDir, 'prompts', 'overrides', parsedKey.ns);
+  const targetPath = path.join(targetDir, `${parsedKey.slug}.md`);
+
+  const guardErr = validateSafety(targetPath, { allowSameAsSource: false });
+  if (guardErr) return guardErr;
+
+  return {
+    ok: true,
+    assetClass,
+    targetType,
+    scope: resolvedScope,
+    mode: resolvedScope === 'workspace' ? 'l3-override' : 'l2-override',
+    targetDir,
+    targetPath,
+    skillName: '',
+    memberKey: parsedKey.key,
+    workspace: resolvedScope === 'workspace' ? resolvedWorkspace : '',
+  };
+}
+
+async function findPriorOriginForTarget({ dataDir, targetDir, targetPath }) {
+  if (targetDir) {
+    for (const name of ['.tar-origin.json', 'origin.json']) {
+      const candidate = await readJsonSafe(path.join(targetDir, name));
+      if (candidate && candidate.active !== false) {
+        return candidate;
+      }
+    }
+  }
+
+  if (!dataDir || !targetPath) return null;
+  const originsRoot = path.join(dataDir, 'skillopt', 'origins');
+  const runEntries = await fs.readdir(originsRoot, { withFileTypes: true }).catch(() => []);
+  const normTarget = normalizePathKey(targetPath);
+
+  let latest = null;
+  for (const rEnt of runEntries) {
+    if (!rEnt.isDirectory()) continue;
+    const propEntries = await fs.readdir(path.join(originsRoot, rEnt.name), { withFileTypes: true }).catch(() => []);
+    for (const pEnt of propEntries) {
+      if (!pEnt.isDirectory()) continue;
+      const rec = await readJsonSafe(path.join(originsRoot, rEnt.name, pEnt.name, 'origin.json'));
+      if (!rec || rec.active === false || !rec.targetPath) continue;
+      if (normalizePathKey(rec.targetPath) === normTarget) {
+        if (!latest || String(rec.adoptedAt).localeCompare(String(latest.adoptedAt)) > 0) {
+          latest = rec;
+        }
+      }
+    }
+  }
+  return latest;
+}
+
+/**
+ * Three-way upstream drift detection for Tier A overlays.
+ */
+export async function checkUpstreamDrift({
+  dataDir = '',
+  proposal = null,
+  originRecord = null,
+  targetDir = '',
+  targetPath = '',
+  sourcePath = '',
+  baseSha256 = '',
+} = {}) {
+  const effectiveSource = sourcePath || proposal?.sourcePath || originRecord?.sourcePath || '';
+  const expectedBaseSha = baseSha256 || proposal?.baseSha256 || '';
+
+  let actualSourceSha256 = '';
+  if (effectiveSource) {
+    try {
+      const bytes = await fs.readFile(effectiveSource);
+      actualSourceSha256 = sha256Hex(bytes);
+    } catch {
+      actualSourceSha256 = '';
+    }
+  }
+
+  if (expectedBaseSha && actualSourceSha256 && actualSourceSha256 !== expectedBaseSha) {
+    return {
+      drifted: true,
+      detected: true,
+      reason: 'Upstream source file changed since proposal was staged',
+      sourcePath: effectiveSource,
+      expectedSourceSha256: expectedBaseSha,
+      actualSourceSha256,
+      priorOrigin: null,
+    };
+  }
+
+  const prior = originRecord || await findPriorOriginForTarget({
+    dataDir,
+    targetDir,
+    targetPath,
+  });
+
+  if (prior && prior.sourceSha256) {
+    if (actualSourceSha256 && prior.sourceSha256 !== actualSourceSha256) {
+      return {
+        drifted: true,
+        detected: true,
+        reason: 'Upstream source file changed relative to existing overlay origin.json',
+        sourcePath: effectiveSource || prior.sourcePath || '',
+        expectedSourceSha256: prior.sourceSha256,
+        actualSourceSha256,
+        priorOrigin: {
+          runId: prior.runId ?? null,
+          proposalId: prior.proposalId ?? null,
+          sourceSha256: prior.sourceSha256,
+        },
+      };
+    }
+    if (expectedBaseSha && prior.sourceSha256 !== expectedBaseSha) {
+      return {
+        drifted: true,
+        detected: true,
+        reason: 'Proposal baseSha256 conflicts with existing overlay origin.json sourceSha256',
+        sourcePath: effectiveSource || prior.sourcePath || '',
+        expectedSourceSha256: prior.sourceSha256,
+        actualSourceSha256: expectedBaseSha,
+        priorOrigin: {
+          runId: prior.runId ?? null,
+          proposalId: prior.proposalId ?? null,
+          sourceSha256: prior.sourceSha256,
+        },
+      };
+    }
+  }
+
+  return {
+    drifted: false,
+    detected: false,
+    sourcePath: effectiveSource,
+    actualSourceSha256: actualSourceSha256 || expectedBaseSha || null,
+    priorOrigin: prior
+      ? {
+          runId: prior.runId ?? null,
+          proposalId: prior.proposalId ?? null,
+          sourceSha256: prior.sourceSha256 ?? null,
+        }
+      : null,
+  };
+}
+
+function collectCandidateSubdirs(baseContent, candidateContent) {
+  const candidates = new Set(STANDARD_SKILL_SUBDIRS);
+  for (const text of [baseContent, candidateContent]) {
+    if (typeof text !== 'string' || !text) continue;
+    RELATIVE_SUBDIR_REF_RE.lastIndex = 0;
+    let match;
+    while ((match = RELATIVE_SUBDIR_REF_RE.exec(text)) !== null) {
+      const seg = match[1];
+      if (isSafeSegment(seg)) {
+        candidates.add(seg);
+      }
+    }
+  }
+  return [...candidates];
+}
+
+// Never write through a symlink already sitting at the destination: it would
+// modify whatever the link points to and could not be rolled back.
+async function clearDestSymlink(destPath) {
+  const lst = await fs.lstat(destPath).catch(() => null);
+  if (lst?.isSymbolicLink()) await fs.rm(destPath, { force: true });
+}
+
+async function copyDirectorySafe(srcDir, destDir, rootRealDir) {
+  await clearDestSymlink(destDir);
+  await fs.mkdir(destDir, { recursive: true });
+  const entries = await fs.readdir(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (!isSafeSegment(entry.name)) continue;
+    const srcChild = path.join(srcDir, entry.name);
+    const destChild = path.join(destDir, entry.name);
+
+    const lstat = await fs.lstat(srcChild);
+    if (lstat.isSymbolicLink()) {
+      const realChild = await fs.realpath(srcChild).catch(() => null);
+      if (!realChild || !isPathInside(realChild, rootRealDir)) {
+        continue; // Skip escaping symlinks
+      }
+      const realStat = await fs.stat(realChild);
+      if (realStat.isDirectory()) {
+        await copyDirectorySafe(realChild, destChild, rootRealDir);
+      } else if (realStat.isFile()) {
+        await clearDestSymlink(destChild);
+        await fs.copyFile(realChild, destChild);
+      }
+      continue;
+    }
+
+    if (entry.isDirectory()) {
+      await copyDirectorySafe(srcChild, destChild, rootRealDir);
+    } else if (entry.isFile()) {
+      await clearDestSymlink(destChild);
+      await fs.copyFile(srcChild, destChild);
+    }
+  }
+}
+
+async function snapshotSubdir(destSub, backupSub) {
+  const snapshot = { files: [], symlinks: [], dirs: [] };
+
+  async function walk(dir, rel) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      const childRel = rel ? `${rel}/${ent.name}` : ent.name;
+      const childPath = path.join(dir, ent.name);
+      const lst = await fs.lstat(childPath);
+      if (lst.isSymbolicLink()) {
+        snapshot.symlinks.push({ path: childRel, target: await fs.readlink(childPath) });
+      } else if (lst.isDirectory()) {
+        snapshot.dirs.push(childRel);
+        await walk(childPath, childRel);
+      } else if (lst.isFile()) {
+        const backupFile = path.join(backupSub, ...childRel.split('/'));
+        await fs.mkdir(path.dirname(backupFile), { recursive: true });
+        await fs.copyFile(childPath, backupFile);
+        snapshot.files.push(childRel);
+      }
+    }
+  }
+
+  await walk(destSub, '');
+  return snapshot;
+}
+
+function splitSnapshotRel(rel) {
+  if (typeof rel !== 'string' || !rel) return null;
+  const segments = rel.split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('\0'))) return null;
+  return segments;
+}
+
+// fs.rm refuses directories without recursive; this only ever meets an empty
+// directory that adoption put where a file or symlink used to be.
+async function removeShallow(targetPath) {
+  const lst = await fs.lstat(targetPath).catch(() => null);
+  if (!lst) return;
+  if (lst.isDirectory()) {
+    await fs.rmdir(targetPath);
+    return;
+  }
+  await fs.rm(targetPath, { force: true });
+}
+
+async function restoreSubdir(destSub, backupSub, snapshot) {
+  const safeDirs = (Array.isArray(snapshot.dirs) ? snapshot.dirs : []).map(splitSnapshotRel).filter(Boolean);
+  const safeFiles = (Array.isArray(snapshot.files) ? snapshot.files : []).map(splitSnapshotRel).filter(Boolean);
+  const safeSymlinks = (Array.isArray(snapshot.symlinks) ? snapshot.symlinks : [])
+    .filter((link) => link && typeof link.target === 'string' && splitSnapshotRel(link.path))
+    .map((link) => ({ segments: splitSnapshotRel(link.path), target: link.target }));
+
+  const preExisting = new Set([
+    ...safeDirs,
+    ...safeFiles,
+    ...safeSymlinks.map((link) => link.segments),
+  ].map((segments) => segments.join('/')));
+
+  async function pruneAdded(dir, rel) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const ent of entries) {
+      const childRel = rel ? `${rel}/${ent.name}` : ent.name;
+      const childPath = path.join(dir, ent.name);
+      if (!preExisting.has(childRel)) {
+        await fs.rm(childPath, { recursive: true, force: true });
+      } else if (ent.isDirectory()) {
+        await pruneAdded(childPath, childRel);
+      }
+    }
+  }
+
+  await pruneAdded(destSub, '');
+  for (const segments of safeDirs) {
+    await fs.mkdir(path.join(destSub, ...segments), { recursive: true });
+  }
+  for (const segments of safeFiles) {
+    const destFile = path.join(destSub, ...segments);
+    await removeShallow(destFile);
+    await fs.copyFile(path.join(backupSub, ...segments), destFile);
+  }
+  for (const link of safeSymlinks) {
+    const linkPath = path.join(destSub, ...link.segments);
+    await removeShallow(linkPath);
+    await fs.symlink(link.target, linkPath);
+  }
+}
+
+function getSubdirBackupRoot(dataDir, runId, proposalId) {
+  return path.join(path.dirname(getBackupPath(path.resolve(dataDir), runId, proposalId)), 'subdirs');
+}
+
+async function copySkillSubdirs({
+  sourcePath,
+  targetDir,
+  baseContent = '',
+  candidateContent = '',
+  backupRoot = '',
+}) {
+  if (!sourcePath) return { copiedSubdirs: [], createdSubdirs: [] };
+  const sourceDir = path.dirname(path.resolve(sourcePath));
+  let sourceRealDir;
+  try {
+    sourceRealDir = await fs.realpath(sourceDir);
+  } catch {
+    return { copiedSubdirs: [], createdSubdirs: [] };
+  }
+
+  const candidates = collectCandidateSubdirs(baseContent, candidateContent);
+  const copiedSubdirs = [];
+  const createdSubdirs = [];
+  const subdirBackups = {};
+
+  for (const subdir of candidates) {
+    if (!isSafeSegment(subdir)) continue;
+    const srcSub = path.resolve(sourceDir, subdir);
+    if (!isPathInside(srcSub, sourceDir) || normalizePathKey(srcSub) === normalizePathKey(sourceDir)) {
+      continue;
+    }
+
+    let lstat;
+    try {
+      lstat = await fs.lstat(srcSub);
+    } catch {
+      continue;
+    }
+
+    let realSub = srcSub;
+    if (lstat.isSymbolicLink()) {
+      realSub = await fs.realpath(srcSub).catch(() => '');
+      if (!realSub || !isPathInside(realSub, sourceRealDir)) {
+        continue;
+      }
+      const rStat = await fs.stat(realSub).catch(() => null);
+      if (!rStat || !rStat.isDirectory()) continue;
+    } else if (!lstat.isDirectory()) {
+      continue;
+    }
+
+    const destSub = path.join(targetDir, subdir);
+    let destLstat = null;
+    try {
+      destLstat = await fs.lstat(destSub);
+    } catch {
+      destLstat = null;
+    }
+    // Never write through a pre-existing symlinked subdirectory in the target
+    if (destLstat?.isSymbolicLink()) continue;
+
+    const existedBefore = destLstat !== null;
+    if (existedBefore && backupRoot) {
+      subdirBackups[subdir] = await snapshotSubdir(destSub, path.join(backupRoot, subdir));
+    }
+    await copyDirectorySafe(realSub, destSub, sourceRealDir);
+    copiedSubdirs.push(subdir);
+    if (!existedBefore) {
+      createdSubdirs.push(subdir);
+    }
+  }
+
+  return { copiedSubdirs, createdSubdirs, subdirBackups };
+}
+
+async function restoreSubdirs(origin) {
+  if (!origin.targetDir) return;
+  const subdirBackups = origin.subdirBackups && typeof origin.subdirBackups === 'object' && !Array.isArray(origin.subdirBackups)
+    ? origin.subdirBackups
+    : null;
+  const hasSnapshotRoot = typeof origin.subdirBackupRoot === 'string' && Boolean(origin.subdirBackupRoot);
+  const legacyRemove = Array.isArray(origin.createdSubdirs) && origin.createdSubdirs.length > 0
+    ? origin.createdSubdirs
+    : (Array.isArray(origin.copiedSubdirs) ? origin.copiedSubdirs : []);
+  const subdirsToRestore = subdirBackups && hasSnapshotRoot
+    ? (Array.isArray(origin.copiedSubdirs) ? origin.copiedSubdirs : [])
+    : legacyRemove;
+
+  for (const sub of subdirsToRestore) {
+    if (!isSafeSegment(sub)) continue;
+    const subPath = path.resolve(origin.targetDir, sub);
+    if (!isStrictlyInside(subPath, origin.targetDir)) continue;
+
+    const snapshot = subdirBackups?.[sub];
+    const lst = await fs.lstat(subPath).catch(() => null);
+    if (snapshot && lst?.isDirectory()) {
+      await restoreSubdir(subPath, path.join(origin.subdirBackupRoot, sub), snapshot);
+    } else {
+      await fs.rm(subPath, { recursive: true, force: true });
+    }
+  }
+}
+
+function getOriginPath(dataDir, runId, proposalId) {
+  return path.resolve(dataDir, 'skillopt', 'origins', runId, proposalId, 'origin.json');
+}
+
+function getBackupPath(dataDir, runId, proposalId) {
+  return path.join(dataDir, 'skillopt', 'backups', runId, proposalId, 'original.md');
+}
+
+/**
+ * Snapshot of the target's observed health from the last harvest, stored as
+ * postAdoptBaseline; shape matches harvest-summary.json byTarget entries.
+ */
+async function buildPostAdoptBaseline({ dataDir, targetKey, adoptedAt }) {
+  const harvestSummary = await readJsonSafe(getHarvestSummaryPath(dataDir), null);
+  const byTargetEntry = harvestSummary?.byTarget?.[targetKey];
+  if (
+    byTargetEntry
+    && Number(byTargetEntry.triggers) > 0
+    && typeof byTargetEntry.healthScore === 'number'
+    && byTargetEntry.byModel
+  ) {
+    return {
+      recordedAt: adoptedAt,
+      targetKey,
+      triggers: Number(byTargetEntry.triggers),
+      successCount: Number(byTargetEntry.successCount ?? 0),
+      failures: Number(byTargetEntry.failures ?? byTargetEntry.failureCount ?? 0),
+      failureCount: Number(byTargetEntry.failureCount ?? byTargetEntry.failures ?? 0),
+      failureRate: Number(byTargetEntry.failureRate ?? 0),
+      healthScore: Number(byTargetEntry.healthScore),
+      validSessionCount: Number(byTargetEntry.validSessionCount ?? byTargetEntry.triggers),
+      sessionCount: Number(byTargetEntry.sessionCount ?? byTargetEntry.validSessionCount ?? byTargetEntry.triggers),
+      byModel: byTargetEntry.byModel,
+    };
+  }
+
+  // Legacy summaries only carried SkillLens buckets
+  const buckets = Array.isArray(harvestSummary?.diagnostics?.buckets)
+    ? harvestSummary.diagnostics.buckets.filter((b) => b?.targetKey === targetKey && b.validSessionCount > 0)
+    : [];
+  if (buckets.length === 0) return null;
+
+  const byModel = {};
+  let sessionCount = 0;
+  let failures = 0;
+  for (const b of buckets) {
+    const model = b.model || 'unknown';
+    if (!byModel[model] || b.validSessionCount >= byModel[model].validSessionCount) {
+      const failureRate = Number(b.failureRate ?? 0);
+      byModel[model] = {
+        sessionCount: b.validSessionCount,
+        validSessionCount: b.validSessionCount,
+        sObs: b.sObs,
+        unresolvedFailureRate: failureRate,
+        failureRate,
+        healthScore: Number((1 - failureRate).toFixed(4)),
+        nonNoiseErrorRate: b.nonNoiseErrorRate,
+        avgMarginalTokens: b.avgMarginalTokens,
+        assetSha256: b.assetSha256 ?? null,
+      };
+    }
+    sessionCount += b.validSessionCount;
+    failures += b.validSessionCount * Number(b.failureRate ?? 0);
+  }
+  const failureRate = sessionCount > 0 ? failures / sessionCount : 0;
+  return {
+    recordedAt: adoptedAt,
+    targetKey,
+    triggers: sessionCount,
+    validSessionCount: sessionCount,
+    sessionCount,
+    failureRate: Number(failureRate.toFixed(4)),
+    healthScore: Number((1 - failureRate).toFixed(4)),
+    byModel,
+  };
+}
+
+/**
+ * Adopt a gate-passing Staged Proposal using Asset Write Tier A/B/C/D rules.
+ */
+export async function adoptProposal({
+  dataDir,
+  runId = '',
+  proposalId = '',
+  scope = '',
+  workspace = '',
+  globalSkillsDir = '',
+  pluginRoot = DEFAULT_PACKAGE_DIR,
+} = {}) {
+  if (!dataDir) throw new Error('adoptProposal requires dataDir');
+  if (!proposalId) {
+    return { ok: false, adopted: false, code: 'PROPOSAL_ID_REQUIRED', error: 'proposalId is required' };
+  }
+
+  const got = await getProposal({ dataDir, runId, proposalId });
+  if (!got.ok || !got.proposal) {
+    return {
+      ok: false,
+      adopted: false,
+      code: 'PROPOSAL_NOT_FOUND',
+      error: got.error || `Proposal "${proposalId}" not found`,
+    };
+  }
+
+  const proposal = got.proposal;
+  const resolvedRunId = proposal.runId;
+  const resolvedProposalId = proposal.proposalId;
+  const candidateFilePath = path.join(dataDir, 'skillopt', 'proposals', resolvedRunId, resolvedProposalId, 'candidate.md');
+
+  // Mandatory secondary Validation Gate check + candidate.md existence check
+  const hasCandidateFile = await fileExists(candidateFilePath);
+  if (
+    proposal.gate?.passed !== true
+    || proposal.gatePassed === false
+    || !hasCandidateFile
+    || typeof proposal.candidateContent !== 'string'
+    || !proposal.candidateContent.trim()
+  ) {
+    return {
+      ok: false,
+      adopted: false,
+      code: 'GATE_NOT_PASSED',
+      error: 'GATE_NOT_PASSED: proposal validation gate did not pass or candidate.md is missing',
+      runId: resolvedRunId,
+      proposalId: resolvedProposalId,
+      gate: proposal.gate ?? null,
+    };
+  }
+
+  if (proposal.status === 'adopted') {
+    return {
+      ok: false,
+      adopted: false,
+      code: 'ALREADY_ADOPTED',
+      error: `Proposal "${resolvedProposalId}" is already adopted`,
+      runId: resolvedRunId,
+      proposalId: resolvedProposalId,
+    };
+  }
+
+  const target = resolveApplyTarget({
+    proposal,
+    scope,
+    workspace,
+    globalSkillsDir,
+    dataDir,
+    pluginRoot,
+  });
+  if (!target.ok) {
+    return {
+      ok: false,
+      adopted: false,
+      code: target.code,
+      error: target.error,
+      runId: resolvedRunId,
+      proposalId: resolvedProposalId,
+    };
+  }
+
+  return enqueueFileTx(target.targetPath, async () => {
+    // Tier A: upstream drift check before any write
+    if (target.assetClass === 'A') {
+      const drift = await checkUpstreamDrift({
+        dataDir,
+        proposal,
+        targetDir: target.targetDir,
+        targetPath: target.targetPath,
+      });
+      if (drift.drifted) {
+        return {
+          ok: false,
+          adopted: false,
+          code: 'UPSTREAM_DRIFT_DETECTED',
+          error: `UPSTREAM_DRIFT_DETECTED: ${drift.reason}`,
+          runId: resolvedRunId,
+          proposalId: resolvedProposalId,
+          targetPath: target.targetPath,
+          upstreamDrift: drift,
+        };
+      }
+    }
+
+    // Tier B: verify target bytes SHA-256 matches proposal.baseSha256
+    let existingBytes = null;
+    try {
+      existingBytes = await fs.readFile(target.targetPath);
+    } catch (err) {
+      if (err?.code !== 'ENOENT') throw err;
+    }
+
+    if (target.assetClass === 'B') {
+      const actualSha256 = existingBytes ? sha256Hex(existingBytes) : null;
+      if (!existingBytes || (proposal.baseSha256 && actualSha256 !== proposal.baseSha256)) {
+        return {
+          ok: false,
+          adopted: false,
+          code: 'BASE_HASH_MISMATCH',
+          error: `BASE_HASH_MISMATCH: target "${target.targetPath}" does not match staged baseSha256`,
+          runId: resolvedRunId,
+          proposalId: resolvedProposalId,
+          targetPath: target.targetPath,
+          expectedSha256: proposal.baseSha256 ?? null,
+          actualSha256,
+        };
+      }
+    }
+
+    const targetExisted = existingBytes !== null;
+    let backupPath = null;
+    if (targetExisted) {
+      backupPath = getBackupPath(dataDir, resolvedRunId, resolvedProposalId);
+      await atomicWriteBuffer(backupPath, existingBytes);
+    }
+
+    let copiedSubdirs = [];
+    let createdSubdirs = [];
+    let subdirBackups = null;
+    let subdirBackupRoot = '';
+    if (target.mode === 'overlay' && proposal.sourcePath) {
+      subdirBackupRoot = getSubdirBackupRoot(dataDir, resolvedRunId, resolvedProposalId);
+      const copyRes = await copySkillSubdirs({
+        sourcePath: proposal.sourcePath,
+        targetDir: target.targetDir,
+        candidateContent: proposal.candidateContent,
+        backupRoot: subdirBackupRoot,
+      });
+      copiedSubdirs = copyRes.copiedSubdirs;
+      createdSubdirs = copyRes.createdSubdirs;
+      subdirBackups = copyRes.subdirBackups;
+    }
+
+    let sourceSha256 = proposal.baseSha256 || '';
+    if (proposal.sourcePath) {
+      try {
+        sourceSha256 = sha256Hex(await fs.readFile(proposal.sourcePath));
+      } catch {
+        // Keep proposal.baseSha256 fallback if sourcePath not readable
+      }
+    }
+
+    const adoptedAt = new Date().toISOString();
+    const metadataPath = target.assetClass === 'A'
+      ? path.join(target.targetDir, '.tar-origin.json')
+      : null;
+
+    const targetKey = target.targetType === 'prompt' && target.memberKey
+      ? `prompt:${target.memberKey}`
+      : (target.skillName || proposal.targetName ? `skill:${target.skillName || proposal.targetName}` : '');
+    let postAdoptBaseline = null;
+    if (targetKey) {
+      postAdoptBaseline = await buildPostAdoptBaseline({ dataDir, targetKey, adoptedAt });
+    }
+
+    const baseSha256 = proposal.baseSha256 || sourceSha256 || '';
+    const candidateSha256 = proposal.candidateSha256 || sha256Hex(proposal.candidateContent);
+
+    const originRecord = {
+      schemaVersion: 1,
+      runId: resolvedRunId,
+      proposalId: resolvedProposalId,
+      active: true,
+      targetKey,
+      sourcePath: proposal.sourcePath ? path.resolve(proposal.sourcePath) : '',
+      baseSha256,
+      sourceSha256,
+      candidateSha256,
+      targetPath: target.targetPath,
+      targetDir: target.targetDir,
+      targetExisted,
+      copiedSubdirs,
+      createdSubdirs,
+      ...(subdirBackups && Object.keys(subdirBackups).length > 0
+        ? { subdirBackups, subdirBackupRoot }
+        : {}),
+      backupPath,
+      metadataPath,
+      assetClass: target.assetClass,
+      targetType: target.targetType,
+      scope: target.scope,
+      mode: target.mode,
+      memberKey: target.memberKey || '',
+      targetName: target.skillName || proposal.targetName || '',
+      workspace: target.workspace || '',
+      adoptedAt,
+      ...(postAdoptBaseline ? { postAdoptBaseline } : {}),
+    };
+
+    const originPath = getOriginPath(dataDir, resolvedRunId, resolvedProposalId);
+    await atomicWriteJson(originPath, originRecord, { spaces: 2 });
+    if (metadataPath) {
+      await atomicWriteJson(metadataPath, originRecord, { spaces: 2 });
+    }
+
+    const contentToWrite = target.mode === 'patch'
+      ? (proposal.diff || generateUnifiedDiff('', proposal.candidateContent, `${target.skillName || 'skill'}/SKILL.md`))
+      : proposal.candidateContent;
+    await atomicWriteText(target.targetPath, contentToWrite);
+
+    await updateProposalStatus({
+      dataDir,
+      runId: resolvedRunId,
+      proposalId: resolvedProposalId,
+      status: 'adopted',
+      details: {
+        adoptedAt,
+        targetPath: target.targetPath,
+        scope: target.scope,
+        assetClass: target.assetClass,
+      },
+    });
+
+    return {
+      ok: true,
+      adopted: true,
+      status: 'adopted',
+      runId: resolvedRunId,
+      proposalId: resolvedProposalId,
+      assetClass: target.assetClass,
+      targetType: target.targetType,
+      scope: target.scope,
+      mode: target.mode,
+      targetPath: target.targetPath,
+      targetDir: target.targetDir,
+      targetExisted,
+      copiedSubdirs,
+      backupPath,
+      originPath,
+      memberKey: target.memberKey || '',
+      workspace: target.workspace || '',
+      adoptedAt,
+    };
+  });
+}
+
+async function locateOriginRecord({ dataDir, runId = '', proposalId }) {
+  if (!isSafeSegment(proposalId)) {
+    return null;
+  }
+  const hasRunId = runId !== undefined && runId !== null && String(runId) !== '';
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : '';
+  if (hasRunId && !isSafeSegment(cleanRunId)) {
+    return null;
+  }
+
+  const originsRoot = path.resolve(dataDir, 'skillopt', 'origins');
+  const isSafeOriginPath = (p) => (
+    isPathInside(p, originsRoot) && normalizePathKey(p) !== normalizePathKey(originsRoot)
+  );
+
+  if (cleanRunId) {
+    const p = getOriginPath(dataDir, cleanRunId, proposalId);
+    if (!isSafeOriginPath(p)) return null;
+    const rec = await readJsonSafe(p);
+    if (rec) return { originPath: p, origin: rec };
+  }
+
+  const got = await getProposal({ dataDir, runId: cleanRunId, proposalId });
+  if (got.ok && got.proposal?.runId && isSafeSegment(got.proposal.runId)) {
+    const p = getOriginPath(dataDir, got.proposal.runId, proposalId);
+    if (isSafeOriginPath(p)) {
+      const rec = await readJsonSafe(p);
+      if (rec) return { originPath: p, origin: rec };
+    }
+  }
+
+  const entries = await fs.readdir(originsRoot, { withFileTypes: true }).catch(() => []);
+  for (const ent of entries) {
+    if (!ent.isDirectory() || !isSafeSegment(ent.name)) continue;
+    const p = getOriginPath(dataDir, ent.name, proposalId);
+    if (!isSafeOriginPath(p)) continue;
+    const rec = await readJsonSafe(p);
+    if (rec) return { originPath: p, origin: rec };
+  }
+  return null;
+}
+
+/**
+ * Losslessly roll back a previously adopted proposal using its origin.json and backup.
+ */
+export async function rollbackProposal({
+  dataDir,
+  runId = '',
+  proposalId = '',
+  pluginRoot = DEFAULT_PACKAGE_DIR,
+  force = false,
+} = {}) {
+  if (!dataDir) throw new Error('rollbackProposal requires dataDir');
+  if (!proposalId) {
+    return { ok: false, rolledBack: false, code: 'PROPOSAL_ID_REQUIRED', error: 'proposalId is required' };
+  }
+  if (!isSafeSegment(proposalId)) {
+    return {
+      ok: false,
+      rolledBack: false,
+      code: 'INVALID_PROPOSAL_ID',
+      error: `Invalid proposalId "${String(proposalId)}"`,
+    };
+  }
+  const hasRunId = runId !== undefined && runId !== null && String(runId) !== '';
+  const cleanRunId = typeof runId === 'string' ? runId.trim() : '';
+  if (hasRunId && !isSafeSegment(cleanRunId)) {
+    return {
+      ok: false,
+      rolledBack: false,
+      code: 'INVALID_RUN_ID',
+      error: `Invalid runId "${String(runId)}"`,
+    };
+  }
+
+  const located = await locateOriginRecord({ dataDir, runId: cleanRunId, proposalId });
+  if (!located) {
+    return {
+      ok: false,
+      rolledBack: false,
+      code: 'ORIGIN_NOT_FOUND',
+      error: `Origin manifest not found for proposal "${proposalId}"`,
+    };
+  }
+
+  const { originPath, origin } = located;
+  const resolvedDataDir = path.resolve(dataDir);
+  const originsRoot = path.join(resolvedDataDir, 'skillopt', 'origins');
+  const backupsRoot = path.join(resolvedDataDir, 'skillopt', 'backups');
+  const packsRoot = path.join(resolvedDataDir, 'prompts', 'packs');
+  const resolvedPluginRoot = path.resolve(pluginRoot || DEFAULT_PACKAGE_DIR);
+
+  if (!isPathInside(originPath, originsRoot) || normalizePathKey(originPath) === normalizePathKey(originsRoot)) {
+    return {
+      ok: false,
+      rolledBack: false,
+      code: 'FORBIDDEN_ORIGIN_PATH',
+      error: `Refusing rollback from unsafe originPath "${originPath}"`,
+    };
+  }
+
+  if (
+    typeof origin?.targetPath !== 'string'
+    || !origin.targetPath.trim()
+    || isPathInside(origin.targetPath, resolvedPluginRoot)
+    || isPathInside(origin.targetPath, packsRoot)
+    || isSkillsJsonPath(origin.targetPath)
+  ) {
+    return {
+      ok: false,
+      rolledBack: false,
+      code: 'FORBIDDEN_TARGET_PATH',
+      error: `Refusing rollback on protected path "${String(origin?.targetPath ?? '')}"`,
+    };
+  }
+
+  if (isForbiddenDataDirWrite(origin.targetPath, resolvedDataDir)) {
+    return {
+      ok: false,
+      rolledBack: false,
+      code: 'FORBIDDEN_DATA_DIR_WRITE',
+      error: `Refusing rollback onto a dataDir path outside managed override/patch directories "${origin.targetPath}"`,
+    };
+  }
+
+  if (origin.backupPath) {
+    if (
+      typeof origin.backupPath !== 'string'
+      || !isPathInside(origin.backupPath, backupsRoot)
+      || normalizePathKey(origin.backupPath) === normalizePathKey(backupsRoot)
+    ) {
+      return {
+        ok: false,
+        rolledBack: false,
+        code: 'FORBIDDEN_BACKUP_PATH',
+        error: `Refusing rollback with unsafe backupPath "${String(origin.backupPath)}"`,
+      };
+    }
+  }
+
+  if (origin.subdirBackups) {
+    const expectedBackupRoot = path.join(resolvedDataDir, 'skillopt', 'backups', String(origin.runId ?? ''), String(origin.proposalId ?? ''), 'subdirs');
+    if (
+      typeof origin.subdirBackupRoot !== 'string'
+      || !isPathInside(origin.subdirBackupRoot, backupsRoot)
+      || normalizePathKey(origin.subdirBackupRoot) !== normalizePathKey(expectedBackupRoot)
+    ) {
+      return {
+        ok: false,
+        rolledBack: false,
+        code: 'FORBIDDEN_BACKUP_PATH',
+        error: `Refusing rollback with unsafe subdirBackupRoot "${String(origin.subdirBackupRoot)}"`,
+      };
+    }
+  }
+
+  if (origin.targetDir) {
+    if (
+      typeof origin.targetDir !== 'string'
+      || !isPathInside(origin.targetPath, origin.targetDir)
+      || isPathInside(origin.targetDir, resolvedPluginRoot)
+      || isPathInside(origin.targetDir, packsRoot)
+    ) {
+      return {
+        ok: false,
+        rolledBack: false,
+        code: 'FORBIDDEN_TARGET_PATH',
+        error: `Refusing rollback on protected targetDir "${String(origin.targetDir)}"`,
+      };
+    }
+  }
+
+  if (origin.metadataPath) {
+    const metaBaseDir = origin.targetDir || path.dirname(origin.targetPath);
+    if (
+      typeof origin.metadataPath !== 'string'
+      || !isPathInside(origin.metadataPath, metaBaseDir)
+      || isPathInside(origin.metadataPath, resolvedPluginRoot)
+      || isPathInside(origin.metadataPath, packsRoot)
+    ) {
+      return {
+        ok: false,
+        rolledBack: false,
+        code: 'FORBIDDEN_TARGET_PATH',
+        error: `Refusing rollback on protected metadataPath "${String(origin.metadataPath)}"`,
+      };
+    }
+  }
+
+  return enqueueFileTx(origin.targetPath, async () => {
+    // A patch file stores a diff, not the candidate itself, so it has no candidate hash to compare against.
+    if (!force && origin.mode !== 'patch' && typeof origin.candidateSha256 === 'string' && origin.candidateSha256) {
+      let currentBytes = null;
+      try {
+        currentBytes = await fs.readFile(origin.targetPath);
+      } catch (err) {
+        if (err?.code !== 'ENOENT') throw err;
+      }
+      const currentSha256 = currentBytes ? sha256Hex(currentBytes) : null;
+      const alreadyRemoved = origin.targetExisted !== true && currentBytes === null;
+      if (!alreadyRemoved && currentSha256 !== origin.candidateSha256) {
+        return {
+          ok: false,
+          rolledBack: false,
+          code: 'TARGET_MODIFIED_SINCE_ADOPT',
+          error: `TARGET_MODIFIED_SINCE_ADOPT: "${origin.targetPath}" was modified after adoption (expected candidateSha256 ${origin.candidateSha256}, found ${currentSha256 ?? 'missing'}); pass force: true to overwrite`,
+          runId: origin.runId,
+          proposalId: origin.proposalId,
+          targetPath: origin.targetPath,
+          expectedSha256: origin.candidateSha256,
+          actualSha256: currentSha256,
+        };
+      }
+    }
+
+    if (origin.targetExisted === true) {
+      if (!origin.backupPath) {
+        return {
+          ok: false,
+          rolledBack: false,
+          code: 'BACKUP_NOT_FOUND',
+          error: `Missing backupPath in origin.json for proposal "${proposalId}"`,
+        };
+      }
+      let originalBytes;
+      try {
+        originalBytes = await fs.readFile(origin.backupPath);
+      } catch (err) {
+        return {
+          ok: false,
+          rolledBack: false,
+          code: 'BACKUP_NOT_FOUND',
+          error: `Cannot read backup file "${origin.backupPath}": ${err.message}`,
+        };
+      }
+      await atomicWriteBuffer(origin.targetPath, originalBytes);
+      await restoreSubdirs(origin);
+      if (origin.metadataPath) {
+        await fs.rm(origin.metadataPath, { force: true }).catch(() => {});
+      }
+    } else {
+      await fs.rm(origin.targetPath, { force: true });
+      if (origin.metadataPath) {
+        await fs.rm(origin.metadataPath, { force: true }).catch(() => {});
+      }
+      await restoreSubdirs(origin);
+
+      if (origin.targetDir) {
+        const remaining = await fs.readdir(origin.targetDir).catch(() => null);
+        if (Array.isArray(remaining) && remaining.length === 0) {
+          await fs.rmdir(origin.targetDir).catch(() => {});
+        }
+      }
+    }
+
+    const rolledBackAt = new Date().toISOString();
+    const updatedOrigin = {
+      ...origin,
+      active: false,
+      rolledBackAt,
+    };
+    await atomicWriteJson(originPath, updatedOrigin, { spaces: 2 });
+
+    const statusRunId = isSafeSegment(origin.runId) ? origin.runId : cleanRunId;
+    const statusProposalId = isSafeSegment(origin.proposalId) ? origin.proposalId : proposalId;
+    await updateProposalStatus({
+      dataDir,
+      runId: statusRunId,
+      proposalId: statusProposalId,
+      status: 'rolled_back',
+      details: {
+        rolledBackAt,
+      },
+    });
+
+    return {
+      ok: true,
+      rolledBack: true,
+      status: 'rolled_back',
+      runId: origin.runId,
+      proposalId: origin.proposalId,
+      assetClass: origin.assetClass,
+      targetType: origin.targetType,
+      scope: origin.scope,
+      targetPath: origin.targetPath,
+      targetDir: origin.targetDir,
+      targetExisted: origin.targetExisted,
+      memberKey: origin.memberKey || '',
+      workspace: origin.workspace || '',
+      rolledBackAt,
+    };
+  });
+}

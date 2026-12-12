@@ -1,0 +1,12 @@
+{
+  "name": "orca-plugins-workspace",
+  "private": true,
+  "type": "module",
+  "description": "Multi-plugin workspace and catalog for Orca plugins",
+  "scripts": {
+    "validate": "node scripts/validate-all.mjs",
+    "validate:catalog": "orca plugin validate orca-catalog.json",
+    "test": "orca plugin test plugins/team-agent-router",
+    "check": "orca plugin check plugins/team-agent-router"
+  }
+}

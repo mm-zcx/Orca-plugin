@@ -1,0 +1,110 @@
+{
+  "_note": "默认兜底编排规则表：面向 builtin/* 7 角色通用兜底包（researcher / architect / implementer / tester / debugger / reviewer / writer）。",
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "architecture-design",
+      "title": "Architecture & Spec Design",
+      "summary": "调研上下文并设计深模块边界与接口契约，产出评审后可执行的实施方案。",
+      "match": {
+        "keywords": ["architect", "design", "spec", "rfc", "架构", "设计", "方案"]
+      },
+      "members": [
+        {
+          "key": "builtin/architect",
+          "role": "Lead Architect",
+          "activation": "always"
+        },
+        {
+          "key": "builtin/researcher",
+          "role": "Evidence Researcher",
+          "activation": "always"
+        },
+        {
+          "key": "builtin/reviewer",
+          "role": "Design Reviewer",
+          "activation": "as needed"
+        }
+      ],
+      "default": "builtin/architect"
+    },
+    {
+      "id": "feature-implementation",
+      "title": "Feature Implementation & TDD Delivery",
+      "summary": "以测试先行方式完成功能编码、边界验证与代码审查交付。",
+      "match": {
+        "keywords": ["implement", "feature", "refactor", "build", "实现", "开发", "重构"]
+      },
+      "members": [
+        {
+          "key": "builtin/implementer",
+          "role": "Core Implementer",
+          "activation": "always"
+        },
+        {
+          "key": "builtin/tester",
+          "role": "Test Engineer",
+          "activation": "always"
+        },
+        {
+          "key": "builtin/reviewer",
+          "role": "Code Reviewer",
+          "activation": "post-impl"
+        }
+      ],
+      "default": "builtin/implementer"
+    },
+    {
+      "id": "incident-debugging",
+      "title": "Root-Cause Diagnosis & Regression Fix",
+      "summary": "收集复现证据定位根因，并补充防回归测试与最小修复。",
+      "match": {
+        "keywords": ["debug", "bug", "error", "incident", "fail", "排查", "故障", "报错"]
+      },
+      "members": [
+        {
+          "key": "builtin/debugger",
+          "role": "Root-Cause Debugger",
+          "activation": "always"
+        },
+        {
+          "key": "builtin/researcher",
+          "role": "Log & Code Researcher",
+          "activation": "always"
+        },
+        {
+          "key": "builtin/tester",
+          "role": "Regression Tester",
+          "activation": "post-fix"
+        }
+      ],
+      "default": "builtin/debugger"
+    },
+    {
+      "id": "review-and-docs",
+      "title": "Independent Review & Documentation",
+      "summary": "进行独立方案/代码审查并输出结构化文档或交接摘要。",
+      "match": {
+        "keywords": ["review", "audit", "docs", "readme", "summary", "审查", "文档", "摘要"]
+      },
+      "members": [
+        {
+          "key": "builtin/reviewer",
+          "role": "Independent Reviewer",
+          "activation": "always"
+        },
+        {
+          "key": "builtin/writer",
+          "role": "Technical Writer",
+          "activation": "always"
+        },
+        {
+          "key": "builtin/researcher",
+          "role": "Fact Checker",
+          "activation": "as needed"
+        }
+      ],
+      "default": "builtin/reviewer"
+    }
+  ]
+}
