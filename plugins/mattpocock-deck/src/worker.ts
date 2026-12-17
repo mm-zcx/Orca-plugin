@@ -1,0 +1,474 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Disposable, OrcaWorkerApi } from 'orca/worker';
+import type { CreateDeckCoreOptions, DeckCoreModule, DeckCoreRuntime } from './core-facade.ts';
+import { loadDeckCoreModule, loadDeckCoreRuntime } from './core-facade.ts';
+import { dataDirPointerPath, defaultDataDir, resolveDataDir, resolveRealHomeDir, syncDataDirPointer } from './data-dir.ts';
+import { cleanupOldPromptFiles, createDeliveryTracker } from './delivery.ts';
+import type { DeliveryTracker } from './delivery.ts';
+import { readDeliveryOptions, readDeliverySettings, writeBackDeliveryMode } from './delivery-options.ts';
+import { syncMcpServerBundle } from './mcp-sync.ts';
+import type { NavigationIntentController } from './navigation-intent.ts';
+import { createNavigationIntentController } from './navigation-intent.ts';
+import type { DeckNoticeEvent, StatusBarCountsSnapshot } from './orca-types.ts';
+import { createRpcChunkStore } from './rpc-chunk.ts';
+import type { RpcChunkStore } from './rpc-chunk.ts';
+import { createInFlightTracker, LOCALE_PREF_KEY, registerDeckRpcHandlers } from './rpc-router.ts';
+import type { InFlightTracker } from './rpc-router.ts';
+import type { EnvHintController, StatusBarLocale } from './status-bar.ts';
+import { createEnvHintController, syncStatusBar } from './status-bar.ts';
+import { createWorkRouteRuntime } from './work-route-runtime.ts';
+import type { WorkRouteRuntime } from './work-route-runtime.ts';
+import { createWorkspaceSync } from './workspace-sync.ts';
+import type { WorkspaceSyncController } from './workspace-sync.ts';
+
+interface WorkerState {
+  readonly orca: OrcaWorkerApi;
+  readonly runtime: DeckCoreRuntime;
+  readonly workspaceSync: WorkspaceSyncController;
+  readonly workRouteRuntime: WorkRouteRuntime;
+  readonly deliveryTracker: DeliveryTracker;
+  readonly navigationIntent: NavigationIntentController;
+  readonly envHint: EnvHintController;
+  readonly chunkStore: RpcChunkStore;
+  readonly inFlight: InFlightTracker;
+  readonly disposables: Disposable[];
+  refreshStatusBar: () => Promise<void>;
+}
+
+const FALLBACK_VERSION = '0.0.0';
+const NO_FOCUS_ZH = 'MattPocock Deck：当前没有聚焦的本地工作区';
+const NO_FOCUS_EN = 'MattPocock Deck: no local workspace is focused';
+// Orca allows 2 s for deactivate; this is the most it spends waiting for work that is still running.
+const SETTLE_BUDGET_MS = 400;
+// Orca enforces a 10 s activation timeout; remote gh/glab/tea preflight probes must not block readiness.
+const STARTUP_STATUS_BUDGET_MS = 1000;
+const EMPTY_COUNTS: StatusBarCountsSnapshot = Object.freeze({
+  cwd: null,
+  workspaceName: '',
+  backendId: null,
+  ready: 0,
+  bugs: 0,
+  diagnostics: 0,
+  checksPassed: 0,
+  checksTotal: 0,
+  degraded: false,
+});
+
+let state: WorkerState | null = null;
+
+export function resolvePluginRoot(): string {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+}
+
+async function readPluginVersion(pluginRoot: string): Promise<string> {
+  try {
+    const raw = await fs.readFile(path.join(pluginRoot, 'orca-plugin.json'), 'utf8');
+    const version = (JSON.parse(raw) as { version?: unknown }).version;
+    return typeof version === 'string' && version !== '' ? version : FALLBACK_VERSION;
+  } catch {
+    return FALLBACK_VERSION;
+  }
+}
+
+// The core bundle carries no version string, so its content digest names the running build.
+async function readCoreVersion(pluginRoot: string): Promise<string> {
+  const bundle = await fs.readFile(path.join(pluginRoot, 'bundle', 'core.mjs'));
+  return `sha256-${crypto.createHash('sha256').update(bundle).digest('hex').slice(0, 12)}`;
+}
+
+async function readLocale(runtime: DeckCoreRuntime): Promise<StatusBarLocale> {
+  try {
+    const res = await runtime.services.settingsLogs.getPrefs();
+    return res.ok && res.data.prefs[LOCALE_PREF_KEY] === 'en' ? 'en' : 'zh';
+  } catch {
+    return 'zh';
+  }
+}
+
+async function readCounts(runtime: DeckCoreRuntime, cwd: string | null): Promise<StatusBarCountsSnapshot> {
+  if (!cwd) return EMPTY_COUNTS;
+  try {
+    const res = await runtime.readStatusBar({ cwd });
+    if (!res.ok) return { ...EMPTY_COUNTS, cwd, degraded: true };
+    const counts = res.data.counts;
+    return {
+      cwd: res.data.cwd || cwd,
+      workspaceName: res.data.workspaceName,
+      backendId: res.data.backendId,
+      ready: counts.ready,
+      bugs: counts.bugs,
+      diagnostics: counts.diagnostics,
+      checksPassed: counts.checksPassed,
+      checksTotal: counts.checksTotal,
+      degraded: res.data.degraded === true,
+    };
+  } catch {
+    return { ...EMPTY_COUNTS, cwd, degraded: true };
+  }
+}
+
+function announce(current: WorkerState, level: DeckNoticeEvent['level'], message: string, action?: DeckNoticeEvent['action']): string {
+  const notice: DeckNoticeEvent = { level, message, ...(action ? { action } : {}) };
+  current.orca.panels.post('deck.notice', notice);
+  return message;
+}
+
+const headlessOpenLogDir = async (): Promise<{ opened: boolean }> => ({ opened: false });
+
+function coreOptions(
+  pluginRoot: string,
+  dataDir: string,
+  realHomeDir: string,
+  pluginVersion: string,
+  workspaceSync: WorkspaceSyncController,
+  log: (message: string) => void,
+  refreshStatusBar: () => Promise<void>,
+  onWorkRouteMutated: (info: { cwd: string; tool: string }) => void,
+): CreateDeckCoreOptions {
+  return {
+    pluginRoot,
+    dataDir,
+    realHomeDir,
+    pluginVersion,
+    disableIpc: process.env.ORCA_MPD_DISABLE_IPC === '1',
+    stderrWrite: (line) => log(`[core] ${line.trimEnd()}`),
+    onDeckToolMutated: ({ cwd }) => {
+      workspaceSync.notifyChanged(cwd, 0, ['snapshot']);
+      void refreshStatusBar();
+    },
+    onWorkRouteMutated,
+    ...(process.env.ORCA_MPD_DISABLE_OS_OPEN === '1' ? { openLogDir: headlessOpenLogDir } : {}),
+  };
+}
+
+/** Resolves false when `promise` is still pending after `timeoutMs`, true once it settles either way. */
+function within(promise: Promise<void>, timeoutMs: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let timer: NodeJS.Timeout | undefined;
+    const done = (inTime: boolean): void => {
+      clearTimeout(timer);
+      resolve(inTime);
+    };
+    timer = setTimeout(() => done(false), Math.max(0, timeoutMs));
+    timer.unref?.();
+    promise.then(() => done(true), () => done(true));
+  });
+}
+
+function dropHandlers(current: WorkerState): void {
+  for (const disposable of current.disposables) {
+    try {
+      disposable.dispose();
+    } catch {
+      // a handler that refuses to drop must not block shutdown
+    }
+  }
+  current.disposables.length = 0;
+}
+
+async function teardown(current: WorkerState): Promise<void> {
+  current.navigationIntent.dispose();
+  current.envHint.dispose();
+  current.deliveryTracker.dispose();
+  current.workRouteRuntime.dispose();
+  current.workspaceSync.dispose();
+  current.chunkStore.dispose();
+  await current.runtime.dispose();
+}
+
+export async function deactivate(): Promise<void> {
+  const current = state;
+  if (!current) return;
+  state = null;
+  dropHandlers(current);
+  // Stop timers before settling so nothing reschedules during shutdown.
+  current.navigationIntent.dispose();
+  current.envHint.dispose();
+  current.deliveryTracker.dispose();
+  current.workRouteRuntime.dispose();
+  // The worker's work ends first so reads in flight finish before the core is torn down. The
+  // core's data-directory injection (snapshots / plan cursors under <dataDir>) is never withdrawn,
+  // so whatever outlives the budget still lands on the plugin's data directory, never in the
+  // workspace.
+  const deadline = Date.now() + SETTLE_BUDGET_MS;
+  await within(current.refreshStatusBar(), deadline - Date.now());
+  await current.inFlight.whenIdle(deadline - Date.now());
+  await teardown(current);
+}
+
+export default async function activate(orca: OrcaWorkerApi): Promise<void> {
+  if (state) await deactivate();
+
+  const pluginRoot = resolvePluginRoot();
+  const realHomeDir = resolveRealHomeDir();
+  const log = (message: string): void => {
+    orca.log(message);
+  };
+  const [pluginVersion, coreVersion] = await Promise.all([readPluginVersion(pluginRoot), readCoreVersion(pluginRoot)]);
+
+  // One rule for the worker and the MCP launch line (§8.1): env → settings.dataDir → default.
+  // The pointer file is synced before the bundle so the launch line never points at a directory
+  // that has no mcp-server.mjs yet.
+  const dataDirResolution = await resolveDataDir(orca, process.env, realHomeDir);
+  const dataDir = dataDirResolution.dataDir;
+  const pointerState = await syncDataDirPointer(dataDirResolution, realHomeDir);
+  if (pointerState === 'failed') {
+    log(`[deck] could not update the MCP data-directory pointer at ${dataDirPointerPath(realHomeDir)}; the MCP server may start in ${defaultDataDir(realHomeDir)}`);
+  }
+  await writeBackDeliveryMode(orca, await readDeliverySettings(orca), log).catch(() => {});
+
+  await syncMcpServerBundle(pluginRoot, dataDir, log);
+  // Spec §4.2 / §8.1：启动时清理 <dataDir>/prompts/ 下超过 7 天的过期提示词文件（不阻塞激活）。
+  void cleanupOldPromptFiles(dataDir).catch(() => {});
+
+  const workspaceSync = createWorkspaceSync({ orca, dataDir, log });
+  // MCP write tools and `deck_issue_report` may call back as soon as the IPC port is up, so these exist before the core starts.
+  let refreshStatusBar = async (): Promise<void> => {};
+  let onWorkRouteMutatedRef: (info: { cwd: string; tool: string }) => void = () => {};
+  let core: DeckCoreModule;
+  let runtime: DeckCoreRuntime;
+  try {
+    core = await loadDeckCoreModule();
+    runtime = await loadDeckCoreRuntime(
+      coreOptions(
+        pluginRoot,
+        dataDir,
+        realHomeDir,
+        pluginVersion,
+        workspaceSync,
+        log,
+        () => refreshStatusBar(),
+        (info) => onWorkRouteMutatedRef(info),
+      ),
+    );
+  } catch (err) {
+    workspaceSync.dispose();
+    throw err;
+  }
+
+  let refreshing = false;
+  const envHint = createEnvHintController(() => {
+    void refreshStatusBar();
+  });
+  const navigationIntent = createNavigationIntentController({
+    orca,
+    onHintChange: () => {
+      void refreshStatusBar();
+    },
+  });
+  const workRouteRuntime = createWorkRouteRuntime({
+    orca,
+    engine: runtime.workRoute,
+    workspaceSync,
+    refreshStatusBar: () => refreshStatusBar(),
+    setEnvHint: (reason, durationMs) => envHint.set(reason, durationMs),
+  });
+  onWorkRouteMutatedRef = (info) => {
+    workRouteRuntime.handleWorkRouteMutated(info);
+  };
+
+  const deliveryTracker = createDeliveryTracker();
+  const noStatusSync = async (): Promise<void> => {};
+  const current: WorkerState = {
+    orca,
+    runtime,
+    workspaceSync,
+    workRouteRuntime,
+    deliveryTracker,
+    navigationIntent,
+    envHint,
+    chunkStore: createRpcChunkStore(),
+    inFlight: createInFlightTracker(),
+    disposables: [],
+    refreshStatusBar: noStatusSync,
+  };
+  state = current;
+
+  // Triggers that land while the status bar is being read share one more pass.
+  let syncInFlight: Promise<void> | null = null;
+  let syncAgain = false;
+  refreshStatusBar = async (): Promise<void> => {
+    if (syncInFlight) {
+      syncAgain = true;
+      return syncInFlight;
+    }
+    syncInFlight = (async (): Promise<void> => {
+      do {
+        syncAgain = false;
+        if (state !== current) return;
+        try {
+          const [snapshot, locale, workRoute] = await Promise.all([
+            readCounts(runtime, workspaceSync.getFocusedCwd()),
+            readLocale(runtime),
+            workRouteRuntime.getSnapshot().catch(() => null),
+          ]);
+          if (state === current) {
+            await syncStatusBar(orca, snapshot, locale, {
+              workRoute,
+              focusedWorkspaceId: workspaceSync.getFocusedWorkspaceId(),
+              refreshing,
+              envHint: envHint.current(locale),
+              workRouteHint: navigationIntent.currentHint(locale),
+            });
+          }
+        } catch {
+          // the status bar is advisory; the next trigger retries
+        }
+      } while (syncAgain && state === current);
+    })().finally(() => {
+      syncInFlight = null;
+    });
+    return syncInFlight;
+  };
+  current.refreshStatusBar = refreshStatusBar;
+
+  const refreshStatusCommand = async (): Promise<string> => {
+    const inZh = (await readLocale(runtime)) !== 'en';
+    const cwd = workspaceSync.getFocusedCwd();
+    if (!cwd) {
+      envHint.set({ zh: '无聚焦工作区', en: 'No workspace' });
+      await refreshStatusBar();
+      return announce(current, 'warning', inZh ? NO_FOCUS_ZH : NO_FOCUS_EN);
+    }
+    refreshing = true;
+    await refreshStatusBar();
+    let refresh: Awaited<ReturnType<typeof runtime.services.snapshot.refresh>>;
+    try {
+      refresh = await runtime.services.snapshot.refresh({ cwd, force: true, reason: 'manual' });
+    } catch (err) {
+      refreshing = false;
+      envHint.set({ zh: '刷新失败', en: 'Refresh failed' });
+      await refreshStatusBar();
+      return announce(current, 'error', err instanceof Error ? err.message : String(err));
+    } finally {
+      refreshing = false;
+    }
+    if (!refresh.ok) {
+      envHint.set({ zh: '刷新失败', en: 'Refresh failed' });
+      await refreshStatusBar();
+      return announce(current, 'error', refresh.error.message);
+    }
+    workspaceSync.notifyChanged(cwd, refresh.data.rev, ['snapshot']);
+    const counts = await readCounts(runtime, cwd);
+    if (counts.degraded) {
+      envHint.set({ zh: '快照降级', en: 'Degraded' });
+    }
+    await refreshStatusBar();
+    const name = counts.workspaceName || path.basename(cwd);
+    const message = inZh
+      ? `Deck ${name}：可接 ${counts.ready} · 故障 ${counts.bugs} · 诊断 ${counts.diagnostics}${counts.degraded ? '（降级）' : ''}`
+      : `Deck ${name}: ready ${counts.ready} · bug ${counts.bugs} · triage ${counts.diagnostics}${counts.degraded ? ' (degraded)' : ''}`;
+    return announce(current, counts.degraded ? 'warning' : 'info', message, { kind: 'switchTab', tab: 'board' });
+  };
+
+  const runChecksCommand = async (): Promise<string> => {
+    const locale = await readLocale(runtime);
+    const cwd = workspaceSync.getFocusedCwd();
+    if (!cwd) {
+      envHint.set({ zh: '无聚焦工作区', en: 'No workspace' });
+      await refreshStatusBar();
+      return announce(current, 'warning', locale === 'en' ? NO_FOCUS_EN : NO_FOCUS_ZH);
+    }
+    let checks: Awaited<ReturnType<typeof runtime.services.checksSkills.runChecks>>;
+    try {
+      checks = await runtime.services.checksSkills.runChecks({ cwd, force: true, lang: locale });
+    } catch (err) {
+      envHint.set({ zh: '检查失败', en: 'Checks failed' });
+      await refreshStatusBar();
+      return announce(current, 'error', err instanceof Error ? err.message : String(err));
+    }
+    if (!checks.ok) {
+      envHint.set({ zh: '检查失败', en: 'Checks failed' });
+      await refreshStatusBar();
+      return announce(current, 'error', checks.error.message);
+    }
+    workspaceSync.notifyChanged(cwd, 0, ['checks']);
+    await refreshStatusBar();
+    // Spec §3.9 / §7.2：runChecks 更新 deck-env 并发出 { view: 'checks' } 导航意图（面板关闭时由 deck-env 呈现结果，不把 deck-workroute 置为提示态）。
+    navigationIntent.dispatch({ view: 'checks', showWorkRouteHint: false });
+    const message = locale === 'en'
+      ? `Environment checks ${checks.data.passed}/${checks.data.total} passed`
+      : `环境检查 ${checks.data.passed}/${checks.data.total} 通过`;
+    const healthy = checks.data.total > 0 && checks.data.passed >= checks.data.total;
+    return announce(current, healthy ? 'info' : 'warning', message, { kind: 'switchTab', tab: 'checks' });
+  };
+
+  const openWorkRouteCommand = async (): Promise<void> => {
+    navigationIntent.openWorkRouteOrConsumePending();
+  };
+
+  const newDemandCommand = async (): Promise<void> => {
+    navigationIntent.dispatch({ view: 'new-demand', showWorkRouteHint: true });
+  };
+
+  const runSkillCommand = async (): Promise<void> => {
+    navigationIntent.dispatch({ view: 'skill-quick-pick', showWorkRouteHint: true });
+  };
+
+  try {
+    await workspaceSync.refreshFromHost();
+    await workRouteRuntime.syncAndReconcile().catch(() => {});
+    current.disposables.push(
+      ...registerDeckRpcHandlers({
+        orca,
+        inFlight: current.inFlight,
+        core,
+        runtime,
+        workspaceSync,
+        workRouteRuntime,
+        deliveryTracker,
+        navigationIntent,
+        chunkStore: current.chunkStore,
+        pluginRoot,
+        pluginVersion,
+        coreVersion,
+        realHomeDir,
+        log,
+        readDeliveryOptions: () => readDeliveryOptions(orca),
+        refreshStatusBar,
+      }),
+    );
+    current.disposables.push(
+      orca.commands.register('mattpocock-deck.open-workroute', () => current.inFlight.track(openWorkRouteCommand)),
+      orca.commands.register('mattpocock-deck.new-demand', () => current.inFlight.track(newDemandCommand)),
+      orca.commands.register('mattpocock-deck.refreshStatus', () => current.inFlight.track(refreshStatusCommand)),
+      orca.commands.register('mattpocock-deck.focus-active-ticket', () => current.inFlight.track(() => workRouteRuntime.focusActiveTicket())),
+      orca.commands.register('mattpocock-deck.run-skill', () => current.inFlight.track(runSkillCommand)),
+      orca.commands.register('mattpocock-deck.runChecks', () => current.inFlight.track(runChecksCommand)),
+    );
+    const onWorkspaceEvent = (): void => {
+      workspaceSync
+        .refreshFromHost()
+        .then(async (snapshot) => {
+          await workRouteRuntime.syncAndReconcile().catch(() => {});
+          if (snapshot.changed) await refreshStatusBar();
+        })
+        .catch(() => {});
+    };
+    current.disposables.push(
+      orca.events.on('workspace.changed', onWorkspaceEvent),
+      orca.events.on('workspace.created', onWorkspaceEvent),
+      orca.events.on('workspace.removed', (payload) => {
+        workRouteRuntime.handleWorkspaceRemoved(payload);
+        onWorkspaceEvent();
+      }),
+      orca.events.on('agent.status.changed', (payload) => {
+        workRouteRuntime.handleAgentStatusChanged(payload);
+      }),
+    );
+    if (typeof orca.hooks?.on === 'function') {
+      current.disposables.push(
+        orca.hooks.on('agent.tool.after', workRouteRuntime.handleToolAfterHook),
+      );
+    }
+    await within(refreshStatusBar(), STARTUP_STATUS_BUDGET_MS);
+  } catch (err) {
+    await deactivate().catch(() => {});
+    throw err;
+  }
+
+  orca.log(`[deck] ready: plugin ${pluginVersion}, core ${coreVersion}, dataDir ${dataDir}, ipc ${runtime.ipcServer ? `127.0.0.1:${runtime.ipcServer.port}` : 'disabled'}`);
+}

@@ -1,0 +1,98 @@
+/**
+ * src/panel/styles/narrow-pane.css —— Orca 窄侧栏响应式排版（全量基于 @container ms-shell）
+ *
+ * 全量改用容器查询（淘汰视口媒体查询），严格围绕 ms-shell 容器宽度分两档收紧：
+ *   1. max-width: 460px —— 折叠同步状态文字（保留状态圆点）与底栏刷新文字，收紧边距与按钮高度；
+ *   2. max-width: 359px —— 极窄侧栏模式，进一步压缩顶栏选择器、页签与胶囊内边距，确保零溢出。
+ */
+
+@container ms-shell (max-width: 460px) {
+  .ms-topbar {
+    padding: var(--ms-space-4) var(--ms-space-6);
+    gap: var(--ms-space-4);
+  }
+
+  .ms-sync-badge {
+    padding: 0 var(--ms-space-6);
+  }
+
+  .ms-sync-label,
+  .ms-capsule-refresh-label {
+    display: none;
+  }
+
+  .ms-btn {
+    height: 24px;
+    padding: 0 var(--ms-space-6);
+    font-size: var(--ms-text-xs);
+  }
+
+  .ms-btn.is-icon {
+    width: 24px;
+    padding: 0;
+  }
+
+  .ms-tabbar {
+    padding: var(--ms-space-4) var(--ms-space-6) 0;
+  }
+
+  .ms-tab {
+    padding: var(--ms-space-4) var(--ms-space-8);
+    font-size: var(--ms-text-sm);
+  }
+
+  .ms-main {
+    padding: var(--ms-space-8);
+  }
+}
+
+@container ms-shell (max-width: 359px) {
+  .ms-topbar {
+    gap: var(--ms-space-2);
+    padding: var(--ms-space-4);
+  }
+
+  .ms-topbar .ms-btn:not(.is-icon) {
+    padding: 0 5px;
+  }
+
+  .ms-ws-select {
+    min-width: 44px;
+    height: 24px;
+    padding: 0 var(--ms-space-4);
+    font-size: var(--ms-text-xs);
+  }
+
+  .ms-sync-badge {
+    padding: 0 5px;
+  }
+
+  .ms-tabbar {
+    padding: var(--ms-space-4) var(--ms-space-4) 0;
+    gap: 1px;
+  }
+
+  .ms-tab {
+    padding: var(--ms-space-4) 5px;
+    font-size: var(--ms-text-xs);
+  }
+
+  .ms-main {
+    padding: 6px;
+  }
+
+  .ms-diff-box {
+    font-size: 10.5px;
+    padding: 6px;
+  }
+
+  .ms-pane-bar {
+    padding: var(--ms-space-4) var(--ms-space-6);
+  }
+
+  .ms-capsule-chip {
+    height: 22px;
+    padding: 0 var(--ms-space-6);
+    font-size: var(--ms-text-xs);
+  }
+}

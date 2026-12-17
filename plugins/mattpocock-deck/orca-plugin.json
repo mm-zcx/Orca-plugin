@@ -1,0 +1,148 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "mattpocock-deck",
+  "name": "Orca MattPocock Deck",
+  "version": "0.2.0",
+  "description": "Orca port of MattSkillsDeck: 27 bilingual mattpocock/skills, 4-backend issue tracker (GitHub / GitLab / Gitea / local Markdown), Map V2 card wall, environment check chain, and MCP server.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.308"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "deck",
+        "title": "MattPocock Deck",
+        "icon": "layers",
+        "entry": "panel/index.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "commands": [
+      {
+        "id": "mattpocock-deck.open-workroute",
+        "title": "MattPocock Deck: Open WorkRoute",
+        "when": "workspace"
+      },
+      {
+        "id": "mattpocock-deck.new-demand",
+        "title": "MattPocock Deck: New Demand (Explore / Implement)",
+        "when": "workspace"
+      },
+      {
+        "id": "mattpocock-deck.refreshStatus",
+        "title": "MattPocock Deck: Force Refresh Snapshot & Checks",
+        "when": "workspace"
+      },
+      {
+        "id": "mattpocock-deck.focus-active-ticket",
+        "title": "MattPocock Deck: Focus Active Ticket Terminal",
+        "when": "workspace"
+      },
+      {
+        "id": "mattpocock-deck.run-skill",
+        "title": "MattPocock Deck: Run Skill Quick-Pick",
+        "when": "workspace"
+      },
+      {
+        "id": "mattpocock-deck.runChecks",
+        "title": "MattPocock Deck: Run Environment Checks",
+        "when": "workspace"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "deck-workroute",
+        "text": "Deck: --",
+        "icon": "layers",
+        "tone": "neutral",
+        "tooltip": "Orca MattPocock Deck — 点击查看 WorkRoute 与当前在办工单",
+        "alignment": "right",
+        "command": "mattpocock-deck.open-workroute"
+      },
+      {
+        "id": "deck-env",
+        "text": "环境 --",
+        "icon": "check",
+        "tone": "neutral",
+        "tooltip": "Orca MattPocock Deck — 后端健康状态，点击强制刷新快照与环境检查",
+        "alignment": "right",
+        "command": "mattpocock-deck.refreshStatus"
+      }
+    ],
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" },
+      { "on": "agent.status.changed" }
+    ],
+    "hooks": [
+      { "event": "agent.tool.after", "onError": "pass" }
+    ],
+    "settings": [
+      {
+        "key": "dataDir",
+        "title": "Data Directory",
+        "type": "string",
+        "description": "Custom directory for snapshots, IPC discovery, prefs, and logs. The worker and the MCP server both resolve it the same way: this setting, otherwise ~/.orca/mattpocock-deck (the ORCA_MPD_DATA_DIR environment variable overrides both). Reload the plugin after changing it.",
+        "default": "",
+        "placeholder": "~/.orca/mattpocock-deck"
+      },
+      {
+        "key": "defaultAgent",
+        "title": "Default Agent for Launch",
+        "type": "string",
+        "description": "Default agent id passed to agent.launch when sending a prompt in a new terminal.",
+        "default": "claude",
+        "placeholder": "claude"
+      },
+      {
+        "key": "defaultDeliveryMode",
+        "title": "Default Delivery Mode",
+        "type": "string",
+        "description": "Default mode in the prompt delivery confirmation view. Auto picks an existing terminal when one fits and falls back to a new terminal; legacy values (launch, type) migrate automatically.",
+        "default": "auto",
+        "enum": ["auto", "new-terminal", "ticket-worktree"],
+        "enumLabels": ["Auto", "New Terminal (agent.launch)", "Ticket Worktree"]
+      },
+      {
+        "key": "dispatchAutoFocus",
+        "title": "Auto-Focus Dispatched Terminal",
+        "type": "boolean",
+        "description": "Whether dispatching a prompt focuses the target terminal automatically.",
+        "default": true
+      },
+      {
+        "key": "deliveryAutoEnter",
+        "title": "Auto-Submit Existing Terminal Input",
+        "type": "boolean",
+        "description": "Initial state of the auto-submit checkbox when typing into an existing terminal (false lets you review first).",
+        "default": true
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "mattpocock-deck",
+        "command": "node",
+        "args": [
+          "-e",
+          "import('node:os').then(async({default:os})=>{const path=(await import('node:path')).default;const fs=await import('node:fs');const home=String(process.env.ORCA_MPD_REAL_HOME||'').trim()||os.homedir();const base=path.join(home,'.orca','mattpocock-deck');let d=String(process.env.ORCA_MPD_DATA_DIR||'').trim();if(!d){try{const j=JSON.parse(fs.readFileSync(path.join(base,'data-dir.json'),'utf8'));d=typeof j.dataDir==='string'?String(j.dataDir).trim():'';}catch{}}d=d?path.resolve(d):base;const p=path.join(d,'mcp-server.mjs');const m=await import((await import('node:url')).pathToFileURL(p).href);await m.runThinMcpCli(['--plugin-root',d,'--data-dir',d]);})"
+        ]
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "workspace:create" },
+    { "kind": "agent:read" },
+    { "kind": "agent:launch" },
+    { "kind": "terminal:send" },
+    { "kind": "settings:own" }
+  ]
+}

@@ -6,7 +6,19 @@
   "scripts": {
     "validate": "node scripts/validate-all.mjs",
     "validate:catalog": "orca plugin validate orca-catalog.json",
-    "test": "orca plugin test plugins/team-agent-router",
-    "check": "orca plugin check plugins/team-agent-router"
+    "test": "npm run test:tar && npm run test:deck",
+    "test:tar": "orca plugin test plugins/team-agent-router",
+    "test:deck": "orca plugin test plugins/mattpocock-deck",
+    "test:deck:panel": "sh -c 'cd packages/mattpocock-deck && node --import ./scripts/ts-hook.mts --test tests/*.test.mts'",
+    "test:deck:scripts": "node --test packages/mattpocock-deck/tests/skills-manifest.test.mjs packages/mattpocock-deck/tests/inspect-gate.test.mjs",
+    "inspect:deck": "node packages/mattpocock-deck/scripts/inspect-gate.mjs",
+    "check": "orca plugin check plugins/team-agent-router",
+    "build:deck": "node packages/mattpocock-deck/scripts/build.mjs --all",
+    "build:core": "node packages/mattpocock-deck/scripts/build.mjs --target core",
+    "build:mcp": "node packages/mattpocock-deck/scripts/build.mjs --target mcp",
+    "build:panel": "node packages/mattpocock-deck/scripts/build.mjs --target panel",
+    "gen:config": "node packages/mattpocock-deck/scripts/gen-config.mjs",
+    "gen:contract": "node packages/mattpocock-deck/scripts/gen-contract.mjs",
+    "skills:verify": "node packages/mattpocock-deck/scripts/skills-manifest.mjs --verify"
   }
 }

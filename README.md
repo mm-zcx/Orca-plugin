@@ -2,11 +2,12 @@
 
 Orca 插件工作区与目录（catalog）：每个插件放在 `plugins/<name>/`，由根目录的 `orca-catalog.json` 对外发布。
 
-> **English:** This repository is a plugin workspace and catalog for Orca. It currently publishes one plugin, **Team Agent Router**, a multi-agent team router with a prompt roster, dynamic DAG planning, 3-track `(agent, model, effort)` routing, SkillLens diagnostics and approval-gated SkillOpt workflows. The plugin's interface is in Chinese, and so is the rest of this document.
+> **English:** This repository is a plugin workspace and catalog for Orca. It currently contains two plugins: **Team Agent Router**, a multi-agent team router with a prompt roster, dynamic DAG planning, 3-track `(agent, model, effort)` routing, SkillLens diagnostics and approval-gated SkillOpt workflows; and **Orca MattPocock Deck**, a bilingual skill deck and issue-tracker panel with an MCP server, which is not published to the catalog yet. The plugins' interfaces are in Chinese, and so is the rest of this document.
 
 | 插件 | 版本 | 目录 ID | 简介 |
 | --- | --- | --- | --- |
 | [Team Agent Router](plugins/team-agent-router) | 0.3.0 | `mm-zcx.team-agent-router` | 提示词名录、动态 DAG 批量规划、三轨路由、SkillLens 诊断与 SkillOpt 审批回滚 |
+| [Orca MattPocock Deck](plugins/mattpocock-deck) | 0.2.0 | `mm-zcx.mattpocock-deck`（待发布） | 27 个双语技能、Quick Dispatch + 自动切焦、Ticket Worktree、实时 WorkRoute、Onboarding 引导、四后端工单追踪与 MCP server |
 
 ## 安装 Team Agent Router
 
@@ -67,6 +68,12 @@ Team Agent Router 以 `trusted-worker` 方式运行：它在 Orca 所在主机�
 
 `plugins/team-agent-router/skills/` 下带了 4 个 `SKILL.md`：`team-router`、`team-on`、`team-off`、`skillopt-review`。`contributes.skills` 在 Orca 1.4.306 是保留字段，所以它们不在 manifest 里声明，也不会随插件安装。插件把 `~/.agents/skills` 和 `~/.claude/skills` 当作全局技能目录，想用这些 skill 需要自己复制进去。
 
+## Orca MattPocock Deck
+
+插件在 `plugins/mattpocock-deck`，**尚未发布到 `orca-catalog.json`**，目前不能通过目录安装。目录条目要等插件提交后由 `orca plugin release-entry` 生成并推送，之后才能 `orca plugin install mm-zcx.mattpocock-deck`。现在只能按下文以开发插件方式本地加载。
+
+预打包产物已提交进插件目录，加载和使用都不需要构建。环境要求、7 项权限、1 项只观测钩子、数据目录与工作区写入清单、已知限制见 [plugins/mattpocock-deck/README.md](plugins/mattpocock-deck/README.md)。
+
 ## 本地开发
 
 插件没有第三方依赖，`.ts` 和 `.tsx` 由 Orca 直接加载，不需要构建步骤。
@@ -85,6 +92,20 @@ npm test           # 运行插件测试
 ```
 
 `orca plugin dev load` 会同时刷新插件的 `.orca/types` 类型声明，并覆盖已安装的同名插件。
+
+### MattPocock Deck
+
+上面“没有第三方依赖、不需要构建”只适用于 Team Agent Router。MattPocock Deck 的 worker 胶水层同样是 `.ts`，但核心引擎和面板是预打包进仓库的 `bundle/` 与 `panel/`，只有改了 `packages/mattpocock-deck/` 里的源码才需要重建：
+
+```bash
+npm --prefix packages/mattpocock-deck ci   # 仅重建前需要，安装构建依赖
+npm run build:deck                          # 重新生成 plugins/mattpocock-deck 的 bundle/ 与 panel/
+npm run test:deck                           # 运行 worker 测试（orca plugin test）
+npm run test:deck:panel                     # 运行面板单测（RPC 客户端、宿主桥、送达、启动、SSR 状态与纯模型）
+npm run inspect:deck                        # 包体检查：valid、条目数、体积、contentHash
+```
+
+`orca plugin dev load plugins/mattpocock-deck` 的加载与批准流程和上面相同。`npm run check` 只渲染 Team Agent Router 的面板：`orca plugin check` 只处理组件式面板，MattPocock Deck 是 HTML 面板，用 `npm run inspect:deck` 检查。`orca plugin test` 不带沙箱运行插件代码，隔离运行的做法见插件 README。
 
 ## 发布新版本
 
@@ -110,12 +131,21 @@ npm run validate
 ├── scripts/
 │   └── validate-all.mjs       # 校验目录与全部插件
 └── plugins/
-    └── team-agent-router/
+    ├── team-agent-router/
+    │   ├── orca-plugin.json   # manifest
+    │   ├── src/               # worker、面板、MCP server 与核心逻辑
+    │   ├── prompts/default/   # 内置 7 个角色
+    │   ├── rules/             # 成员路由规则表
+    │   └── skills/            # SKILL.md，不随插件自动安装
+    └── mattpocock-deck/
         ├── orca-plugin.json   # manifest
-        ├── src/               # worker、面板、MCP server 与核心逻辑
-        ├── prompts/default/   # 内置 7 个角色
-        ├── rules/             # 成员路由规则表
-        └── skills/            # SKILL.md，不随插件自动安装
+        ├── src/               # worker 胶水层
+        ├── bundle/            # 预打包的上游核心与 MCP 代理（已提交）
+        ├── panel/             # 预打包的面板（已提交）
+        ├── skills/            # 27 个英文技能，不随插件自动安装
+        └── skills-zh/         # 中文译本
+└── packages/
+    └── mattpocock-deck/       # MattPocock Deck 的构建工作区：上游源码、面板适配层、构建脚本与测试
 ```
 
 ## 许可证

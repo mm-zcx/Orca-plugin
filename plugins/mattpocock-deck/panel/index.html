@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Orca MattPocock Deck</title>
+  <link rel="stylesheet" href="./app.css" />
+  <style>
+    .deck-boot { box-sizing: border-box; min-height: 100vh; padding: 12px; background: var(--orca-background, #ffffff); color: var(--orca-foreground, #1f2328); font-family: var(--orca-font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+    .deck-boot h1 { margin: 0 0 6px; font-size: 14px; }
+    .deck-boot p { margin: 0 0 10px; }
+    .deck-boot pre { margin: 0 0 12px; padding: 8px; border-radius: 6px; border: 1px solid var(--orca-border, #d0d7de); background: var(--orca-card, #f6f8fa); color: inherit; font-family: var(--orca-font-mono, ui-monospace, Menlo, Consolas, monospace); font-size: 11.5px; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; }
+    .deck-boot button { height: 28px; padding: 0 12px; border: 1px solid var(--ms-control-border, #7d8690); border-radius: 6px; background: var(--orca-primary, #0969da); color: var(--orca-primary-foreground, #ffffff); font: inherit; cursor: pointer; }
+    html.dark .deck-boot { background: var(--orca-background, #0d1117); color: var(--orca-foreground, #e6edf3); }
+    html.dark .deck-boot pre { border-color: var(--orca-border, #30363d); background: var(--orca-card, #161b22); }
+    html.dark .deck-boot button { border-color: var(--ms-control-border, #707881); background: var(--orca-primary, #1f6feb); color: var(--orca-primary-foreground, #ffffff); }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div class="deck-boot" data-testid="deck-boot-loading">
+      <h1>Orca MattPocock Deck</h1>
+      <p>正在加载 Orca MattPocock Deck 面板… 首次打开需要启动插件后台，可能需要几秒钟。<br />Loading Orca MattPocock Deck… the first open starts the plugin worker, which can take a few seconds.</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var locale = String((window.orca && window.orca.locale) || 'zh').toLowerCase();
+      var en = /^en(?:-|$)/.test(locale);
+      function show(kind, detail) {
+        if (window.__MSD_BOOTED__) return;
+        var root = document.getElementById('root');
+        if (!root) return;
+        var box = document.createElement('div');
+        box.className = 'deck-boot';
+        box.setAttribute('role', 'alert');
+        box.setAttribute('data-testid', 'boot-error-card');
+        box.setAttribute('data-boot-kind', kind === 'timeout' ? 'timeout' : 'error');
+        var title = document.createElement('h1');
+        title.textContent = kind === 'timeout'
+          ? (en ? 'Orca MattPocock Deck did not start in time' : 'Orca MattPocock Deck 面板启动超时')
+          : (en ? 'Orca MattPocock Deck failed to load' : 'Orca MattPocock Deck 面板未能加载');
+        var hint = document.createElement('p');
+        hint.textContent = kind === 'timeout'
+          ? (en ? 'The panel did not finish starting within 15 seconds, usually because the plugin worker is not ready. Close and reopen the panel; if it still does not respond, reload the Orca MattPocock Deck plugin in Orca settings.'
+                : '面板在 15 秒内没有完成启动，通常是插件后台（worker）尚未就绪。请关闭后重新打开面板；若仍无响应，请在 Orca 设置中重新加载 Orca MattPocock Deck 插件。')
+          : (en ? 'The panel script did not run. Close and reopen the panel; if it still fails, reload the Orca MattPocock Deck plugin in Orca settings.'
+                : '面板脚本没有成功执行。请关闭后重新打开面板；若仍失败，请在 Orca 设置中重新加载 Orca MattPocock Deck 插件。');
+        var pre = document.createElement('pre');
+        pre.textContent = String(detail || 'unknown');
+        var row = document.createElement('p');
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.setAttribute('data-testid', 'orca-boot-retry');
+        retry.textContent = en ? 'Retry' : '重试';
+        retry.onclick = function () { window.__MSD_BOOTED__ = false; window.location.reload(); };
+        row.appendChild(retry);
+        box.appendChild(title);
+        box.appendChild(hint);
+        box.appendChild(pre);
+        box.appendChild(row);
+        root.replaceChildren(box);
+      }
+      window.__deckBootFail = show;
+      window.addEventListener('error', function (event) { show('error', (event && event.message) || 'script-error'); });
+      window.addEventListener('unhandledrejection', function (event) {
+        var reason = event && event.reason;
+        show('error', (reason && reason.message) || String(reason || 'promise-rejection'));
+      });
+      window.setTimeout(function () { show('timeout', 'app.js did not boot within 15s'); }, 15000);
+    })();
+  </script>
+  <script defer src="./app.js" onerror="window.__deckBootFail && window.__deckBootFail('error', 'app.js failed to load')"></script>
+</body>
+</html>

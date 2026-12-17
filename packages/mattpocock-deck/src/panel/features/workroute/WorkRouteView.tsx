@@ -1,0 +1,464 @@
+/**
+ * src/panel/features/workroute/WorkRouteView.tsx —— 实时 WorkRoute 视图（Spec §6.3 / §6.4 / §7.5）
+ *
+ * 严格按 blocked > waiting > working > done > stale 优先级渲染：
+ *   - 左侧 3px 状态色条 + 票号 / 标题 + 状态胶囊 + 失败子标（outcome === 'failure'）+ 存在性标签 + 会话标签
+ *   - stale 条目默认折叠于「展开陈旧 (N)」按钮之后
+ *   - liveStatusAvailable === false 时显示诚实降级横幅，绝不谎称无人运行
+ *   - 严格遵循 Revision 1（无撞单徽章、无 agent.resume 恢复按钮）
+ */
+import * as React from 'react'
+
+import type {
+  TerminalPresence,
+  WorkRouteSnapshotData,
+  WorkRouteSnapshotTicket,
+  WorkRouteState,
+} from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
+import { formatConcurrencyWarning, worktreeConcurrencyLevel } from '../../../shared/ticket-worktree.js'
+import type { LocaleCode } from '../../state/shared-prefs.js'
+
+export interface WorkRouteViewProps {
+  readonly snapshot: WorkRouteSnapshotData | null
+  readonly loading?: boolean
+  readonly locale: LocaleCode
+  readonly ticketTitles?: Readonly<Record<string, string>>
+  readonly busyTicketKey?: string | null
+  readonly preemptedTicketKey?: string | null
+  readonly concurrentWorktrees?: number
+  readonly isGitProject?: boolean
+  readonly onRefresh?: () => void
+  readonly onFocusTerminal?: (ticket: WorkRouteSnapshotTicket) => void
+  readonly onOpenWorkspace?: (ticket: WorkRouteSnapshotTicket) => void
+  readonly onNewSession?: (ticket: WorkRouteSnapshotTicket) => void
+  readonly onRebuildWorktree?: (ticket: WorkRouteSnapshotTicket) => void
+  readonly onViewTicket?: (ticket: WorkRouteSnapshotTicket) => void
+  readonly onRelease?: (ticket: WorkRouteSnapshotTicket) => void
+  readonly onDismiss?: (ticket: WorkRouteSnapshotTicket) => void
+}
+
+const STATE_RANK: Readonly<Record<WorkRouteState, number>> = {
+  blocked: 5,
+  waiting: 4,
+  working: 3,
+  done: 2,
+  stale: 1,
+}
+
+function stateLabel(state: WorkRouteState, isZh: boolean): string {
+  switch (state) {
+    case 'blocked': return isZh ? '阻塞' : 'Blocked'
+    case 'waiting': return isZh ? '待输入' : 'Waiting'
+    case 'working': return isZh ? '运行中' : 'Working'
+    case 'done': return isZh ? '已完成' : 'Done'
+    case 'stale': return isZh ? '陈旧' : 'Stale'
+  }
+}
+
+function stateToneClass(state: WorkRouteState): string {
+  switch (state) {
+    case 'blocked': return 'is-danger'
+    case 'waiting': return 'is-warning'
+    case 'working': return 'is-working'
+    case 'done': return 'is-success'
+    case 'stale': return 'is-muted'
+  }
+}
+
+function presenceLabel(presence: TerminalPresence, isZh: boolean): string {
+  switch (presence) {
+    case 'live': return isZh ? '存活' : 'Live'
+    case 'exited': return isZh ? '已退出' : 'Exited'
+    case 'worktree-only': return isZh ? '仅 worktree' : 'Worktree only'
+    case 'worktree-deleted': return isZh ? 'worktree 已删除' : 'Worktree deleted'
+  }
+}
+
+function sortTicketsForView(tickets: readonly WorkRouteSnapshotTicket[]): WorkRouteSnapshotTicket[] {
+  return tickets.slice().sort((a, b) => {
+    const rank = STATE_RANK[b.state] - STATE_RANK[a.state]
+    if (rank !== 0) return rank
+    return b.lastActivityAt - a.lastActivityAt || (a.ticketKey < b.ticketKey ? -1 : a.ticketKey > b.ticketKey ? 1 : 0)
+  })
+}
+
+export function WorkRouteView({
+  snapshot,
+  loading = false,
+  locale,
+  ticketTitles,
+  busyTicketKey = null,
+  preemptedTicketKey = null,
+  concurrentWorktrees,
+  isGitProject = true,
+  onRefresh,
+  onFocusTerminal,
+  onOpenWorkspace,
+  onNewSession,
+  onRebuildWorktree,
+  onViewTicket,
+  onRelease,
+  onDismiss,
+}: WorkRouteViewProps) {
+  const isZh = locale !== 'en'
+  const [staleExpanded, setStaleExpanded] = React.useState(false)
+  const effectiveConcurrent = typeof concurrentWorktrees === 'number'
+    ? concurrentWorktrees
+    : (snapshot?.concurrentWorktrees ?? 0)
+  const concurrencyLevel = worktreeConcurrencyLevel(effectiveConcurrent)
+  const concurrencyMessage = formatConcurrencyWarning(effectiveConcurrent, isZh ? 'zh' : 'en')
+
+  const tickets = React.useMemo(
+    () => (snapshot ? sortTicketsForView(snapshot.tickets) : []),
+    [snapshot],
+  )
+  const activeTickets = React.useMemo(
+    () => tickets.filter((t) => t.state !== 'stale'),
+    [tickets],
+  )
+  const staleTickets = React.useMemo(
+    () => tickets.filter((t) => t.state === 'stale'),
+    [tickets],
+  )
+
+  const counts = snapshot?.counts ?? {
+    blocked: 0,
+    waiting: 0,
+    working: 0,
+    done: 0,
+    stale: 0,
+    activeSessions: 0,
+    idleTerminals: 0,
+  }
+
+  const renderRow = (ticket: WorkRouteSnapshotTicket) => {
+    const key = ticket.ticketKey
+    const displayTitle = ticket.title || ticketTitles?.[key] || ''
+    const isLive = ticket.presence === 'live'
+    const canFocus = isLive && ticket.terminalIds.length > 0
+    const isBusy = busyTicketKey === key
+    const isPreempted = preemptedTicketKey === key
+    const sessionText = ticket.sessionLabels.length > 0 ? ticket.sessionLabels.join(' · ') : ''
+
+    const handleRowFocus = () => {
+      if (canFocus && !isBusy) onFocusTerminal?.(ticket)
+    }
+
+    return (
+      <article
+        key={key}
+        className={`ms-wr-row${canFocus ? ' is-clickable' : ''}`}
+        data-testid={`wr-row-${key}`}
+        data-state={ticket.state}
+        data-presence={ticket.presence}
+        tabIndex={canFocus ? 0 : undefined}
+        onClick={canFocus ? handleRowFocus : undefined}
+        onKeyDown={canFocus
+          ? (e) => {
+              if (e.target !== e.currentTarget) return
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                handleRowFocus()
+              }
+            }
+          : undefined}
+      >
+        <div className="ms-wr-top">
+          <div className="ms-wr-heading">
+            <span className="ms-wr-key ms-pixel-num" data-testid={`wr-key-${key}`}>#{key}</span>
+            {displayTitle && <span className="ms-wr-title" title={displayTitle}>{displayTitle}</span>}
+          </div>
+          <div className="ms-wr-badges">
+            <span className={`ms-wr-pill ${stateToneClass(ticket.state)}`} data-testid={`wr-state-${key}`}>
+              {stateLabel(ticket.state, isZh)}
+            </span>
+            {ticket.outcome === 'failure' && (
+              <span className="ms-wr-pill is-danger" data-testid={`wr-failure-${key}`}>
+                {isZh ? '失败' : 'Failed'}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="ms-wr-meta">
+          <span className="ms-wr-presence" data-testid={`wr-presence-${key}`}>
+            {presenceLabel(ticket.presence, isZh)}
+          </span>
+          {sessionText && (
+            <span className="ms-wr-sessions" data-testid={`wr-sessions-${key}`} title={sessionText}>
+              {sessionText}
+            </span>
+          )}
+        </div>
+
+        {isPreempted && (
+          <div className="ms-wr-preempted" role="status" data-testid={`wr-preempted-${key}`}>
+            <span>{isZh ? '焦点被其他操作接管' : 'Focus was preempted by another action'}</span>
+            <button
+              type="button"
+              className="ms-btn ms-wr-btn"
+              data-testid={`wr-retry-focus-${key}`}
+              disabled={isBusy}
+              onClick={(e) => {
+                e.stopPropagation()
+                onFocusTerminal?.(ticket)
+              }}
+            >
+              {isZh ? '重试聚焦' : 'Retry Focus'}
+            </button>
+          </div>
+        )}
+
+        <div className="ms-wr-actions">
+          {ticket.presence === 'live' && (
+            <>
+              {canFocus && (
+                <button
+                  type="button"
+                  className="ms-btn is-primary ms-wr-btn"
+                  data-testid={`wr-focus-${key}`}
+                  disabled={isBusy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onFocusTerminal?.(ticket)
+                  }}
+                >
+                  {isZh ? '切到终端' : 'Focus Terminal'}
+                </button>
+              )}
+              {ticket.workspaceIds.length > 0 && (
+                <button
+                  type="button"
+                  className="ms-btn ms-wr-btn"
+                  data-testid={`wr-open-ws-${key}`}
+                  disabled={isBusy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenWorkspace?.(ticket)
+                  }}
+                >
+                  {isZh ? '打开工作区' : 'Open Workspace'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="ms-btn is-ghost ms-wr-btn"
+                data-testid={`wr-view-ticket-${key}`}
+                disabled={isBusy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onViewTicket?.(ticket)
+                }}
+              >
+                {isZh ? '查看工单' : 'View Ticket'}
+              </button>
+            </>
+          )}
+
+          {(ticket.presence === 'exited' || ticket.presence === 'worktree-only') && (
+            <>
+              <button
+                type="button"
+                className="ms-btn is-primary ms-wr-btn"
+                data-testid={`wr-open-ws-${key}`}
+                disabled={isBusy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenWorkspace?.(ticket)
+                }}
+              >
+                {isZh ? '打开工作区' : 'Open Workspace'}
+              </button>
+              <button
+                type="button"
+                className="ms-btn ms-wr-btn"
+                data-testid={`wr-new-session-${key}`}
+                disabled={isBusy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onNewSession?.(ticket)
+                }}
+              >
+                {isZh ? '新开会话' : 'New Session'}
+              </button>
+              <button
+                type="button"
+                className="ms-btn is-ghost ms-wr-btn"
+                data-testid={`wr-view-ticket-${key}`}
+                disabled={isBusy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onViewTicket?.(ticket)
+                }}
+              >
+                {isZh ? '查看工单' : 'View Ticket'}
+              </button>
+              {ticket.releasable === true && (
+                <button
+                  type="button"
+                  className="ms-btn is-ghost ms-wr-btn"
+                  data-testid={`wr-release-${key}`}
+                  disabled={isBusy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRelease?.(ticket)
+                  }}
+                >
+                  {isZh ? '释放误报' : 'Release'}
+                </button>
+              )}
+              {ticket.state === 'stale' && (
+                <button
+                  type="button"
+                  className="ms-btn is-ghost ms-wr-btn"
+                  data-testid={`wr-dismiss-${key}`}
+                  disabled={isBusy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onDismiss?.(ticket)
+                  }}
+                >
+                  {isZh ? '清理记录' : 'Dismiss'}
+                </button>
+              )}
+            </>
+          )}
+
+          {ticket.presence === 'worktree-deleted' && (
+            <>
+              <button
+                type="button"
+                className="ms-btn ms-wr-btn"
+                data-testid={`wr-dismiss-${key}`}
+                disabled={isBusy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onDismiss?.(ticket)
+                }}
+              >
+                {isZh ? '清理记录' : 'Dismiss'}
+              </button>
+              {onRebuildWorktree && (
+                <button
+                  type="button"
+                  className="ms-btn ms-wr-btn"
+                  data-testid={`wr-rebuild-worktree-${key}`}
+                  disabled={isBusy || !isGitProject}
+                  aria-disabled={isBusy || !isGitProject ? 'true' : undefined}
+                  title={!isGitProject
+                    ? (isZh ? '仅 Git 仓库支持 Ticket Worktree' : 'Ticket Worktree requires a Git repository')
+                    : undefined}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    if (!isGitProject) return
+                    onRebuildWorktree(ticket)
+                  }}
+                >
+                  {isZh ? '新建 Ticket Worktree' : 'New Ticket Worktree'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="ms-btn is-ghost ms-wr-btn"
+                data-testid={`wr-view-ticket-${key}`}
+                disabled={isBusy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onViewTicket?.(ticket)
+                }}
+              >
+                {isZh ? '查看工单' : 'View Ticket'}
+              </button>
+            </>
+          )}
+        </div>
+      </article>
+    )
+  }
+
+  return (
+    <section className="ms-wr-root" data-feature-tab="workroute" data-testid="workroute-root">
+      <div className="ms-wr-summary" data-testid="workroute-summary">
+        <div className="ms-wr-counts">
+          <span className="ms-wr-pill is-danger">{isZh ? '阻塞' : 'Blocked'} <strong className="ms-pixel-num">{counts.blocked}</strong></span>
+          <span className="ms-wr-pill is-warning">{isZh ? '待输入' : 'Waiting'} <strong className="ms-pixel-num">{counts.waiting}</strong></span>
+          <span className="ms-wr-pill is-working">{isZh ? '运行中' : 'Working'} <strong className="ms-pixel-num">{counts.working}</strong></span>
+          <span className="ms-wr-pill is-success">{isZh ? '已完成' : 'Done'} <strong className="ms-pixel-num">{counts.done}</strong></span>
+          <span className="ms-wr-pill is-muted">{isZh ? '陈旧' : 'Stale'} <strong className="ms-pixel-num">{counts.stale}</strong></span>
+        </div>
+        {onRefresh && (
+          <button
+            type="button"
+            className="ms-btn ms-wr-btn"
+            data-testid="workroute-refresh-btn"
+            disabled={loading}
+            onClick={onRefresh}
+          >
+            {loading ? (isZh ? '刷新中…' : 'Refreshing…') : (isZh ? '刷新' : 'Refresh')}
+          </button>
+        )}
+      </div>
+
+      {concurrencyMessage && (
+        <div
+          className="ms-wr-banner is-warning"
+          role="status"
+          data-testid="workroute-concurrency-banner"
+          data-concurrency-level={concurrencyLevel}
+          data-concurrent-count={String(effectiveConcurrent)}
+        >
+          {concurrencyMessage}
+        </div>
+      )}
+
+      {snapshot && snapshot.liveStatusAvailable === false && (
+        <div className="ms-wr-banner is-warning" role="status" data-testid="workroute-live-unavailable">
+          {isZh
+            ? '实时会话状态暂不可用（agents.list 未就绪或离线），当前仅展示账本与 Worktree 记录，不代表无人运行。'
+            : 'Live session status is currently unavailable (agents.list offline or failed); showing ledger and worktree records only, not idle.'}
+        </div>
+      )}
+
+      {!snapshot && loading ? (
+        <div className="ms-wr-empty" role="status" data-testid="workroute-loading">
+          {isZh ? '正在读取 WorkRoute 实时状态…' : 'Loading live WorkRoute status…'}
+        </div>
+      ) : tickets.length === 0 ? (
+        <div className="ms-wr-empty" data-testid="workroute-empty">
+          {isZh
+            ? '当前工作区暂无 WorkRoute 在办记录。派发工单或调用 deck_issue_report 后会在此实时显示。'
+            : 'No tracked WorkRoute tickets in this workspace yet. Dispatched tickets or deck_issue_report updates appear here in real time.'}
+        </div>
+      ) : (
+        <>
+          {activeTickets.length > 0 && (
+            <div className="ms-wr-list" data-testid="workroute-list">
+              {activeTickets.map(renderRow)}
+            </div>
+          )}
+
+          {staleTickets.length > 0 && (
+            <div className="ms-wr-stale-section" data-testid="workroute-stale-section">
+              <button
+                type="button"
+                className="ms-btn ms-wr-stale-toggle"
+                data-testid="workroute-stale-toggle"
+                aria-expanded={staleExpanded}
+                onClick={() => setStaleExpanded((prev) => !prev)}
+              >
+                {staleExpanded
+                  ? (isZh ? `收起陈旧 (${staleTickets.length})` : `Hide stale (${staleTickets.length})`)
+                  : (isZh ? `展开陈旧 (${staleTickets.length})` : `Show stale (${staleTickets.length})`)}
+              </button>
+              {staleExpanded && (
+                <div className="ms-wr-list ms-wr-stale-list" data-testid="workroute-stale-list">
+                  {staleTickets.map(renderRow)}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}

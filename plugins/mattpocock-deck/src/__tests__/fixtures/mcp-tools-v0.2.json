@@ -1,0 +1,704 @@
+{
+  "serverInfo": {
+    "name": "orca-mattpocock-deck",
+    "version": "2.0.0"
+  },
+  "serverCapabilities": {
+    "tools": {}
+  },
+  "tools": [
+    {
+      "name": "deck_context",
+      "description": "这是 Orca MattPocock Deck 插件提供的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo。你要创建、查看、更新 ISSUE，查看 map 与 progress 时，先调用 deck_context 一次，确认 workspace 与 backend；如果 repo 里的说法和这里写的不一样，以这里写的为准。如果 deck_context 返回这个 workspace 还没有选 backend，或拿不到 workspace，就说明本插件不适用这个 workspace，直接停下，不再调用其余 deck 开头的工具，后续怎么做由用户决定。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_issue_create",
+      "description": "同属 Orca MattPocock Deck 插件的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo；动 ISSUE 前先调用 deck_context 确认 workspace 与 backend，若它说没 backend 就停下。建一张票：kind 必填，六值 map / map-ticket / spec / spec-ticket / bug / issue；map 与 spec 是顶层容器，地图工单挂探索地图、实施票挂规格，用 parentKey，工单要 label。自动补 label 与进度；规格与实施票写类型标记；originalWords 照抄；blockedBy 写成依赖边。本地后端编号与文件头标记由工具写，不要手写票文件。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "票的标题"
+          },
+          "body": {
+            "type": "string",
+            "description": "正文；缺省时按种类补最小骨架"
+          },
+          "originalWords": {
+            "type": "object",
+            "description": "建票时顺便把用户本人说的话原样追加到正文的「## 维护者原话」区（紧跟「## 目的」，没有目的区就放正文最前）：{text, source}，source 必填。什么时候写：用户亲手打的每句话都值得记（他们自己打的字本来就不多），不要替用户判断哪句重要；票上的原话是这张票的最高要求，以后有冲突以原话为准。原话一字不改（不润色、不改标点、不翻译、不摘要），只追加、不编辑不删除不排序。三个后端都写进票的正文，不进评论；正文超过 60KB 时拒绝建票、一个字节不动。",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "维护者的原话正文，一字不改；可以多行，空行原样保留"
+              },
+              "source": {
+                "type": "string",
+                "description": "出处，必填：票面写完整链接，本会话答复写「本会话（时间）」，文件写「路径:行号」，提交写短哈希"
+              }
+            },
+            "required": [
+              "text",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "map",
+              "map-ticket",
+              "spec",
+              "spec-ticket",
+              "bug",
+              "issue"
+            ],
+            "description": "票的位置，必填：map（探索地图）/ map-ticket（地图下的工单）/ spec（规格）/ spec-ticket（规格下的实施票）/ bug（缺陷）/ issue（普通票，万能兜底）。旧的 task / ticket 不再接受：task 改 map-ticket 并给 label，ticket 改 spec-ticket。"
+          },
+          "label": {
+            "type": "string",
+            "enum": [
+              "wayfinder:research",
+              "wayfinder:prototype",
+              "wayfinder:grilling",
+              "wayfinder:task"
+            ],
+            "description": "只有 kind=map-ticket 才收且必填：wayfinder:research / wayfinder:prototype / wayfinder:grilling / wayfinder:task，四选一。类型标签由它决定，别再放进 labels。"
+          },
+          "parentKey": {
+            "type": "string",
+            "description": "父票：map-ticket 必填，父必须是探索地图；spec-ticket 必填，父必须是规格；map 与 spec 是顶层容器，不收 parentKey；bug 与 issue 可选，给了就必须是探索地图或规格。"
+          },
+          "blockedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "这张票建成后被哪些票阻塞（票号或 key 的数组，整批替换；只认本仓库的票，不许写别的仓库的票号）"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "要带的标签，会在必备标签之外追加；除 issue 外不要再放类型标签（wayfinder:map / wayfinder:research / wayfinder:prototype / wayfinder:grilling / wayfinder:task / bug），类型标签由 kind 与 label 决定。"
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "认领人"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "这一批写的幂等锚，重试时带同一个值"
+          },
+          "effort": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：探索地图（wayfinder）所在的 `.scratch/` 目录名，原文叫 `<effort>`。不填时按父票或标题决定目录；远端后端忽略它。"
+          },
+          "feature": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：规格、实施票、普通票所在的 `.scratch/` 目录名，原文叫 `<feature-slug>`。不填时按父票或标题决定目录；远端后端忽略它。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "required": [
+          "title",
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_issue_get",
+      "description": "同属 Orca MattPocock Deck 插件的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo；动 ISSUE 前先调用 deck_context 确认 workspace 与 backend，若它说没 backend 就停下。读一个 ISSUE 的完整关系：正文、评论、label、assignee 与 parent 和 blockedBy 边，每条边标出落点。blocking=false 跳过反向边查询（快，见 blocking 参数）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "票号，例如 713"
+          },
+          "body": {
+            "type": "string",
+            "description": "正文怎么回：excerpt 只回前 2000 字（缺省，省上下文）；full 回全文分块（大正文不截断，带指纹可验完整）。正文只出现一处：data.body.text、data.body.chunks 或 data.section.text。"
+          },
+          "comments": {
+            "type": "number",
+            "description": "最多带回几条评论，缺省 0（只回总数不回正文）；要看评论正文再按需取，最大 200"
+          },
+          "section": {
+            "type": "string",
+            "description": "只回正文里这一节（## 标题子串），缺省回正文前 2000 字"
+          },
+          "blocking": {
+            "type": "boolean",
+            "description": "要不要反向阻塞边（谁被这张票阻塞）。缺省要：读全量关系，一次查询就取回反向边，阻塞者的标题与状态随行回来。关掉只读单票本身，跳过一次反向边查询，快；反向边记空并注记，要就再调一次。"
+          },
+          "effort": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：探索地图（wayfinder）所在的 `.scratch/` 目录名，原文叫 `<effort>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "feature": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：规格、实施票、普通票所在的 `.scratch/` 目录名，原文叫 `<feature-slug>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_issue_list",
+      "description": "同属 Orca MattPocock Deck 插件的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo；动 ISSUE 前先调用 deck_context 确认 workspace 与 backend，若它说没 backend 就停下。按状态、label、assignee 与关键词列出 ISSUE 薄行，不回正文与评论；行上带 hasOriginalWords:true 的票里有维护者原话（这张票的最高要求），值得逐张读 deck_issue_get 看。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "description": "只列哪种状态，缺省 open"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "issue",
+              "map",
+              "spec",
+              "all"
+            ],
+            "description": "只列哪种类型，缺省 all"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "必须同时带上这些 label（AND），缺省不过滤"
+          },
+          "assignee": {
+            "type": "string",
+            "description": "只留认领含此人的行，缺省不过滤"
+          },
+          "query": {
+            "type": "string",
+            "description": "标题与正文的子串过滤，缺省不过滤"
+          },
+          "limit": {
+            "type": "number",
+            "description": "最多回几行，缺省 50，上限 200"
+          },
+          "effort": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：探索地图（wayfinder）所在的 `.scratch/` 目录名，原文叫 `<effort>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "feature": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：规格、实施票、普通票所在的 `.scratch/` 目录名，原文叫 `<feature-slug>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_issue_patch",
+      "description": "同属 Orca MattPocock Deck 插件的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo；动 ISSUE 前先调用 deck_context 确认 workspace 与 backend，若它说没 backend 就停下。改一个 ISSUE：评论、label、assignee、关闭、标题正文、progress 区、维护者原话区，一次只动点名的那些；重开不在这个工具上（只由人在后端做），关规格要先在这一次调用里带收口核对评论、且实施票已全关。本地后端认领会写进票里的 Assignees 行。本地 Markdown 的票状态冲突时整次拒绝并回 data.retry：按它重试或给 resolveStatus。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "要改的那张票"
+          },
+          "comment": {
+            "type": "string",
+            "description": "要发的评论正文"
+          },
+          "addLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "要加的标签"
+          },
+          "removeLabels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "要摘掉的标签"
+          },
+          "assignees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "认领人（整批替换；给空数组就是取掉认领）"
+          },
+          "title": {
+            "type": "string",
+            "description": "新的标题"
+          },
+          "body": {
+            "type": "string",
+            "description": "新的正文（整段替换）：要先用 deck_issue_get(body='full') 读出全文与指纹，把读到的指纹放在 bodyDigest 里一起传，否则这次正文不动。只改进度或原话不传整段正文时不用它。"
+          },
+          "bodyDigest": {
+            "type": "string",
+            "description": "写整段正文时的乐观锁：上一次用 body='full' 读到的正文指纹（data.body.digest）。工具先读当前正文算指纹，对不上就一个字不动地拒绝，防止把别人的改动覆盖掉。"
+          },
+          "originalWords": {
+            "type": "object",
+            "description": "把用户本人说的话原样追加到正文的「## 维护者原话」区（紧跟「## 目的」，没有目的区就放正文最前）：{text, source}，source 必填。什么时候写：用户亲手打的每句话都值得记（他们自己打的字本来就不多），不要替用户判断哪句重要；票上的原话是这张票的最高要求，以后有冲突以原话为准。原话一字不改（不润色、不改标点、不翻译、不摘要），只追加、不编辑不删除不排序；同一段原话 + 同一出处已经写过时幂等跳过。三个后端都写进票的正文，不进评论。正文超过 60KB 时拒绝写入、一个字节不动。",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "维护者的原话正文，一字不改；可以多行，空行原样保留"
+              },
+              "source": {
+                "type": "string",
+                "description": "出处，必填：票面写完整链接，本会话答复写「本会话（时间）」，文件写「路径:行号」，提交写短哈希"
+              }
+            },
+            "required": [
+              "text",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          "progress": {
+            "type": "object",
+            "description": "写一条进度记录：{percent, note}（#1090 起不再收一段自由文字）。工具自动盖当前时间、把这条加到「## 进度」区最上面，旧记录原样保留；正文超过 60KB 时拒绝写入、一个字节不动。",
+            "properties": {
+              "percent": {
+                "type": "integer",
+                "description": "进度百分比，0..100 的整数"
+              },
+              "note": {
+                "type": "string",
+                "description": "做到哪一步了的说明，必填，一句话（不能换行）"
+              }
+            },
+            "required": [
+              "percent",
+              "note"
+            ],
+            "additionalProperties": false
+          },
+          "close": {
+            "type": "boolean",
+            "description": "true 关闭这张票；关规格时必须在同一次调用里带 comment（逐张核对结论），且实施票全关，否则关闭会被拒绝。重开只能由人在后端做，这个工具不支持 false"
+          },
+          "closeReason": {
+            "type": "string",
+            "description": "关闭原因：和 close:true 一起用，告诉后端这次为什么关。地图子票的原因写进正文的 Answer 段，还会在地图的 Decisions so far 里补一条指针；实施票的原因按原文追加成一条评论；旧布局票写 Close reason 行；规格与地图容器只记状态，原因忽略。只带 closeReason、不带 close:true 时整笔拒绝，一个字都不动。"
+          },
+          "resolveStatus": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "hidden"
+            ],
+            "description": "只在本地 Markdown 票的状态冲突时需要：这张票的可见 Status 行与隐藏 triage 标签各写了一个状态，读侧暂时按可见行回答。visible 表示按可见 Status 行归一，hidden 表示按隐藏 triage 标签归一；不给时遇到冲突整次拒绝（一个字都不写），回执的 data.retry.args 可直接拿来重试。"
+          },
+          "effort": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：探索地图（wayfinder）所在的 `.scratch/` 目录名，原文叫 `<effort>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "feature": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：规格、实施票、普通票所在的 `.scratch/` 目录名，原文叫 `<feature-slug>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_issue_report",
+      "description": "同属插件的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo；先调 deck_context 确认 workspace 与 backend。开始处理、切换或完成一个 ISSUE 时都必须调用：开始前报一次，关闭时再报一次。职责划分：deck_issue_patch 改内容，deck_issue_report 上报处理关系；用前者关闭不等于已上报。key 填要上报的 ISSUE 编号；本地后端才需要填 effort 或 feature（地图用 effort、规格用 feature，均为 `.scratch/` 下目录名），远端忽略。撤销误报带 release=true（只删本会话那一行；建过、改过、关过、建过计划、挂过边的票不能释放）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "你要上报的那个 ISSUE 的编号"
+          },
+          "note": {
+            "type": "string",
+            "description": "可选带一句备注（只回显，不进链）"
+          },
+          "effort": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：探索地图（wayfinder）所在的 `.scratch/` 目录名，原文叫 `<effort>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "feature": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：规格、实施票、普通票所在的 `.scratch/` 目录名，原文叫 `<feature-slug>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "release": {
+            "type": "boolean",
+            "description": "可选：传 true 表示尝试撤销本会话对这张票的一条误报（只在从没实际处理过这张票时删得掉；建过、改过、关过、建过计划或挂过边的票不能释放，路径保留；不是改票：票的状态与认领人都不动）；不传或传 false 就是正常上报"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_map_link",
+      "description": "同属 Orca MattPocock Deck 插件的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo；动 ISSUE 前先调用 deck_context 确认 workspace 与 backend，若它说没 backend 就停下。给已存在的 ISSUE 补 parent 或 blockedBy 边，写完读回并逐条标出落点。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "要改的那张票（子票）"
+          },
+          "parentKey": {
+            "type": "string",
+            "description": "要挂到的父票；不传就不动父子"
+          },
+          "blockedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "这张票被哪些票阻塞（整批替换）"
+          },
+          "edges": {
+            "type": "array",
+            "description": "一次改多张票的边；与 key/parentKey/blockedBy 二选一",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "parentKey": {
+                  "type": "string"
+                },
+                "blockedBy": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "effort": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：探索地图（wayfinder）所在的 `.scratch/` 目录名，原文叫 `<effort>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "feature": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：规格、实施票、普通票所在的 `.scratch/` 目录名，原文叫 `<feature-slug>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_map_plan_create",
+      "description": "同属 Orca MattPocock Deck 插件的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo；动 ISSUE 前先调用 deck_context 确认 workspace 与 backend，若它说没 backend 就停下。一次建一整张 map 的骨架（map ISSUE + child ISSUE + 依赖边），带逐项校验与可续跑中间态。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "地图票的标题"
+          },
+          "body": {
+            "type": "string",
+            "description": "地图正文；缺省时自动补五个区块"
+          },
+          "planId": {
+            "type": "string",
+            "description": "这次计划的标识；重跑时带同一个值就能接着上次没做完的部分继续；想建第二张内容相同的计划时传一个不同的值"
+          },
+          "children": {
+            "type": "array",
+            "description": "要建的子票清单",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "description": "计划内的短标识，边用它来指代这张票"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "body": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "map-ticket",
+                    "bug",
+                    "issue"
+                  ],
+                  "description": "这张子票是三种位置里的哪一种：map-ticket（地图工单，必须同时给 label，四选一）/ bug（缺陷票）/ issue（普通票）。地图本体由这个工具自己建，不要放进 children。"
+                },
+                "label": {
+                  "type": "string",
+                  "enum": [
+                    "wayfinder:research",
+                    "wayfinder:prototype",
+                    "wayfinder:grilling",
+                    "wayfinder:task"
+                  ],
+                  "description": "地图工单的种类，只在 kind=map-ticket 时给：wayfinder:research / wayfinder:prototype / wayfinder:grilling / wayfinder:task，四选一；别的 kind 别给。"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "assignees": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "key",
+                "title",
+                "kind"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "edges": {
+            "type": "array",
+            "description": "子票之间的边。from 是这条边写进哪张票（写的是它的字段），to 是这条边指向的另一张票。type 只有两个值：省略或写 blocked-by 是阻塞边，{from: \"D3\", to: \"D1\"} 表示 D3 的 Blocked by 里加上 D1，也就是 D3 被 D1 阻塞、要先做完 D1；写 parent 是父子边，表示 from 的父票是 to，常规写法是 {from: \"C1\", to: \"@map\"}，把子票 C1 挂到本次计划新建的地图票底下。@map 指本次计划建的那张地图票；from 和 to 都可以写，但父子边的常规写法是 to 写 @map。",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "description": "这条边写进哪张票（写的是它的字段）：阻塞边是被阻塞的那张，父子边是子票"
+                },
+                "to": {
+                  "type": "string",
+                  "description": "这条边指向的另一张票：阻塞边是阻塞方（要先做完它），父子边是父票，常规写法是 @map"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "blocked-by",
+                    "parent"
+                  ],
+                  "description": "边的类型：省略或写 blocked-by 是阻塞边（from 的 Blocked by 里加上 to），写 parent 是父子边（from 的父票是 to）"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effort": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：探索地图（wayfinder）所在的 `.scratch/` 目录名，原文叫 `<effort>`。不填时按父票或标题决定目录；远端后端忽略它。"
+          },
+          "feature": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：规格、实施票、普通票所在的 `.scratch/` 目录名，原文叫 `<feature-slug>`。不填时按父票或标题决定目录；远端后端忽略它。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "required": [
+          "title",
+          "children"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_map_snapshot",
+      "description": "同属 Orca MattPocock Deck 插件的 ISSUE 与 map 管理能力，只处理当前 workspace 对应的 repo；动 ISSUE 前先调用 deck_context 确认 workspace 与 backend，若它说没 backend 就停下。看一个 map 的全部 child ISSUE、进度统计与五个区块，用来判断 map 做到哪一步。detail=thin 只要薄行不断（见 detail 参数）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "地图那张票的票号"
+          },
+          "frontierOnly": {
+            "type": "boolean",
+            "description": "只回可接的子票（未关闭、未认领、阻塞已满足），缺省回全部"
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "full",
+              "thin"
+            ],
+            "description": "子票行要多细。缺省 full：每行带正文进度（回包大，票多时被截断）。thin：只要键、标题、状态、标签、认领、阻塞（回包小、清单不断；统计与进度表照算不变；要正文用 deck_issue_get 逐张取）。"
+          },
+          "effort": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：探索地图（wayfinder）所在的 `.scratch/` 目录名，原文叫 `<effort>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "feature": {
+            "type": "string",
+            "description": "本地 Markdown 后端专用：规格、实施票、普通票所在的 `.scratch/` 目录名，原文叫 `<feature-slug>`。不填就全仓库找；远端后端忽略它。"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "deck_work_route",
+      "description": "查看本工作区在办表（按会话分组）：默认只看 24 小时内在办的条目，传 includeStale:true 展开 30 天内全部（含陈旧）；limit 控制最多回多少条。什么时候调：想了解有哪些会话在处理哪些票，或怀疑自己要和别的会话撞同一张票时。数据来自本机工作区存档，只含本工作区 30 天内动过的条目；在办指 24 小时内动过这张票，不代表那个会话此刻还在跑。组上带 running:true 的是宿主现报、此刻真有一轮开着（等审批、等回答也算），不标不等于没在跑；存档上限 2MB。写票回执不再带在办表，要看就来这里。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "includeStale": {
+            "type": "boolean",
+            "description": "是否展开陈旧条目：缺省 false 只看 24 小时内在办；传 true 回 30 天内全部（含超过 24 小时未动的那部分）"
+          },
+          "limit": {
+            "type": "number",
+            "description": "最多回多少条，缺省 100，上限 200"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "可选：目标工作区目录绝对路径；省略时自动解析当前工作区。"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "suggest_next_steps",
+      "description": "推荐 2~4 条下一步建议。每轮回复收尾时先判断：用户接下来几乎一定会做什么？想得到就调用，想不到就不调用；这一轮在等用户拍板时，其中一条把他会选的答案列好；还有活没干完时不调用。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "每项对应用户可采取的下一步。须完整填写简介、提示词、理由、优点、缺点与推荐分六项；理由陈述时机，优点陈述收益，缺点陈述成本，推荐分表示对该选项的推荐程度。prompt 应以用户口吻书写用户下一轮会原样发送的内容：含对应技能时，技能指令（/xxxx）置于开头，后接正文；无对应技能时仅写正文。需用户补充才能确定的内容，只写前半句并保留待填位置，技能指令仍置于最前。",
+            "items": {
+              "type": "object",
+              "properties": {
+                "intro": {
+                  "type": "string",
+                  "description": "一句话说清这一步做什么，15 个字以内；英文按显示宽度折算，最多 30 个字符。"
+                },
+                "prompt": {
+                  "type": "string",
+                  "description": "用用户的口气写用户下一轮会原样发出的话，只写现在就能确定的事，写清具体对象（文件、结论等），不写「继续推进」这类空话。还需要用户补充才能说全的话，只写前半句并留出待填位置（例如以冒号结尾，或用【在此填写…】标出要填的地方），还没发生的事留给用户填；实在写不清就换一条，不编具体值。"
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "理由（前因）：陈述时机依据——本轮已发生、用户可观察的事实（已完成的步骤、新出现的问题、尚缺的条件），该事实使此步骤成为眼下应做之事。不超过 48 字。"
+                },
+                "gain": {
+                  "type": "string",
+                  "description": "优点：陈述选择这一项对用户的好处；写得具体，让用户能据此判断是否值得选。不超过 48 字。"
+                },
+                "cost": {
+                  "type": "string",
+                  "description": "缺点：陈述选择这一项的代价与风险；写得具体，让用户能据此判断是否承受得起。不超过 48 字。"
+                },
+                "priority": {
+                  "type": "number",
+                  "description": "推荐分：0 至 10，表示对这一选项的推荐程度；分值越高表示越推荐，按实际判断给分。"
+                }
+              },
+              "required": [
+                "intro",
+                "prompt",
+                "reason",
+                "gain",
+                "cost",
+                "priority"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "resources": []
+}

@@ -1,0 +1,151 @@
+/**
+ * src/panel/styles/pixel-cards.css —— 通用卡片、语义徽章与标签原语层
+ *
+ * 原生克制现代风（票 #2）：淘汰 2px 粗边与硬像素投影，统一使用 1px 发丝边、
+ * --ms-radius-md 圆角、--ms-shadow-none/--ms-shadow-xs 阴影与双模四元语义令牌。
+ */
+
+.ms-pixel-card {
+  border: 1px solid var(--ms-card-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-card);
+  color: var(--ms-card-fg);
+  padding: var(--ms-space-10) var(--ms-space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+  box-shadow: var(--ms-shadow-none);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ms-pixel-card:hover {
+  box-shadow: var(--ms-shadow-xs);
+}
+
+.ms-pixel-card-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-8);
+  flex-wrap: wrap;
+}
+
+.ms-pixel-card-title {
+  margin: var(--ms-space-2) 0;
+  font-size: var(--ms-text-base);
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.ms-pixel-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--ms-space-2) var(--ms-space-8);
+  border-radius: var(--ms-radius-xs);
+  font-size: var(--ms-text-xs);
+  font-weight: 600;
+  line-height: 1.3;
+  border: 1px solid var(--ms-control-border, var(--ms-card-border));
+  background: var(--ms-muted);
+  color: var(--ms-fg);
+}
+
+.ms-pixel-badge.is-map,
+.ms-pixel-badge[data-container-kind="map"] {
+  border-color: var(--ms-map-border);
+  background: var(--ms-map-bg);
+  color: var(--ms-map-fg);
+}
+
+.ms-pixel-badge.is-spec,
+.ms-pixel-badge[data-container-kind="spec"] {
+  border-color: var(--ms-spec-border);
+  background: var(--ms-spec-bg);
+  color: var(--ms-spec-fg);
+}
+
+.ms-pixel-badge.is-ready {
+  border-color: var(--ms-success-border);
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.ms-pixel-badge.is-bug {
+  border-color: var(--ms-danger-border);
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+}
+
+.ms-pixel-badge.is-triage {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.ms-pixel-badge.is-blocked {
+  border-color: var(--ms-blocked-border);
+  background: var(--ms-blocked-bg);
+  color: var(--ms-blocked-fg);
+}
+
+.ms-pixel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  padding: var(--ms-space-2) var(--ms-space-6);
+  border-radius: var(--ms-radius-xs);
+  border: 1px solid var(--ms-control-border, var(--ms-card-border));
+  background: var(--ms-bg);
+  color: var(--ms-secondary-fg);
+  font-size: var(--ms-text-xs);
+  font-family: var(--ms-font-mono);
+}
+
+.ms-pixel-chip.is-ready {
+  border-color: var(--ms-success-border);
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.ms-pixel-chip.is-bug {
+  border-color: var(--ms-danger-border);
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+}
+
+.ms-pixel-chip.is-triage {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.ms-pixel-chip.is-blocked {
+  border-color: var(--ms-blocked-border);
+  background: var(--ms-blocked-bg);
+  color: var(--ms-blocked-fg);
+}
+
+.ms-pixel-chip.is-active {
+  border-color: var(--ms-spec-border);
+  background: var(--ms-spec-bg);
+  color: var(--ms-spec-fg);
+}
+
+.ms-pixel-num {
+  font-size: var(--ms-text-xs);
+  color: var(--ms-muted-fg);
+}
+
+/* 任务板直跳卡片墙按钮语义强调（完全走双模四元令牌，零裸色值） */
+.ms-btn.is-map-v2 {
+  border-color: var(--ms-map-border);
+  background: var(--ms-map-bg);
+  color: var(--ms-map-fg);
+}
+
+.ms-btn.is-spec-v2 {
+  border-color: var(--ms-spec-border);
+  background: var(--ms-spec-bg);
+  color: var(--ms-spec-fg);
+}

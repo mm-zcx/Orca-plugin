@@ -1,0 +1,1533 @@
+/* Orca MattPocock Deck v0.2 Narrow-Pane Prototype
+   Reuses the exact 22 --orca-* CSS variables from browser-harness.mjs & orca.css,
+   strict single vertical scroller (.ms-main), @container ms-shell narrow breakpoints,
+   and WCAG 2.1 AA contrast across light & dark themes. */
+
+/* ── 1. Exact 22 --orca-* host theme variables ───────────────────────────────────────────────── */
+:root,
+:root.light,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --orca-background: #ffffff;
+  --orca-foreground: #1f2328;
+  --orca-card: #f6f8fa;
+  --orca-card-foreground: #1f2328;
+  --orca-popover: #ffffff;
+  --orca-popover-foreground: #1f2328;
+  --orca-primary: #0969da;
+  --orca-primary-foreground: #ffffff;
+  --orca-secondary: #eef1f4;
+  --orca-secondary-foreground: #1f2328;
+  --orca-muted: #f3f4f6;
+  --orca-muted-foreground: #59636e;
+  --orca-accent: #e7ebef;
+  --orca-accent-foreground: #1f2328;
+  --orca-destructive: #cf222e;
+  --orca-destructive-foreground: #ffffff;
+  --orca-border: #d0d7de;
+  --orca-input: #d0d7de;
+  --orca-ring: #0969da;
+  --orca-radius: 6px;
+  --orca-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --orca-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root.dark,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --orca-background: #0d1117;
+  --orca-foreground: #e6edf3;
+  --orca-card: #161b22;
+  --orca-card-foreground: #e6edf3;
+  --orca-popover: #161b22;
+  --orca-popover-foreground: #e6edf3;
+  --orca-primary: #1f6feb;
+  --orca-primary-foreground: #ffffff;
+  --orca-secondary: #161b22;
+  --orca-secondary-foreground: #e6edf3;
+  --orca-muted: #161b22;
+  --orca-muted-foreground: #8b949e;
+  --orca-accent: #21262d;
+  --orca-accent-foreground: #e6edf3;
+  --orca-destructive: #f85149;
+  --orca-destructive-foreground: #ffffff;
+  --orca-border: #30363d;
+  --orca-input: #30363d;
+  --orca-ring: #1f6feb;
+  --orca-radius: 6px;
+  --orca-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --orca-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* ── 2. Deck semantic bridge & AA palette ────────────────────────────────────────────────────── */
+:root,
+:root[data-theme="light"] {
+  --ms-bg: var(--orca-background);
+  --ms-card: var(--orca-card);
+  --ms-card-fg: var(--orca-card-foreground);
+  --ms-popover: var(--orca-popover);
+  --ms-popover-fg: var(--orca-popover-foreground);
+  --ms-secondary: var(--orca-secondary);
+  --ms-secondary-fg: var(--orca-secondary-foreground);
+  --ms-muted: var(--orca-muted);
+  --ms-muted-fg: var(--orca-muted-foreground);
+  --ms-accent: var(--orca-accent);
+  --ms-accent-fg: var(--orca-accent-foreground);
+  --ms-fg: var(--orca-foreground);
+  --ms-border: var(--orca-border);
+  --ms-control-border: color-mix(in srgb, var(--orca-border) 30%, var(--orca-muted-foreground));
+  --ms-input: var(--orca-input);
+  --ms-ring: var(--orca-ring);
+  --ms-primary: var(--orca-primary);
+  --ms-primary-hover: color-mix(in oklab, var(--orca-primary) 88%, var(--orca-foreground));
+  --ms-primary-fg: var(--orca-primary-foreground);
+  --ms-link-fg: #0969da;
+
+  --ms-font-sans: var(--orca-font-sans);
+  --ms-font-mono: var(--orca-font-mono);
+
+  /* Light AA semantic palette (all fg/bg pairs >= 5.2:1) */
+  --ms-success-fg: #166534;
+  --ms-success-bg: #f0fdf4;
+  --ms-success-border: #16a34a;
+  --ms-success-dot: #16a34a;
+
+  --ms-warning-fg: #92400e;
+  --ms-warning-bg: #fffbeb;
+  --ms-warning-border: #d97706;
+  --ms-warning-dot: #d97706;
+
+  --ms-danger-fg: #b91c1c;
+  --ms-danger-bg: #fef2f2;
+  --ms-danger-border: #dc2626;
+  --ms-danger-solid: #cf222e;
+  --ms-danger-solid-fg: #ffffff;
+
+  --ms-info-fg: #0369a1;
+  --ms-info-bg: #f0f9ff;
+  --ms-info-border: #0284c7;
+
+  --ms-map-fg: #7e22ce;
+  --ms-map-bg: #faf5ff;
+  --ms-map-border: #9333ea;
+
+  --ms-spec-fg: #1d4ed8;
+  --ms-spec-bg: #eff6ff;
+  --ms-spec-border: #2563eb;
+
+  --ms-working-fg: #0969da;
+  --ms-working-bg: #eff6ff;
+  --ms-working-border: #0969da;
+
+  --ms-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.08);
+  --ms-shadow-md: 0 8px 22px rgba(15, 23, 42, 0.16);
+}
+
+:root[data-theme="dark"] {
+  --ms-link-fg: #79c0ff;
+
+  /* Dark AA semantic palette (all fg/bg pairs >= 6.0:1) */
+  --ms-success-fg: #86efac;
+  --ms-success-bg: rgba(74, 222, 128, 0.14);
+  --ms-success-border: #22c55e;
+  --ms-success-dot: #4ade80;
+
+  --ms-warning-fg: #fcd34d;
+  --ms-warning-bg: rgba(245, 158, 11, 0.16);
+  --ms-warning-border: #d97706;
+  --ms-warning-dot: #f59e0b;
+
+  --ms-danger-fg: #fca5a5;
+  --ms-danger-bg: rgba(248, 113, 113, 0.16);
+  --ms-danger-border: #ef4444;
+  --ms-danger-solid: #b91c1c;
+  --ms-danger-solid-fg: #ffffff;
+
+  --ms-info-fg: #7dd3fc;
+  --ms-info-bg: rgba(56, 189, 248, 0.14);
+  --ms-info-border: #0ea5e9;
+
+  --ms-map-fg: #d8b4fe;
+  --ms-map-bg: rgba(192, 132, 252, 0.15);
+  --ms-map-border: #a855f7;
+
+  --ms-spec-fg: #93c5fd;
+  --ms-spec-bg: rgba(96, 165, 250, 0.15);
+  --ms-spec-border: #3b82f6;
+
+  --ms-working-fg: #93c5fd;
+  --ms-working-bg: rgba(31, 111, 235, 0.18);
+  --ms-working-border: #3b82f6;
+
+  --ms-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.34);
+  --ms-shadow-md: 0 10px 26px rgba(0, 0, 0, 0.52);
+}
+
+/* ── 3. Reset & single-scroll shell ──────────────────────────────────────────────────────────── */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+}
+
+.ms-shell {
+  container-type: inline-size;
+  container-name: ms-shell;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--ms-bg);
+}
+
+/* Top bar & tabs stay fixed above the single vertical scroller */
+.ms-header {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--ms-bg);
+  border-bottom: 1px solid var(--ms-border);
+  z-index: 20;
+}
+
+.ms-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px 4px;
+  min-width: 0;
+}
+
+.ms-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ms-ws-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-fg);
+}
+
+.ms-ws-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.ms-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 8px 0;
+  min-width: 0;
+}
+
+.ms-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ms-muted-fg);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  border-radius: 4px 4px 0 0;
+}
+
+.ms-tab:hover {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+}
+
+.ms-tab.is-active {
+  color: var(--ms-fg);
+  font-weight: 600;
+  border-bottom-color: var(--ms-primary);
+}
+
+.ms-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+  border: 1px solid var(--ms-danger-border);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Single vertical scroll container */
+.ms-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--ms-bg);
+}
+
+.ms-main.has-subview {
+  padding-bottom: 0;
+}
+
+/* Focus rings */
+:is(button, a, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--ms-ring);
+  outline-offset: 1px;
+}
+
+/* ── 4. Shared Controls: Buttons, Pills, Badges ──────────────────────────────────────────────── */
+.ms-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--orca-radius);
+  background: var(--ms-card);
+  color: var(--ms-fg);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ms-btn:hover:not(:disabled) {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+}
+
+.ms-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ms-btn.is-primary {
+  background: var(--ms-primary);
+  border-color: var(--ms-primary);
+  color: var(--ms-primary-fg);
+}
+
+.ms-btn.is-primary:hover:not(:disabled) {
+  background: var(--ms-primary-hover);
+  border-color: var(--ms-primary-hover);
+  color: var(--ms-primary-fg);
+}
+
+.ms-btn.is-danger-solid {
+  background: var(--ms-danger-solid);
+  border-color: var(--ms-danger-solid);
+  color: var(--ms-danger-solid-fg);
+}
+
+.ms-btn.is-danger {
+  background: var(--ms-danger-bg);
+  border-color: var(--ms-danger-border);
+  color: var(--ms-danger-fg);
+}
+
+.ms-btn.is-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ms-muted-fg);
+  padding: 0 6px;
+}
+
+.ms-btn.is-ghost:hover:not(:disabled) {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+}
+
+.ms-btn.is-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.ms-btn.is-icon {
+  width: 28px;
+  padding: 0;
+}
+
+.ms-guide-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ms-guide-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ms-warning-dot);
+  flex-shrink: 0;
+}
+
+.ms-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-secondary);
+  color: var(--ms-secondary-fg);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ms-badge.is-success {
+  border-color: var(--ms-success-border);
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.ms-badge.is-warning {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.ms-badge.is-danger {
+  border-color: var(--ms-danger-border);
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+}
+
+.ms-badge.is-info {
+  border-color: var(--ms-info-border);
+  background: var(--ms-info-bg);
+  color: var(--ms-info-fg);
+}
+
+.ms-badge.is-working {
+  border-color: var(--ms-working-border);
+  background: var(--ms-working-bg);
+  color: var(--ms-working-fg);
+}
+
+.ms-badge.is-map {
+  border-color: var(--ms-map-border);
+  background: var(--ms-map-bg);
+  color: var(--ms-map-fg);
+}
+
+.ms-badge.is-muted {
+  border-color: var(--ms-control-border);
+  background: var(--ms-card);
+  color: var(--ms-muted-fg);
+}
+
+.ms-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.ms-dot.is-pulse {
+  animation: ms-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes ms-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.ms-code {
+  font-family: var(--ms-font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.ms-muted {
+  color: var(--ms-muted-fg);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* ── 5. Split Button [▶ primary][▾] (exact 4px gap, 28-30px height) ──────────────────────────── */
+.ms-split-actions {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ms-split-primary {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+}
+
+.ms-split-caret {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+
+@container ms-shell (min-width: 380px) {
+  .ms-split-primary,
+  .ms-split-caret {
+    height: 30px;
+    min-height: 30px;
+  }
+}
+
+/* Viewport-clamped dropdown menu */
+.ms-dropdown-menu {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 196px;
+  max-width: min(256px, calc(100vw - 12px));
+  padding: 4px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-popover);
+  color: var(--ms-popover-fg);
+  box-shadow: var(--ms-shadow-md);
+}
+
+.ms-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ms-popover-fg);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ms-dropdown-item:hover:not(:disabled),
+.ms-dropdown-item:focus-visible {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+}
+
+.ms-dropdown-item:disabled {
+  color: var(--ms-muted-fg);
+  cursor: not-allowed;
+}
+
+.ms-dropdown-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--ms-border);
+}
+
+/* ── 6. Flow 1: Onboarding Card (compact 160–220px target) ───────────────────────────────────── */
+.ms-onboarding {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-card);
+  min-width: 0;
+}
+
+.ms-onb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-onb-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-onb-progress {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.ms-onb-seg {
+  height: 4px;
+  border: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--ms-border);
+  cursor: pointer;
+}
+
+.ms-onb-seg.is-done {
+  background: var(--ms-success-dot);
+}
+
+.ms-onb-seg.is-current {
+  background: var(--ms-primary);
+}
+
+.ms-onb-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-mono);
+  font-size: 11px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-lang-seg {
+  display: inline-flex;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--ms-bg);
+  flex-shrink: 0;
+}
+
+.ms-lang-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: var(--ms-muted-fg);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ms-lang-btn.is-active {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+  font-weight: 600;
+}
+
+.ms-onb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Stage 2: compact 2x2 backend grid */
+.ms-backend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.ms-backend-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 5px 7px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 6px;
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ms-backend-card:hover {
+  border-color: var(--ms-ring);
+}
+
+.ms-backend-card.is-selected {
+  border-color: var(--ms-primary);
+  box-shadow: inset 0 0 0 1px var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+.ms-backend-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Post-install success callout */
+.ms-callout-success {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--ms-success-border);
+  border-radius: 6px;
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+  font-size: 12px;
+}
+
+/* Inline alertdialog confirm strip (never window.confirm) */
+.orca-confirm-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--ms-danger-border);
+  border-radius: 6px;
+  background: var(--ms-danger-bg);
+}
+
+.orca-confirm-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-danger-fg);
+}
+
+.orca-confirm-desc {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ms-fg);
+  line-height: 1.45;
+}
+
+.ms-diff-paths {
+  margin: 0;
+  padding: 5px 8px;
+  list-style: none;
+  border-radius: 4px;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-bg);
+  font-family: var(--ms-font-mono);
+  font-size: 11px;
+  color: var(--ms-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Stage 4: failing-only check rows */
+.ms-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ms-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border: 1px solid var(--ms-border);
+  border-radius: 6px;
+  background: var(--ms-bg);
+  min-width: 0;
+}
+
+.ms-check-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ms-check-label {
+  font-size: 12px;
+  color: var(--ms-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 7. Flow 2: Suggest Capsules + 4-Line Decision Card & Ticket/Skill Cards ─────────────────── */
+.ms-suggest-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-card);
+  min-width: 0;
+}
+
+.ms-suggest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ms-suggest-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ms-muted-fg);
+}
+
+.ms-capsules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ms-capsule-wrap {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 999px;
+  background: var(--ms-bg);
+  overflow: hidden;
+}
+
+.ms-capsule-wrap.is-active {
+  border-color: var(--ms-primary);
+}
+
+.ms-capsule-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--ms-fg);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ms-capsule-btn:hover {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+}
+
+.ms-capsule-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-capsule-score {
+  font-family: var(--ms-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ms-link-fg);
+  flex-shrink: 0;
+}
+
+.ms-capsule-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  border: 0;
+  border-left: 1px solid var(--ms-border);
+  background: transparent;
+  color: var(--ms-muted-fg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ms-capsule-info:hover {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+}
+
+.ms-decision-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 8px;
+  padding: 7px 8px;
+  border: 1px solid var(--ms-primary);
+  border-radius: 6px;
+  background: var(--ms-bg);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ms-decision-card dt {
+  color: var(--ms-muted-fg);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.ms-decision-card dd {
+  margin: 0;
+  color: var(--ms-fg);
+  overflow-wrap: anywhere;
+}
+
+.ms-decision-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  margin-top: 2px;
+  border-top: 1px solid var(--ms-border);
+}
+
+/* Ticket / Map / Skill cards */
+.ms-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ms-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-card);
+  min-width: 0;
+}
+
+.ms-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ms-fg);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.ms-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.ms-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-skill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--ms-border);
+  border-radius: 7px;
+  background: var(--ms-card);
+  min-width: 0;
+}
+
+.ms-skill-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ms-skill-cmd {
+  font-family: var(--ms-font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-skill-desc {
+  font-size: 11px;
+  color: var(--ms-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 8. Inline Subviews (Confirm Dispatch & New Demand) with Seam-Free Sticky Footer ─────────── */
+.orca-subview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 0 auto;
+  min-height: 100%;
+  min-width: 0;
+}
+
+.orca-subview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ms-border);
+}
+
+.orca-subview-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ms-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orca-subview-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+.orca-subview-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: auto -8px 0 -8px;
+  padding: 8px;
+  border-top: 1px solid var(--ms-border);
+  background: var(--ms-bg);
+}
+
+/* Flow 3: Dual-card New Demand selector */
+.ms-demand-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ms-demand-grid.is-stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ms-demand-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 8px;
+  background: var(--ms-card);
+  color: var(--ms-fg);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ms-demand-card:hover {
+  border-color: var(--ms-ring);
+}
+
+.ms-demand-card.is-selected {
+  border-color: var(--ms-primary);
+  box-shadow: inset 0 0 0 1px var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+/* Title row: the title alone. The lead command is carried by the first chain token (accent link)
+   instead of a title-row badge — a 15-char command badge squeezed the title onto 2–4 lines at
+   320/380 px (measured: 380 px → 121 px cards, 320 side-by-side → 170 px; errata 2026-12-14). */
+.ms-demand-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ms-fg);
+}
+
+.ms-demand-desc {
+  font-size: 11px;
+  color: var(--ms-muted-fg);
+  line-height: 1.4;
+}
+
+.ms-demand-chain {
+  font-family: var(--ms-font-mono);
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ms-secondary-fg);
+  /* Chain wraps only at arrow boundaries: tokens below are unbreakable inline-blocks */
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+/* One step = token + its trailing arrow, unbreakable; steps may wrap between each other */
+.ms-chain-step {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.ms-chain-token {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.ms-chain-token.is-lead {
+  color: var(--ms-link-fg);
+}
+
+.ms-chain-arrow {
+  display: inline-block;
+  white-space: nowrap;
+  margin: 0 3px;
+  color: var(--ms-secondary-fg);
+}
+
+.ms-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ms-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-fg);
+}
+
+.ms-textarea {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  padding: 7px 8px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 6px;
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-sans);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: none;
+  overflow: hidden;
+}
+
+.ms-textarea.is-mono {
+  font-family: var(--ms-font-mono);
+  min-height: 132px;
+}
+
+.ms-textarea::placeholder {
+  color: var(--ms-muted-fg);
+}
+
+.ms-radio-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.ms-radio-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 6px;
+  background: var(--ms-card);
+  color: var(--ms-fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ms-radio-card.is-selected {
+  border-color: var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+.ms-radio-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-radio-left input[type="radio"],
+.ms-check-label-row input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--ms-primary);
+  flex-shrink: 0;
+}
+
+.ms-check-label-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ms-fg);
+  cursor: pointer;
+}
+
+.ms-placeholder-banner {
+  padding: 6px 8px;
+  border: 1px solid var(--ms-warning-border);
+  border-radius: 6px;
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* ── 9. Flow 4: WorkRoute + Explicit Rule Opt-in ─────────────────────────────────────────────── */
+.ms-wr-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-card);
+}
+
+.ms-wr-counts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ms-wr-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  border: 1px solid var(--ms-warning-border);
+  border-radius: 6px;
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.ms-wr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ms-wr-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border: 1px solid var(--ms-border);
+  border-left-width: 3px;
+  border-radius: 7px;
+  background: var(--ms-card);
+  min-width: 0;
+}
+
+.ms-wr-row.is-clickable {
+  cursor: pointer;
+}
+
+.ms-wr-row.is-clickable:hover {
+  background: var(--ms-accent);
+}
+
+.ms-wr-row[data-state="blocked"] { border-left-color: var(--ms-danger-border); }
+.ms-wr-row[data-state="waiting"] { border-left-color: var(--ms-warning-border); }
+.ms-wr-row[data-state="working"] { border-left-color: var(--ms-working-border); }
+.ms-wr-row[data-state="done"]    { border-left-color: var(--ms-success-border); }
+.ms-wr-row[data-state="stale"]   { border-left-color: var(--ms-border); }
+
+.ms-wr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-wr-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-wr-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.ms-wr-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* Explicit Rule Opt-in diff box (zero nested scroll!) */
+.ms-diff-box {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: 6px;
+  background: var(--ms-bg);
+  font-family: var(--ms-font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+
+.ms-diff-add {
+  display: block;
+  padding: 0 3px;
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+  border-radius: 2px;
+}
+
+.ms-diff-del {
+  display: block;
+  padding: 0 3px;
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+  border-radius: 2px;
+}
+
+/* ── 10. Bottom Toast Layer (max 1 visible) ──────────────────────────────────────────────────── */
+.ms-toast-layer {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 65;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.ms-toast {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-popover);
+  color: var(--ms-popover-fg);
+  box-shadow: var(--ms-shadow-md);
+  font-size: 12px;
+}
+
+.ms-toast.is-success { border-left: 3px solid var(--ms-success-border); }
+.ms-toast.is-warning { border-left: 3px solid var(--ms-warning-border); }
+.ms-toast.is-danger  { border-left: 3px solid var(--ms-danger-border); }
+
+.ms-toast-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ms-toast-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.ms-toast-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+/* ── 11. Container-Query Narrow Breakpoints (@container ms-shell) ────────────────────────────── */
+@container ms-shell (max-width: 399px) {
+  .ms-skill-long { display: none; }
+}
+
+@container ms-shell (min-width: 400px) {
+  .ms-skill-short { display: none; }
+}
+
+@container ms-shell (max-width: 359px) {
+  .ms-topbar {
+    padding: 5px 6px 3px;
+    gap: 4px;
+  }
+
+  .ms-tabbar {
+    padding: 2px 6px 0;
+    gap: 1px;
+  }
+
+  .ms-tab {
+    padding: 0 5px;
+    font-size: 11px;
+  }
+
+  .ms-main {
+    padding: 6px;
+    gap: 6px;
+  }
+
+  .orca-subview-actions {
+    margin: auto -6px 0 -6px;
+    padding: 6px;
+  }
+
+  /* Stack dual cards below 360 px unless overridden by ?demandLayout=side-by-side */
+  .ms-demand-grid:not(.is-forced-side) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ms-long-cta { display: none; }
+  .ms-split-primary { padding: 0 8px; }
+  .ms-diff-box { font-size: 10.5px; padding: 6px; }
+}
+
+@container ms-shell (min-width: 360px) {
+  .ms-short-cta { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

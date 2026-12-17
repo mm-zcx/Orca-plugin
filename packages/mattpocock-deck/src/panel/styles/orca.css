@@ -1,0 +1,2118 @@
+/* Orca adapter styles. Loaded last, after the token and feature stylesheets: it bridges the --orca-* theme
+   onto the unprefixed names tokens.css reads and fills the narrow-pane gaps.
+   Nothing here adds a second vertical scroller (R3 §5.7). */
+
+/* ── 1. Theme aliases (R3 §5.3): tokens.css reads these unprefixed names ──────────────────────
+   Fallbacks are the sheets' own light/dark values, used only if a host variable is missing. */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --background: var(--orca-background, #ffffff);
+  --popover: var(--orca-popover, #ffffff);
+  --card: var(--orca-card, #f8fafc);
+  --secondary: var(--orca-secondary, #f1f5f9);
+  --muted: var(--orca-muted, #f1f5f9);
+  --accent: var(--orca-accent, #e2e8f0);
+
+  --foreground: var(--orca-foreground, #1f2328);
+  --popover-foreground: var(--orca-popover-foreground, #1f2328);
+  --card-foreground: var(--orca-card-foreground, #1f2328);
+  --secondary-foreground: var(--orca-secondary-foreground, #334155);
+  --muted-foreground: var(--orca-muted-foreground, #59636e);
+  --accent-foreground: var(--orca-accent-foreground, #0f172a);
+
+  --border: var(--orca-border, #e2e6ec);
+  --card-border: var(--orca-border, #e2e6ec);
+  --input: var(--orca-input, #cfd6e0);
+  --ring: var(--orca-ring, #4f46e5);
+
+  --font-family: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --font-sans: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --font-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --background: var(--orca-background, #151517);
+  --popover: var(--orca-popover, #1c1e24);
+  --card: var(--orca-card, #1c1e24);
+  --secondary: var(--orca-secondary, #232630);
+  --muted: var(--orca-muted, #181a20);
+  --accent: var(--orca-accent, #2b2f3a);
+
+  --foreground: var(--orca-foreground, #e6edf3);
+  --popover-foreground: var(--orca-popover-foreground, #e6edf3);
+  --card-foreground: var(--orca-card-foreground, #e6edf3);
+  --secondary-foreground: var(--orca-secondary-foreground, #cbd5e1);
+  --muted-foreground: var(--orca-muted-foreground, #a1a1aa);
+  --accent-foreground: var(--orca-accent-foreground, #f8fafc);
+
+  --border: var(--orca-border, #2a2d35);
+  --card-border: var(--orca-border, #3a3f4a);
+  --input: var(--orca-input, #3a3f4a);
+  --ring: var(--orca-ring, #818cf8);
+
+  --font-family: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --font-sans: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  --font-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+}
+
+/* Derived tokens. Primary follows the host; danger is mixed out of the host's destructive colour.
+   The six product semantic families (map purple, spec blue, success, warning, info, blocked) keep a
+   fixed palette on purpose. Same specificity as the theme blocks in tokens.css, later. */
+:root:not([data-theme="dark"]),
+:root[data-theme="dark"] {
+  --ms-primary: var(--orca-primary, #2563eb);
+  --ms-primary-hover: color-mix(in oklab, var(--orca-primary, #2563eb) 88%, var(--orca-foreground, #1f2328));
+  --ms-primary-fg: var(--orca-primary-foreground, #ffffff);
+  /* Spec §7.6: WCAG 2.1 SC 1.4.11 >= 3.0:1 control border (3.47:1 light / 3.73:1 dark) */
+  --ms-control-border: color-mix(in srgb, var(--orca-border, #d0d7de) 30%, var(--orca-muted-foreground, #59636e));
+  --ms-popover: var(--popover, var(--ms-card));
+  --ms-popover-fg: var(--popover-foreground, var(--ms-card-fg));
+
+  --ms-danger: var(--orca-destructive, #dc2626);
+  --ms-error: var(--orca-destructive, #dc2626);
+  --ms-danger-accent: var(--orca-destructive, #dc2626);
+  --ms-danger-border: var(--orca-destructive, #dc2626);
+  --ms-danger-fg: color-mix(in oklab, var(--orca-destructive, #dc2626) 78%, var(--orca-foreground, #1f2328));
+  --ms-danger-bg: color-mix(in oklab, var(--orca-destructive, #dc2626) 10%, var(--orca-background, #ffffff));
+}
+
+:root:not([data-theme="dark"]) {
+  --ms-link-fg: #0969da;
+  --ms-control-border: color-mix(in srgb, var(--orca-border, #d0d7de) 30%, var(--orca-muted-foreground, #59636e));
+}
+
+:root[data-theme="dark"] {
+  --ms-link-fg: #79c0ff;
+  --ms-control-border: color-mix(in srgb, var(--orca-border, #30363d) 30%, var(--orca-muted-foreground, #8b949e));
+}
+
+/* ── 2. Zero nested scrolling: `.ms-main` is the only vertical scroller ───────────────────── */
+/* The feature sheets pin their full-page sub-views to the pane height and scroll inside them. Here they
+   grow with their content instead, and the header and action bar stick within the same scroll flow. */
+.ms-main :is([data-feature-tab], .ms-skills-root, .ms-map-v2-root).is-subview-open,
+.ms-main .ms-skills-root.is-detail-open,
+.ms-main .ms-map-v2-root.is-detail-open {
+  height: auto;
+}
+
+.ms-main .ms-detail-shell,
+.ms-main .ms-skills-reader {
+  overflow: visible;
+}
+
+.ms-main .ms-detail-scroll-body,
+.ms-main .ms-skills-reader-body,
+.ms-main .ms-settings-pre,
+.ms-main .ms-tpl-preview {
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+.ms-main .ms-detail-header,
+.ms-main .ms-skills-reader-top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
+.ms-main .ms-detail-footer,
+.ms-main .ms-skills-reader-bot {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+}
+
+/* The reader is a bordered card that ends at the footer. When the footer is pinned, the card's
+   bottom rule and the pane's padding would show the text scrolled underneath, so the footer
+   carries them along: in flow the strip lands exactly on the real ones. */
+.ms-main .ms-skills-reader-bot::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: -1px;
+  right: -1px;
+  height: calc(1px + var(--ms-space-16));
+  border-top: 1px solid var(--ms-card-border);
+  border-radius: 0 0 var(--ms-radius-md) var(--ms-radius-md);
+  background: var(--ms-bg);
+}
+
+@container ms-shell (max-width: 460px) {
+  .ms-main .ms-skills-reader-bot::after {
+    height: calc(1px + var(--ms-space-8));
+  }
+}
+
+@container ms-shell (max-width: 359px) {
+  .ms-main .ms-skills-reader-bot::after {
+    height: calc(1px + var(--ms-space-6));
+  }
+}
+
+/* ── 3. Tab wrappers added by the adapter ──────────────────────────────────────────────────── */
+/* `display: contents` keeps every `.ms-main > …` layout rule of the feature sheets working. */
+.orca-tab-host {
+  display: contents;
+}
+
+.orca-tab-host[hidden] {
+  display: none;
+}
+
+.orca-skills-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-8);
+  min-width: 0;
+}
+
+.orca-skills-wrap:has(.ms-skills-root.is-detail-open) > .orca-skill-install {
+  display: none;
+}
+
+/* ── 4. Shared pieces of the delivery view and the skill install panel ────────────────────── */
+.orca-subview {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 100%;
+  gap: var(--ms-space-10);
+  min-width: 0;
+}
+
+.orca-subview-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ms-space-6);
+  padding-bottom: var(--ms-space-8);
+  border-bottom: 1px solid var(--ms-border);
+}
+
+.orca-subview-back {
+  font-weight: 500;
+}
+
+.orca-subview-title,
+.orca-section-title {
+  margin: 0;
+  font-size: var(--ms-text-md);
+  font-weight: 600;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.orca-subview-title:focus-visible,
+.orca-section-title:focus-visible {
+  outline: none;
+}
+
+.orca-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ms-space-2) var(--ms-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ms-text-xs);
+  color: var(--ms-muted-fg);
+}
+
+.orca-steps li.is-current {
+  color: var(--ms-fg);
+  font-weight: 600;
+}
+
+.orca-steps li.is-done {
+  color: var(--ms-success-fg);
+}
+
+.orca-subview-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  gap: var(--ms-space-10);
+}
+
+.orca-subview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin: auto calc(-1 * var(--ms-space-10)) 0 calc(-1 * var(--ms-space-10));
+  padding: var(--ms-space-6) var(--ms-space-10) var(--ms-space-8);
+  /* Pinned in the pane's single scroll flow, so the primary action stays in view under a long prompt.
+     `bottom: 0` is the pane's content edge: whatever runs under the bar stays visible in the padding
+     below it, so the bar spans edge to edge and the pane's bottom padding moves onto the bar. */
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  border-top: 1px solid var(--ms-border);
+  background: var(--ms-bg);
+}
+
+.ms-main.has-subview,
+.ms-main:has(> .orca-subview) {
+  padding-bottom: 0;
+}
+
+/* An inline card, not the whole pane: the bar becomes the card's footer, and the card's own frame
+   runs on below it, so the pane's bottom padding here is blank card space rather than leaking text. */
+.orca-skill-install-panel > .orca-subview-actions {
+  margin: 0 calc(-1 * var(--ms-space-10));
+  padding: var(--ms-space-4) var(--ms-space-10);
+}
+
+/* Spacing by margin, not gap: scrolled content must not show through between the buttons. */
+.orca-subview-actions > * {
+  margin-left: var(--ms-space-6);
+}
+
+.orca-subview-actions > :first-child {
+  margin-left: 0;
+}
+
+.orca-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-4);
+  min-width: 0;
+}
+
+.orca-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4);
+  min-width: 0;
+}
+
+.orca-field-label {
+  font-size: var(--ms-text-sm);
+  font-weight: 600;
+  color: var(--ms-fg);
+}
+
+.orca-field-hint {
+  margin: 0;
+  font-size: var(--ms-text-xs);
+  line-height: 1.5;
+  color: var(--ms-muted-fg);
+  overflow-wrap: anywhere;
+}
+
+.orca-path {
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-xs);
+  overflow-wrap: anywhere;
+}
+
+.orca-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 var(--ms-space-8);
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-sm);
+  text-overflow: ellipsis;
+}
+
+.orca-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+}
+
+.orca-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--ms-space-6);
+  row-gap: var(--ms-space-2);
+  padding: var(--ms-space-8) var(--ms-space-10);
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  cursor: pointer;
+}
+
+.orca-choice.is-selected {
+  border-color: var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+.orca-choice:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.orca-choice input[type="radio"] {
+  margin: 2px 0 0;
+  accent-color: var(--ms-primary);
+}
+
+.orca-choice-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4);
+  font-size: var(--ms-text-sm);
+  font-weight: 600;
+}
+
+.orca-choice-tag {
+  padding: 0 var(--ms-space-6);
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-pill);
+  font-size: var(--ms-text-xs);
+  font-weight: 400;
+  color: var(--ms-muted-fg);
+}
+
+.orca-choice-desc {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-2);
+  font-size: var(--ms-text-xs);
+  line-height: 1.5;
+  color: var(--ms-muted-fg);
+  overflow-wrap: anywhere;
+}
+
+.orca-choice-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+  padding: 0 var(--ms-space-10) var(--ms-space-8) calc(var(--ms-space-10) + 18px);
+}
+
+.orca-check {
+  display: flex;
+  align-items: center;
+  gap: var(--ms-space-6);
+  font-size: var(--ms-text-sm);
+  color: var(--ms-fg);
+  cursor: pointer;
+}
+
+.orca-check input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--ms-primary);
+  flex-shrink: 0;
+}
+
+/* Editable prompt with 【slot】 highlighting: a <pre> sits behind a transparent-text textarea. */
+.orca-highlight-editor {
+  position: relative;
+  min-width: 0;
+}
+
+.orca-highlight-layer,
+.orca-highlight-input {
+  display: block;
+  margin: 0;
+  padding: var(--ms-space-8) var(--ms-space-10);
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-sm);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  tab-size: 2;
+}
+
+.orca-highlight-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--ms-fg);
+  background: var(--ms-bg);
+}
+
+.orca-highlight-layer mark {
+  padding: 0;
+  border-radius: var(--ms-radius-xs);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+  font-weight: 600;
+}
+
+.orca-highlight-input {
+  position: relative;
+  width: 100%;
+  min-height: 160px;
+  resize: none;
+  overflow: hidden;
+  color: transparent;
+  caret-color: var(--ms-fg);
+  background: transparent;
+}
+
+.orca-inline-error,
+.orca-inline-success,
+.orca-report-line {
+  margin: 0;
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border-radius: var(--ms-radius-sm);
+  font-size: var(--ms-text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.orca-inline-error,
+.orca-report-line.is-fail {
+  border: 1px solid var(--ms-danger-border);
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+}
+
+.orca-inline-success,
+.orca-report-line.is-ok {
+  border: 1px solid var(--ms-success-border);
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.orca-report-line.is-skip {
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.orca-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-4);
+}
+
+/* ── 5. Skill install bar ──────────────────────────────────────────────────────────────────── */
+.orca-skill-install {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-8);
+  min-width: 0;
+}
+
+.orca-skill-install-toggle {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+.orca-skill-install-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-10);
+  padding: var(--ms-space-10);
+  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-card);
+}
+
+.orca-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: var(--ms-space-4);
+}
+
+.orca-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  min-width: 0;
+  padding: var(--ms-space-4) var(--ms-space-6);
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-xs);
+  color: var(--ms-fg);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.orca-chip.is-selected {
+  border-color: var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+.orca-chip input[type="checkbox"] {
+  margin: 0;
+  accent-color: var(--ms-primary);
+  flex-shrink: 0;
+}
+
+/* Inline T3 confirmation (same look as the checks log-clean confirmation strip). */
+.orca-confirm-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+  padding: var(--ms-space-8);
+  border: 1px solid var(--ms-danger-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-danger-bg);
+}
+
+.orca-confirm-title {
+  font-size: var(--ms-text-sm);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ms-danger-fg);
+  overflow-wrap: anywhere;
+}
+
+.orca-confirm-desc {
+  margin: 0;
+  font-size: var(--ms-text-xs);
+  line-height: 1.5;
+  color: var(--ms-secondary-fg);
+  overflow-wrap: anywhere;
+}
+
+.orca-confirm-warn {
+  color: var(--ms-danger-fg);
+  font-weight: 600;
+}
+
+/* Up to five differing paths inside the overwrite confirmation. */
+.orca-confirm-diff {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-2);
+}
+
+.orca-confirm-diff li::before {
+  content: "•";
+  margin-right: var(--ms-space-4);
+  color: var(--ms-danger-accent);
+}
+
+/* Conflicts and symlink-blocked skills, each with its own decision (keep / overwrite, copy path). */
+.orca-decision-list {
+  margin: var(--ms-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-4);
+}
+
+.orca-decision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-4) var(--ms-space-8);
+}
+
+.orca-decision > .orca-path {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.orca-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4);
+  margin-left: auto;
+}
+
+/* The "update" tag on an outdated skill chip. */
+.orca-chip-tag {
+  margin-left: auto;
+  padding: 0 var(--ms-space-4);
+  border: 1px solid var(--ms-info-border);
+  border-radius: var(--ms-radius-pill);
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
+  color: var(--ms-info-fg);
+  background: var(--ms-info-bg);
+}
+
+/* Skill language picker: two short options side by side, stacking only on narrow panels. */
+.orca-skill-install-lang {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4) var(--ms-space-8);
+}
+
+.orca-report-names {
+  display: block;
+  margin-top: var(--ms-space-2);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-xs);
+}
+
+/* ── 6. Notices from the worker and the boot placeholder ───────────────────────────────────── */
+.ms-toast.orca-notice-toast {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4) var(--ms-space-8);
+  background: var(--popover, var(--ms-card));
+  color: var(--popover-foreground, var(--ms-card-fg));
+}
+
+.orca-notice-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.orca-boot-state {
+  margin: 8px;
+  max-width: calc(100% - 16px);
+  font-size: var(--ms-text-base);
+  overflow-wrap: anywhere;
+}
+
+.orca-boot-state pre {
+  margin: 0 0 10px;
+  padding: 6px 8px;
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid var(--ms-border);
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-mono);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* ── 6b. Split Control [▶ primary][▾] + #dropdown-layer + Disciplined Toast (Spec §7.5 #3 & #5) ─ */
+.ms-split-actions {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 4px;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.ms-btn.ms-split-primary {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--ms-text-sm);
+  gap: 4px;
+}
+
+.ms-btn.ms-split-caret {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  border-color: var(--ms-control-border);
+  background: var(--ms-card);
+  color: var(--ms-fg);
+  font-size: var(--ms-text-sm);
+}
+
+.ms-btn.ms-split-caret:hover:not(:disabled) {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+}
+
+.ms-split-icon {
+  font-size: 10px;
+  line-height: 1;
+}
+
+.ms-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.ms-dot.is-pulse {
+  animation: ms-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes ms-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.ms-draft-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ms-warning-accent);
+  flex-shrink: 0;
+}
+
+.ms-dropdown-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 70;
+}
+
+.ms-dropdown-menu {
+  position: fixed;
+  z-index: 70;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 196px;
+  max-width: min(256px, calc(100vw - 12px));
+  padding: 4px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-popover);
+  color: var(--ms-popover-fg);
+  box-shadow: var(--ms-shadow-md);
+}
+
+.ms-dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--ms-radius-xs);
+  background: transparent;
+  color: var(--ms-popover-fg);
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-sm);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ms-dropdown-item:hover:not(:disabled),
+.ms-dropdown-item:focus-visible {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+}
+
+.ms-dropdown-item:disabled {
+  color: var(--ms-muted-fg);
+  cursor: not-allowed;
+}
+
+.ms-dropdown-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--ms-border);
+}
+
+.ms-dropdown-check {
+  color: var(--ms-link-fg);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.ms-dropdown-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ms-dropdown-sub {
+  font-family: var(--ms-font-mono);
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--ms-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-dropdown-sub.is-warning {
+  font-family: var(--ms-font-sans);
+  color: var(--ms-warning-fg);
+}
+
+.ms-dropdown-item.is-subitem {
+  padding-left: 18px;
+}
+
+.ms-wt-setup-strip {
+  margin-bottom: var(--ms-space-8);
+}
+
+.ms-placeholder-banner {
+  padding: 6px 8px;
+  border: 1px solid var(--ms-warning-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ms-toast-layer {
+  position: fixed;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 65;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.ms-toast-layer > .ms-toast {
+  position: static;
+  transform: none;
+  left: auto;
+  bottom: auto;
+  max-width: none;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-popover);
+  color: var(--ms-popover-fg);
+  box-shadow: var(--ms-shadow-md);
+  font-size: var(--ms-text-sm);
+}
+
+.ms-toast-layer > .ms-toast.is-success { border-left: 3px solid var(--ms-success-border); }
+.ms-toast-layer > .ms-toast.is-warning { border-left: 3px solid var(--ms-warning-border); }
+.ms-toast-layer > .ms-toast.is-danger  { border-left: 3px solid var(--ms-danger-border); }
+.ms-toast-layer > .ms-toast.is-info    { border-left: 3px solid var(--ms-info-border); }
+
+.ms-toast-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ms-toast-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.ms-toast-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ms-btn.is-sm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--ms-text-xs);
+}
+
+.ms-btn.ms-skill-trigger-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--ms-text-sm);
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container ms-shell (min-width: 380px) {
+  .ms-btn.ms-split-primary,
+  .ms-btn.ms-split-caret,
+  .ms-btn.ms-skill-trigger-btn {
+    height: 30px;
+    min-height: 30px;
+  }
+}
+
+@container ms-shell (max-width: 399px) {
+  .ms-skill-long {
+    display: none;
+  }
+}
+
+@container ms-shell (min-width: 400px) {
+  .ms-skill-short {
+    display: none;
+  }
+
+  .ms-btn.ms-skill-trigger-btn {
+    font-family: var(--ms-font-mono);
+    font-size: var(--ms-text-xs);
+  }
+}
+
+.ms-diff-box {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+}
+
+.ms-diff-add {
+  display: block;
+  padding: 0 3px;
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+  border-radius: 2px;
+}
+
+.ms-diff-del {
+  display: block;
+  padding: 0 3px;
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+  border-radius: 2px;
+}
+
+@container ms-shell (min-width: 360px) {
+  .ms-short-cta {
+    display: none;
+  }
+}
+
+@container ms-shell (max-width: 359px) {
+  .ms-long-cta {
+    display: none;
+  }
+
+  .ms-btn.ms-split-primary {
+    padding: 0 8px;
+  }
+}
+
+/* ── 7. Narrow panes (R3 §6): what board.css and the ≤ 359 px step leave out ─────── */
+@container ms-shell (max-width: 460px) {
+  /* Backend card: a two-row card, not a toolbar button; the narrow .ms-btn step would flatten it to 24 px. */
+  .ms-btn.ms-backend-card {
+    height: auto;
+    min-height: 24px;
+    padding: var(--ms-space-4) var(--ms-space-8);
+  }
+
+  .orca-subview-actions {
+    justify-content: stretch;
+    margin: auto calc(-1 * var(--ms-space-8)) 0 calc(-1 * var(--ms-space-8));
+    padding-right: var(--ms-space-8);
+    padding-left: var(--ms-space-8);
+  }
+
+  .orca-skill-install-panel > .orca-subview-actions {
+    margin: 0 calc(-1 * var(--ms-space-8));
+    padding: var(--ms-space-4) var(--ms-space-8);
+  }
+
+  .orca-subview-actions .ms-btn {
+    flex: 1 1 auto;
+  }
+
+  .orca-choice-detail {
+    padding-left: var(--ms-space-10);
+  }
+
+  .orca-skill-install-panel {
+    padding: var(--ms-space-8);
+  }
+}
+
+@container ms-shell (max-width: 380px) {
+  .orca-steps {
+    flex-direction: column;
+  }
+
+  .orca-chip-grid {
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  }
+}
+
+@container ms-shell (max-width: 359px) {
+  .orca-subview-actions {
+    margin: auto -6px 0 -6px;
+    padding: 6px;
+  }
+
+  .ms-diff-box {
+    font-size: 10.5px;
+    padding: 6px;
+  }
+
+  /* Board card: the primary action spans the row, secondary actions wrap onto the next line. */
+  .ms-board-card-actions > .ms-btn.is-primary {
+    flex-basis: 100%;
+  }
+
+  /* Failed check: copy-diagnostic and fix stack as full-width rows. */
+  .ms-check-step-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ms-check-step-actions .ms-check-step-btn {
+    width: 100%;
+  }
+
+  /* Shared preferences: label and hint on one line, the control on the next. */
+  .ms-pref-row-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--ms-space-2);
+  }
+
+  .ms-pref-segment {
+    align-self: stretch;
+  }
+
+  /* Template cards: actions wrap instead of overflowing. */
+  .ms-tpl-card > .ms-action-row,
+  .ms-action-row.ms-tpl-editor-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .orca-subview-actions .ms-btn,
+  .orca-confirm-strip .ms-btn {
+    flex-basis: 100%;
+  }
+
+  .orca-chip-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .orca-decision {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .orca-decision-actions,
+  .orca-decision-actions .ms-btn {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+
+/* ── 9. WorkRoute tab badge & real-time WorkRoute view (Spec §6.3 / §6.4 / §7.5) ──────────── */
+.ms-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ms-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: var(--ms-radius-pill);
+  border: 1px solid var(--ms-spec-border);
+  background: var(--ms-spec-bg);
+  color: var(--ms-spec-fg);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ms-wr-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-8);
+  min-width: 0;
+}
+
+.ms-wr-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ms-space-6);
+  padding: var(--ms-space-8);
+  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-card);
+  min-width: 0;
+}
+
+.ms-wr-counts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4);
+  min-width: 0;
+}
+
+.ms-wr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: var(--ms-radius-pill);
+  border: 1px solid var(--ms-control-border);
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.ms-wr-pill .ms-pixel-num {
+  color: inherit;
+}
+
+.ms-wr-pill.is-danger {
+  border-color: var(--ms-danger-border);
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+}
+
+.ms-wr-pill.is-warning {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.ms-wr-pill.is-working {
+  border-color: var(--ms-spec-border);
+  background: var(--ms-spec-bg);
+  color: var(--ms-spec-fg);
+}
+
+.ms-wr-pill.is-success {
+  border-color: var(--ms-success-border);
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.ms-wr-pill.is-muted {
+  border-color: var(--ms-control-border);
+  background: var(--ms-muted);
+  color: var(--ms-secondary-fg);
+}
+
+.ms-wr-banner {
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+  font-size: var(--ms-text-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ms-wr-empty {
+  padding: var(--ms-space-12);
+  border: 1px dashed var(--ms-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-card);
+  color: var(--ms-secondary-fg);
+  font-size: var(--ms-text-sm);
+  line-height: 1.5;
+}
+
+.ms-wr-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+  min-width: 0;
+}
+
+.ms-wr-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+  padding: var(--ms-space-8);
+  border: 1px solid var(--ms-border);
+  border-left: 3px solid var(--ms-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-card);
+  color: var(--ms-card-fg);
+  min-width: 0;
+}
+
+.ms-wr-row.is-clickable {
+  cursor: pointer;
+}
+
+.ms-wr-row.is-clickable:hover {
+  background: var(--ms-accent);
+}
+
+.ms-wr-row[data-state="blocked"] { border-left-color: var(--ms-danger-border); }
+.ms-wr-row[data-state="waiting"] { border-left-color: var(--ms-warning-border); }
+.ms-wr-row[data-state="working"] { border-left-color: var(--ms-spec-border); }
+.ms-wr-row[data-state="done"]    { border-left-color: var(--ms-success-border); }
+.ms-wr-row[data-state="stale"]   { border-left-color: var(--ms-border); }
+
+.ms-wr-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-6);
+  min-width: 0;
+}
+
+.ms-wr-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ms-wr-key {
+  font-size: var(--ms-text-sm);
+  font-weight: 700;
+  color: var(--ms-fg);
+  flex-shrink: 0;
+}
+
+.ms-wr-title {
+  font-size: var(--ms-text-sm);
+  font-weight: 600;
+  color: var(--ms-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ms-wr-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  flex-shrink: 0;
+}
+
+.ms-wr-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4) var(--ms-space-6);
+  min-width: 0;
+  font-size: var(--ms-text-xs);
+}
+
+.ms-wr-presence {
+  color: var(--ms-secondary-fg);
+  font-weight: 500;
+}
+
+.ms-wr-sessions {
+  color: var(--ms-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.ms-wr-preempted {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ms-space-6);
+  padding: var(--ms-space-4) var(--ms-space-6);
+  border-radius: var(--ms-radius-xs);
+  border: 1px solid var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+  font-size: var(--ms-text-xs);
+}
+
+.ms-wr-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4);
+  min-width: 0;
+}
+
+.ms-wr-btn {
+  height: 24px;
+  padding: 0 var(--ms-space-8);
+  font-size: var(--ms-text-xs);
+}
+
+.ms-wr-stale-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+  min-width: 0;
+}
+
+.ms-wr-stale-toggle {
+  align-self: flex-start;
+}
+
+.orca-relay-recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ms-space-6);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border-radius: var(--ms-radius-xs);
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-secondary);
+}
+
+/* ── 9. Onboarding Card & topbar guide capsule (v0.2 §5.1–§5.3 / §7.5 #6 / §7.7) ─────────────── */
+.ms-guide-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-secondary);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ms-guide-pill:hover {
+  border-color: var(--ms-ring);
+}
+
+.ms-guide-pill.is-regressed {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.ms-guide-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ms-warning-accent);
+  flex-shrink: 0;
+}
+
+/* Hide Onboarding Card while a detail/create subview occupies `.ms-main`. */
+.ms-main:has([data-feature-tab].is-subview-open, .ms-map-v2-root.is-detail-open) .ms-onboarding {
+  display: none;
+}
+
+.ms-onboarding {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--ms-border);
+  border-radius: 8px;
+  background: var(--ms-card);
+  color: var(--ms-fg);
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.ms-onboarding.is-neutral {
+  padding: 6px 10px;
+}
+
+.ms-onb-neutral-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ms-onb-neutral-text {
+  font-size: 12px;
+  color: var(--ms-secondary-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-onb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-onb-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ms-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ms-onb-progress {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.ms-onb-seg {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ms-border);
+}
+
+.ms-onb-seg.is-done {
+  background: var(--ms-success-accent);
+}
+
+.ms-onb-seg.is-current {
+  background: var(--ms-primary);
+}
+
+.ms-onb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ms-onb-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.ms-onb-desc {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--ms-secondary-fg);
+  min-width: 0;
+}
+
+.ms-onb-hint {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ms-muted-fg);
+  min-width: 0;
+}
+
+.ms-onb-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.ms-onb-sm {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.ms-onboarding .ms-btn:not(.is-primary):not(.is-ghost) {
+  border-color: var(--ms-control-border);
+}
+
+.ms-onb-opts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ms-onb-select {
+  flex: 1 1 120px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-size: 11px;
+}
+
+.ms-onb-lang-seg {
+  display: inline-flex;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--ms-bg);
+  flex-shrink: 0;
+}
+
+.ms-onb-lang-btn {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  background: transparent;
+  color: var(--ms-secondary-fg);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ms-onb-lang-btn.is-active {
+  background: var(--ms-accent);
+  color: var(--ms-accent-fg);
+  font-weight: 600;
+}
+
+.ms-onb-callout-success {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-success-border);
+  border-radius: 6px;
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.ms-onb-callout-success .ms-onb-desc {
+  color: var(--ms-success-fg);
+}
+
+.ms-onb-err {
+  padding: 4px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--ms-danger-border);
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+  font-size: 11px;
+}
+
+.ms-onb-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+}
+
+.ms-onb-diff-list {
+  margin: 0;
+  padding: 4px 8px;
+  list-style: none;
+  border-radius: 4px;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-mono);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Stage 2: compact 2x2 backend grid (stays <= 220px at 320/380/460px) */
+.ms-backend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ms-backend-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: 6px;
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ms-backend-card:hover {
+  border-color: var(--ms-ring);
+}
+
+.ms-backend-card.is-selected {
+  border-color: var(--ms-primary);
+  box-shadow: inset 0 0 0 1px var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+.ms-backend-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ms-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.ms-onb-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid var(--ms-control-border);
+  background: var(--ms-secondary);
+  color: var(--ms-secondary-fg);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ms-onb-badge.is-success {
+  border-color: var(--ms-success-border);
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.ms-onb-badge.is-warning {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.ms-onb-badge.is-danger {
+  border-color: var(--ms-danger-border);
+  background: var(--ms-danger-bg);
+  color: var(--ms-danger-fg);
+}
+
+/* Stage 4: failing-only core check rows (<= 3 rows) */
+.ms-onb-check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ms-onb-check-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 6px;
+  border: 1px solid var(--ms-border);
+  border-radius: 6px;
+  background: var(--ms-bg);
+  min-width: 0;
+}
+
+.ms-onb-check-info {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ms-onb-check-title {
+  font-size: 11.5px;
+  color: var(--ms-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Stage 3 short/long CTA breakpoint (spec §5.2 / §7.5 #2: <=359px uses short CTA) */
+.ms-onb-short-cta {
+  display: none;
+}
+
+@container ms-shell (max-width: 359px) {
+  .ms-onboarding {
+    padding: 7px 8px;
+  }
+
+  .ms-onb-long-cta {
+    display: none;
+  }
+
+  .ms-onb-short-cta {
+    display: inline;
+  }
+
+  .ms-ws-select {
+    min-width: 48px;
+  }
+
+  .ms-guide-pill {
+    height: 21px;
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+}
+
+/* Checks & Settings permanent onboarding reentry bar */
+.ms-onb-reentry-card {
+  padding: 8px 10px;
+}
+
+.ms-onb-reentry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ms-onb-reentry-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ms-fg);
+}
+
+.ms-onb-reentry-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── 10. New Demand Inline Dual Cards & Quick Skill Float (Issue #21, Spec §7.5 #2 & #7 / §7.7) ─ */
+.ms-demand-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-bg);
+  min-width: 0;
+}
+
+.ms-demand-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-demand-heading {
+  font-size: var(--ms-text-sm);
+  font-weight: 600;
+  color: var(--ms-fg);
+}
+
+.ms-demand-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-demand-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-card);
+  color: var(--ms-fg);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  height: auto;
+}
+
+.ms-demand-card:hover {
+  border-color: var(--ms-ring);
+}
+
+.ms-demand-card.is-selected {
+  border-color: var(--ms-primary);
+  box-shadow: inset 0 0 0 1px var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+.ms-demand-name {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ms-fg);
+}
+
+.ms-demand-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ms-muted-fg);
+}
+
+.ms-demand-chain {
+  font-family: var(--ms-font-mono);
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--ms-secondary-fg);
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.ms-chain-step {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.ms-chain-token {
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.ms-chain-token.is-lead {
+  color: var(--ms-link-fg);
+}
+
+.ms-chain-arrow {
+  display: inline-block;
+  white-space: nowrap;
+  margin: 0 3px;
+  color: var(--ms-secondary-fg);
+}
+
+.ms-demand-secondary-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.ms-demand-bug-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ms-radius-xs);
+  background: transparent;
+  color: var(--ms-link-fg);
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.ms-demand-bug-link:hover {
+  text-decoration: underline;
+}
+
+.ms-demand-bug-link.is-selected {
+  border-color: var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+.ms-demand-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-demand-textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 66px;
+  padding: 7px 8px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-sm);
+  line-height: 1.5;
+  resize: none;
+  overflow: hidden;
+}
+
+.ms-demand-textarea::placeholder {
+  color: var(--ms-muted-fg);
+}
+
+.ms-demand-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+@container ms-shell (max-width: 359px) {
+  .ms-demand-panel {
+    padding: 6px;
+  }
+
+  .ms-demand-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ms-demand-card {
+    padding: 7px 8px;
+    gap: 3px;
+  }
+}
+
+.ms-quick-skill-trigger {
+  font-family: var(--ms-font-mono);
+  font-weight: 700;
+}
+
+.ms-quick-skill-float {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-quick-skill-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 6px;
+  background: var(--ms-bg);
+  border-bottom: 1px solid var(--ms-border);
+}
+
+.ms-quick-skill-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-quick-skill-title {
+  margin: 0;
+  font-size: var(--ms-text-sm);
+  font-weight: 600;
+  color: var(--ms-fg);
+}
+
+.ms-quick-skill-input {
+  width: 100%;
+  flex: none;
+  min-width: 0;
+  border-color: var(--ms-control-border);
+}
+
+.ms-quick-skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ms-quick-skill-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-card);
+  color: var(--ms-fg);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  height: auto;
+}
+
+.ms-quick-skill-item:hover,
+.ms-quick-skill-item.is-active {
+  border-color: var(--ms-primary);
+  background: var(--ms-secondary);
+}
+
+.ms-quick-skill-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ms-quick-skill-cmd {
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-sm);
+  font-weight: 600;
+  color: var(--ms-link-fg);
+  overflow-wrap: anywhere;
+}
+
+.ms-quick-skill-desc {
+  font-size: var(--ms-text-xs);
+  line-height: 1.4;
+  color: var(--ms-muted-fg);
+  overflow-wrap: anywhere;
+}
+
+.ms-quick-skill-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px dashed var(--ms-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-card);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-name: none !important;
+    animation-duration: 0.001s !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

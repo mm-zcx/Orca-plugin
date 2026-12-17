@@ -1,0 +1,65 @@
+MIT License
+
+Copyright (c) 2026 mm-zcx
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--------------------------------------------------------------------------------
+Third-party notices
+--------------------------------------------------------------------------------
+
+This plugin is an Orca port of third-party open-source work. The components
+listed below keep their own licenses and copyright notices. Where a license
+requires it, the notice is reproduced or shipped alongside the component.
+
+1. MattSkillsDeck (dsh-mattpocock-skills-deck)
+   Source: https://github.com/mm-zcx/dsh-mattpocock-skills-deck
+   License: MIT, Copyright (c) 2026 王辰浩
+   The plugin's prebuilt bundles in bundle/ and panel/ are built from code
+   derived from this source and maintained in this repository
+   (decision ADR-0001, docs/adr/0001-detach-from-upstream-orca-native.md).
+
+2. mattpocock/skills
+   Source: https://github.com/mattpocock/skills
+   License: MIT, Copyright (c) 2026 Matt Pocock
+   The skill directories in skills/ and skills-zh/ are copied from the
+   bundled-skills distribution of MattSkillsDeck; the original license text is
+   shipped at skills/LICENSE.
+
+3. npm packages compiled into bundle/ and panel/
+   The exact resolved set and versions are recorded in
+   packages/mattpocock-deck/package-lock.json. The direct dependencies are:
+
+     @modelcontextprotocol/sdk 1.32.2      MIT
+     dsh-log 0.4.1                         MIT
+     react 19.3.1                          MIT
+     react-dom 19.3.1                      MIT
+     yaml 2.9.1                            ISC
+     zod 3.25.76                           MIT
+
+   Among their transitive dependencies, the packages that are not MIT or ISC
+   licensed are:
+
+     fast-uri 3.1.9                        BSD-3-Clause
+     qs 6.17.2                             BSD-3-Clause
+     json-schema-typed 8.0.2               BSD-2-Clause
+
+4. Build-time only packages (not shipped)
+   esbuild 0.28.2 (MIT) and typescript 5.9.3 (Apache-2.0) are used to produce
+   the bundles and are not distributed with this plugin.

@@ -1,0 +1,249 @@
+{
+  "schemaVersion": 1,
+  "upstreamRepo": "https://github.com/mattpocock/skills",
+  "version": "v1.3.2",
+  "updatedAt": "2026-12-14",
+  "expectedSkillCount": 27,
+  "trees": {
+    "en": {
+      "dir": "plugins/mattpocock-deck/skills",
+      "metaFiles": [
+        "LICENSE",
+        "README.md",
+        "VERSION"
+      ],
+      "fileCount": 83,
+      "treeSha256": "e1eccf0bfa85a1358d8cd6aa562e7437cf80f46f1614d4ba75fa42b4603f5547",
+      "skills": {
+        "ask-matt": {
+          "fileCount": 3,
+          "sha256": "70c59ebfe4f83b849b84ef5a4507bd29b45e8ec7a6b7fa1ed770d68d00334f0c"
+        },
+        "code-review": {
+          "fileCount": 2,
+          "sha256": "cd5bdf2afe1680d10150ae58abacbc32e7a11d034be76c7ef6fad58546ce85e3"
+        },
+        "codebase-design": {
+          "fileCount": 4,
+          "sha256": "61f4936a45f334e894fe4c7e9b1bbaf509c1b451c2f8bddf91e563ac6ae82422"
+        },
+        "diagnosing-bugs": {
+          "fileCount": 3,
+          "sha256": "29faf0d352422aa58beb0ce4666a49bdfdd5d2cc065c9dfe9be7b7e89fbdf584"
+        },
+        "domain-modeling": {
+          "fileCount": 4,
+          "sha256": "18a9314d338b8135e4108d1d31d2fd57ad289cf8bf31d2acd6a6f3053ac22a38"
+        },
+        "grill-me": {
+          "fileCount": 2,
+          "sha256": "14c292fe16c0aed833cbbabb0983515c8d665fb6061d9755b13dba870363323b"
+        },
+        "grill-with-docs": {
+          "fileCount": 2,
+          "sha256": "2dff19547f0f72000f8b88868e21b7d76c27cf5c7ececc6edf4042bbe06157ac"
+        },
+        "grilling": {
+          "fileCount": 2,
+          "sha256": "27f71f106a7062691b2982d4f847304a62930ebed8b50734f4d4fd498d60afa8"
+        },
+        "handoff": {
+          "fileCount": 2,
+          "sha256": "77c2607c751b7c522e0208ab113ba4949f8267610d6061323c7ccd3ace21d7da"
+        },
+        "implement": {
+          "fileCount": 2,
+          "sha256": "72f446ef5b35d3df73c21b574ba2ae50ab3d02fc5d4da44b80f27ce13e7dc18d"
+        },
+        "implement-spec": {
+          "fileCount": 2,
+          "sha256": "8213d0e2ecc3415d20b199fdab2b90b08b72e8b175d5f9720ae118ec3ad880cd"
+        },
+        "improve-codebase-architecture": {
+          "fileCount": 3,
+          "sha256": "8d02654da91dea62336b390b4c77031629840aec40d604aa6aa08e78df98d7ea"
+        },
+        "pr": {
+          "fileCount": 3,
+          "sha256": "fd6364a4c6714b4978b23abcbb170eaddeb99da87f2efee1f6e9baf9dfc2a446"
+        },
+        "prototype": {
+          "fileCount": 4,
+          "sha256": "c4efd5e0f1c302b6225be83e8e42abdb05e13fde900484e4e2240e90b4e83eb6"
+        },
+        "research": {
+          "fileCount": 2,
+          "sha256": "f2d6425b15cf3100d5c3eb4305a8e817174b8e5fa1fde6e06ad4b61321c32a60"
+        },
+        "retro": {
+          "fileCount": 2,
+          "sha256": "09c4f9fe72fc5bc8e486a2bbb32dd785ca6264c56a53dd1bf9a334af72586efd"
+        },
+        "setup-matt-pocock-skills": {
+          "fileCount": 8,
+          "sha256": "4aa547575b8599f0256ea494904a30cd2b19bdb4fc275bcfb564e58cd713d788"
+        },
+        "tdd": {
+          "fileCount": 4,
+          "sha256": "aaed5857190bc8088332725c9c8deecf560744f6f7ef0bdfccf4bdf3fe678c16"
+        },
+        "teach": {
+          "fileCount": 6,
+          "sha256": "9aaf696786348313963552e446415c67fdd8129276b61f02be6dcedb208cd381"
+        },
+        "to-questionnaire": {
+          "fileCount": 2,
+          "sha256": "560491db9f48174ca9f7b5dd1444bc9c3cb7ac2d9e3e673e48289ef3221f164e"
+        },
+        "to-spec": {
+          "fileCount": 2,
+          "sha256": "f525dab8b9bd3961aa4813d8568ef6184f6e24aad5a020e129165ca6c220f836"
+        },
+        "to-tickets": {
+          "fileCount": 2,
+          "sha256": "6eccfac132d92b949821d154679adc7f597bfc3e8c929f3c03786b92f91b961f"
+        },
+        "triage": {
+          "fileCount": 4,
+          "sha256": "9c6b69d13831d354c1a62eaa047e3160617f9b035d411555268a343b51e96a0c"
+        },
+        "wait-what": {
+          "fileCount": 2,
+          "sha256": "7eb4f8dd850b68708fb62fe2d7486b633246bd388e745f6cb6744d47b7a73b2c"
+        },
+        "wayfinder": {
+          "fileCount": 2,
+          "sha256": "62a0ab7262d40119da048328a71aeadaeaa21a4049ee9268d14500921bb6e257"
+        },
+        "wizard": {
+          "fileCount": 3,
+          "sha256": "8fd93e38124bf81ad439231ba8af833b462ca9719c62373c87f25b06f6be776e"
+        },
+        "writing-for-agents": {
+          "fileCount": 3,
+          "sha256": "dc53f07d1f662137317789b9b5d74cfcc26dbcfc15038a7faf676c844d8638e8"
+        }
+      }
+    },
+    "zh": {
+      "dir": "plugins/mattpocock-deck/skills-zh",
+      "metaFiles": [
+        "GLOSSARY.md",
+        "README.md"
+      ],
+      "fileCount": 52,
+      "treeSha256": "23c7a2265cfa91e02e8ef1c679ef984ce179d9ebe9ec8bdac80e3e5de7ffc24c",
+      "skills": {
+        "ask-matt": {
+          "fileCount": 2,
+          "sha256": "6a0751efa1140118d322ccef8e30560099197bf7b6a0334b0ce71865d4cbef61"
+        },
+        "code-review": {
+          "fileCount": 1,
+          "sha256": "e71e174f48e9e53acbdeff2be8f0ce9b71cc9aac24aa2d6255eaf42d0eb09f28"
+        },
+        "codebase-design": {
+          "fileCount": 3,
+          "sha256": "d9437a6bdd19b445706b6df780c01546dc6b5b49fe2eae45255773e2d1fb3221"
+        },
+        "diagnosing-bugs": {
+          "fileCount": 1,
+          "sha256": "d9a282635b51d059c59ee45280515f429380db4352dac81342149d2705db9844"
+        },
+        "domain-modeling": {
+          "fileCount": 3,
+          "sha256": "ca058b24f5eef165c23963680e8c6921a22a75484636552e34777259c9305975"
+        },
+        "grill-me": {
+          "fileCount": 1,
+          "sha256": "df0a608bbfb10d80483c5cd1f6c64d083407fd2d9d3af627f291490182a7e908"
+        },
+        "grill-with-docs": {
+          "fileCount": 1,
+          "sha256": "466ff293615f4640ed8e53d978e8130c85e1609f43a61127ef577faed765158b"
+        },
+        "grilling": {
+          "fileCount": 1,
+          "sha256": "415f895af9268844e61b52f6a53054ccf963fda67dbae4f477b5c356a2aae13f"
+        },
+        "handoff": {
+          "fileCount": 1,
+          "sha256": "6ce2ca3d4e69e6fde95bfa899aab57bd0069f2677528deb0a77e06926dcc9830"
+        },
+        "implement": {
+          "fileCount": 1,
+          "sha256": "d2195f7034bd9f6e47e6e5fb82fae59d90370970e519b274e0903d6336db1296"
+        },
+        "implement-spec": {
+          "fileCount": 1,
+          "sha256": "24685393030a0c73d19f065f5b8151084e1c733cf3f2eeeee61915c8aea63194"
+        },
+        "improve-codebase-architecture": {
+          "fileCount": 2,
+          "sha256": "fb0c43bba9cd9d4ac413de941deea1f35ee44926060e9aa12d79e47f6889ca75"
+        },
+        "pr": {
+          "fileCount": 2,
+          "sha256": "c5d91c79f80d45673b91e6d61bf33849c10444fb2eda6e753d6fecc3eca59fde"
+        },
+        "prototype": {
+          "fileCount": 3,
+          "sha256": "c6120826f8ea4f0c9ba762a69568dc9d54437818a8a49ba6e1cfc9200c5e9165"
+        },
+        "research": {
+          "fileCount": 1,
+          "sha256": "ff762d896336975b23c21ffeb59195c3af60d35d49e661e310de2559ae9e72b8"
+        },
+        "retro": {
+          "fileCount": 1,
+          "sha256": "1d7758c3c32ae9653e205970c2fa6b18c53caa257b21e38f33c707d3c64a5254"
+        },
+        "setup-matt-pocock-skills": {
+          "fileCount": 6,
+          "sha256": "09ff22e56e7c7ec60e1f24a779a6bdf1d4a6a4c72e691b2d49fdd4dcada7b2b6"
+        },
+        "tdd": {
+          "fileCount": 3,
+          "sha256": "83a75213a2f6cc8ba669ca96094c2de070e8568c8ce8925c7990a3bb3945d217"
+        },
+        "teach": {
+          "fileCount": 5,
+          "sha256": "ebc4d5e40a4e68743e086721d81ae1ad8cf3c57ac3f20f5d3c10a72e629247c5"
+        },
+        "to-questionnaire": {
+          "fileCount": 1,
+          "sha256": "01217db9bd06779806821fa4e0ea31b4f90bb57a1d952eb47a91b448410fea74"
+        },
+        "to-spec": {
+          "fileCount": 1,
+          "sha256": "b759ba161fbb412363a3c4a28cee94c73f6d676d24908907e9091aef89bed73f"
+        },
+        "to-tickets": {
+          "fileCount": 1,
+          "sha256": "8ae55dbde4ef38ec2f76967f59d07f8c8327ac103191160b4e9d212327020dc0"
+        },
+        "triage": {
+          "fileCount": 3,
+          "sha256": "dd4beab6ed3450c75019f8ece73517e1ab70725ab2bacb4997b0b7baef71193d"
+        },
+        "wait-what": {
+          "fileCount": 1,
+          "sha256": "f3dad6d0b7f29d20662baacc6079a0af33286931c7067934080c7740eb846679"
+        },
+        "wayfinder": {
+          "fileCount": 1,
+          "sha256": "ce0de2844d9784954bd1441995e1245e483a914926f5348626d916d660abd353"
+        },
+        "wizard": {
+          "fileCount": 1,
+          "sha256": "815d19a065bb15fd44a689b2dbb2354302631e5d03530ec813083ba3eb3fabcb"
+        },
+        "writing-for-agents": {
+          "fileCount": 2,
+          "sha256": "853dfcd0d13d1812e045f2f5a6a9a253bb330989f86def8b74367a1519d551b2"
+        }
+      }
+    }
+  },
+  "combinedSha256": "45a49806333068e3f7ac8fe92d16bbf2ee0169b9bc52b5268d26fbb3ebc003f9"
+}
