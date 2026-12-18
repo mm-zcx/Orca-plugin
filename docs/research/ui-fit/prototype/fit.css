@@ -1,0 +1,801 @@
+/* fit.css —— 贴合波 W-01…W-17 的粗样覆盖层（prototype only, never shipped）
+ *
+ * 规则来源：/tmp/orca-deck-ui/baseline/work/resolution-40.md §二（token）、§三（结构）、§六（例外）；
+ * 宿主数值：notes/docs/research/ui-fit/host-visual-language.md §3；
+ * 发现编号：review-shell-controls.md S-xx、review-pages.md P-xx。
+ * 约定：优先改 EXISTING custom property 的值；`#root` 前缀只用来赢 specificity（窄容器查询里的 `.ms-topbar .ms-btn:not(.is-icon)` 等）。
+ * 所有 16px 图标为内联 Lucide 路径（stroke 2），通过 mask 着色 currentColor，不加依赖。
+ */
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-01 边框 token（S-01, S-06, S-11, S-14, S-16, S-17）
+ * `--ms-control-border` 原为 border 30% + muted-fg 的 color-mix（实测 #8e8e8e / rgba(174,174,174,.72)）
+ * → 输入类用 var(--orca-input)（#e5e5e5 / #ffffff26）；按钮/分隔保留 var(--orca-border)（#e5e5e5 / #ffffff12）。
+ * 卡片边框 50% 透明（宿主 Card: border-border/50）。
+ * ════════════════════════════════════════════════════════════════════ */
+#root,
+:root {
+  --ms-control-border: var(--orca-input, #e5e5e5);
+  --ms-border: var(--orca-border, #e5e5e5);
+  --ms-card-border: color-mix(in srgb, var(--orca-border, #e5e5e5) 50%, transparent);
+  --ms-ring: var(--orca-ring, #a1a1a1);
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-02 字号 / 字重（S-02, S-14, S-16, S-18, S-20, P-08, P-16）
+ * xs 11 / sm 12 / base 13 → 只有 12 / 14 / 16；600 只给标题。
+ * ≤460：控件 12；≥520（含 600）：控件 14。正文 14（卡片次级文本保持 12，§六例外）。
+ * ════════════════════════════════════════════════════════════════════ */
+#root,
+:root {                       /* tokens.css 用 :root[data-theme="light"] (0,1,1) 定义字号，这里必须带 #root 才能赢 */
+  --ms-text-xs: 12px;
+  --ms-text-sm: 12px;
+  --ms-text-base: 14px;
+  --ms-text-md: 14px;
+  --ms-text-lg: 16px;
+}
+@container ms-shell (min-width: 520px) {
+  :root { --ms-text-sm: 14px; }
+}
+#root .ms-pixel-badge,
+#root .ms-capsule-chip,
+#root .ms-seg-btn.is-active,
+#root .ms-board-label-chip.is-active,
+#root .ms-tab-count,
+#root .ms-dropdown-check {
+  font-weight: 500;
+}
+#root .ms-pixel-card-title { font-weight: 600; }        /* 600 只留标题 */
+#root .ms-wr-title { font-weight: 600; }
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-03 圆角（S-06, S-11, S-12, S-14, S-16, S-17, S-18, S-27）
+ * 控件 8；页签行 / 分段控件容器 10（= var(--orca-radius)）；卡片 14；Badge 全圆。
+ * ════════════════════════════════════════════════════════════════════ */
+:root {
+  --ms-radius-xs: 8px;
+  --ms-radius-sm: 8px;
+  --ms-radius-md: 14px;
+  --ms-radius-lg: 14px;
+  --ms-radius-groove: var(--orca-radius, 10px);
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-04 间距（S-05, P-06, P-11）：4px 步进；卡片 padding 6/8，卡间距 6；顶栏 gap 6。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-topbar { gap: 6px; padding: 4px 8px; min-height: 36px; }         /* S-05: 36 = 28 + 4·2 */
+#root .ms-main { padding: 8px 8px 8px; }                                    /* P-11: 10/10/16 → 8/8/8 */
+#root .ms-pixel-card { padding: 6px 8px; gap: 6px; }                        /* P-06: 10/12 → 6/8 */
+#root .ms-board-ticket-list { gap: 6px; }                                   /* P-11: 8 → 6 */
+#root .ms-board-filters { margin-bottom: 6px; }
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-05 动效 + 阴影（S-03, S-27, S-29, S-32）
+ * 150ms cubic-bezier(.4,0,.2,1)；shadow-xs / shadow-sm / floating 用宿主实测值。
+ * ════════════════════════════════════════════════════════════════════ */
+:root {
+  --ms-shadow-xs: 0 1px 2px #0000000d;
+  --ms-shadow-sm: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a;
+  --ms-shadow-md: 0 10px 24px #0000002e;            /* --shadow-floating */
+  --ms-shadow-notice: 0 16px 24px -8px #00000047, 0 3px 8px #0000001f;  /* 近似 --notice-shadow */
+  --ms-motion: 150ms cubic-bezier(.4, 0, .2, 1);
+}
+#root :is(.ms-btn, .ms-tab, .ms-seg-btn, .ms-capsule-chip, .ms-pixel-card, .ms-pixel-chip, .ms-pixel-badge, .ms-dropdown-item, .ms-sync-badge, .ms-guide-pill) {
+  transition: background-color var(--ms-motion), border-color var(--ms-motion), color var(--ms-motion), box-shadow var(--ms-motion);
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-06 暗色背景 + 链接色 + 未映射变量（S-04, S-36）
+ * 暗色面板底 #0a0a0a（--orca-background）比宿主每个面都深一档 → 试 var(--orca-card) #171717（待看图裁决）。
+ * 链接 #79c0ff → #4493f8。接 --orca-radius / --orca-destructive-foreground。
+ * ════════════════════════════════════════════════════════════════════ */
+:root:is(.dark, [data-theme="dark"]) {
+  --ms-bg: var(--orca-card, #171717);
+  --ms-card: var(--orca-card, #171717);
+  --ms-link-fg: #4493f8;
+  --ms-shadow-xs: 0 1px 2px #0000000d;      /* 暗色原为 none（tokens.css:153）→ 宿主暗色同样有 shadow-xs */
+}
+:root:not(.dark):not([data-theme="dark"]) { --ms-link-fg: #0969da; }
+/* 对照用：--ob 截图保留原底色（html[data-mpd-ob]），用于与 --orca-card 底并排比较 */
+html[data-mpd-ob][data-mpd-ob] { --ms-bg: var(--orca-background) !important; }
+#root .ms-btn.is-danger {
+  background: var(--orca-destructive, #e40014);
+  color: var(--orca-destructive-foreground, #ffffff);
+  border-color: transparent;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-07 等宽字体退出非代码文本（P-09）：chip / num / 路径 / 下拉副标题 → sans，保留 tabular-nums。
+ * 代码块、行内 code、色值输入框保持等宽。
+ * ════════════════════════════════════════════════════════════════════ */
+#root :is(.ms-pixel-chip, .ms-pixel-num, .ms-pixel-font, .ms-dropdown-sub, .ms-wr-presence, .ms-wr-key, .orca-path, .ms-logs-dir-row code.path) {
+  font-family: var(--ms-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+#root .ms-dropdown-sub.is-warning { font-family: var(--ms-font-sans); }
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-08 焦点环（S-15）：outline 2px + offset 1px → 3px、ring 50%、offset 0，边框同色（宿主 ring-[3px] ring-ring/50）。
+ * ════════════════════════════════════════════════════════════════════ */
+#root :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--orca-ring, #a1a1a1) 50%, transparent);
+  outline-offset: 0;
+  border-color: var(--orca-ring, #a1a1a1);
+}
+#root .ms-btn:focus-visible { outline-offset: 0; }
+/* P-10 拆分钮里的文字字形「▶」→ Lucide play 16px stroke 2（字形用 font-size:0 藏掉） */
+#root .ms-split-icon {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  font-size: 0;
+  line-height: 0;
+  background-color: currentColor;
+  -webkit-mask: var(--lucide-play) center / contain no-repeat;
+  mask: var(--lucide-play) center / contain no-repeat;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * 图标工具：16px Lucide 线性图标（stroke 2）= mask 着色 currentColor
+ * ════════════════════════════════════════════════════════════════════ */
+#root :is([data-mpd-icon], .ms-mpd-icon, .ms-quick-skill-trigger, .ms-prefs-anchor > .ms-btn.is-icon, .ms-btn.is-pinned, .ms-split-caret, .ms-toast-msg, .ms-topbar [data-testid="refresh-btn"])::before {
+  content: "";
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+:root {
+  --lucide-terminal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='4 17 10 11 4 5'/%3E%3Cline x1='12' x2='20' y1='19' y2='19'/%3E%3C/svg%3E");
+  --lucide-sliders: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cline x1='21' x2='14' y1='4' y2='4'/%3E%3Cline x1='10' x2='3' y1='4' y2='4'/%3E%3Cline x1='21' x2='12' y1='12' y2='12'/%3E%3Cline x1='8' x2='3' y1='12' y2='12'/%3E%3Cline x1='21' x2='16' y1='20' y2='20'/%3E%3Cline x1='12' x2='3' y1='20' y2='20'/%3E%3Cline x1='14' x2='14' y1='2' y2='6'/%3E%3Cline x1='8' x2='8' y1='10' y2='14'/%3E%3Cline x1='16' x2='16' y1='18' y2='22'/%3E%3C/svg%3E");
+  --lucide-ellipsis: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='1'/%3E%3Ccircle cx='19' cy='12' r='1'/%3E%3Ccircle cx='5' cy='12' r='1'/%3E%3C/svg%3E");
+  --lucide-chevron-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --lucide-palette: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='13.5' cy='6.5' r='.5' fill='black'/%3E%3Ccircle cx='17.5' cy='10.5' r='.5' fill='black'/%3E%3Ccircle cx='8.5' cy='7.5' r='.5' fill='black'/%3E%3Ccircle cx='6.5' cy='12.5' r='.5' fill='black'/%3E%3Cpath d='M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z'/%3E%3C/svg%3E");
+  --lucide-lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='11' x='3' y='11' rx='2' ry='2'/%3E%3Cpath d='M7 11V7a5 5 0 0 1 10 0v4'/%3E%3C/svg%3E");
+  --lucide-refresh: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3Cpath d='M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16'/%3E%3Cpath d='M8 16H3v5'/%3E%3C/svg%3E");
+  --lucide-play: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='6 3 20 12 6 21 6 3'/%3E%3C/svg%3E");
+  --lucide-info: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E");
+  --lucide-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
+  --lucide-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
+  --lucide-x: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m15 9-6 6'/%3E%3Cpath d='m9 9 6 6'/%3E%3C/svg%3E");
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-09 顶栏六件套（S-05…S-11, S-36）
+ * 宿主 right-header：36 行高，16px 线性图标按钮无边框，激活态 --secondary 圆角方块。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-topbar {
+  gap: 6px;
+  padding: 4px 8px;
+  min-height: 36px;
+  background: var(--ms-card);
+}
+/* S-11 工作区 select：h26 r6 深边 → h32 r8 px12 border --orca-input shadow-xs */
+#root .ms-ws-select {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--orca-input);
+  border-radius: 8px;
+  background: var(--ms-bg);
+  box-shadow: var(--ms-shadow-xs);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  min-width: 84px;             /* 保持 base.css 的 flex: 1 1 0 / min 84：顶栏其余六件按 28 px 改形后 380 刚好装下 */
+  max-width: 180px;
+  flex: 1 1 0;
+  text-overflow: ellipsis;
+}
+#root .ms-topbar { gap: 4px; }   /* 宿主工具栏项间距 gap-1 */
+/* 顶栏里的非主要按钮 = 工具栏 ghost（S-06）：h28 r8 透明无边框，hover --orca-accent */
+#root .ms-topbar .ms-btn:not(.is-icon):not(.is-primary),
+#root .ms-board-filters .ms-btn.is-ghost,
+#root .ms-btn.is-ghost {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ms-fg);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  box-shadow: none;
+}
+#root .ms-topbar .ms-btn:not(.is-icon):not(.is-primary):hover,
+#root .ms-btn.is-ghost:hover {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+  border-color: transparent;
+}
+/* S-07 跟随/固定：成功/警告色元组 → 中性 outline + 6px --orca-primary 圆点；固定 = 弱化文字 + Lucide lock */
+#root .ms-btn.is-follow,
+#root .ms-btn.is-pinned {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+}
+#root .ms-btn.is-follow::before {
+  content: "";
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--orca-primary);
+}
+#root .ms-btn.is-pinned { color: var(--orca-muted-foreground); }
+#root .ms-btn.is-pinned::before { content: ""; --icon: var(--lucide-lock); }
+/* S-08 引导胶囊：h22 带边框 11/600 → h26 px8 12/500 无边框 bg --orca-secondary；回归文字 warning */
+#root .ms-guide-pill {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  gap: 6px;
+}
+#root .ms-guide-pill .ms-guide-dot { display: none; }      /* S-08：去掉常驻琥珀点，进度改由 variant.js 放入的 4 段小条表达 */
+#root .ms-guide-pill > span:not(.ms-guide-dot) { display: inline-flex; align-items: center; gap: 6px; }
+#root .ms-guide-seg { display: inline-flex; gap: 2px; }
+#root .ms-guide-seg i { display: block; width: 6px; height: 6px; border-radius: 2px; background: var(--orca-muted-foreground); opacity: 0.35; }
+#root .ms-guide-seg i.is-on { background: var(--orca-primary); opacity: 1; }
+#root .ms-guide-pill.is-regressed { color: var(--ms-warning-fg); }
+/* S-10 同步徽章：h24 带边框 11 → h22 px8 12/500 bg --orca-secondary，透明边，6px 圆点；≥360 显示文字 */
+#root .ms-sync-badge {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+}
+#root .ms-sync-dot { width: 6px; height: 6px; }
+#root .ms-sync-badge.is-loading .ms-sync-dot { background: var(--orca-muted-foreground); }
+#root .ms-sync-badge.is-reconnecting,
+#root .ms-sync-badge.is-disconnected,
+#root .ms-sync-badge.is-degraded { border-color: transparent; }
+/* ≤460 仍按 narrow-pane.css 只留圆点（S-10 实测态）；≥460 显示文字 */
+@container ms-shell (min-width: 460px) {
+  #root .ms-sync-label { display: inline; }
+}
+/* S-06 窄容器（<460）：顶栏「更新」文字钮 → refresh-cw 图标钮（宿主窄工具栏做法），给工作区选择让出 24 px */
+@container ms-shell (max-width: 459px) {
+  #root .ms-topbar .ms-btn[data-testid="refresh-btn"]:not(.is-icon):not(.is-primary) { width: 28px; padding: 0; font-size: 0; justify-content: center; }
+  #root .ms-topbar .ms-btn[data-testid="refresh-btn"]::before { content: ""; --icon: var(--lucide-refresh); }
+}
+@container ms-shell (min-width: 460px) {
+  #root .ms-topbar .ms-btn[data-testid="refresh-btn"]::before { content: none; }
+}
+/* S-09 图标按钮：24 带边框 → 28×28 无边框；「/」字形的快捷技能触发器 → Lucide terminal；偏好 → sliders-horizontal 16px stroke 2 */
+#root .ms-topbar .ms-btn.is-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ms-fg);
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0;               /* 隐藏「/」文字与 13px 旧 svg */
+}
+#root .ms-topbar .ms-btn.is-icon .ms-ico { display: none; }
+#root .ms-topbar .ms-btn.is-icon:hover { background: var(--orca-accent); }
+#root .ms-topbar .ms-btn.is-icon.is-active { background: var(--orca-secondary); }   /* 激活态 = 宿主 right-header 灰方块 */
+#root .ms-quick-skill-trigger::before { content: ""; --icon: var(--lucide-terminal); }
+#root .ms-prefs-anchor > .ms-btn.is-icon::before { content: ""; --icon: var(--lucide-sliders); }
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-11 页签行：下划线 → 凹槽 pill；计数 → 中性 Badge（S-12, S-13）
+ * 宿主 Tabs：list 36 p-[3px] r10 bg --muted；trigger r8 px-2 py-1 12/500（≥600: 14/500），激活 bg --background + 1px --border。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-tabbar {
+  margin: 0 8px;
+  padding: 3px;
+  gap: 2px;
+  min-height: 36px;
+  border-bottom: 0;
+  border-radius: var(--ms-radius-groove);
+  background: var(--orca-muted);
+  overflow-x: auto;
+}
+#root .ms-tab {
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-bottom: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--orca-muted-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  line-height: 1.25;
+}
+#root .ms-tab:hover { color: var(--orca-foreground); background: color-mix(in srgb, var(--orca-background) 50%, transparent); }
+#root .ms-tab.is-active {
+  color: var(--orca-foreground);
+  font-weight: 500;
+  background: var(--orca-background);
+  border-color: var(--orca-border);
+}
+#root .ms-tab-count {                       /* S-13：15×15 r-full 10/600 规格蓝 → 中性 Badge */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  min-width: 16px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  font-family: var(--ms-font-sans);
+}
+#root .ms-tab.is-active .ms-tab-count { background: var(--orca-secondary); }
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-12 按钮 28/32 r8（S-06, S-18, S-19, S-20, S-21, P-04）
+ * 宿主：primary h36 r8 px-4 14/500 fill --primary hover primary/90；工具栏 28；secondary 同形 + --secondary；
+ * outline 1px --border + --background + shadow-xs，hover accent；ghost 透明 hover accent。
+ * 例外（§六）：默认 32；工具栏 28；36 只给 Confirm Dispatch 表单。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-btn {                              /* 默认 = 宿主 outline（次级） */
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--orca-border);
+  border-radius: 8px;
+  background: var(--ms-bg);
+  color: var(--ms-fg);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  box-shadow: var(--ms-shadow-xs);
+  transition: var(--ms-motion);
+}
+#root .ms-btn:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+#root .ms-btn.is-primary {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  box-shadow: none;
+}
+#root .ms-btn.is-primary:hover { opacity: .9; background: var(--orca-primary); color: var(--orca-primary-foreground); }
+#root .ms-btn.is-active {                   /* S-19：规格蓝 → --orca-accent */
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+  border-color: transparent;
+}
+#root .ms-btn.is-sm { height: 28px; padding: 0 8px; font-size: var(--ms-text-sm); font-weight: 500; border-radius: 8px; }  /* S-20 */
+#root .ms-btn.is-icon { width: 28px; height: 28px; padding: 0; border-color: transparent; box-shadow: none; background: transparent; }
+#root .ms-btn.is-icon:hover { background: var(--orca-accent); }
+/* 工具栏 / 顶栏 / 卡片动作行 / 胶囊行里的按钮统一 28 */
+#root :is(.ms-topbar, .ms-board-filters, .ms-pixel-card, .ms-capsule-row, .ms-board-chip-rail) .ms-btn.is-primary,
+#root :is(.ms-topbar, .ms-board-filters, .ms-pixel-card) .ms-btn:not(.is-icon) {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+#root :is(.ms-topbar, .ms-board-filters, .ms-pixel-card) .ms-btn.is-primary { padding: 0 10px; }
+/* S-21 拆分按钮：主 28(≥380: 30) px10 12/500 + 带边框 28×28 插入符 → 主 28 r8；插入符 28×28 无边框 */
+#root .ms-split-actions { height: 28px; }
+#root .ms-split-primary { height: 28px; padding: 0 10px; border-radius: 8px; }
+#root .ms-split-caret { width: 28px; height: 28px; border: 0; border-radius: 8px; background: var(--orca-primary); color: var(--orca-primary-foreground); }
+#root .ms-split-caret .ms-split-icon { display: none; }
+#root .ms-split-caret:not(:has(svg))::before { content: ""; --icon: var(--lucide-chevron-down); width: 16px; height: 16px; }   /* variant.js 内联 svg 时不再画 ::before */
+#root .ms-split-caret::after { display: none; }
+#root .ms-split-icon { width: 16px; height: 16px; }
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-13 输入 + 分段控件（S-11, S-14, S-15, S-16, S-17, S-22）
+ * 宿主 Input：h36 (compact 32) r8 px-3 py-1 14 1px --input focus ring-[3px] ring/50，透明底 + shadow-xs。
+ * Tabs(segmented)：list 28 p-[3px] r10 bg --muted；segment r8 px-2 py-1 12/500；激活 bg --background + 1px --border。
+ * ════════════════════════════════════════════════════════════════════ */
+#root :is(.ms-path-input, .orca-input, .ms-ws-select, .ms-board-search-input, input[type="text"], input[type="search"], select) {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--orca-input);
+  border-radius: 8px;
+  background: var(--ms-bg);
+  box-shadow: var(--ms-shadow-xs);
+  font-size: var(--ms-text-sm);
+  font-weight: 400;
+}
+#root .ms-board-search-input { flex: 1 1 auto; min-width: 0; }
+#root .ms-textarea,
+#root textarea.orca-input {
+  padding: 8px 12px;
+  border: 1px solid var(--orca-input);
+  border-radius: 8px;
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-sm);
+  box-shadow: var(--ms-shadow-xs);
+}
+#root .ms-segmented-group {                 /* S-17 */
+  padding: 3px;
+  gap: 2px;
+  border: 0;
+  border-radius: var(--ms-radius-groove);
+  background: var(--orca-muted);
+  height: auto;
+  min-height: 28px;
+}
+#root .ms-seg-btn {
+  height: 22px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--orca-muted-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  box-shadow: none;
+}
+#root .ms-seg-btn:hover { color: var(--orca-foreground); background: color-mix(in srgb, var(--orca-background) 50%, transparent); }
+#root .ms-seg-btn.is-active {
+  background: var(--orca-background);
+  border-color: var(--orca-border);
+  color: var(--orca-foreground);
+  font-weight: 500;
+  box-shadow: none;
+}
+#root .ms-seg-btn .ms-seg-count { font-weight: 500; color: inherit; }
+/* S-22 子页签（WorkRoute / 配置）→ 同分段控件 */
+#root .ms-wr-subtabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--ms-radius-groove); background: var(--orca-muted); }
+#root .ms-wr-subtab {
+  height: 26px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--orca-muted-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+}
+#root .ms-wr-subtab.is-primary,
+#root .ms-wr-subtab.is-active {
+  background: var(--orca-background);
+  border-color: var(--orca-border);
+  color: var(--orca-foreground);
+}
+#root .ms-subtab-bar { display: inline-flex; gap: 2px; padding: 3px; border: 0; border-radius: var(--ms-radius-groove); background: var(--orca-muted); min-height: 32px; }
+#root .ms-subtab {
+  height: 26px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--orca-muted-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+}
+#root .ms-subtab.is-active,
+#root .ms-subtab[aria-selected="true"] {
+  background: var(--orca-background);
+  border-color: var(--orca-border);
+  color: var(--orca-foreground);
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-14 chips / badges → 宿主 Badge（S-13, S-23, S-24, S-25, S-26, P-07）
+ * 宿主 Badge：≈22（py-0.5 text-xs）全圆 px-2 12/500 1px 透明边，fill primary/secondary/outline/dot。
+ * 颜色只留在 6px 圆点与文字上（§六）。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-capsule-chip {                    /* S-23 快速筛选 chip */
+  height: 22px;
+  padding: 0 8px;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+}
+#root .ms-capsule-chip strong,
+#root .ms-capsule-chip.is-ready strong,
+#root .ms-capsule-chip.is-bug strong,
+#root .ms-capsule-chip.is-triage strong,
+#root .ms-capsule-chip.is-env strong,
+#root .ms-pane-bar .ms-capsule-chip strong { color: inherit; font-weight: 500; font-family: var(--ms-font-sans); }  /* 计数不再着色（§六） */
+#root .ms-capsule-chip:hover { background: var(--orca-accent); border-color: transparent; }
+#root .ms-capsule-chip.is-active,
+#root .ms-board-quick-group .ms-capsule-chip.is-active {
+  background: var(--orca-background);
+  border-color: var(--orca-border);
+  color: var(--orca-foreground);
+}
+#root .ms-pixel-chip {                      /* S-24 标签 chip：r4 带边框 11 MONO → 全圆 px8 sans 12/500 */
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  line-height: 1.3;
+}
+#root .ms-pixel-chip.is-active,
+#root .ms-board-label-chip.is-active {
+  background: var(--orca-background);
+  border-color: var(--orca-border);
+  color: var(--orca-foreground);
+}
+#root .ms-label-dot { width: 6px; height: 6px; }
+/* 状态 chip：中性 + 6px 语义圆点 */
+#root .ms-pixel-chip.is-ready, #root .ms-pixel-chip.is-bug, #root .ms-pixel-chip.is-triage {
+  background: var(--orca-secondary); border-color: transparent; color: var(--orca-secondary-foreground);
+}
+#root .ms-pixel-chip.is-ready::before, #root .ms-pixel-chip.is-bug::before, #root .ms-pixel-chip.is-triage::before {
+  content: ""; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 999px;
+}
+#root .ms-pixel-chip.is-ready::before { background: var(--ms-success-accent, #16a34a); }
+#root .ms-pixel-chip.is-bug::before { background: var(--orca-destructive); }
+#root .ms-pixel-chip.is-triage::before { background: var(--ms-warning-accent, #ca8a04); }
+#root .ms-pixel-chip.is-blocked { background: var(--orca-secondary); border-color: transparent; color: var(--ms-warning-fg); }
+#root .ms-pixel-badge {                     /* S-25 类型徽章：r4 带边框 11/600 整体染色 → 宿主 Badge 形 + 6px 类型点 */
+  height: 22px;
+  padding: 0 8px;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+}
+#root .ms-pixel-badge.is-map,
+#root .ms-pixel-badge[data-container-kind="map"],
+#root .ms-pixel-badge.is-spec,
+#root .ms-pixel-badge[data-container-kind="spec"] {
+  background: var(--orca-secondary);
+  border-color: transparent;
+  color: var(--orca-secondary-foreground);
+}
+#root .ms-pixel-badge.is-map::before,
+#root .ms-pixel-badge[data-container-kind="map"]::before { content: ""; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 999px; background: #8b5cf6; }
+#root .ms-pixel-badge.is-spec::before,
+#root .ms-pixel-badge[data-container-kind="spec"]::before { content: ""; flex: 0 0 6px; width: 6px; height: 6px; border-radius: 999px; background: #0969da; }
+:root:is(.dark, [data-theme="dark"]) #root .ms-pixel-badge.is-spec::before,
+:root:is(.dark, [data-theme="dark"]) #root .ms-pixel-badge[data-container-kind="spec"]::before { background: #4493f8; }
+#root .ms-pixel-badge.is-ready { background: var(--orca-secondary); border-color: transparent; color: var(--ms-success-fg); }
+#root .ms-pixel-badge.is-bug { background: var(--orca-secondary); border-color: transparent; color: var(--ms-danger-fg); }
+#root .ms-pixel-badge.is-triage { background: var(--orca-secondary); border-color: transparent; color: var(--ms-warning-fg); }
+#root .ms-pixel-badge.is-blocked { background: var(--orca-secondary); border-color: transparent; color: var(--ms-warning-fg); }
+#root .orca-chip-tag {                      /* S-26：天蓝 info → 中性 Badge */
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+}
+/* S-38 底部胶囊（v1 保留时）：h33 带边框 → h28 无边框；chip 走 Badge 规则；计数色仅文字 */
+#root .ms-pane-bar.is-bottom { padding: 4px 8px; border-top: 1px solid var(--orca-border); background: var(--ms-card); }
+#root .ms-capsule-row { gap: 4px; }
+#root .ms-capsule-refresh { padding: 0; width: 28px; justify-content: center; }
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-15 卡片（S-27, S-28, P-06, P-07）
+ * 宿主 Card：r14 1px border-border/50 + --card + shadow-sm。保留左侧 3px 类型色条；去掉整圈染色边。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-pixel-card,
+#root .ms-empty-state,
+#root .ms-error-card,
+#root .ms-loading,
+#root .ms-wr-row.ms-orch-run,
+#root .ms-detail-body-card {
+  border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
+  border-radius: 14px;
+  padding: 6px 8px;
+  gap: 6px;
+  box-shadow: var(--ms-shadow-sm);
+  background: var(--ms-card);
+}
+#root .ms-pixel-card[data-container-kind] {           /* BoardList.tsx:95–99,133 的内联 borderColor → 中性；不动左边色条 */
+  border-top-color: color-mix(in srgb, var(--orca-border) 50%, transparent) !important;
+  border-right-color: color-mix(in srgb, var(--orca-border) 50%, transparent) !important;
+  border-bottom-color: color-mix(in srgb, var(--orca-border) 50%, transparent) !important;
+}
+#root .ms-pixel-card:hover { box-shadow: var(--ms-shadow-sm); }
+#root .ms-board-filters { padding: 8px 8px; }
+#root .ms-board-card-meta, #root .ms-board-card-stats { gap: 6px; }
+#root .ms-pixel-card-hd { gap: 4px; }
+#root .ms-pixel-card-title { font-size: var(--ms-text-base); line-height: 1.35; }
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-16 通知 → 宿主 Callout（S-29, S-30, S-31）
+ * toast：fit-content、边框 --orca-border、notice-shadow；分级 16px 图标；动作 28/12/500。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-toast-layer { align-items: flex-end; padding: 8px; }
+#root .ms-toast {
+  width: fit-content;
+  max-width: calc(100vw - 16px);
+  padding: 8px 10px;
+  border: 1px solid var(--orca-border);
+  border-radius: 14px;
+  background: var(--orca-popover);
+  box-shadow: var(--ms-shadow-notice);
+}
+#root .ms-toast-msg { font-size: var(--ms-text-sm); font-weight: 400; display: inline-flex; align-items: flex-start; gap: 6px; }
+#root .ms-toast-msg::before { content: ""; flex: 0 0 16px; width: 16px; height: 16px; margin-top: 1px; }
+#root .ms-toast.is-success .ms-toast-msg::before { --icon: var(--lucide-check); color: var(--ms-success-fg); }
+#root .ms-toast.is-info .ms-toast-msg::before { --icon: var(--lucide-info); color: var(--ms-link-fg); }
+#root .ms-toast.is-warning .ms-toast-msg::before { --icon: var(--lucide-alert); color: var(--ms-warning-fg); }
+#root .ms-toast.is-danger .ms-toast-msg::before, #root .ms-toast.is-error .ms-toast-msg::before { --icon: var(--lucide-x); color: var(--ms-danger-fg); }
+#root .ms-toast-actions .ms-btn { height: 28px; font-size: var(--ms-text-sm); font-weight: 500; }
+#root .ms-toast-actions .ms-btn.is-icon { width: 28px; }
+#root .ms-placeholder-banner, #root .orca-inline-error {
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ms-warning-accent, #ca8a04) 50%, transparent);
+  background: var(--orca-secondary);
+  color: var(--ms-fg);
+  font-size: var(--ms-text-sm);
+  font-weight: 400;
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * W-17 菜单 / 浮层（S-32, S-33, S-39 菜单）
+ * 宿主 menu：容器 r8–14 py-1 1px --border bg-popover/95 + shadow-floating + blur；item h32 r8 px-2 gap-2 12，hover black/8（dark white/14）。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-dropdown-menu,
+#root .ms-prefs-popover {
+  padding: 4px 0;
+  border: 1px solid var(--orca-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--orca-popover) 95%, transparent);
+  color: var(--orca-foreground);
+  box-shadow: var(--ms-shadow-md);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+#root .ms-dropdown-item,
+#root .ms-prefs-popover-list .ms-btn {
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-sm);
+  font-weight: 400;
+  box-shadow: none;
+  justify-content: flex-start;
+  gap: 8px;
+}
+#root .ms-dropdown-item:hover:not(:disabled),
+#root .ms-dropdown-item:focus-visible,
+#root .ms-prefs-popover-list .ms-btn:hover {
+  background: rgba(0, 0, 0, .08);
+  color: var(--orca-foreground);
+}
+:root:is(.dark, [data-theme="dark"]) #root .ms-dropdown-item:hover:not(:disabled),
+:root:is(.dark, [data-theme="dark"]) #root .ms-prefs-popover-list .ms-btn:hover { background: rgba(255, 255, 255, .14); }
+#root .ms-dropdown-check { color: var(--orca-foreground); font-weight: 400; }
+#root .ms-dropdown-sep { background: var(--orca-border); margin: 4px 8px; }
+#root .ms-prefs-popover { padding: 4px 0; min-width: 196px; }
+#root .ms-prefs-popover-title { padding: 6px 8px; font-size: var(--ms-text-sm); font-weight: 500; color: var(--orca-muted-foreground); }
+#root .ms-prefs-popover-footer { padding: 4px; }
+#root .ms-prefs-popover-footer .ms-btn { height: 28px; }
+
+/* ════════════════════════════════════════════════════════════════════
+ * 结构变体公用（variant.js 生成的 DOM）
+ *  · C1 拆分「新建」按钮：复用 .ms-split-actions / .ms-split-primary / .ms-split-caret
+ *  · C1 「标签配色」图标按钮：.ms-btn.is-icon，内联 Lucide svg（16px，stroke 2）
+ *  · S-39 「···」按钮与菜单：.ms-btn.is-icon + .ms-dropdown-menu（复用 Quick Dispatch 的类名）
+ * ════════════════════════════════════════════════════════════════════ */
+#root [data-mpd-c1] { position: relative; }
+#root [data-mpd-c1] .ms-board-chip-rail { width: calc(100% - 36px); }   /* C1：轨道让出右侧 36px 给「标签配色」图标钮 */
+.ms-board-search-wrap { display: flex; align-items: center; gap: 6px; }
+#root .ms-split-actions { display: inline-flex; align-items: stretch; gap: 2px; flex: 0 0 auto; }
+#root .ms-split-actions .ms-split-primary { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
+#root .ms-split-actions .ms-split-caret { display: inline-flex; align-items: center; justify-content: center; }
+#root .ms-board-label-group { display: inline-flex; align-items: center; gap: 4px; }
+#root .ms-btn.is-icon[data-mpd-proto] svg { width: 16px; height: 16px; flex: 0 0 16px; }
+#root .ms-topbar .ms-btn.is-icon[data-mpd-more].is-active { background: var(--orca-secondary); }
+#root .ms-dropdown-menu[data-mpd-menu] { position: fixed; z-index: 70; }
+#root .ms-dropdown-menu[data-mpd-menu] .ms-dropdown-item-main { gap: 2px; }
+#root .ms-dropdown-menu[data-mpd-menu] .ms-dropdown-item-main > span:first-child { color: var(--orca-foreground); font-size: 12px; font-weight: 500; }
+#root .ms-dropdown-menu[data-mpd-menu] .ms-dropdown-sub { color: var(--orca-muted-foreground); font-size: 11px; }
+#root .ms-dropdown-menu[data-mpd-menu] .ms-dropdown-sub.is-warning { color: var(--ms-warning-fg); }
+[data-mpd-hidden] { display: none !important; }
+
+/* ════════════════════════════════════════════════════════════════════
+ * 编排台（WorkRoute 编排 console；P-41…P-44）
+ * Gate / 确认停机 → 宿主 Callout warning：r8、50% warning 边、bg --orca-secondary、12/400。
+ * Worker 行：1px --orca-border r10。表单框 1px --orca-border。
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-orch-gate,
+#root .ms-orch-confirm {
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ms-warning-accent, #ca8a04) 50%, transparent);
+  background: var(--orca-secondary);
+  color: var(--ms-fg);
+  padding: 8px;
+  font-size: var(--ms-text-sm);
+  font-weight: 400;
+}
+#root .ms-orch-gate-q { font-size: var(--ms-text-sm); font-weight: 400; color: var(--ms-fg); }
+#root .ms-orch-gate .ms-wr-actions .ms-btn.is-primary { height: 28px; padding: 0 10px; }
+#root .ms-orch-gate .ms-wr-actions .ms-btn { height: 28px; padding: 0 8px; }
+#root .ms-orch-worker {
+  border: 1px solid var(--orca-border);
+  border-radius: 10px;
+  padding: 6px 8px;
+  background: var(--ms-bg);
+}
+#root .ms-orch-worker .ms-wr-actions .ms-btn { height: 28px; padding: 0 8px; }
+#root .ms-orch-sheet, #root .ms-orch-steer-box, #root .ms-orch-read-box { border: 1px solid var(--orca-border); border-radius: 14px; padding: 8px; }
+#root .ms-wr-pill { border-radius: 999px; height: 22px; padding: 0 8px; font-size: var(--ms-text-sm); font-weight: 500; border: 1px solid transparent; display: inline-flex; align-items: center; gap: 4px; }
+#root .ms-wr-pill.is-muted { background: var(--orca-secondary); color: var(--orca-secondary-foreground); }
+#root .ms-wr-pill.is-working { background: var(--orca-secondary); color: var(--orca-secondary-foreground); }
+#root .ms-wr-pill.is-working::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: var(--ms-info-accent, #4493f8); }
+#root .ms-wr-pill.is-success { background: var(--orca-secondary); color: var(--ms-success-fg); }
+#root .ms-wr-pill.is-danger { background: var(--orca-secondary); color: var(--ms-danger-fg); }
+#root .ms-wr-pill.is-warning { background: var(--orca-secondary); color: var(--ms-warning-fg); }
+#root .ms-wr-pill.is-warning::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: var(--ms-warning-accent, #ca8a04); }
+#root .ms-wr-pill strong { font-weight: 500; }
+#root .ms-wr-summary { gap: 6px; }
+#root .ms-wr-btn { height: 28px; padding: 0 8px; }
+#root .ms-wr-row { border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent); border-radius: 14px; padding: 6px 8px; gap: 6px; background: var(--ms-card); box-shadow: var(--ms-shadow-sm); }
+#root .ms-wr-list { gap: 6px; }
+#root .ms-wr-empty { border: 1px solid var(--orca-border); border-radius: 14px; padding: 12px; background: var(--ms-card); font-size: var(--ms-text-sm); }
+#root .ms-wr-banner { border-radius: 8px; border: 1px solid color-mix(in srgb, var(--ms-warning-accent, #ca8a04) 50%, transparent); background: var(--orca-secondary); font-size: var(--ms-text-sm); font-weight: 400; }
+
+/* ════════════════════════════════════════════════════════════════════
+ * 裁决补充（#46 看图后，2026-12-18）
+ *  · S-05：顶栏总高 36（含 1px 下边线），内部垂直居中；工作区选择保持宿主 Select sm 32
+ *  · C3（只改样式）：卡片里的拆分主按钮改描边次按钮，一屏只留工具栏「新建」一颗实心
+ *  · S-21：拆分钮两部分相连（主体右角 0、箭头左角 0），同底、无分隔线
+ *  · C1：「标签配色」图标钮钉在标签行右端（variant.js 定位），不另起一行
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-topbar { height: 36px; min-height: 36px; box-sizing: border-box; padding: 0 8px; align-items: center; }
+#root [data-mpd-palette] { position: absolute; right: 8px; }
+#root .ms-board-search-wrap .ms-split-actions[data-mpd-proto] { gap: 0; }
+#root .ms-board-search-wrap .ms-split-actions[data-mpd-proto] .ms-split-primary { border-radius: 8px 0 0 8px; }
+#root .ms-board-search-wrap .ms-split-actions[data-mpd-proto] .ms-split-caret { border-radius: 0 8px 8px 0; }
+#root :is(.ms-pixel-card, .ms-wr-row, .ms-skills-row) .ms-split-actions .ms-split-primary,
+#root :is(.ms-pixel-card, .ms-wr-row, .ms-skills-row) .ms-split-actions .ms-split-caret {
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  box-shadow: var(--ms-shadow-xs);
+}
+#root :is(.ms-pixel-card, .ms-wr-row, .ms-skills-row) .ms-split-actions .ms-split-primary:hover,
+#root :is(.ms-pixel-card, .ms-wr-row, .ms-skills-row) .ms-split-actions .ms-split-caret:hover { background: var(--orca-accent); }
+
+/* ════════════════════════════════════════════════════════════════════
+ * 裁决补充二（#46 看图后）
+ *  · 卡片去掉左侧 3px 类型色条（裁决例外 1：类型色只留在 6px 圆点上；类型仍读徽章文字）
+ *  · 拆分钮箭头里原有的「▾」文字节点隐藏，只留 ::before 的 Lucide 图标
+ *  · <360px：卡片元信息徽章去掉底色与内边距，单行放得下（圆点 + 文字）
+ * ════════════════════════════════════════════════════════════════════ */
+#root .ms-pixel-card { border-left: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent) !important; }
+#root .ms-split-caret > span[aria-hidden="true"] { display: none; }
+@container ms-shell (max-width: 359px) {
+  #root .ms-pixel-card .ms-pixel-badge { background: transparent; padding-inline: 0; }
+}
+
+/* ════════════════════════════════════════════════════════════════════
+ * 裁决补充三（#46 看图后，复测后对齐）
+ *  · 分段控件套宿主 segmented：容器 28（p3），段 22、r8、px-12、12/500（上一版是 32 / 26）
+ *  · 卡片动作行的拆分钮 28（工具条档；基线 ≥380 时写死 30）
+ * ════════════════════════════════════════════════════════════════════ */
+#root :is(.ms-pixel-card, .ms-wr-row, .ms-skills-row) .ms-split-actions .ms-split-primary,
+#root :is(.ms-pixel-card, .ms-wr-row, .ms-skills-row) .ms-split-actions .ms-split-caret { height: 28px; min-height: 28px; }

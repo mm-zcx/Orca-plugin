@@ -1,0 +1,113 @@
+# #46 粗样对比图索引
+
+每行：路径 · 页面 · variant · 宽度 · 主题 · 相对基线改了什么。三联图从左到右：贴合前（基线截图 2×→1×）| 粗样（同一渲染器 + fit.css + variant.js）| 宿主参照（真机裁片 1×，不缩放，竖向堆叠）。
+
+- `compare/checks--v1--w320--dark.png` · checks · v1 · 320 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/checks--v1--w320--light.png` · checks · v1 · 320 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/checks--v1--w380--dark.png` · checks · v1 · 380 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/checks--v1--w380--light.png` · checks · v1 · 380 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/checks--v1--w460--dark.png` · checks · v1 · 460 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/checks--v1--w460--light.png` · checks · v1 · 460 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/checks--v1--w600--dark.png` · checks · v1 · 600 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/checks--v1--w600--light.png` · checks · v1 · 600 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/console--v1--w320--dark.png` · console · v1 · 320 · 暗 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w320--light.png` · console · v1 · 320 · 亮 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w380--dark.png` · console · v1 · 380 · 暗 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w380--light.png` · console · v1 · 380 · 亮 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w460--dark.png` · console · v1 · 460 · 暗 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w460--light.png` · console · v1 · 460 · 亮 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w600--dark.png` · console · v1 · 600 · 暗 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w600--light.png` · console · v1 · 600 · 亮 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w630--dark.png` · console · v1 · 630 · 暗 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/console--v1--w630--light.png` · console · v1 · 630 · 亮 · 编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/darkbg--list--w380--dark.png` · list · v1 · 380 · 暗 · 底色对比：左 = 保持 `--orca-background`（#0a0a0a），中 = 改为 `--orca-card`（#171717），右 = 宿主 deck-top / 左侧栏暗色裁片。
+- `compare/darkbg--list--w600--dark.png` · list · v1 · 600 · 暗 · 底色对比：左 = 保持 `--orca-background`（#0a0a0a），中 = 改为 `--orca-card`（#171717），右 = 宿主 deck-top / 左侧栏暗色裁片。
+- `compare/in-orca--console--v1--w600--dark.png` · console · v1 · 600 · 暗 · 【示意：粗样贴入真机截图】编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/in-orca--console--v1--w600--light.png` · console · v1 · 600 · 亮 · 【示意：粗样贴入真机截图】编排台内容态（harness 层 mock snapshot：2 个 run、3 个 worker、1 个待人工 gate）套 fit.css：Callout、Badge、卡片 r14、按钮 28/32。基线只能到「加载态 / 不可用」，左侧按实际存在的基线格标注。
+- `compare/in-orca--list--c1--w600--dark.png` · list · c1 · 600 · 暗 · 【示意：粗样贴入真机截图】v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/in-orca--list--c1--w600--light.png` · list · c1 · 600 · 亮 · 【示意：粗样贴入真机截图】v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/in-orca--list--c12--w600--dark.png` · list · c12 · 600 · 暗 · 【示意：粗样贴入真机截图】v1 + C1 + C2 同时应用。
+- `compare/in-orca--list--c12--w600--light.png` · list · c12 · 600 · 亮 · 【示意：粗样贴入真机截图】v1 + C1 + C2 同时应用。
+- `compare/in-orca--list--c2--w600--dark.png` · list · c2 · 600 · 暗 · 【示意：粗样贴入真机截图】v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/in-orca--list--c2--w600--light.png` · list · c2 · 600 · 亮 · 【示意：粗样贴入真机截图】v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/in-orca--list--v1--w600--dark.png` · list · v1 · 600 · 暗 · 【示意：粗样贴入真机截图】令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/in-orca--list--v1--w600--light.png` · list · v1 · 600 · 亮 · 【示意：粗样贴入真机截图】令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--c1--w320--dark.png` · list · c1 · 320 · 暗 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w320--light.png` · list · c1 · 320 · 亮 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w380--dark.png` · list · c1 · 380 · 暗 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w380--light.png` · list · c1 · 380 · 亮 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w460--dark.png` · list · c1 · 460 · 暗 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w460--light.png` · list · c1 · 460 · 亮 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w600--dark.png` · list · c1 · 600 · 暗 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w600--light.png` · list · c1 · 600 · 亮 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w630--dark.png` · list · c1 · 630 · 暗 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c1--w630--light.png` · list · c1 · 630 · 亮 · v1 + C1：工具栏四行 → 三行（去掉按钮行、「更新」并入顶栏刷新、「标签配色」改成标签行末的图标钮、两个「新建…」合成一颗拆分钮放在搜索行右端）。
+- `compare/list--c12--w320--dark.png` · list · c12 · 320 · 暗 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w320--light.png` · list · c12 · 320 · 亮 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w380--dark.png` · list · c12 · 380 · 暗 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w380--light.png` · list · c12 · 380 · 亮 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w460--dark.png` · list · c12 · 460 · 暗 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w460--light.png` · list · c12 · 460 · 亮 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w600--dark.png` · list · c12 · 600 · 暗 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w600--light.png` · list · c12 · 600 · 亮 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w630--dark.png` · list · c12 · 630 · 暗 · v1 + C1 + C2 同时应用。
+- `compare/list--c12--w630--light.png` · list · c12 · 630 · 亮 · v1 + C1 + C2 同时应用。
+- `compare/list--c2--w320--dark.png` · list · c2 · 320 · 暗 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w320--light.png` · list · c2 · 320 · 亮 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w380--dark.png` · list · c2 · 380 · 暗 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w380--light.png` · list · c2 · 380 · 亮 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w460--dark.png` · list · c2 · 460 · 暗 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w460--light.png` · list · c2 · 460 · 亮 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w600--dark.png` · list · c2 · 600 · 暗 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w600--light.png` · list · c2 · 600 · 亮 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w630--dark.png` · list · c2 · 630 · 暗 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--c2--w630--light.png` · list · c2 · 630 · 亮 · v1 + C2：去掉底部状态胶囊，计数挂到页签（环境检查 p/t、列表 可接数），刷新留在顶栏。
+- `compare/list--v1--w320--dark--menu.png` · list · v1 · 320 · 暗 · menu · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。 顶栏 320 px 折叠：引导 + 快捷技能收进「···」菜单（宿主菜单样式），图为菜单打开。
+- `compare/list--v1--w320--dark.png` · list · v1 · 320 · 暗 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w320--light--menu.png` · list · v1 · 320 · 亮 · menu · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。 顶栏 320 px 折叠：引导 + 快捷技能收进「···」菜单（宿主菜单样式），图为菜单打开。
+- `compare/list--v1--w320--light.png` · list · v1 · 320 · 亮 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w380--dark.png` · list · v1 · 380 · 暗 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w380--light.png` · list · v1 · 380 · 亮 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w460--dark.png` · list · v1 · 460 · 暗 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w460--light.png` · list · v1 · 460 · 亮 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w600--dark.png` · list · v1 · 600 · 暗 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w600--light.png` · list · v1 · 600 · 亮 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w630--dark.png` · list · v1 · 630 · 暗 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/list--v1--w630--light.png` · list · v1 · 630 · 亮 · 令牌 + 控件改形（W-01…W-17），结构不变：顶栏六件套、页签凹槽胶囊、中性计数、按钮 28/32 r8、输入 r8、chip/徽标改 Badge、卡片 r14 + shadow-sm、去掉文字里的等宽字体。
+- `compare/map--v1--w320--dark.png` · map · v1 · 320 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/map--v1--w320--light.png` · map · v1 · 320 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/map--v1--w380--dark.png` · map · v1 · 380 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/map--v1--w380--light.png` · map · v1 · 380 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/map--v1--w460--dark.png` · map · v1 · 460 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/map--v1--w460--light.png` · map · v1 · 460 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/map--v1--w600--dark.png` · map · v1 · 600 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/map--v1--w600--light.png` · map · v1 · 600 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/settings.prefs--v1--w320--dark.png` · settings.prefs · v1 · 320 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/settings.prefs--v1--w320--light.png` · settings.prefs · v1 · 320 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/settings.prefs--v1--w380--dark.png` · settings.prefs · v1 · 380 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/settings.prefs--v1--w380--light.png` · settings.prefs · v1 · 380 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/settings.prefs--v1--w460--dark.png` · settings.prefs · v1 · 460 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/settings.prefs--v1--w460--light.png` · settings.prefs · v1 · 460 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/settings.prefs--v1--w600--dark.png` · settings.prefs · v1 · 600 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/settings.prefs--v1--w600--light.png` · settings.prefs · v1 · 600 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/skills--v1--w320--dark.png` · skills · v1 · 320 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/skills--v1--w320--light.png` · skills · v1 · 320 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/skills--v1--w380--dark.png` · skills · v1 · 380 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/skills--v1--w380--light.png` · skills · v1 · 380 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/skills--v1--w460--dark.png` · skills · v1 · 460 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/skills--v1--w460--light.png` · skills · v1 · 460 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/skills--v1--w600--dark.png` · skills · v1 · 600 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/skills--v1--w600--light.png` · skills · v1 · 600 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/workroute.tickets--v1--w320--dark.png` · workroute.tickets · v1 · 320 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/workroute.tickets--v1--w320--light.png` · workroute.tickets · v1 · 320 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/workroute.tickets--v1--w380--dark.png` · workroute.tickets · v1 · 380 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/workroute.tickets--v1--w380--light.png` · workroute.tickets · v1 · 380 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/workroute.tickets--v1--w460--dark.png` · workroute.tickets · v1 · 460 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/workroute.tickets--v1--w460--light.png` · workroute.tickets · v1 · 460 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/workroute.tickets--v1--w600--dark.png` · workroute.tickets · v1 · 600 · 暗 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+- `compare/workroute.tickets--v1--w600--light.png` · workroute.tickets · v1 · 600 · 亮 · 令牌 + 控件改形套到该页（加拍，记录溢出 / 裁切 / 错位）。
+
+备注：
+- 字体：cjk（PingFang 不可加载，已回退 STHeiti)。
+- 真机窗口截图里当前激活的页签是「列表」；贴入 console 粗样时窗口里的页签与内容不一致，以示意为准。
+- 粗样面板贴入真机截图（in-orca-*）只是把未修改的渲染结果贴到窗口截图的面板区域，红框为贴入范围，不是真机渲染。
