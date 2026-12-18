@@ -444,10 +444,10 @@
 
 | 切片 | 内容 | 独占文件 | 依赖 | 实施票 |
 | --- | --- | --- | --- | --- |
-| 1 令牌层 | W-01…W-08：第 3.1–3.5 节的令牌改值；`orca.css` 里三处写死字号 | `styles/tokens.css`、`styles/orca.css`（只动 `:1–95` 别名块与 `:733`、`:1145`、`.ms-onb-sm` 的字号） | 无 | `ticket-slice-1.md` |
-| 2 外壳与通用控件 | W-09…W-19、W-26a、W-28；第 4 节全部行，含标「代改」的 2-11c、2-14a、2-15a、2-15c | `styles/base.css`、`styles/orca.css`、`styles/narrow-pane.css`、`styles/pixel-cards.css`、`panel/shell/AppShell.tsx`、`shell-parts.tsx`、`ToastBar.tsx`、`OnboardingCard.tsx`、`QuickSkillFloat.tsx`、`panel/shared/SplitDispatchButton.tsx`、`CardMoreMenu.tsx`、新 `shared/Callout.tsx`、新 `shared/icons.tsx`、`plugins/mattpocock-deck/src/status-bar.ts`、`notifications.ts`、外壳测试（`tests/v03-panel-ui.test.mts` 等引用 `sidebar-status` 的用例） | 切片 1 | `ticket-slice-2.md` |
-| 3 六个功能页 | W-20…W-25、W-26b、W-27：第 5 节全部行；C1（粗样 #46 已确认） | `styles/board.css`、`map-v2.css`、`skills.css`、`checks-settings.css`、`panel/features/**`（全部 `.tsx` / `.ts`）、`panel/shell/i18n.ts`（新增文案键）、`BoardFilters` 测试 | 切片 1；W-26b 依赖 2-26a 先合 | `ticket-slice-3.md` |
-| 4 同屏验收 | 第 8 节全部；更新推迟清单（第 2.3 节）与不再引用令牌清单（第 3.6 节）；补拍格进台架 | `docs/research/ui-fit/harness/*`（`triptych.py` 新、`baseline-shots.mjs` 加 `--lang` 与 `prefs-popover` 格）、`docs/research/ui-fit/triptychs/`、本规格的验收表 | 切片 2、3 | `ticket-slice-4.md` |
+| 1 令牌层 | W-01…W-08：第 3.1–3.5 节的令牌改值；`orca.css` 里三处写死字号 | `styles/tokens.css`、`styles/orca.css`（只动 `:1–95` 别名块与 `:733`、`:1145`、`.ms-onb-sm` 的字号） | 无 | #48 |
+| 2 外壳与通用控件 | W-09…W-19、W-26a、W-28；第 4 节全部行，含标「代改」的 2-11c、2-14a、2-15a、2-15c | `styles/base.css`、`styles/orca.css`、`styles/narrow-pane.css`、`styles/pixel-cards.css`、`panel/shell/AppShell.tsx`、`shell-parts.tsx`、`ToastBar.tsx`、`OnboardingCard.tsx`、`QuickSkillFloat.tsx`、`panel/shared/SplitDispatchButton.tsx`、`CardMoreMenu.tsx`、新 `shared/Callout.tsx`、新 `shared/icons.tsx`、`plugins/mattpocock-deck/src/status-bar.ts`、`notifications.ts`、外壳测试（`tests/v03-panel-ui.test.mts` 等引用 `sidebar-status` 的用例） | 切片 1 | #49 |
+| 3 六个功能页 | W-20…W-25、W-26b、W-27：第 5 节全部行；C1（粗样 #46 已确认） | `styles/board.css`、`map-v2.css`、`skills.css`、`checks-settings.css`、`panel/features/**`（全部 `.tsx` / `.ts`）、`panel/shell/i18n.ts`（新增文案键）、`BoardFilters` 测试 | 切片 1；W-26b 依赖 2-26a 先合 | #50 |
+| 4 同屏验收 | 第 8 节全部；更新推迟清单（第 2.3 节）与不再引用令牌清单（第 3.6 节）；补拍格进台架 | `docs/research/ui-fit/harness/*`（`triptych.py` 新、`baseline-shots.mjs` 加 `--lang` 与 `prefs-popover` 格）、`docs/research/ui-fit/triptychs/`、本规格的验收表 | 切片 2、3 | #51 |
 
 ### 9.2 文件冲突检查（切片 2 ∥ 切片 3）
 
@@ -480,7 +480,7 @@ flowchart LR
 
 ### 9.4 实施票
 
-四张票的草稿在 `/tmp/orca-deck-ui/spec/draft/`（`spec-issue-body.md`、`ticket-slice-1.md` … `ticket-slice-4.md`），由协调者建到 `mm-zcx/Orca-plugin`；票面只引用本节的编号与第 4、5 节的行，不复述改法。本规格文件目前在笔记仓库本地分支 `research/ui-fit`（`docs/specs/`），票草稿在仓库外的 `/tmp/orca-deck-ui/spec/draft/`，进主干由维护者合并。
+四张实施票已建在 `mm-zcx/Orca-plugin`：规格票 #47，#48 切片 1、#49 切片 2、#50 切片 3、#51 切片 4；依赖边是 #49、#50 被 #48 阻塞，#51 被 #49、#50 阻塞。票面只引用本节的编号与第 4、5 节的行，不复述改法。本规格文件在笔记仓库本地分支 `research/ui-fit`（`docs/specs/`），进主干由维护者合并；四张票的开工前提就是这次合并。
 
 ### 9.5 粗样留下的可复用件
 
