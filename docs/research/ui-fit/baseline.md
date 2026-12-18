@@ -152,6 +152,7 @@ node packages/mattpocock-deck/tests/baseline-shots.mjs
 - 耗时约 20 分钟（920 格，其中 448 张截图；每张截图前有一次 0.8 秒的预热超时，见下文）。输出会覆盖 `shots/` 与 `manifest.json`；运行目录 `/tmp/orca-deck-ui/baseline/run/` 在结束时删除。
 - 调试时可以缩小格子：`--only <前缀,逗号分隔>`、`--widths 600`、`--themes light`。
 - 脚本相对 `d051b25` 只有新增文件 `packages/mattpocock-deck/tests/baseline-shots.mjs`（约 118 KB），已提交在本地分支 `baseline-shots`（两个提交：`5e25dc6` 新增脚本，`0868227` 改为自行裁剪；作者与提交者 `mm-kzl`）。manifest 里的 `repoHead` 是 `0868227`。按任务规则，新增文件超过 60 KB 时不另存 patch 文件，提交的脚本就是唯一完整副本；在干净的 `d051b25` 上 `git checkout baseline-shots` 即可得到同样的脚本。
+- 脚本的持久副本：`docs/research/ui-fit/harness/baseline-shots.mjs` 与 `docs/research/ui-fit/harness/measure-controls.mjs`（本地分支 `research/ui-fit`）。`/tmp` 会被系统清掉，克隆里的 `baseline-shots` 分支也不在主仓库里；要重跑时把副本放回克隆的 `packages/mattpocock-deck/tests/`。
 
 真机实拍（主题跟 Orca 当前的主题走，文件名里的明暗按回执的 `theme` 字段改；`settled: true` 且 `errors: []` 才算拍到）：
 
