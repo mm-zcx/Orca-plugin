@@ -25,6 +25,8 @@ export interface WorkRouteViewProps {
   readonly ticketTitles?: Readonly<Record<string, string>>
   readonly busyTicketKey?: string | null
   readonly preemptedTicketKey?: string | null
+  readonly failedResumeTicketKey?: string | null
+  readonly failedResumeMessage?: string | null
   readonly concurrentWorktrees?: number
   readonly isGitProject?: boolean
   readonly onRefresh?: () => void
@@ -35,6 +37,12 @@ export interface WorkRouteViewProps {
   readonly onViewTicket?: (ticket: WorkRouteSnapshotTicket) => void
   readonly onRelease?: (ticket: WorkRouteSnapshotTicket) => void
   readonly onDismiss?: (ticket: WorkRouteSnapshotTicket) => void
+  /** v0.3: Chat T3c inline reply, agent.resume & Orca PR Checks linkage */
+  readonly onSendChat?: (ticket: WorkRouteSnapshotTicket, text: string, now: boolean) => Promise<boolean>
+  readonly onResumeSession?: (ticket: WorkRouteSnapshotTicket) => void
+  readonly onOpenChecks?: (ticket: WorkRouteSnapshotTicket) => void
+  /** v0.3: optional top sub-tab header slot (e.g., 工单会话 | 编排运行) */
+  readonly headerSlot?: React.ReactNode
 }
 
 const STATE_RANK: Readonly<Record<WorkRouteState, number>> = {
@@ -89,6 +97,8 @@ export function WorkRouteView({
   ticketTitles,
   busyTicketKey = null,
   preemptedTicketKey = null,
+  failedResumeTicketKey = null,
+  failedResumeMessage = null,
   concurrentWorktrees,
   isGitProject = true,
   onRefresh,
@@ -99,9 +109,16 @@ export function WorkRouteView({
   onViewTicket,
   onRelease,
   onDismiss,
+  onSendChat,
+  onResumeSession,
+  onOpenChecks,
+  headerSlot,
 }: WorkRouteViewProps) {
   const isZh = locale !== 'en'
   const [staleExpanded, setStaleExpanded] = React.useState(false)
+  const [replyTicketKey, setReplyTicketKey] = React.useState<string | null>(null)
+  const [replyText, setReplyText] = React.useState('')
+  const [sendingReply, setSendingReply] = React.useState(false)
   const effectiveConcurrent = typeof concurrentWorktrees === 'number'
     ? concurrentWorktrees
     : (snapshot?.concurrentWorktrees ?? 0)
@@ -138,6 +155,8 @@ export function WorkRouteView({
     const canFocus = isLive && ticket.terminalIds.length > 0
     const isBusy = busyTicketKey === key
     const isPreempted = preemptedTicketKey === key
+    const isResumeFailed = failedResumeTicketKey === key
+    const canReplyChat = ticket.sessionKind === 'chat' && Boolean(ticket.chatRef) && Boolean(onSendChat)
     const sessionText = ticket.sessionLabels.length > 0 ? ticket.sessionLabels.join(' · ') : ''
 
     const handleRowFocus = () => {
@@ -169,6 +188,16 @@ export function WorkRouteView({
             {displayTitle && <span className="ms-wr-title" title={displayTitle}>{displayTitle}</span>}
           </div>
           <div className="ms-wr-badges">
+            {ticket.sessionKind === 'chat' && (
+              <span className="ms-wr-pill is-working" data-testid={`wr-chat-badge-${key}`} title={ticket.chatTitle || 'Orca Chat'}>
+                Chat
+              </span>
+            )}
+            {ticket.linkedPR && (
+              <span className="ms-wr-pill is-muted" data-testid={`wr-pr-badge-${key}`} title={ticket.linkedPR.url || ticket.linkedPR.label}>
+                {ticket.linkedPR.label}
+              </span>
+            )}
             <span className={`ms-wr-pill ${stateToneClass(ticket.state)}`} data-testid={`wr-state-${key}`}>
               {stateLabel(ticket.state, isZh)}
             </span>
@@ -209,9 +238,60 @@ export function WorkRouteView({
           </div>
         )}
 
+        {isResumeFailed && (
+          <div className="ms-wr-preempted is-warning" role="alert" data-testid={`wr-resume-failed-${key}`}>
+            <span>
+              {failedResumeMessage || (isZh
+                ? '原会话已不可恢复，请在同工作区新开会话或打开工作区。'
+                : 'Original session can no longer be resumed. Start a new session or open the workspace.')}
+            </span>
+            <div className="ms-wr-actions">
+              <button
+                type="button"
+                className="ms-btn is-primary ms-wr-btn"
+                data-testid={`wr-resume-fallback-new-session-${key}`}
+                disabled={isBusy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onNewSession?.(ticket)
+                }}
+              >
+                {isZh ? '在同工作区新开会话' : 'New Session Here'}
+              </button>
+              <button
+                type="button"
+                className="ms-btn ms-wr-btn"
+                data-testid={`wr-resume-fallback-open-ws-${key}`}
+                disabled={isBusy}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onOpenWorkspace?.(ticket)
+                }}
+              >
+                {isZh ? '打开工作区' : 'Open Workspace'}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="ms-wr-actions">
           {ticket.presence === 'live' && (
             <>
+              {canReplyChat && (
+                <button
+                  type="button"
+                  className="ms-btn is-primary ms-wr-btn"
+                  data-testid={`wr-chat-reply-toggle-${key}`}
+                  disabled={isBusy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setReplyTicketKey((cur) => (cur === key ? null : key))
+                    setReplyText('')
+                  }}
+                >
+                  {isZh ? '继续对话' : 'Reply Chat'}
+                </button>
+              )}
               {canFocus && (
                 <button
                   type="button"
@@ -240,6 +320,21 @@ export function WorkRouteView({
                   {isZh ? '打开工作区' : 'Open Workspace'}
                 </button>
               )}
+              {ticket.linkedPR && onOpenChecks && (
+                <button
+                  type="button"
+                  className="ms-btn ms-wr-btn"
+                  data-testid={`wr-open-checks-${key}`}
+                  disabled={isBusy}
+                  title={isZh ? '切换 Orca 右侧栏 PR Checks 面板' : 'Toggle Orca PR Checks sidebar'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenChecks(ticket)
+                  }}
+                >
+                  {isZh ? 'PR Checks' : 'PR Checks'}
+                </button>
+              )}
               <button
                 type="button"
                 className="ms-btn is-ghost ms-wr-btn"
@@ -257,9 +352,38 @@ export function WorkRouteView({
 
           {(ticket.presence === 'exited' || ticket.presence === 'worktree-only') && (
             <>
+              {canReplyChat && (
+                <button
+                  type="button"
+                  className="ms-btn is-primary ms-wr-btn"
+                  data-testid={`wr-chat-reply-toggle-${key}`}
+                  disabled={isBusy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setReplyTicketKey((cur) => (cur === key ? null : key))
+                    setReplyText('')
+                  }}
+                >
+                  {isZh ? '继续对话' : 'Reply Chat'}
+                </button>
+              )}
+              {ticket.resumable === true && onResumeSession && (
+                <button
+                  type="button"
+                  className="ms-btn is-primary ms-wr-btn"
+                  data-testid={`wr-resume-${key}`}
+                  disabled={isBusy}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onResumeSession(ticket)
+                  }}
+                >
+                  {isZh ? '恢复会话' : 'Resume Session'}
+                </button>
+              )}
               <button
                 type="button"
-                className="ms-btn is-primary ms-wr-btn"
+                className={`ms-btn${canReplyChat || (ticket.resumable === true && onResumeSession) ? '' : ' is-primary'} ms-wr-btn`}
                 data-testid={`wr-open-ws-${key}`}
                 disabled={isBusy}
                 onClick={(e) => {
@@ -281,6 +405,21 @@ export function WorkRouteView({
               >
                 {isZh ? '新开会话' : 'New Session'}
               </button>
+              {ticket.linkedPR && onOpenChecks && (
+                <button
+                  type="button"
+                  className="ms-btn ms-wr-btn"
+                  data-testid={`wr-open-checks-${key}`}
+                  disabled={isBusy}
+                  title={isZh ? '切换 Orca 右侧栏 PR Checks 面板' : 'Toggle Orca PR Checks sidebar'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onOpenChecks(ticket)
+                  }}
+                >
+                  {isZh ? 'PR Checks' : 'PR Checks'}
+                </button>
+              )}
               <button
                 type="button"
                 className="ms-btn is-ghost ms-wr-btn"
@@ -372,12 +511,76 @@ export function WorkRouteView({
             </>
           )}
         </div>
+
+        {replyTicketKey === key && ticket.chatRef && onSendChat && (
+          <div className="ms-chat-reply-box" onClick={(e) => e.stopPropagation()} data-testid={`wr-chat-reply-box-${key}`}>
+            <textarea
+              className="orca-input ms-orch-textarea"
+              rows={2}
+              value={replyText}
+              disabled={sendingReply}
+              placeholder={isZh ? `向 Chat「${ticket.chatTitle || `#${key}`}」续写消息…` : `Send follow-up to chat…`}
+              onChange={(e) => setReplyText(e.target.value)}
+            />
+            <div className="ms-wr-actions">
+              <button
+                type="button"
+                className="ms-btn is-primary ms-wr-btn"
+                disabled={sendingReply || !replyText.trim()}
+                onClick={async () => {
+                  setSendingReply(true)
+                  try {
+                    const ok = await onSendChat(ticket, replyText.trim(), false)
+                    if (ok) {
+                      setReplyTicketKey(null)
+                      setReplyText('')
+                    }
+                  } finally {
+                    setSendingReply(false)
+                  }
+                }}
+              >
+                {ticket.state === 'working' ? (isZh ? '排队发送' : 'Queue') : (isZh ? '发送' : 'Send')}
+              </button>
+              {ticket.state === 'working' && (
+                <button
+                  type="button"
+                  className="ms-btn ms-wr-btn"
+                  disabled={sendingReply || !replyText.trim()}
+                  onClick={async () => {
+                    setSendingReply(true)
+                    try {
+                      const ok = await onSendChat(ticket, replyText.trim(), true)
+                      if (ok) {
+                        setReplyTicketKey(null)
+                        setReplyText('')
+                      }
+                    } finally {
+                      setSendingReply(false)
+                    }
+                  }}
+                >
+                  {isZh ? '立即插队' : 'Steer Now'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="ms-btn is-ghost ms-wr-btn"
+                disabled={sendingReply}
+                onClick={() => setReplyTicketKey(null)}
+              >
+                {isZh ? '取消' : 'Cancel'}
+              </button>
+            </div>
+          </div>
+        )}
       </article>
     )
   }
 
   return (
     <section className="ms-wr-root" data-feature-tab="workroute" data-testid="workroute-root">
+      {headerSlot}
       <div className="ms-wr-summary" data-testid="workroute-summary">
         <div className="ms-wr-counts">
           <span className="ms-wr-pill is-danger">{isZh ? '阻塞' : 'Blocked'} <strong className="ms-pixel-num">{counts.blocked}</strong></span>

@@ -28,6 +28,7 @@ export interface MapProfileHeaderProps {
   readonly onOpenContainerArchive: () => void
   readonly onOpenContainerSource: () => void
   readonly onTriggerContainerAction: () => void
+  readonly onOrchestrateMap?: () => void
 }
 
 function formatBadgeText(profile: MapProfile): string {
@@ -54,6 +55,7 @@ export function MapProfileHeader({
   onOpenContainerArchive,
   onOpenContainerSource,
   onTriggerContainerAction,
+  onOrchestrateMap,
 }: MapProfileHeaderProps) {
   const [feedDetailsOpen, setFeedDetailsOpen] = React.useState(false)
   const isSpec = profile.kind === 'spec'
@@ -105,6 +107,16 @@ export function MapProfileHeader({
               onClick={onTriggerContainerAction}
             >
               {containerActionLabel}
+            </button>
+          )}
+          {!archived && onOrchestrateMap && counts.total > counts.closed && (
+            <button
+              type="button"
+              className="ms-btn"
+              data-testid="map-v2-orchestrate-btn"
+              onClick={onOrchestrateMap}
+            >
+              {locale === 'zh' ? '编排此图' : 'Orchestrate'}
             </button>
           )}
           <button

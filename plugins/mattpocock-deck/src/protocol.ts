@@ -68,6 +68,10 @@ import type {
 } from './deck-contract.d.ts'
 
 import type {
+  AgentCatalogData,
+  AgentCatalogRequest,
+  ChatSendRequest,
+  ChatSendResult,
   DeckBootstrapData,
   DeckChangedEvent,
   DeckChunkAppendData,
@@ -92,9 +96,25 @@ import type {
   OnboardingDismissResult,
   OnboardingStateData,
   OnboardingStateRequest,
+  OpenChecksRequest,
+  OpenChecksResult,
+  OrchestrationLaunchRequest,
+  OrchestrationLaunchResult,
+  OrchestrationSnapshotData,
+  OrchestrationSnapshotRequest,
+  OrchestrationSteerRequest,
+  OrchestrationSteerResult,
+  OrchestrationWorkerActionRequest,
+  OrchestrationWorkerActionResult,
+  OrchestrationWorkerReadRequest,
+  OrchestrationWorkerReadResult,
+  ReferenceAttachRequest,
+  ReferenceAttachResult,
   SkillsInstallRequest,
   SkillsInstallResult,
   SkillsTargetsData,
+  VmEnvDoctorRequest,
+  VmEnvDoctorResult,
   WorkRouteDismissRequest,
   WorkRouteDismissResult,
   WorkRouteFocusRequest,
@@ -103,6 +123,8 @@ import type {
   WorkRouteReleaseResult,
   WorkRouteReopenRequest,
   WorkRouteReopenResult,
+  WorkRouteResumeRequest,
+  WorkRouteResumeResult,
   WorkRouteSnapshotData,
   WorkRouteSnapshotRequest,
   WorktreeCreateRequest,
@@ -171,6 +193,18 @@ declare module 'orca' {
     'deck.workroute.reopen':            { input: WorkRouteReopenRequest;                             output: WorkRouteReopenResult }
     'deck.workroute.dismiss':           { input: WorkRouteDismissRequest;                            output: WorkRouteDismissResult }
     'deck.workroute.release':           { input: WorkRouteReleaseRequest;                            output: WorkRouteReleaseResult }
+    'deck.workroute.resume':            { input: WorkRouteResumeRequest;                             output: WorkRouteResumeResult }
+    'deck.agents.catalog':              { input: AgentCatalogRequest | undefined;                    output: AgentCatalogData }
+    'deck.chat.send':                   { input: MaybeChunkedInput<ChatSendRequest>;                 output: ChatSendResult }
+    'deck.orchestration.launch':        { input: MaybeChunkedInput<OrchestrationLaunchRequest>;      output: OrchestrationLaunchResult }
+    'deck.orchestration.snapshot':      { input: OrchestrationSnapshotRequest | undefined;           output: MaybeChunkedOutput<OrchestrationSnapshotData> }
+    'deck.orchestration.workerRead':    { input: OrchestrationWorkerReadRequest;                     output: MaybeChunkedOutput<OrchestrationWorkerReadResult> }
+    'deck.orchestration.workerStop':    { input: OrchestrationWorkerActionRequest;                   output: OrchestrationWorkerActionResult }
+    'deck.orchestration.workerRelease': { input: OrchestrationWorkerActionRequest;                   output: OrchestrationWorkerActionResult }
+    'deck.orchestration.steer':         { input: MaybeChunkedInput<OrchestrationSteerRequest>;       output: OrchestrationSteerResult }
+    'deck.reference.attach':            { input: ReferenceAttachRequest;                             output: ReferenceAttachResult }
+    'deck.desktop.openChecks':          { input: OpenChecksRequest | undefined;                      output: OpenChecksResult }
+    'deck.checks.vmDoctor':             { input: VmEnvDoctorRequest | undefined;                     output: VmEnvDoctorResult }
     'deck.intent.ack':                  { input: NavigationIntentAckRequest;                         output: NavigationIntentAckResult }
     'deck.chunk.read':                  { input: DeckChunkReadRequest;                               output: DeckChunkReadData | null }
     'deck.chunk.begin':                 { input: DeckChunkBeginRequest;                              output: DeckChunkBeginData }

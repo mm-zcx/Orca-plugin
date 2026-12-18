@@ -491,11 +491,15 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
     const rootKey = rootKeyOfWorkspace(row.workspaceId)
     const ledger = rootKey ? ledgers.get(rootKey) : undefined
     if (ledger?.loaded()) {
+      let latestRec: WorkRouteLedgerRecord | null = null
       for (const rec of activeRecordPairs(ledger.records())) {
         if ((row.terminalId && rec.terminalId === row.terminalId) || keys.includes(rec.sessionKey)) {
-          observedSessionAt.set(rec.ticketKey, at)
+          if (!latestRec || rec.ts > latestRec.ts || (rec.ts === latestRec.ts && rec.ticketKey > latestRec.ticketKey)) {
+            latestRec = rec
+          }
         }
       }
+      if (latestRec) observedSessionAt.set(latestRec.ticketKey, at)
     }
   }
 

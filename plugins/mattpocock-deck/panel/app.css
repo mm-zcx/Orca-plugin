@@ -4286,6 +4286,122 @@ body {
   border-radius: var(--ms-radius-sm);
   background: var(--ms-card);
 }
+.ms-wr-subtabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ms-wr-subtab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-wr-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ms-warning-border);
+  flex-shrink: 0;
+}
+.ms-orch-root,
+.ms-orch-workers,
+.ms-orch-read-list,
+.ms-orch-ticket-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ms-orch-sheet,
+.ms-orch-steer-box,
+.ms-orch-read-box,
+.ms-chat-reply-box,
+.ms-orca-checks-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ms-control-border);
+  border-radius: var(--ms-radius-md);
+  background: var(--ms-card);
+  min-width: 0;
+}
+.ms-orch-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--ms-warning-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+.ms-orch-gate-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ms-orch-gate-q,
+.ms-orch-read-text,
+.ms-orca-checks-summary {
+  margin: 0;
+  font-size: var(--ms-text-xs);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ms-orch-worker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg);
+  min-width: 0;
+}
+.ms-orch-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--ms-warning-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+  font-size: var(--ms-text-xs);
+}
+.ms-orch-read-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius-sm);
+  background: var(--ms-bg);
+}
+.ms-orch-textarea {
+  width: 100%;
+  min-height: 52px;
+  resize: vertical;
+}
+.ms-orch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@container ms-shell (max-width: 359px) {
+  .ms-orch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

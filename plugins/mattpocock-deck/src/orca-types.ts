@@ -5,11 +5,17 @@ export type DeliverMode = 'launch' | 'type'
 /** v0.2 设置 `defaultDeliveryMode` 的枚举（v0.1 的 `launch` / `type` 读取时已迁移）。 */
 export type DeliveryModeSetting = 'auto' | 'new-terminal' | 'ticket-worktree'
 
+/** v0.3 设置 `launchSurface` 的枚举（默认 `auto` 跟随 Orca 自身 Chat | CLI 选择）。 */
+export type LaunchSurfaceSetting = 'auto' | 'chat' | 'terminal'
+
+/** v0.3 设置 `defaultEffort` 的枚举（空字符串表示遵循 Agent/模型默认）。 */
+export type EffortLevel = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
 /** 派发策略：Quick Dispatch（按 DTR 决策）或 Confirm Dispatch（显式目标）。 */
 export type DeliverStrategy = 'quick' | 'confirm' | 'auto' | 'new-terminal' | 'ticket-worktree'
 
-/** 实际落地的四路传输通道（Spec §4.2）。 */
-export type DeliverTransport = 'T1' | 'T2' | 'T3a' | 'T3b'
+/** 实际落地的五路传输通道（v0.2 T1–T3b + v0.3 T3c Chat 续写）。 */
+export type DeliverTransport = 'T1' | 'T2' | 'T3a' | 'T3b' | 'T3c'
 
 /** `terminal.focus` 返回值归一（Spec §4.7）。 */
 export type FocusOutcome = 'focused' | 'preempted' | 'unavailable' | 'terminal_exited' | 'failed'
@@ -30,6 +36,9 @@ export interface WorkspaceDispatchOverride {
   agent?: string
   autoFocus?: boolean
   baseBranch?: string
+  launchSurface?: LaunchSurfaceSetting
+  model?: string
+  effort?: EffortLevel
   updatedAt: number
 }
 
@@ -67,12 +76,21 @@ export interface DeliverTargetsData {
   deliveryMode: DeliveryModeSetting
   defaultAgent: string
   defaultAutoEnter: boolean
+  /** v0.3 启动形态（工作区覆写 → 全局 `launchSurface`，默认 `auto`）。 */
+  launchSurface?: LaunchSurfaceSetting
+  /** v0.3 默认模型与思考强度（可为空）。 */
+  defaultModel?: string
+  defaultEffort?: EffortLevel
+  /** v0.3 桌面通知开关。 */
+  notificationsEnabled?: boolean
   /** 生效的自动切焦开关（工作区覆写 → 全局 `dispatchAutoFocus`，默认 `true`）。 */
   autoFocus?: boolean
   /** 当前工作区保存的派发覆写（若有）。 */
   workspaceOverride?: WorkspaceDispatchOverride | null
   /** 当前工作区实时空闲智能体终端（来自 WorkRoute 内存态，不额外发起宿主查询）。 */
   idleTerminals?: WorkRouteIdleTerminal[]
+  /** v0.3 当前工作区实时 Chat 会话摘要（不暴露原始 `orcaSessionId`，仅透出 Worker 内部 `chatRef`）。 */
+  liveChats?: WorkRouteLiveChat[]
   /** 当前工作区是否为 Git 仓库（`kind === 'worktree' && projectId != null`）。 */
   isGitProject?: boolean
   /** 当前 Git 项目 ID（非 Git 文件夹为 `null`）。 */
@@ -108,6 +126,17 @@ export interface DeliverSendRequest {
   createCopy?: boolean
   /** 用户在 inline alertdialog 显式确认跳过未决 setup 脚本后传入 `'skip'`。 */
   setup?: 'skip'
+  /** v0.3 启动形态覆写（缺省取设置 `launchSurface`）。 */
+  surface?: LaunchSurfaceSetting
+  /** v0.3 模型与思考强度覆写。 */
+  model?: string
+  effort?: EffortLevel
+  /** v0.3 T3c 目标 Chat 句柄引用（Worker 内部映射至 `orcaSessionId`）。 */
+  chatRef?: string
+  /** v0.3 T3c 对忙碌 Chat 是否使用 `--now` 立即插队转向。 */
+  now?: boolean
+  /** v0.3 远程工单 URL（用于 T2 建仓时顺手 `--reference` 挂接）。 */
+  issueUrl?: string
 }
 
 export interface DeliverSendResult {
@@ -146,6 +175,11 @@ export interface DeliverSendResult {
   errorCode?: 'relay_failed'
   promptFile?: string
   verification?: 'pending' | 'confirmed' | 'unconfirmed' | 'skipped'
+  /** v0.3 实际启动的交互形态（Chat 或 Terminal）。 */
+  launchKind?: 'chat' | 'terminal'
+  /** v0.3 若启动了 Chat，返回 Worker 内部引用及页签标题（绝不返回原始 `orcaSessionId`）。 */
+  chatRef?: string
+  chatTitle?: string
 }
 
 export interface WorktreeCreateRequest {
@@ -159,6 +193,11 @@ export interface WorktreeCreateRequest {
   createCopy?: boolean
   setup?: 'skip'
   autoFocus?: boolean
+  /** v0.3 启动形态、模型、思考强度与远程工单 URL（自动挂接 `--reference`）。 */
+  surface?: LaunchSurfaceSetting
+  model?: string
+  effort?: EffortLevel
+  issueUrl?: string
 }
 
 export interface WorktreeCreateResult {
@@ -179,6 +218,11 @@ export interface WorktreeCreateResult {
   concurrencyLevel: WorktreeConcurrencyLevel
   concurrencyWarning?: string
   message?: string
+  /** v0.3 实际启动形态与 Chat 页签摘要。 */
+  launchKind?: 'chat' | 'terminal'
+  chatRef?: string
+  chatTitle?: string
+  referenceAttached?: boolean
 }
 
 export interface WorktreeOpenRequest {
@@ -436,6 +480,36 @@ export interface WorkRouteSnapshotTicket {
   outcome?: WorkRouteAgentOutcome
   correlated: boolean
   releasable?: boolean
+  /** v0.3 会话形态与 Chat 摘要（`chatRef` 为 Worker 内部不透明引用，永不透出原始 `orcaSessionId`）。 */
+  sessionKind?: 'chat' | 'terminal'
+  chatRef?: string
+  chatTitle?: string
+  /** v0.3 已退出终端会话是否可通过 `agent.resume` 恢复。 */
+  resumable?: boolean
+  /** v0.3 来自 Orca 原生 `worktree ps` / `reference` 的关联 PR 与 Issue 摘要。 */
+  linkedPR?: WorktreeLinkedRef | null
+  linkedIssue?: WorktreeLinkedRef | null
+  /** v0.3 若该票正处于某个 Orca Orchestration Run 中，关联其 Run ID。 */
+  orchestrationRunId?: string
+}
+
+export interface WorktreeLinkedRef {
+  kind: 'pr' | 'mr' | 'issue'
+  label: string
+  url?: string
+  number?: number
+}
+
+export interface WorkRouteLiveChat {
+  /** Worker 内部不透明引用（严禁直接暴露原始 `orcaSessionId`）。 */
+  chatRef: string
+  title: string
+  agent: string | null
+  state: 'working' | 'blocked' | 'waiting' | 'done'
+  workspaceId: string
+  workspaceName?: string
+  updatedAt: number
+  ticketKey?: string
 }
 
 export interface WorkRouteIdleTerminal {
@@ -654,4 +728,281 @@ export interface OnboardingDismissResult {
   prefKey: string | null
   dismissed: boolean
   dismissRecord: OnboardingDismissRecord | null
+}
+
+// ---------------------------------------------------------------------------
+// v0.3 Orca CLI / Chat / Orchestration / Reference / Resume contracts
+// ---------------------------------------------------------------------------
+
+export interface InstalledAgentInfo {
+  id: string
+  name: string
+  isDefault: boolean
+}
+
+export interface AgentEffortOption {
+  value: string
+  label: string
+}
+
+export interface AgentModelInfo {
+  id: string
+  label: string
+  description?: string
+  isDefault: boolean
+  efforts: AgentEffortOption[]
+  chatEfforts?: AgentEffortOption[]
+  defaultEffort?: string
+}
+
+export interface AgentCatalogRequest {
+  cwd?: string
+  agent?: string
+  includeModels?: boolean
+}
+
+export interface AgentCatalogData {
+  available: boolean
+  agents: InstalledAgentInfo[]
+  selectedAgent: string
+  models: AgentModelInfo[]
+  origin?: string
+  detail?: string
+}
+
+export interface ChatSendRequest {
+  chatRef?: string
+  ticketKey?: string
+  cwd?: string
+  text: string
+  now?: boolean
+}
+
+export interface ChatSendResult {
+  ok: boolean
+  status: 'sent' | 'relay_failed' | 'not_found' | 'remote_host'
+  chatRef?: string
+  chatTitle?: string
+  requestId?: string
+  promptFile?: string
+  message?: string
+}
+
+export interface OrchestrationTicketNode {
+  ticketKey: string
+  title: string
+  deps?: string[]
+  url?: string
+  summary?: string
+}
+
+export interface OrchestrationLaunchRequest {
+  cwd?: string
+  workspaceId?: string
+  objective: string
+  tickets: OrchestrationTicketNode[]
+  agent?: string
+  model?: string
+  effort?: EffortLevel
+  worktreeMode?: 'new-child' | 'current'
+  includeTarHint?: boolean
+  autoFocus?: boolean
+}
+
+export interface OrchestrationLaunchResult {
+  ok: boolean
+  status: 'launched' | 'cycle_detected' | 'invalid_input' | 'relay_failed' | 'remote_host'
+  chatRef?: string
+  chatTitle?: string
+  launchKind?: 'chat' | 'terminal'
+  briefPath?: string
+  waves?: string[][]
+  cycleNodes?: string[]
+  workspaceId?: string
+  message?: string
+}
+
+export interface OrchestrationTaskSummary {
+  id: string
+  title: string
+  status: string
+  ticketKey?: string
+}
+
+export interface OrchestrationWorkerSummary {
+  dispatchId: string
+  taskId: string
+  taskTitle?: string
+  ticketKey?: string
+  runId: string
+  state: string
+  liveness: string
+  terminalState: string
+  isChatWorker: boolean
+  workspace?: string
+  host?: string
+  waitingOnHuman?: string
+}
+
+export interface OrchestrationGateSummary {
+  id: string
+  taskId: string
+  runId: string
+  status: string
+  question: string
+  options?: string[]
+}
+
+export interface OrchestrationRunSummary {
+  runId: string
+  objective: string
+  legacy?: boolean
+  createdAt?: string
+  updatedAt?: string
+  coordinatorChatRef?: string
+  coordinatorTitle?: string
+  coordinatorState?: string
+  tasks: OrchestrationTaskSummary[]
+  workers: OrchestrationWorkerSummary[]
+  gates: OrchestrationGateSummary[]
+  counts: {
+    totalTasks: number
+    completedTasks: number
+    failedTasks: number
+    activeWorkers: number
+    pendingGates: number
+  }
+}
+
+export interface OrchestrationSnapshotRequest {
+  cwd?: string
+  includeLegacy?: boolean
+}
+
+export interface OrchestrationSnapshotData {
+  at: number
+  available: boolean
+  runs: OrchestrationRunSummary[]
+  totalActiveWorkers: number
+  totalPendingGates: number
+  tarDetected: boolean
+  detail?: string
+}
+
+export interface OrchestrationWorkerReadRequest {
+  dispatchId: string
+  limit?: number
+  cursor?: string
+}
+
+export interface OrchestrationWorkerReadMessage {
+  id: string
+  role: string
+  timestamp?: number
+  text: string
+  tools?: string[]
+}
+
+export interface OrchestrationWorkerReadResult {
+  ok: boolean
+  dispatchId: string
+  source?: string
+  provider?: string | null
+  workerState?: string
+  liveness?: string
+  messages: OrchestrationWorkerReadMessage[]
+  nextCursor?: string | null
+  message?: string
+}
+
+export interface OrchestrationWorkerActionRequest {
+  dispatchId: string
+}
+
+export interface OrchestrationWorkerActionResult {
+  ok: boolean
+  dispatchId: string
+  action: 'stop' | 'release'
+  status: string
+  message?: string
+}
+
+export interface OrchestrationSteerRequest {
+  runId: string
+  kind: 'gate_resolution' | 'worker_guidance' | 'coordinator_note'
+  gateId?: string
+  dispatchId?: string
+  text: string
+  now?: boolean
+}
+
+export interface OrchestrationSteerResult {
+  ok: boolean
+  status: 'sent' | 'no_coordinator' | 'relay_failed' | 'invalid_input'
+  runId: string
+  chatRef?: string
+  requestId?: string
+  message?: string
+}
+
+export interface ReferenceAttachRequest {
+  cwd?: string
+  workspaceId?: string
+  url: string
+}
+
+export interface ReferenceAttachResult {
+  ok: boolean
+  status: 'attached' | 'invalid_url' | 'remote_host' | 'relay_failed'
+  url: string
+  message?: string
+}
+
+export interface OpenChecksRequest {
+  cwd?: string
+  workspaceId?: string
+}
+
+export interface OpenChecksResult {
+  ok: boolean
+  status: 'opened' | 'unavailable' | 'failed'
+  workspaceId?: string
+  message?: string
+}
+
+export interface VmEnvDoctorRequest {
+  cwd?: string
+}
+
+export interface VmEnvDoctorCheckItem {
+  id: string
+  category?: string
+  status: 'pass' | 'warn' | 'fail' | string
+  message: string
+  remediation?: string
+}
+
+export interface VmEnvDoctorResult {
+  ok: boolean
+  status: 'healthy' | 'issues' | 'unavailable' | 'failed'
+  summary: string
+  checks?: VmEnvDoctorCheckItem[]
+  raw?: Record<string, unknown>
+}
+
+export interface WorkRouteResumeRequest {
+  ticketKey: string
+  cwd?: string
+  workspaceId?: string
+}
+
+export interface WorkRouteResumeResult {
+  ok: boolean
+  ticketKey: string
+  status: 'resumed' | 'already_running' | 'unresumable' | 'unavailable' | 'failed'
+  terminalId?: string
+  workspaceId?: string
+  focused?: boolean
+  message?: string
+  snapshot?: WorkRouteSnapshotData
 }

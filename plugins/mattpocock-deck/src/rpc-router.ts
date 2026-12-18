@@ -34,33 +34,66 @@ import type {
   WorkspaceSelectBackendRequest,
 } from './deck-contract.d.ts';
 import type {
+  AgentCatalogData,
+  AgentCatalogRequest,
   ChangedDomain,
+  ChatSendRequest,
+  ChatSendResult,
   DeckBootstrapData,
   DeliverFocusRequest,
   DeliverSendRequest,
+  EffortLevel,
+  LaunchSurfaceSetting,
   MaybeChunkedInput,
   MaybeChunkedOutput,
   NavigationIntentAckResult,
   OnboardingDismissRequest,
   OnboardingStateRequest,
+  OpenChecksRequest,
+  OpenChecksResult,
+  OrchestrationLaunchRequest,
+  OrchestrationLaunchResult,
+  OrchestrationSnapshotData,
+  OrchestrationSnapshotRequest,
+  OrchestrationSteerRequest,
+  OrchestrationSteerResult,
+  OrchestrationWorkerActionResult,
+  OrchestrationWorkerReadRequest,
+  OrchestrationWorkerReadResult,
+  ReferenceAttachRequest,
+  ReferenceAttachResult,
   SkillLang,
   SkillsInstallRequest,
+  VmEnvDoctorRequest,
+  VmEnvDoctorResult,
   WorkRouteDismissResult,
   WorkRouteFocusRequest,
   WorkRouteFocusResult,
   WorkRouteReleaseResult,
   WorkRouteReopenRequest,
   WorkRouteReopenResult,
+  WorkRouteResumeRequest,
+  WorkRouteResumeResult,
   WorkRouteSnapshotData,
   WorktreeCreateRequest,
   WorktreeOpenRequest,
 } from './orca-types.ts';
+import type { ChatRegistry } from './chat-registry.ts';
 import type { DeckCoreModule, DeckCoreRuntime } from './core-facade.ts';
-import { openFileInEditor } from './desktop-actions.ts';
+import { openFileInEditor, openOrcaChecksPanel } from './desktop-actions.ts';
 import type { DeliveryOptions, DeliveryTracker } from './delivery.ts';
-import { DeliveryError, executeDelivery, focusTerminal, resolveDeliveryTargets } from './delivery.ts';
+import { DeliveryError, executeChatSend, executeDelivery, focusTerminal, resolveDeliveryTargets } from './delivery.ts';
 import type { NavigationIntentController } from './navigation-intent.ts';
+import {
+  attachReferenceViaCli,
+  isLocalHostId,
+  listAgentModelsViaCli,
+  listInstalledAgentsViaCli,
+  runVmEnvDoctorViaCli,
+  summarizeVmEnvDoctor,
+} from './orca-cli.ts';
 import type { SendTerminalPromptDeps } from './orca-cli.ts';
+import type { OrchestrationService } from './orchestration.ts';
 import type { OnboardingDeps } from './onboarding.ts';
 import { evaluateOnboardingState, setOnboardingDismissed } from './onboarding.ts';
 import type { RpcChunkStore } from './rpc-chunk.ts';
@@ -68,11 +101,11 @@ import { DeckChunkError, resolveChunkedInput } from './rpc-chunk.ts';
 import { SkillInstallerError, installSkills, listSkillStatuses, listSkillTargets } from './skill-installer.ts';
 import type { WorkRouteRuntime } from './work-route-runtime.ts';
 import { createTicketWorktree, openTicketWorktree } from './worktree.ts';
-import type { WorkspaceSyncController } from './workspace-sync.ts';
+import type { RemoteOrcaWorkspaceMeta, WorkspaceSyncController } from './workspace-sync.ts';
 
 export const LOCALE_PREF_KEY = 'matt-deck:locale';
-/** All 35 WEB_ROUTES from the deck contract + 19 Orca additions (v0.2 §6.7: +deliver.focus, +worktree.{create,open}, +WorkRoute & nav intent, +onboarding). */
-export const DECK_RPC_HANDLER_COUNT = 54;
+/** All 35 WEB_ROUTES from the deck contract + 31 Orca additions (v0.2 19 + v0.3 12). */
+export const DECK_RPC_HANDLER_COUNT = 66;
 
 /** Counts the worker's own work that touches the core, so shutdown can wait for it. */
 export interface InFlightTracker {
@@ -133,6 +166,9 @@ export interface RpcRouterDeps {
   readonly readDeliveryOptions: () => Promise<DeliveryOptions>;
   readonly refreshStatusBar: () => Promise<void>;
   readonly cliDeps?: SendTerminalPromptDeps;
+  readonly enableCliLaunch?: boolean;
+  readonly chatRegistry?: ChatRegistry;
+  readonly orchestration?: OrchestrationService;
   readonly onboardingOverrides?: Partial<Pick<OnboardingDeps, 'isIpcReady' | 'isSqliteAvailable' | 'probeBackendCli' | 'now'>>;
 }
 
@@ -473,6 +509,8 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         deps.workRouteRuntime?.handleWorkRouteMutated({
           cwd: entry.cwd,
           tool: entry.action === 'worktree' ? 'deck_worktree' : 'deck_dispatch',
+          ...(entry.terminalId ? { terminalId: entry.terminalId } : {}),
+          ...(entry.agent ? { agent: entry.agent } : {}),
         });
       },
       refreshWorkspaces: async () => {
@@ -488,6 +526,8 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       },
       ...(deps.deliveryTracker ? { tracker: deps.deliveryTracker } : {}),
       ...(deps.cliDeps ? { cliDeps: deps.cliDeps } : {}),
+      ...(deps.enableCliLaunch ? { enableCliLaunch: true } : {}),
+      ...(deps.chatRegistry ? { chatRegistry: deps.chatRegistry } : {}),
       onT1Unconfirmed: () => {
         orca.panels.post('deck.notice', {
           level: 'warning',
@@ -559,6 +599,25 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     });
   });
 
+  function findRemoteWorkspace(
+    query: { readonly workspaceId?: string; readonly cwd?: string },
+  ): RemoteOrcaWorkspaceMeta | null {
+    const key = query.workspaceId?.trim() || query.cwd?.trim() || '';
+    if (key) {
+      const viaController = workspaceSync.findRemoteWorkspace?.(key);
+      if (viaController) return viaController;
+      const remotes = workspaceSync.getRemoteWorkspaces?.() ?? [];
+      const resolved = path.resolve(key);
+      const posixNorm = path.posix.normalize(key);
+      return remotes.find(
+        (r) =>
+          r.id === key
+          || (r.path !== '' && (r.path === key || path.resolve(r.path) === resolved || path.posix.normalize(r.path) === posixNorm)),
+      ) ?? null;
+    }
+    return workspaceSync.getFocusedRemoteWorkspace?.() ?? null;
+  }
+
   // ---- v0.2 §4.10 / §6.7: Ticket Worktree RPCs ----
 
   on('deck.worktree.create', async (input) => {
@@ -571,6 +630,10 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     const prompt = optionalString(record, 'prompt');
     const agent = optionalString(record, 'agent');
     const baseBranch = optionalString(record, 'baseBranch');
+    const surface = optionalString(record, 'surface');
+    const model = optionalString(record, 'model');
+    const effort = optionalString(record, 'effort');
+    const issueUrl = optionalString(record, 'issueUrl');
     if (record.createCopy !== undefined && typeof record.createCopy !== 'boolean') {
       throw new DeckInvalidParamsError('createCopy must be a boolean');
     }
@@ -579,6 +642,9 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     }
     if (record.setup !== undefined && record.setup !== 'skip') {
       throw new DeckInvalidParamsError('setup must be "skip"');
+    }
+    if (surface !== undefined && surface !== 'auto' && surface !== 'chat' && surface !== 'terminal') {
+      throw new DeckInvalidParamsError('surface must be "auto", "chat", or "terminal"');
     }
     const snapshot = workspaceSync.getSnapshot();
     const deliveryOpts = await buildDeliveryOptions(snapshot.workspaces);
@@ -590,11 +656,19 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       ...(prompt !== undefined ? { prompt } : {}),
       ...(agent !== undefined ? { agent } : {}),
       ...(baseBranch !== undefined ? { baseBranch } : {}),
+      ...(surface !== undefined ? { surface: surface as LaunchSurfaceSetting } : {}),
+      ...(model !== undefined ? { model } : {}),
+      ...(effort !== undefined ? { effort: effort as EffortLevel } : {}),
+      ...(issueUrl !== undefined ? { issueUrl } : {}),
       ...(record.createCopy === true ? { createCopy: true } : {}),
       ...(record.setup === 'skip' ? { setup: 'skip' as const } : {}),
       ...(typeof record.autoFocus === 'boolean' ? { autoFocus: record.autoFocus } : {}),
     };
-    return createTicketWorktree(orca, req, deliveryOpts);
+    const remoteWorkspaces = workspaceSync.getRemoteWorkspaces?.();
+    return createTicketWorktree(orca, req, {
+      ...deliveryOpts,
+      ...(remoteWorkspaces && remoteWorkspaces.length > 0 ? { remoteWorkspaces } : {}),
+    });
   });
 
   on('deck.worktree.open', async (input) => {
@@ -804,6 +878,243 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       return { ok: false, ticketKey, released: false, message: 'WorkRoute runtime is unavailable' };
     }
     return deps.workRouteRuntime.releaseTicket(ticketKey, cwd);
+  });
+
+  on('deck.workroute.resume', async (input): Promise<WorkRouteResumeResult> => {
+    const record = asRecord(inputOf(chunkStore, input));
+    const ticketKey = optionalString(record, 'ticketKey')?.trim() ?? '';
+    if (!ticketKey) throw new DeckInvalidParamsError('ticketKey must be a non-empty string');
+    const cwd = optionalString(record, 'cwd');
+    const workspaceId = optionalString(record, 'workspaceId');
+    if (!deps.workRouteRuntime) {
+      return { ok: false, ticketKey, status: 'unavailable', message: 'WorkRoute runtime is unavailable' };
+    }
+    const delivery = await deps.readDeliveryOptions().catch(() => null);
+    const req: WorkRouteResumeRequest = {
+      ticketKey,
+      ...(cwd ? { cwd } : {}),
+      ...(workspaceId ? { workspaceId } : {}),
+    };
+    return deps.workRouteRuntime.resumeTicket(req, {
+      autoFocus: delivery?.dispatchAutoFocus !== false,
+    });
+  });
+
+  // ---- v0.3: Agent Catalog, Chat T3c, Orchestration Console, Reference & Checks ----
+
+  on('deck.agents.catalog', async (input): Promise<AgentCatalogData> => {
+    const record = asRecord(inputOf(chunkStore, input)) as unknown as AgentCatalogRequest;
+    const rawCwd = optionalString(record as Record<string, unknown>, 'cwd');
+    const requestedAgent = optionalString(record as Record<string, unknown>, 'agent')?.trim() ?? '';
+    const includeModels = record.includeModels !== false;
+    const delivery = await deps.readDeliveryOptions().catch(() => null);
+    const snapshot = workspaceSync.getSnapshot();
+    const targetCwd = rawCwd?.trim() || snapshot.focusedCwd;
+    const targetWs = targetCwd
+      ? snapshot.workspaces.find((w) => path.resolve(w.path) === path.resolve(targetCwd))
+      : undefined;
+
+    const remoteTarget = !targetWs ? findRemoteWorkspace({ cwd: rawCwd?.trim() }) : null;
+    const remoteHostId = targetWs && !isLocalHostId(targetWs.hostId)
+      ? String(targetWs.hostId)
+      : remoteTarget?.hostId ?? null;
+    if (remoteHostId) {
+      const selected = requestedAgent || delivery?.defaultAgent || 'claude';
+      return {
+        available: false,
+        agents: [],
+        selectedAgent: selected,
+        models: [],
+        detail: `远端工作区（${remoteHostId}）暂不支持本机 CLI 探测已安装 Agent`,
+      };
+    }
+
+    const installed = await listInstalledAgentsViaCli({ worktreePath: targetCwd }, deps.cliDeps);
+    if (!installed.ok) {
+      const selected = requestedAgent || delivery?.defaultAgent || 'claude';
+      return {
+        available: false,
+        agents: [],
+        selectedAgent: selected,
+        models: [],
+        detail: installed.message,
+      };
+    }
+
+    const defaultInstalled = installed.agents.find((a) => a.isDefault)?.id ?? installed.agents[0]?.id ?? 'claude';
+    const selectedAgent = requestedAgent || delivery?.defaultAgent || defaultInstalled;
+    let models: AgentCatalogData['models'] = [];
+    let origin: string | undefined;
+    if (includeModels && selectedAgent) {
+      const modelRes = await listAgentModelsViaCli({ agent: selectedAgent, worktreePath: targetCwd }, deps.cliDeps);
+      if (modelRes.ok) {
+        models = modelRes.models;
+        origin = modelRes.origin;
+      }
+    }
+    return {
+      available: true,
+      agents: installed.agents,
+      selectedAgent,
+      models,
+      ...(origin ? { origin } : {}),
+    };
+  });
+
+  on('deck.chat.send', async (input): Promise<ChatSendResult> => {
+    const req = asRecord(inputOf(chunkStore, input)) as unknown as ChatSendRequest;
+    if (!deps.chatRegistry) {
+      return { ok: false, status: 'not_found', message: 'Chat registry is unavailable' };
+    }
+    const snapshot = workspaceSync.getSnapshot();
+    return executeChatSend(req, {
+      workspaces: snapshot.workspaces,
+      chatRegistry: deps.chatRegistry,
+      dataDir: runtime.dataDir,
+      cliDeps: deps.cliDeps,
+      recordDispatch: async (rec) => {
+        if (!runtime.workRoute) return;
+        runtime.workRoute.recordDispatch(rec);
+        await runtime.workRoute.flushBindings().catch(() => {});
+      },
+    });
+  });
+
+  on('deck.orchestration.launch', async (input): Promise<OrchestrationLaunchResult> => {
+    const req = asRecord(inputOf(chunkStore, input)) as unknown as OrchestrationLaunchRequest;
+    if (!deps.orchestration) {
+      return { ok: false, status: 'relay_failed', message: 'Orchestration service is unavailable' };
+    }
+    return deps.orchestration.launch(req);
+  });
+
+  on('deck.orchestration.snapshot', async (input) => {
+    const req = asRecord(inputOf(chunkStore, input)) as unknown as OrchestrationSnapshotRequest;
+    const data: OrchestrationSnapshotData = deps.orchestration
+      ? await deps.orchestration.snapshot(req)
+      : { at: Date.now(), available: false, runs: [], totalActiveWorkers: 0, totalPendingGates: 0, tarDetected: false, detail: 'Orchestration service is unavailable' };
+    return chunkStore.packResponse(data);
+  });
+
+  on('deck.orchestration.workerRead', async (input) => {
+    const req = asRecord(inputOf(chunkStore, input)) as unknown as OrchestrationWorkerReadRequest;
+    const data: OrchestrationWorkerReadResult = deps.orchestration
+      ? await deps.orchestration.workerRead(req)
+      : { ok: false, dispatchId: String(req?.dispatchId ?? ''), messages: [], message: 'Orchestration service is unavailable' };
+    return chunkStore.packResponse(data);
+  });
+
+  on('deck.orchestration.workerStop', async (input): Promise<OrchestrationWorkerActionResult> => {
+    const record = asRecord(inputOf(chunkStore, input));
+    const dispatchId = optionalString(record, 'dispatchId')?.trim() ?? '';
+    if (!dispatchId) throw new DeckInvalidParamsError('dispatchId must be a non-empty string');
+    if (!deps.orchestration) {
+      return { ok: false, dispatchId, action: 'stop', status: 'unavailable', message: 'Orchestration service is unavailable' };
+    }
+    return deps.orchestration.workerStop(dispatchId);
+  });
+
+  on('deck.orchestration.workerRelease', async (input): Promise<OrchestrationWorkerActionResult> => {
+    const record = asRecord(inputOf(chunkStore, input));
+    const dispatchId = optionalString(record, 'dispatchId')?.trim() ?? '';
+    if (!dispatchId) throw new DeckInvalidParamsError('dispatchId must be a non-empty string');
+    if (!deps.orchestration) {
+      return { ok: false, dispatchId, action: 'release', status: 'unavailable', message: 'Orchestration service is unavailable' };
+    }
+    return deps.orchestration.workerRelease(dispatchId);
+  });
+
+  on('deck.orchestration.steer', async (input): Promise<OrchestrationSteerResult> => {
+    const req = asRecord(inputOf(chunkStore, input)) as unknown as OrchestrationSteerRequest;
+    if (!deps.orchestration) {
+      return { ok: false, status: 'relay_failed', runId: String(req?.runId ?? ''), message: 'Orchestration service is unavailable' };
+    }
+    return deps.orchestration.steer(req);
+  });
+
+  on('deck.reference.attach', async (input): Promise<ReferenceAttachResult> => {
+    const req = asRecord(inputOf(chunkStore, input)) as unknown as ReferenceAttachRequest;
+    const url = optionalString(req as unknown as Record<string, unknown>, 'url')?.trim() ?? '';
+    if (!/^https?:\/\//i.test(url)) {
+      return { ok: false, status: 'invalid_url', url, message: '仅支持 http(s) Issue 或 PR/MR 链接' };
+    }
+    const snapshot = workspaceSync.getSnapshot();
+    const rawWsId = optionalString(req as unknown as Record<string, unknown>, 'workspaceId')?.trim();
+    const rawCwd = optionalString(req as unknown as Record<string, unknown>, 'cwd')?.trim();
+    const ws = rawWsId
+      ? snapshot.workspaces.find((w) => w.id === rawWsId)
+      : rawCwd
+        ? snapshot.workspaces.find((w) => path.resolve(w.path) === path.resolve(rawCwd))
+        : snapshot.workspaces.find((w) => w.id === workspaceSync.getFocusedWorkspaceId());
+    if (!ws) {
+      const remoteWs = findRemoteWorkspace({ workspaceId: rawWsId, cwd: rawCwd });
+      if (remoteWs) {
+        return {
+          ok: false,
+          status: 'remote_host',
+          url,
+          message: `远端工作区（${remoteWs.hostId}）暂不支持本地 CLI 挂接引用`,
+        };
+      }
+      return { ok: false, status: 'relay_failed', url, message: '未找到目标 Orca 工作区' };
+    }
+    if (!isLocalHostId(ws.hostId)) {
+      return { ok: false, status: 'remote_host', url, message: `远端工作区（${String(ws.hostId)}）暂不支持本地 CLI 挂接引用` };
+    }
+    const res = await attachReferenceViaCli({ worktreeSelector: `path:${ws.path}`, url, hostId: ws.hostId }, deps.cliDeps);
+    if (!res.ok) {
+      return { ok: false, status: 'relay_failed', url, message: res.message };
+    }
+    if (deps.workRouteRuntime) {
+      void deps.workRouteRuntime.syncCliSources().catch(() => {});
+    }
+    return { ok: true, status: 'attached', url, message: '已挂接到 Orca 工作区，PR/Issue 关联与 Checks 面板将同步刷新' };
+  });
+
+  on('deck.desktop.openChecks', async (input): Promise<OpenChecksResult> => {
+    const req = asRecord(inputOf(chunkStore, input)) as unknown as OpenChecksRequest;
+    const snapshot = workspaceSync.getSnapshot();
+    return openOrcaChecksPanel(
+      {
+        orca,
+        workspaces: snapshot.workspaces,
+        focusedWorkspaceId: workspaceSync.getFocusedWorkspaceId(),
+      },
+      req,
+    );
+  });
+
+  on('deck.checks.vmDoctor', async (input): Promise<VmEnvDoctorResult> => {
+    const req = asRecord(inputOf(chunkStore, input)) as unknown as VmEnvDoctorRequest;
+    const snapshot = workspaceSync.getSnapshot();
+    const rawCwd = optionalString(req as unknown as Record<string, unknown>, 'cwd')?.trim();
+    const ws = rawCwd
+      ? snapshot.workspaces.find((w) => path.resolve(w.path) === path.resolve(rawCwd))
+      : snapshot.workspaces.find((w) => w.id === workspaceSync.getFocusedWorkspaceId());
+    const remoteWs = !ws ? findRemoteWorkspace({ cwd: rawCwd }) : null;
+    const remoteHostId = ws && !isLocalHostId(ws.hostId)
+      ? String(ws.hostId)
+      : remoteWs?.hostId ?? null;
+    if (remoteHostId) {
+      return {
+        ok: false,
+        status: 'unavailable',
+        summary: `远端工作区（${remoteHostId}）暂不支持在本机运行 orca vm env doctor，请在该宿主机直接执行`,
+      };
+    }
+    const targetCwd = ws?.path ?? rawCwd ?? snapshot.focusedCwd ?? undefined;
+    const res = await runVmEnvDoctorViaCli({ cwd: targetCwd, hostId: ws?.hostId }, deps.cliDeps);
+    if (!res.ok) {
+      return { ok: false, status: 'unavailable', summary: res.message };
+    }
+    const summarized = summarizeVmEnvDoctor(res.result);
+    return {
+      ok: true,
+      status: summarized.status,
+      summary: summarized.summary,
+      checks: summarized.checks,
+      raw: res.result,
+    };
   });
 
   on('deck.intent.ack', async (input): Promise<NavigationIntentAckResult> => {

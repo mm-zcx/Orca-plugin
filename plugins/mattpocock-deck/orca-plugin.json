@@ -3,11 +3,11 @@
   "manifestVersion": 2,
   "id": "mattpocock-deck",
   "name": "Orca MattPocock Deck",
-  "version": "0.2.0",
-  "description": "Orca port of MattSkillsDeck: 27 bilingual mattpocock/skills, 4-backend issue tracker (GitHub / GitLab / Gitea / local Markdown), Map V2 card wall, environment check chain, and MCP server.",
+  "version": "0.3.0",
+  "description": "Orca MattPocock Deck: 27 bilingual mattpocock/skills, Chat-first Quick Dispatch, Orca native orchestration console, Ticket Worktree + PR/Issue reference linkage, live WorkRoute, 4-backend issue tracker, Map V2 card wall, and 11-tool MCP server.",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.308"
+    "orca": ">=1.4.312"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -123,6 +123,39 @@
         "type": "boolean",
         "description": "Initial state of the auto-submit checkbox when typing into an existing terminal (false lets you review first).",
         "default": true
+      },
+      {
+        "key": "launchSurface",
+        "title": "Agent Launch Surface",
+        "type": "string",
+        "description": "How local agent launches open: Auto follows your Orca Chat | CLI choice per agent; Chat opens the chat interface; Terminal opens a terminal CLI.",
+        "default": "auto",
+        "enum": ["auto", "chat", "terminal"],
+        "enumLabels": ["Auto (Follow Orca Setting)", "Chat", "Terminal"]
+      },
+      {
+        "key": "defaultModel",
+        "title": "Default Model for Launch",
+        "type": "string",
+        "description": "Optional provider model id passed to --model when launching a local agent or orchestration coordinator (empty uses the agent default).",
+        "default": "",
+        "placeholder": ""
+      },
+      {
+        "key": "defaultEffort",
+        "title": "Default Reasoning Effort",
+        "type": "string",
+        "description": "Optional reasoning effort passed with --effort when Default Model is set and supported by that model.",
+        "default": "",
+        "enum": ["", "low", "medium", "high", "xhigh", "max"],
+        "enumLabels": ["Agent Default", "Low", "Medium", "High", "Extra High", "Max"]
+      },
+      {
+        "key": "notificationsEnabled",
+        "title": "Desktop Notifications for Orchestration & Gates",
+        "type": "boolean",
+        "description": "Show throttled desktop notifications when an orchestration Run finishes, a Decision Gate or human wait appears, or a supervised worker exits unexpectedly.",
+        "default": true
       }
     ],
     "mcpServers": [
@@ -143,6 +176,7 @@
     { "kind": "agent:read" },
     { "kind": "agent:launch" },
     { "kind": "terminal:send" },
-    { "kind": "settings:own" }
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" }
   ]
 }

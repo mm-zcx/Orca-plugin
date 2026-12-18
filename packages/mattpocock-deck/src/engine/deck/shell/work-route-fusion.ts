@@ -255,16 +255,44 @@ export function fuseWorkRoute(input: FuseInput): FusedTicket[] {
   }
 
   const ticketKeys = new Set<string>([...byTicket.keys(), ...linksByTicket.keys(), ...bindingsByTicket.keys()])
-  const out: FusedTicket[] = []
+
+  // Pass 1：收集每张票的静态上下文与 Level 1 直接命中候选（带命中时间戳与是否专属 Ticket Worktree）。
+  // 关键不变量：同一个存活会话（sessionKey / terminalId）历史上可能处理过多张票；当它再次进入 working 时，
+  // 只能驱动它「最近一次处理的 1 张票」（或专属 Ticket Worktree 绑定的票），绝不能把历史上已办完的票一起翻成「运行中」。
+  interface TicketPrep {
+    ticketKey: string
+    records: WorkRouteLedgerRecord[]
+    bindings: WorkRouteBindingRow[]
+    links: WorktreeLinkRow[]
+    worktreeDeleted: boolean
+    observedSession: boolean
+    baseLastActivityAt: number
+    dismissedAt: number
+    directMatches: Map<string, { agent: LiveAgentRow; matchTs: number; dedicatedWorktree: boolean }>
+    liveRows: Map<string, LiveAgentRow>
+    correlated: 'single-active' | null
+  }
+
+  const preps = new Map<string, TicketPrep>()
+  const bestOwnerByAgent = new Map<string, { ticketKey: string; matchTs: number; dedicatedWorktree: boolean }>()
 
   for (const ticketKey of ticketKeys) {
     const records = byTicket.get(ticketKey) ?? []
     const bindings = bindingsByTicket.get(ticketKey) ?? []
     const links = linksByTicket.get(ticketKey) ?? []
+    const directMatches = new Map<string, { agent: LiveAgentRow; matchTs: number; dedicatedWorktree: boolean }>()
 
-    const liveRows = new Map<string, LiveAgentRow>()
-    let correlated: 'single-active' | null = null
-    const tryMatch = (terminalId: string | null | undefined, sessionKey: string | null | undefined): boolean => {
+    const recordDirect = (agent: LiveAgentRow, matchTs: number, dedicatedWorktree: boolean): void => {
+      const prev = directMatches.get(agent.key)
+      if (!prev) {
+        directMatches.set(agent.key, { agent, matchTs, dedicatedWorktree })
+      } else {
+        prev.matchTs = Math.max(prev.matchTs, matchTs)
+        if (dedicatedWorktree) prev.dedicatedWorktree = true
+      }
+    }
+
+    const tryMatch = (terminalId: string | null | undefined, sessionKey: string | null | undefined, matchTs: number): boolean => {
       let hit: LiveAgentRow | undefined
       if (terminalId) hit = agentsByTerminal.get(terminalId)
       if (!hit && sessionKey) {
@@ -272,12 +300,12 @@ export function fuseWorkRoute(input: FuseInput): FusedTicket[] {
         hit = direct ?? (sessionKey.startsWith('orca-session:') ? agentsBySession.get(sessionKey.slice('orca-session:'.length)) : undefined)
       }
       if (!hit) return false
-      liveRows.set(hit.key, hit)
+      recordDirect(hit, matchTs, false)
       return true
     }
 
-    for (const row of records) tryMatch(row.terminalId, row.sessionKey)
-    for (const binding of bindings) tryMatch(binding.terminalId, binding.sessionKey)
+    for (const row of records) tryMatch(row.terminalId, row.sessionKey, row.ts)
+    for (const binding of bindings) tryMatch(binding.terminalId, binding.sessionKey, binding.lastActivityAt)
 
     // (d) Ticket Worktree 确定性命名关联（§6.1(d)）：该 Worktree 专属于此票，即使尚未调用任何 deck_* 工具，
     // 也直接叠加该 Worktree 内存活的智能体（仅排除已被显式绑定到其它票的终端）。
@@ -291,26 +319,23 @@ export function fuseWorkRoute(input: FuseInput): FusedTicket[] {
             !records.some((r) => r.terminalId === agent.terminalId) &&
             !bindings.some((b) => b.terminalId === agent.terminalId))
         if (claimedElsewhere) continue
-        liveRows.set(agent.key, agent)
+        recordDirect(agent, link.linkedAt, true)
       }
     }
 
-    // Level 2：没有任何直接命中时，看这些行所在的工作区是否恰好 1 个未被认领的 working 智能体。
-    if (liveRows.size === 0) {
-      const workspaceIds = uniq([...records.map((row) => row.workspaceId), ...bindings.map((row) => row.workspaceId)])
-      const candidates = new Map<string, LiveAgentRow>()
-      for (const workspaceId of workspaceIds) {
-        for (const agent of input.agents) {
-          if (agent.workspaceId !== workspaceId || agent.state !== 'working') continue
-          if (agent.terminalId && claimedTerminalIds.has(agent.terminalId)) continue
-          if (agent.sessionId && claimedSessionKeys.has('orca-session:' + agent.sessionId)) continue
-          candidates.set(agent.key, agent)
-        }
-      }
-      if (candidates.size === 1) {
-        const agent = candidates.values().next().value as LiveAgentRow
-        liveRows.set(agent.key, agent)
-        correlated = 'single-active'
+    for (const [agentKey, match] of directMatches) {
+      const cur = bestOwnerByAgent.get(agentKey)
+      const wins =
+        !cur
+        || (match.dedicatedWorktree && !cur.dedicatedWorktree)
+        || (match.dedicatedWorktree === cur.dedicatedWorktree
+          && (match.matchTs > cur.matchTs || (match.matchTs === cur.matchTs && ticketKey > cur.ticketKey)))
+      if (wins) {
+        bestOwnerByAgent.set(agentKey, {
+          ticketKey,
+          matchTs: match.matchTs,
+          dedicatedWorktree: match.dedicatedWorktree,
+        })
       }
     }
 
@@ -322,9 +347,80 @@ export function fuseWorkRoute(input: FuseInput): FusedTicket[] {
     // 「观察到过会话」只认宿主事件与派发回执；纯命名关联（worktree）与纯账本写入不算（§6.3 的 worktree-only）。
     const observedSession =
       observed > 0 || records.some((row) => row.kind === 'dispatch') || bindings.some((row) => row.source !== 'worktree')
-
-    let lastActivityAt = Math.max(recordActivity, bindingActivity, linkActivity, observed)
+    const baseLastActivityAt = Math.max(recordActivity, bindingActivity, linkActivity, observed)
     const dismissedAt = dismissedAtByTicket.get(ticketKey) ?? 0
+
+    preps.set(ticketKey, {
+      ticketKey,
+      records,
+      bindings,
+      links,
+      worktreeDeleted,
+      observedSession,
+      baseLastActivityAt,
+      dismissedAt,
+      directMatches,
+      liveRows: new Map<string, LiveAgentRow>(),
+      correlated: null,
+    })
+  }
+
+  // Pass 2：按唯一归属分配 Level 1 存活会话，并记录已被占用的 agent.key
+  const claimedAgentKeys = new Set<string>()
+  for (const [agentKey, owner] of bestOwnerByAgent) {
+    claimedAgentKeys.add(agentKey)
+    const prep = preps.get(owner.ticketKey)
+    const hit = prep?.directMatches.get(agentKey)
+    if (prep && hit) {
+      prep.liveRows.set(agentKey, hit.agent)
+    }
+  }
+
+  // Pass 3：Level 2 辅助关联（严格 1 对 1）：
+  // 某工作区恰好有 1 个未被认领的 working 智能体时，只关联到该工作区「最近 1 张未陈旧、未删除且无直接命中的工单」，
+  // 绝不把 1 个活跃会话扇出到同工作区所有历史工单。
+  const unclaimedWorkingByWs = new Map<string, LiveAgentRow[]>()
+  for (const agent of input.agents) {
+    if (agent.state !== 'working') continue
+    if (claimedAgentKeys.has(agent.key)) continue
+    if (agent.terminalId && claimedTerminalIds.has(agent.terminalId)) continue
+    if (agent.sessionId && claimedSessionKeys.has('orca-session:' + agent.sessionId)) continue
+    const list = unclaimedWorkingByWs.get(agent.workspaceId) ?? []
+    list.push(agent)
+    unclaimedWorkingByWs.set(agent.workspaceId, list)
+  }
+
+  for (const [workspaceId, wsAgents] of unclaimedWorkingByWs) {
+    if (wsAgents.length !== 1) continue
+    const soloAgent = wsAgents[0]!
+    let bestPrep: TicketPrep | null = null
+    for (const prep of preps.values()) {
+      if (prep.liveRows.size > 0 || prep.worktreeDeleted) continue
+      if (prep.dismissedAt > 0 && prep.baseLastActivityAt <= prep.dismissedAt) continue
+      if (now - prep.baseLastActivityAt > window) continue
+      const inWs =
+        prep.records.some((r) => r.workspaceId === workspaceId)
+        || prep.bindings.some((b) => b.workspaceId === workspaceId)
+      if (!inWs) continue
+      if (
+        !bestPrep
+        || prep.baseLastActivityAt > bestPrep.baseLastActivityAt
+        || (prep.baseLastActivityAt === bestPrep.baseLastActivityAt && prep.ticketKey > bestPrep.ticketKey)
+      ) {
+        bestPrep = prep
+      }
+    }
+    if (bestPrep) {
+      bestPrep.liveRows.set(soloAgent.key, soloAgent)
+      bestPrep.correlated = 'single-active'
+    }
+  }
+
+  const out: FusedTicket[] = []
+
+  for (const prep of preps.values()) {
+    const { ticketKey, records, bindings, links, worktreeDeleted, observedSession, liveRows, correlated, dismissedAt } = prep
+    let lastActivityAt = prep.baseLastActivityAt
     if (dismissedAt > 0 && liveRows.size === 0 && lastActivityAt <= dismissedAt) {
       continue
     }

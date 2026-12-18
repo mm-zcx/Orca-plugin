@@ -40,6 +40,8 @@ import {
   type StatusBarIcon,
   type StatusBarTone,
 } from '../status-bar.ts';
+import { createChatRegistry, opaqueChatRefForSessionId, resumableSessionsPathForDataDir } from '../chat-registry.ts';
+import type { ExecFileRunner, SendTerminalPromptDeps } from '../orca-cli.ts';
 import { createWorkRouteRuntime, normalizeHookToolName } from '../work-route-runtime.ts';
 import * as workerMod from '../worker.ts';
 import { handshake, PLUGIN_ROOT, startMcpClient } from './mcp-test-client.ts';
@@ -1643,8 +1645,662 @@ describe('Issue #17: Navigation Intent Handshake (M16), Status Bar Hint States (
       assert.equal(source.includes("commands.run('sidebar.right.toggle')"), false, `${entry.name} must not call sidebar.right.toggle`);
       assert.equal(source.includes('commands.run("sidebar.right.toggle")'), false, `${entry.name} must not call sidebar.right.toggle`);
       assert.equal(source.includes('orca plugin open'), false, `${entry.name} must not call orca plugin open`);
-      assert.equal(source.includes('notifications.show'), false, `${entry.name} must not call notifications.show`);
-      assert.equal(source.includes('agent.resume'), false, `${entry.name} must not call agent.resume`);
+    }
+  });
+});
+
+function fakeCliDepsForWorkRoute(
+  handler: (args: readonly string[]) => { stdout?: string; error?: Error },
+): { deps: SendTerminalPromptDeps; calls: string[][] } {
+  const calls: string[][] = [];
+  const execFile: ExecFileRunner = async (_file, args) => {
+    calls.push([...args]);
+    const res = handler(args);
+    if (res.error) throw res.error;
+    return { stdout: res.stdout ?? '{"ok":true,"result":{}}', stderr: '' };
+  };
+  return {
+    calls,
+    deps: {
+      platform: 'darwin',
+      resolveCli: async () => '/Applications/Orca.app/Contents/Resources/bin/orca',
+      execFile,
+    },
+  };
+}
+
+describe('Fix-2: WorkRoute F1 cross-source alignment, R1/R2/R4/R6 resume lifecycle & D2/R5 Chat dedup', () => {
+  test('F1: aligns CLI <repo-uuid>::<path> & symlinked /tmp paths back to Host identity:wt2:local:<uuid>', async () => {
+    const root = await makeRoot('f1-align');
+    const realWsDir = path.join(root, 'repo-real');
+    const linkWsDir = path.join(root, 'repo-link');
+    await fs.mkdir(realWsDir, { recursive: true });
+    await fs.symlink(realWsDir, linkWsDir);
+
+    const hostWsId = 'identity:wt2:local:1111-2222-3333';
+    const rawChatUuid = '12345678-aaaa-bbbb-cccc-111122223333';
+    const chatRegistry = createChatRegistry();
+
+    const { deps } = fakeCliDepsForWorkRoute((args) => {
+      if (args[0] === 'worktree' && args[1] === 'ps') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              worktrees: [{
+                worktreeId: `repo-uuid-1::${linkWsDir}`,
+                hostId: 'local',
+                path: linkWsDir,
+                branch: 'ticket-42-auth',
+                displayName: 'ticket-42-auth',
+                linkedIssue: { number: 42, url: 'https://github.com/org/repo/issues/42' },
+                linkedPR: { number: 99, url: 'https://github.com/org/repo/pull/99' },
+              }],
+            },
+          }),
+        };
+      }
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              agents: [{
+                orcaSessionId: rawChatUuid,
+                kind: 'chat',
+                agent: 'claude',
+                state: 'working',
+                worktreeId: `repo-uuid-1::${realWsDir}`,
+                workspace: 'ticket-42-auth',
+                hostId: 'local',
+                title: '#42 Auth flow',
+                updatedAt: Date.now(),
+              }],
+            },
+          }),
+        };
+      }
+      return { stdout: '{"ok":true,"result":{}}' };
+    });
+
+    const fakeOrca = {
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'agent:read', 'agent:launch'],
+      host: { has: () => true, call: async () => ({ agents: [] }) },
+      panels: { post: () => {} },
+    };
+    const fakeEngine = {
+      syncWorkspaces: async () => {},
+      observeAgents: () => {},
+      removeWorkspace: () => {},
+      agentEvent: () => {},
+      agentsOf: () => [],
+      touchDeck: () => {},
+      bind: () => true,
+      bindFromToolOutput: () => 0,
+      flushBindings: async () => 0,
+      markTerminalExited: () => false,
+      getTicketLiveBinding: async () => null,
+      listIdleAgentTerminals: () => [],
+      dismiss: async () => ({ ok: true, ticketKey: '', dismissed: true }),
+      releaseTicket: async () => ({ ok: true, ticketKey: '', released: true }),
+      snapshot: async () => ({
+        at: Date.now(),
+        workspaceId: hostWsId,
+        workspaceName: 'repo-real',
+        rootKey: 'rk-f1',
+        liveStatusAvailable: true,
+        tickets: [{
+          ticketKey: '42',
+          state: 'done' as const,
+          presence: 'worktree-only' as const,
+          live: false,
+          lastActivityAt: Date.now(),
+          workspaceIds: [hostWsId],
+          terminalIds: [],
+          sessionLabels: [],
+          sources: ['ledger'],
+          correlated: true,
+        }],
+        counts: { blocked: 0, waiting: 0, working: 0, done: 1, stale: 0, activeSessions: 0, idleTerminals: 0 },
+        idleTerminals: [],
+      }),
+    };
+
+    const wr = createWorkRouteRuntime({
+      orca: fakeOrca as never,
+      engine: fakeEngine as never,
+      workspaceSync: {
+        filePath: '',
+        getWorkspaces: () => [{
+          id: hostWsId,
+          name: 'repo-real',
+          path: realWsDir,
+          branch: 'ticket-42-auth',
+          kind: 'worktree',
+          projectId: 'proj-f1',
+          hostId: 'local',
+        }],
+        getFocusedCwd: () => linkWsDir,
+        getFocusedWorkspaceId: () => hostWsId,
+      } as never,
+      refreshStatusBar: async () => {},
+      setEnvHint: () => {},
+      chatRegistry,
+      cliDeps: deps,
+      cliPollEnabled: true,
+    });
+
+    await wr.syncCliSources();
+    const snap = await wr.getSnapshot();
+    const t42 = snap.tickets.find((t) => t.ticketKey === '42');
+    assert.ok(t42, 'ticket #42 must be present');
+    assert.equal(t42.linkedPR?.label, 'PR #99', 'worktree ps linkedPR must align via canonical symlink path');
+    assert.equal(t42.linkedIssue?.label, '#42', 'worktree ps linkedIssue must align via canonical symlink path');
+    assert.equal(t42.sessionKind, 'chat', 'agent list Chat must align via <repo-uuid>::<path> into Host workspaceId');
+    assert.equal(t42.chatRef, opaqueChatRefForSessionId(rawChatUuid));
+    assert.equal(t42.live, true);
+    assert.deepEqual(t42.workspaceIds, [hostWsId]);
+    wr.dispose();
+  });
+
+  test('R1 + R2 + R4: tombstones prevent resurrection, resumable map persists 0600 across restarts with zero leak, and success updates live state', async () => {
+    const root = await makeRoot('r1-r2-r4');
+    const dataDir = path.join(root, 'data');
+    const wsDir = path.join(root, 'repo');
+    await fs.mkdir(wsDir, { recursive: true });
+
+    const secretSessionId = 'sess-secret-99887766';
+    const hostWsId = 'identity:wt2:local:ws-r1';
+
+    // Real core runtime to exercise engine.observeAgents / agentEvent / bind / snapshot end-to-end
+    const coreRuntime = await loadDeckCoreRuntime({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir,
+      pluginVersion: '0.3.0',
+      disableIpc: true,
+    });
+
+    try {
+      await coreRuntime.workRoute.syncWorkspaces([
+        { id: hostWsId, kind: 'worktree', name: 'repo', projectId: 'proj-r', path: wsDir, branch: 'main', hostId: 'local' },
+      ]);
+
+      let agentsListPayload: Array<Record<string, unknown>> = [
+        { terminalId: 'term-old', title: 'Working #55', agent: 'claude', state: 'working', sessionId: secretSessionId },
+      ];
+      let resumeBehavior: 'not_found' | 'ok_lagging' = 'not_found';
+      const agentsListCalls: string[] = [];
+
+      const fakeOrca = {
+        grantedCapabilities: ['workspace:read', 'workspace:write', 'agent:read', 'agent:launch'],
+        host: {
+          has: () => true,
+          call: async (method: string, params?: Record<string, unknown>) => {
+            if (method === 'agents.list') {
+              agentsListCalls.push(String(params?.workspaceId ?? ''));
+              return { agents: agentsListPayload };
+            }
+            if (method === 'agent.resume') {
+              if (resumeBehavior === 'not_found') {
+                throw hostError('action_failed', `session_not_found: ${secretSessionId}`);
+              }
+              return { terminalId: 'term-resumed-live', started: true };
+            }
+            if (method === 'terminal.focus') return { focused: true };
+            return {};
+          },
+        },
+        panels: { post: () => {} },
+      };
+
+      const fakeWorkspaceSync = {
+        filePath: path.join(dataDir, 'host-workspace.json'),
+        getWorkspaces: () => [{
+          id: hostWsId,
+          name: 'repo',
+          path: wsDir,
+          branch: 'main',
+          kind: 'worktree' as const,
+          projectId: 'proj-r',
+          hostId: 'local',
+        }],
+        getFocusedCwd: () => wsDir,
+        getFocusedWorkspaceId: () => hostWsId,
+      };
+
+      // Session 1: observe live terminal, bind #55, then exit -> resumable persisted to disk
+      const chatRegistry1 = createChatRegistry();
+      const wr1 = createWorkRouteRuntime({
+        orca: fakeOrca as never,
+        engine: coreRuntime.workRoute,
+        workspaceSync: fakeWorkspaceSync as never,
+        refreshStatusBar: async () => {},
+        setEnvHint: () => {},
+        chatRegistry: chatRegistry1,
+      });
+
+      await wr1.reconcileAgents([hostWsId]);
+      coreRuntime.workRoute.bind({
+        ticketKey: '55',
+        terminalId: 'term-old',
+        workspaceId: hostWsId,
+        agent: 'claude',
+        source: 'runtime-bind',
+        at: Date.now(),
+      });
+      await coreRuntime.workRoute.flushBindings();
+
+      // Snapshot while live records resumable session -> flush to disk
+      const liveSnap = await wr1.getSnapshot();
+      assert.equal(JSON.stringify(liveSnap).includes(secretSessionId), false, 'snapshot must NEVER leak raw sessionId');
+      await chatRegistry1.flushPersistence?.();
+
+      const persistFile = resumableSessionsPathForDataDir(dataDir);
+      const fileStat = await fs.stat(persistFile);
+      const dirStat = await fs.stat(path.dirname(persistFile));
+      if (process.platform !== 'win32') {
+        assert.equal(fileStat.mode & 0o777, 0o600, 'resumable-sessions.json must have 0600 permissions');
+        assert.equal(dirStat.mode & 0o777, 0o700, 'work-route dir must have 0700 permissions');
+      }
+
+      // Simulate Worker restart (clear in-memory registry & dispose runtime — persisted file stays intact!)
+      chatRegistry1.clear();
+      wr1.dispose();
+
+      // Terminal exited while worker restarted
+      agentsListPayload = [];
+
+      // Session 2: fresh chatRegistry + workRouteRuntime loads persisted resumable-sessions.json on init
+      const chatRegistry2 = createChatRegistry();
+      const wr2 = createWorkRouteRuntime({
+        orca: fakeOrca as never,
+        engine: coreRuntime.workRoute,
+        workspaceSync: fakeWorkspaceSync as never,
+        refreshStatusBar: async () => {},
+        setEnvHint: () => {},
+        chatRegistry: chatRegistry2,
+      });
+      await wr2.reconcileAgents([hostWsId]);
+
+      const exitedSnap = await wr2.getSnapshot();
+      const t55Exited = exitedSnap.tickets.find((t) => t.ticketKey === '55');
+      assert.equal(t55Exited?.presence, 'exited');
+      assert.equal(t55Exited?.resumable, true, 'R2: persisted session must be immediately resumable after Worker restart');
+      assert.equal(JSON.stringify(exitedSnap).includes(secretSessionId), false, 'R2: snapshot must NEVER leak raw sessionId');
+
+      // R1: resume fails with session_not_found -> marks unresumable tombstone, purges terminalSessionInfo, never resurrects!
+      resumeBehavior = 'not_found';
+      const failedRes = await wr2.resumeTicket({ ticketKey: '55' });
+      assert.equal(failedRes.ok, false);
+      assert.equal(failedRes.status, 'unresumable');
+      assert.equal(JSON.stringify(failedRes).includes(secretSessionId), false, 'error message must NEVER leak raw sessionId');
+      assert.equal(failedRes.snapshot?.tickets.find((t) => t.ticketKey === '55')?.resumable, undefined);
+
+      // Even if someone tries to re-record the exact same dead (ticketKey, sessionId), tombstone ignores it
+      chatRegistry2.recordResumableSession({
+        ticketKey: '55',
+        sessionId: secretSessionId,
+        agent: 'claude',
+        workspaceId: hostWsId,
+      });
+      const afterRetrySnap = await wr2.getSnapshot();
+      assert.equal(afterRetrySnap.tickets.find((t) => t.ticketKey === '55')?.resumable, undefined, 'R1: dead session must NEVER resurrect');
+      await chatRegistry2.flushPersistence?.();
+
+      // Restart again -> tombstone must survive restart too!
+      chatRegistry2.clear();
+      wr2.dispose();
+      const chatRegistry3 = createChatRegistry();
+      const wr3 = createWorkRouteRuntime({
+        orca: fakeOrca as never,
+        engine: coreRuntime.workRoute,
+        workspaceSync: fakeWorkspaceSync as never,
+        refreshStatusBar: async () => {},
+        setEnvHint: () => {},
+        chatRegistry: chatRegistry3,
+      });
+      const afterRestartTombstone = await wr3.getSnapshot();
+      assert.equal(afterRestartTombstone.tickets.find((t) => t.ticketKey === '55')?.resumable, undefined, 'R1+R2: tombstone survives restart');
+
+      // R4: a brand new sessionId for #55 IS resumable; resumeTicket succeeds, calls reconcileAgents, and immediately goes live!
+      const freshSessionId = 'sess-fresh-445566';
+      chatRegistry3.recordResumableSession({
+        ticketKey: '55',
+        sessionId: freshSessionId,
+        agent: 'claude',
+        workspaceId: hostWsId,
+      });
+      resumeBehavior = 'ok_lagging';
+      agentsListCalls.length = 0;
+      const resumed = await wr3.resumeTicket({ ticketKey: '55' });
+      assert.equal(resumed.ok, true);
+      assert.equal(resumed.status, 'resumed');
+      assert.equal(resumed.terminalId, 'term-resumed-live');
+      assert.ok(agentsListCalls.includes(hostWsId), 'R4: resumeTicket must invoke reconcileAgents([workspaceId])');
+      const liveAfterResume = resumed.snapshot?.tickets.find((t) => t.ticketKey === '55');
+      assert.equal(liveAfterResume?.presence, 'live', 'R4: resumed row must immediately flip to live');
+      assert.equal(liveAfterResume?.live, true);
+      assert.ok(liveAfterResume?.terminalIds.includes('term-resumed-live'));
+      wr3.dispose();
+    } finally {
+      await coreRuntime.dispose();
+    }
+  });
+
+  test('R6: agent.status.changed arriving before agents.list inherits real agent from prior session/dispatch instead of hardcoding claude', async () => {
+    const root = await makeRoot('r6-agent');
+    const wsDir = path.join(root, 'repo');
+    await fs.mkdir(wsDir, { recursive: true });
+
+    const chatRegistry = createChatRegistry();
+    const resumeCalls: Array<Record<string, unknown>> = [];
+    const fakeOrca = {
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'agent:read', 'agent:launch'],
+      host: {
+        has: () => true,
+        call: async (method: string, params?: Record<string, unknown>) => {
+          if (method === 'agent.resume') {
+            resumeCalls.push(params ?? {});
+            return { terminalId: 'term-r6-new', started: true };
+          }
+          if (method === 'agents.list') return { agents: [] };
+          if (method === 'terminal.focus') return { focused: true };
+          return {};
+        },
+      },
+      panels: { post: () => {} },
+    };
+    const fakeEngine = {
+      syncWorkspaces: async () => {},
+      observeAgents: () => {},
+      removeWorkspace: () => {},
+      agentEvent: () => {},
+      agentsOf: () => [],
+      touchDeck: () => {},
+      bind: () => true,
+      bindFromToolOutput: () => 0,
+      flushBindings: async () => 0,
+      markTerminalExited: () => false,
+      getTicketLiveBinding: async () => null,
+      listIdleAgentTerminals: () => [],
+      dismiss: async () => ({ ok: true, ticketKey: '', dismissed: true }),
+      releaseTicket: async () => ({ ok: true, ticketKey: '', released: true }),
+      snapshot: async () => ({
+        at: Date.now(),
+        workspaceId: 'ws-r6',
+        workspaceName: 'repo',
+        rootKey: 'rk-r6',
+        liveStatusAvailable: true,
+        tickets: [{
+          ticketKey: '66',
+          state: 'done' as const,
+          presence: 'exited' as const,
+          live: false,
+          lastActivityAt: Date.now(),
+          workspaceIds: ['ws-r6'],
+          terminalIds: ['term-codex-1'],
+          sessionLabels: [],
+          sources: ['ledger'],
+          correlated: true,
+        }],
+        counts: { blocked: 0, waiting: 0, working: 0, done: 1, stale: 0, activeSessions: 0, idleTerminals: 0 },
+        idleTerminals: [],
+      }),
+    };
+
+    const wr = createWorkRouteRuntime({
+      orca: fakeOrca as never,
+      engine: fakeEngine as never,
+      workspaceSync: {
+        filePath: '',
+        getWorkspaces: () => [{ id: 'ws-r6', name: 'repo', path: wsDir, branch: 'main', kind: 'worktree', projectId: 'p1', hostId: 'local' }],
+        getFocusedCwd: () => wsDir,
+        getFocusedWorkspaceId: () => 'ws-r6',
+      } as never,
+      refreshStatusBar: async () => {},
+      setEnvHint: () => {},
+      chatRegistry,
+    });
+
+    // Dispatch mutated knows term-codex-1 runs 'codex' BEFORE agents.list ever runs
+    wr.handleWorkRouteMutated({ cwd: wsDir, tool: 'deck_dispatch', terminalId: 'term-codex-1', agent: 'codex' });
+    // Now agent.status.changed arrives early (before agents.list)
+    wr.handleAgentStatusChanged({
+      workspaceId: 'ws-r6',
+      paneKey: 'pane-1',
+      terminalId: 'term-codex-1',
+      state: 'working',
+      receivedAt: Date.now(),
+      sessionId: 'sess-codex-66',
+    });
+
+    const snap = await wr.getSnapshot();
+    assert.equal(snap.tickets.find((t) => t.ticketKey === '66')?.resumable, true);
+
+    await wr.resumeTicket({ ticketKey: '66' });
+    assert.equal(resumeCalls.length, 1);
+    assert.equal(resumeCalls[0]?.agent, 'codex', 'R6: must inherit real agent "codex", NOT overwrite with "claude"');
+    wr.dispose();
+  });
+
+  test('D2 + R5: deduplicates structured-agent-session-* vs pure UUID chats and falls back working -> done', async () => {
+    const root = await makeRoot('d2-r5');
+    const wsDir = path.join(root, 'repo');
+    await fs.mkdir(wsDir, { recursive: true });
+
+    const pureUuid = 'fedcba98-7654-3210-abcd-112233445566';
+    const chatRegistry = createChatRegistry();
+    // Initial launch registered with prefixed structured-agent-session handle + ticketKey
+    const first = chatRegistry.registerChat({
+      orcaSessionId: `orca_session_id:structured-agent-session-${pureUuid}:pane-9`,
+      title: '#77 Build UI',
+      agent: 'claude',
+      state: 'working',
+      workspaceId: 'ws-d2',
+      ticketKey: '77',
+    });
+
+    let agentListState: 'working' | 'done' | 'absent' = 'done';
+    const { deps } = fakeCliDepsForWorkRoute((args) => {
+      if (args[0] === 'agent' && args[1] === 'list') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              agents: agentListState === 'absent'
+                ? []
+                : [{
+                    orcaSessionId: pureUuid,
+                    kind: 'chat',
+                    agent: 'claude',
+                    state: agentListState,
+                    worktreeId: 'ws-d2',
+                    workspace: 'repo',
+                    hostId: 'local',
+                    title: 'Build UI (renamed)',
+                    updatedAt: Date.now(),
+                  }],
+            },
+          }),
+        };
+      }
+      return { stdout: '{"ok":true,"result":{"worktrees":[]}}' };
+    });
+
+    let clock = 10_000;
+    const wr = createWorkRouteRuntime({
+      orca: { grantedCapabilities: [], host: { has: () => false, call: async () => ({}) }, panels: { post: () => {} } } as never,
+      engine: {
+        syncWorkspaces: async () => {},
+        observeAgents: () => {},
+        removeWorkspace: () => {},
+        agentEvent: () => {},
+        agentsOf: () => [],
+        touchDeck: () => {},
+        bind: () => true,
+        bindFromToolOutput: () => 0,
+        flushBindings: async () => 0,
+        markTerminalExited: () => false,
+        getTicketLiveBinding: async () => null,
+        listIdleAgentTerminals: () => [],
+        dismiss: async () => ({ ok: true, ticketKey: '', dismissed: true }),
+        releaseTicket: async () => ({ ok: true, ticketKey: '', released: true }),
+        snapshot: async () => ({
+          at: clock,
+          workspaceId: 'ws-d2',
+          workspaceName: 'repo',
+          rootKey: 'rk-d2',
+          liveStatusAvailable: true,
+          tickets: [{
+            ticketKey: '77',
+            state: 'working' as const,
+            presence: 'worktree-only' as const,
+            live: false,
+            lastActivityAt: clock,
+            workspaceIds: ['ws-d2'],
+            terminalIds: [],
+            sessionLabels: [],
+            sources: ['ledger'],
+            correlated: true,
+          }],
+          counts: { blocked: 0, waiting: 0, working: 1, done: 0, stale: 0, activeSessions: 0, idleTerminals: 0 },
+          idleTerminals: [],
+        }),
+      } as never,
+      workspaceSync: {
+        filePath: '',
+        getWorkspaces: () => [{ id: 'ws-d2', name: 'repo', path: wsDir, branch: 'main', kind: 'worktree', projectId: 'p1', hostId: 'local' }],
+        getFocusedCwd: () => wsDir,
+        getFocusedWorkspaceId: () => 'ws-d2',
+      } as never,
+      refreshStatusBar: async () => {},
+      setEnvHint: () => {},
+      now: () => clock,
+      chatRegistry,
+      cliDeps: deps,
+      cliPollEnabled: true,
+    });
+
+    // Sync with pure UUID and state: 'done' -> must merge into 1 record, keep ticketKey, update title & state!
+    await wr.syncCliSources();
+    const allChats = chatRegistry.listAllChats();
+    assert.equal(allChats.length, 1, 'D2: structured-agent-session-* and pure UUID must dedupe into 1 record');
+    assert.equal(allChats[0]?.chatRef, first.chatRef);
+    assert.equal(allChats[0]?.orcaSessionId, pureUuid);
+    assert.equal(allChats[0]?.ticketKey, '77', 'D2: must preserve ticketKey across merge');
+    assert.equal(allChats[0]?.title, 'Build UI (renamed)');
+    assert.equal(allChats[0]?.state, 'done');
+
+    const snapDone = await wr.getSnapshot();
+    const t77 = snapDone.tickets.find((t) => t.ticketKey === '77');
+    assert.equal(t77?.sessionKind, 'chat');
+    assert.equal(t77?.chatRef, first.chatRef);
+    assert.equal(t77?.state, 'done', 'R5: Chat row must fall back from working to done');
+    assert.equal(t77?.live, false);
+
+    // Also verify disappearing from agent list transitions a previously seen working chat to done
+    clock += 5_000;
+    agentListState = 'working';
+    await wr.syncCliSources();
+    assert.equal(chatRegistry.resolveChatByRef(first.chatRef)?.state, 'working');
+
+    clock += 5_000;
+    agentListState = 'absent';
+    await wr.syncCliSources();
+    assert.equal(chatRegistry.resolveChatByRef(first.chatRef)?.state, 'done', 'D2/R5: chat absent from agent list falls back to done');
+    wr.dispose();
+  });
+
+  test('Single-session ownership & Level 2 1-to-1: one working session must NOT flip historical tickets into working', async () => {
+    const root = await makeRoot('wr-no-fanout');
+    const ws = path.join(root, 'repo');
+    await fs.mkdir(ws, { recursive: true });
+    const dataDir = path.join(root, 'data');
+    const probeRuntime = await loadDeckCoreRuntime({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir,
+      pluginVersion: '0.3.0',
+      disableIpc: true,
+    });
+    let ledgerPath = '';
+    try {
+      await probeRuntime.workRoute.syncWorkspaces([
+        { id: 'ws-fan', kind: 'worktree', name: 'repo', projectId: 'p-fan', path: ws, branch: 'main', hostId: 'local' },
+      ]);
+      const baseSnap = await probeRuntime.workRoute.snapshot({ cwd: ws, focusedWorkspaceId: 'ws-fan' });
+      await probeRuntime.workRoute.note({
+        rootKey: baseSnap.rootKey,
+        backend: 'github',
+        ticketKey: '10',
+        action: 'report',
+        source: 'reported',
+        sessionId: 'orca-session:sess-S4',
+      });
+      const wrDir = path.join(dataDir, 'work-route');
+      const files = (await fs.readdir(wrDir)).filter((f) => f.endsWith('.jsonl'));
+      assert.equal(files.length, 1);
+      ledgerPath = path.join(wrDir, files[0]!);
+    } finally {
+      await probeRuntime.dispose();
+    }
+
+    const tNow = Date.now();
+    // Seed ledger JSONL directly with explicit timestamps before starting runtime so ordering & >24h staleness are deterministic
+    const seedRows = [
+      // Stale (>48h) ticket previously touched by the SAME session S4: must stay stale even when S4 resumes!
+      { v: 4, ts: tNow - 48 * 3600_000, kind: 'write', backend: 'github', sessionKey: 'orca-session:sess-S4', ticketKey: '9', action: 'report', source: 'reported', hasWork: true, workspaceId: 'ws-fan', title: 'Stale S4 ticket' },
+      // Same session S4 sequentially touched 4 recent tickets (#10..#13), with #13 being the latest
+      { v: 4, ts: tNow - 4 * 60_000, kind: 'write', backend: 'github', sessionKey: 'orca-session:sess-S4', ticketKey: '10', action: 'report', source: 'reported', hasWork: true, workspaceId: 'ws-fan', title: 'Ticket 10' },
+      { v: 4, ts: tNow - 3 * 60_000, kind: 'write', backend: 'github', sessionKey: 'orca-session:sess-S4', ticketKey: '11', action: 'report', source: 'reported', hasWork: true, workspaceId: 'ws-fan', title: 'Ticket 11' },
+      { v: 4, ts: tNow - 2 * 60_000, kind: 'write', backend: 'github', sessionKey: 'orca-session:sess-S4', ticketKey: '12', action: 'report', source: 'reported', hasWork: true, workspaceId: 'ws-fan', title: 'Ticket 12' },
+      { v: 4, ts: tNow - 1 * 60_000, kind: 'write', backend: 'github', sessionKey: 'orca-session:sess-S4', ticketKey: '13', action: 'report', source: 'reported', hasWork: true, workspaceId: 'ws-fan', title: 'Ticket 13' },
+      // Older session S3 touched #20 (within 24h) and #21 (>48h stale)
+      { v: 4, ts: tNow - 10 * 60_000, kind: 'write', backend: 'github', sessionKey: 'orca-session:sess-S3', ticketKey: '20', action: 'report', source: 'reported', hasWork: true, workspaceId: 'ws-fan', title: 'Old session ticket' },
+      { v: 4, ts: tNow - 48 * 3600_000, kind: 'write', backend: 'github', sessionKey: 'orca-session:sess-S3', ticketKey: '21', action: 'report', source: 'reported', hasWork: true, workspaceId: 'ws-fan', title: 'Stale S3 ticket' },
+    ];
+    await fs.writeFile(ledgerPath, `${seedRows.map((r) => JSON.stringify(r)).join('\n')}\n`, 'utf8');
+
+    const runtime = await loadDeckCoreRuntime({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir,
+      pluginVersion: '0.3.0',
+      disableIpc: true,
+    });
+    try {
+      const wr = runtime.workRoute;
+      await wr.syncWorkspaces([
+        { id: 'ws-fan', kind: 'worktree', name: 'repo', projectId: 'p-fan', path: ws, branch: 'main', hostId: 'local' },
+      ]);
+      // Prime ledger load so markObserved sees the loaded ledger when observeAgents runs
+      await wr.snapshot({ cwd: ws, focusedWorkspaceId: 'ws-fan' });
+
+      // Case A (Level 1 direct session match): S4 becomes working -> ONLY #13 becomes working, #10..#12/#20 stay done, #9/#21 stay stale!
+      wr.observeAgents('ws-fan', [
+        { terminalId: 'term-S4', title: 'Main Chat', agent: 'antigravity', state: 'working', stateStartedAt: tNow, sessionId: 'sess-S4' },
+      ]);
+      const snapL1 = await wr.snapshot({ cwd: ws, focusedWorkspaceId: 'ws-fan' });
+      assert.equal(snapL1.counts.working, 1, 'Level 1: one working session must drive at most 1 ticket');
+      assert.equal(snapL1.tickets.find((t) => t.ticketKey === '13')?.state, 'working');
+      assert.equal(snapL1.tickets.find((t) => t.ticketKey === '10')?.state, 'done');
+      assert.equal(snapL1.tickets.find((t) => t.ticketKey === '11')?.state, 'done');
+      assert.equal(snapL1.tickets.find((t) => t.ticketKey === '12')?.state, 'done');
+      assert.equal(snapL1.tickets.find((t) => t.ticketKey === '20')?.state, 'done');
+      assert.equal(snapL1.tickets.find((t) => t.ticketKey === '9')?.state, 'stale');
+      assert.equal(snapL1.tickets.find((t) => t.ticketKey === '21')?.state, 'stale');
+
+      // Case B (Level 2 single-active fallback): 1 unclaimed working agent -> ONLY single most recent non-stale ticket (#13)!
+      wr.observeAgents('ws-fan', [
+        { terminalId: 'term-unclaimed', title: 'Unclaimed Chat', agent: 'antigravity', state: 'working', stateStartedAt: tNow, sessionId: null },
+      ]);
+      const snapL2 = await wr.snapshot({ cwd: ws, focusedWorkspaceId: 'ws-fan' });
+      assert.equal(snapL2.counts.working, 1, 'Level 2: single-active must correlate to at most 1 ticket, never fan out');
+      assert.equal(snapL2.tickets.find((t) => t.ticketKey === '13')?.state, 'working');
+      assert.equal(snapL2.tickets.find((t) => t.ticketKey === '12')?.state, 'done');
+      assert.equal(snapL2.tickets.find((t) => t.ticketKey === '20')?.state, 'done');
+      assert.equal(snapL2.tickets.find((t) => t.ticketKey === '9')?.state, 'stale');
+      assert.equal(snapL2.tickets.find((t) => t.ticketKey === '21')?.state, 'stale');
+    } finally {
+      await runtime.dispose();
     }
   });
 });

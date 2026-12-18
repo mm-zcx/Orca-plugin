@@ -3,10 +3,19 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { OrcaWorkerApi } from 'orca/worker';
 import { atomicWriteText } from './atomic-fs.ts';
-import { checkCliTextGuard, sendTerminalPromptViaCli } from './orca-cli.ts';
+import type { ChatRegistry } from './chat-registry.ts';
+import {
+  checkCliTextGuard,
+  launchAgentViaCli,
+  renameChatTabViaCli,
+  sendChatMessageViaCli,
+  sendTerminalPromptViaCli,
+} from './orca-cli.ts';
 import type { SendTerminalPromptDeps } from './orca-cli.ts';
 import { createTicketWorktree, inspectProjectWorktrees, isGitWorktreeWorkspace } from './worktree.ts';
 import type {
+  ChatSendRequest,
+  ChatSendResult,
   ConfirmRequiredReason,
   DeliverFocusResult,
   DeliverMode,
@@ -15,7 +24,9 @@ import type {
   DeliverStrategy,
   DeliverTargetsData,
   DeliveryModeSetting,
+  EffortLevel,
   FocusOutcome,
+  LaunchSurfaceSetting,
   LocalOrcaWorkspace,
   TicketLiveBinding,
   WorkRouteIdleTerminal,
@@ -136,6 +147,20 @@ export function parseWorkspaceDispatchOverride(raw: unknown): WorkspaceDispatchO
   if (typeof rec.agent === 'string' && rec.agent.trim() !== '') out.agent = rec.agent.trim();
   if (typeof rec.autoFocus === 'boolean') out.autoFocus = rec.autoFocus;
   if (typeof rec.baseBranch === 'string' && rec.baseBranch.trim() !== '') out.baseBranch = rec.baseBranch.trim();
+  if (rec.launchSurface === 'auto' || rec.launchSurface === 'chat' || rec.launchSurface === 'terminal') {
+    out.launchSurface = rec.launchSurface;
+  }
+  if (typeof rec.model === 'string' && rec.model.trim() !== '') out.model = rec.model.trim();
+  if (
+    rec.effort === ''
+    || rec.effort === 'low'
+    || rec.effort === 'medium'
+    || rec.effort === 'high'
+    || rec.effort === 'xhigh'
+    || rec.effort === 'max'
+  ) {
+    out.effort = rec.effort;
+  }
   return out;
 }
 
@@ -202,7 +227,7 @@ export interface DispatchLedgerRecordInput {
   ticketKey?: string;
   agent?: string;
   title?: string;
-  transport: 'T1' | 'T2' | 'T3a' | 'T3b';
+  transport: 'T1' | 'T2' | 'T3a' | 'T3b' | 'T3c';
   action?: 'dispatch' | 'worktree';
 }
 
@@ -309,6 +334,17 @@ export interface DeliveryOptions {
   defaultAutoEnter: boolean;
   /** 全局自动切焦设置（Spec §3.7 / §4.4 Step 4，默认 `true`）。 */
   dispatchAutoFocus?: boolean;
+  /** v0.3 启动形态（`auto` / `chat` / `terminal`，默认 `auto`）。 */
+  launchSurface?: LaunchSurfaceSetting;
+  /** v0.3 默认模型与思考强度。 */
+  defaultModel?: string;
+  defaultEffort?: EffortLevel;
+  /** v0.3 桌面通知开关。 */
+  notificationsEnabled?: boolean;
+  /** v0.3 是否允许本机走 `orca agent launch` / `orca worktree create` CLI 通道（测试沙箱可关闭以避免惊动真机 Orca）。 */
+  enableCliLaunch?: boolean;
+  /** v0.3 Worker 私有 Chat 会话注册表（守卫 M13，不外泄原始 `orcaSessionId`）。 */
+  chatRegistry?: ChatRegistry;
   /** 当前宿主聚焦的工作区 ID（T3a 仅限当前聚焦工作区）。 */
   focusedWorkspaceId?: string | null;
   /** 插件私有数据目录（用于 >4,096 字本地落盘 `<dataDir>/prompts/`）。 */
@@ -483,8 +519,15 @@ export async function resolveDeliveryTargets(
   const effectiveAutoFocus = typeof workspaceOverride?.autoFocus === 'boolean'
     ? workspaceOverride.autoFocus
     : opts.dispatchAutoFocus !== false;
+  const effectiveLaunchSurface: LaunchSurfaceSetting =
+    workspaceOverride?.launchSurface ?? opts.launchSurface ?? 'auto';
+  const effectiveModel = workspaceOverride?.model ?? opts.defaultModel ?? '';
+  const effectiveEffort: EffortLevel = workspaceOverride?.effort ?? opts.defaultEffort ?? '';
   const idleTerminals = workspaceId !== null && opts.listIdleAgentTerminals
     ? opts.listIdleAgentTerminals(workspaceId)
+    : undefined;
+  const liveChats = workspaceId !== null && opts.chatRegistry
+    ? opts.chatRegistry.listLiveChats(workspaceId)
     : undefined;
   const wtSummary = inspectProjectWorktrees(workspaces, workspace);
 
@@ -496,9 +539,14 @@ export async function resolveDeliveryTargets(
     deliveryMode: effectiveDeliveryMode,
     defaultAgent: effectiveAgent,
     defaultAutoEnter: opts.defaultAutoEnter === true,
+    ...(opts.launchSurface !== undefined || workspaceOverride?.launchSurface !== undefined ? { launchSurface: effectiveLaunchSurface } : {}),
+    ...(effectiveModel ? { defaultModel: effectiveModel } : {}),
+    ...(effectiveEffort ? { defaultEffort: effectiveEffort } : {}),
+    ...(opts.notificationsEnabled !== undefined ? { notificationsEnabled: opts.notificationsEnabled } : {}),
     ...(opts.dispatchAutoFocus !== undefined || workspaceOverride !== null ? { autoFocus: effectiveAutoFocus } : {}),
     ...(workspaceOverride !== null ? { workspaceOverride } : {}),
     ...(idleTerminals !== undefined ? { idleTerminals } : {}),
+    ...(liveChats !== undefined && liveChats.length > 0 ? { liveChats } : {}),
     isGitProject: wtSummary.isGitProject,
     projectId: wtSummary.projectId,
     concurrentWorktrees: wtSummary.concurrentWorktrees,
@@ -546,15 +594,23 @@ export async function executeDelivery(
     throw new DeliveryError('text must be a non-empty string');
   }
 
-  for (const key of ['cwd', 'workspaceId', 'agent', 'terminalId', 'ticketKey', 'title', 'baseBranch']) {
+  for (const key of ['cwd', 'workspaceId', 'agent', 'terminalId', 'ticketKey', 'title', 'baseBranch', 'model', 'effort', 'chatRef', 'issueUrl']) {
     if (record[key] !== undefined && typeof record[key] !== 'string') {
       throw new DeliveryError(`${key} must be a string`);
     }
   }
-  for (const key of ['enter', 'autoFocus', 'forceNewTerminal', 'confirmBypass', 'createCopy']) {
+  for (const key of ['enter', 'autoFocus', 'forceNewTerminal', 'confirmBypass', 'createCopy', 'now']) {
     if (record[key] !== undefined && typeof record[key] !== 'boolean') {
       throw new DeliveryError(`${key} must be a boolean`);
     }
+  }
+  if (
+    record.surface !== undefined
+    && record.surface !== 'auto'
+    && record.surface !== 'chat'
+    && record.surface !== 'terminal'
+  ) {
+    throw new DeliveryError('surface must be "auto", "chat", or "terminal"');
   }
   if (record.setup !== undefined && record.setup !== 'skip') {
     throw new DeliveryError('setup must be "skip"');
@@ -670,6 +726,126 @@ export async function executeDelivery(
     }
 
     const autoFocus = resolveAutoFocus(override);
+    const effectiveSurface: LaunchSurfaceSetting =
+      record.surface === 'auto' || record.surface === 'chat' || record.surface === 'terminal'
+        ? record.surface
+        : (override?.launchSurface ?? opts.launchSurface ?? 'auto');
+    const effectiveModel =
+      (typeof record.model === 'string' && record.model.trim() !== '' ? record.model.trim() : '')
+      || override?.model
+      || opts.defaultModel
+      || undefined;
+    const effectiveEffort =
+      (typeof record.effort === 'string' && record.effort.trim() !== '' ? record.effort.trim() : '')
+      || override?.effort
+      || opts.defaultEffort
+      || undefined;
+
+    // v0.3 T1-CLI：本机工作区走 `orca agent launch`（支持 Chat 形态、模型与思考强度、零闪终端）。
+    const tryCliLaunch = isLocalWorkspace(workspace) && (opts.enableCliLaunch === true || effectiveSurface === 'chat');
+    if (tryCliLaunch) {
+      let cliPrompt = finalPrompt;
+      if (cliPrompt !== null) {
+        const platform = opts.cliDeps?.platform ?? process.platform;
+        const guard = checkCliTextGuard(cliPrompt, { platform });
+        if (!guard.ok && opts.dataDir) {
+          const overflow = await writeOverflowPrompt(opts.dataDir, cliPrompt);
+          promptFile = overflow.filePath;
+          cliPrompt = overflow.guidance;
+        }
+      }
+
+      const cliRes = await launchAgentViaCli(
+        {
+          agent,
+          worktreeSelector: `path:${workspace.path}`,
+          ...(cliPrompt !== null ? { prompt: cliPrompt } : {}),
+          surface: effectiveSurface,
+          ...(effectiveModel ? { model: effectiveModel } : {}),
+          ...(effectiveEffort ? { effort: effectiveEffort } : {}),
+          focus: autoFocus,
+          hostId: workspace.hostId,
+        },
+        opts.cliDeps,
+      );
+
+      if (cliRes.ok) {
+        const launch = cliRes.launch;
+        if (effectiveSurface === 'chat' && launch.kind !== 'chat') {
+          return failed(
+            `无法以 Chat 形态启动 ${agent}（Orca 回落为终端，已中止按 Chat 上报）`,
+            'launch',
+          );
+        }
+        if (launch.kind === 'chat' && launch.orcaSessionId) {
+          const desiredTitle = ticketKey
+            ? `#${ticketKey}${title ? ` ${title}` : ''}`.slice(0, 48)
+            : title
+              ? title.slice(0, 48)
+              : undefined;
+          let chatTitle = desiredTitle;
+          if (desiredTitle) {
+            const renamed = await renameChatTabViaCli(
+              { orcaSessionId: launch.orcaSessionId, title: desiredTitle, hostId: workspace.hostId },
+              opts.cliDeps,
+            ).catch(() => ({ ok: false as const }));
+            if (renamed.ok && renamed.title) chatTitle = renamed.title;
+          }
+          const registered = opts.chatRegistry?.registerChat({
+            orcaSessionId: launch.orcaSessionId,
+            title: chatTitle,
+            agent,
+            state: 'working',
+            workspaceId: workspace.id,
+            workspaceName: workspace.name,
+            ticketKey,
+          });
+          await recordAfterSuccess(workspace, '', 'T1', agent);
+          return {
+            ok: true,
+            status: 'sent',
+            mode: 'launch',
+            transport: 'T1',
+            launchKind: 'chat',
+            ...(registered ? { chatRef: registered.chatRef } : {}),
+            ...(chatTitle ? { chatTitle } : {}),
+            workspaceId: workspace.id,
+            ...(autoFocus ? { focused: true, focusOutcome: 'focused' as const } : {}),
+            ...(promptFile ? { promptFile } : {}),
+          };
+        }
+        if (launch.terminalId) {
+          const focusFields = autoFocus
+            ? { focused: true, focusOutcome: 'focused' as const }
+            : {};
+          await recordAfterSuccess(workspace, launch.terminalId, 'T1', agent);
+          if (finalPrompt !== null && opts.verifyT1 !== false && opts.tracker) {
+            opts.tracker.scheduleT1Verify({
+              orca,
+              workspaceId: workspace.id,
+              terminalId: launch.terminalId,
+              onUnconfirmed: opts.onT1Unconfirmed,
+            });
+          }
+          return {
+            ok: true,
+            status: 'sent',
+            mode: 'launch',
+            transport: 'T1',
+            launchKind: 'terminal',
+            terminalId: launch.terminalId,
+            workspaceId: workspace.id,
+            ...focusFields,
+            ...(promptFile ? { promptFile } : {}),
+            ...(finalPrompt !== null && opts.verifyT1 !== false && opts.tracker ? { verification: 'pending' as const } : {}),
+          };
+        }
+      } else if (effectiveSurface === 'chat') {
+        // 用户显式要求 Chat 且被宿主拒绝时诚实报错，绝不静默开终端（Spec §3.2）。
+        return failed(`无法以 Chat 形态启动 ${agent}：${cliRes.message}`, 'launch');
+      }
+    }
+
     try {
       const launchParams = finalPrompt === null
         ? { workspaceId: workspace.id, agent }
@@ -693,6 +869,7 @@ export async function executeDelivery(
         status: 'sent',
         mode: 'launch',
         transport: 'T1',
+        ...(opts.enableCliLaunch ? { launchKind: 'terminal' as const } : {}),
         terminalId,
         workspaceId: workspace.id,
         ...focusFields,
@@ -955,6 +1132,10 @@ export async function executeDelivery(
           ...(record.createCopy === true ? { createCopy: true } : {}),
           ...(record.setup === 'skip' ? { setup: 'skip' as const } : {}),
           ...(typeof record.autoFocus === 'boolean' ? { autoFocus: record.autoFocus } : {}),
+          ...(record.surface === 'auto' || record.surface === 'chat' || record.surface === 'terminal' ? { surface: record.surface } : {}),
+          ...(typeof record.model === 'string' && record.model.trim() !== '' ? { model: record.model.trim() } : {}),
+          ...(typeof record.effort === 'string' && record.effort.trim() !== '' ? { effort: record.effort.trim() as EffortLevel } : {}),
+          ...(typeof record.issueUrl === 'string' && record.issueUrl.trim() !== '' ? { issueUrl: record.issueUrl.trim() } : {}),
         },
         opts,
       );
@@ -966,6 +1147,9 @@ export async function executeDelivery(
           transport: 'T2',
           workspaceId: wtRes.workspaceId,
           ...(wtRes.terminalId ? { terminalId: wtRes.terminalId } : {}),
+          ...(wtRes.launchKind ? { launchKind: wtRes.launchKind } : {}),
+          ...(wtRes.chatRef ? { chatRef: wtRes.chatRef } : {}),
+          ...(wtRes.chatTitle ? { chatTitle: wtRes.chatTitle } : {}),
           ...(wtRes.name ? { worktreeName: wtRes.name } : {}),
           ...(wtRes.branch ? { worktreeBranch: wtRes.branch } : {}),
           ...(wtRes.focused !== undefined ? { focused: wtRes.focused } : {}),
@@ -1086,4 +1270,109 @@ export async function executeDelivery(
   }
 
   return runT3aSend(workspace, override, terminalId, text, enter, true);
+}
+
+/**
+ * v0.3 T3c：向已绑定 Chat 会话发送多行/续写消息（底层 `orca agent send <orca_session_id:...> <text> [--now] --json`）。
+ * 仅接受 Worker 私有 `chatRef` 或 `ticketKey`，绝不暴露原始 `orcaSessionId`。
+ */
+export async function executeChatSend(
+  req: ChatSendRequest,
+  opts: {
+    readonly workspaces: readonly LocalOrcaWorkspace[];
+    readonly chatRegistry: ChatRegistry;
+    readonly dataDir?: string;
+    readonly cliDeps?: SendTerminalPromptDeps;
+    readonly recordDispatch?: (input: DispatchLedgerRecordInput) => Promise<void>;
+  },
+): Promise<ChatSendResult> {
+  const text = typeof req?.text === 'string' ? req.text : '';
+  if (text.trim() === '') {
+    return { ok: false, status: 'relay_failed', message: '消息内容不能为空' };
+  }
+  const chatRef = typeof req?.chatRef === 'string' ? req.chatRef.trim() : '';
+  const ticketKey = typeof req?.ticketKey === 'string' ? req.ticketKey.trim().replace(/^#/, '') : '';
+
+  const chat = (chatRef ? opts.chatRegistry.resolveChatByRef(chatRef) : null)
+    ?? (ticketKey ? opts.chatRegistry.resolveChatByTicket(ticketKey) : null);
+  if (!chat) {
+    return {
+      ok: false,
+      status: 'not_found',
+      ...(chatRef ? { chatRef } : {}),
+      message: '未找到对应的活跃 Chat 会话（可能已关闭或尚未同步）',
+    };
+  }
+
+  const workspace = opts.workspaces.find((w) => w.id === chat.workspaceId)
+    ?? (req.cwd ? opts.workspaces.find((w) => path.resolve(w.path) === path.resolve(req.cwd!)) : undefined);
+  if (workspace && !isLocalWorkspace(workspace)) {
+    return {
+      ok: false,
+      status: 'remote_host',
+      chatRef: chat.chatRef,
+      chatTitle: chat.title,
+      message: `远端工作区（${String(workspace.hostId)}）暂不支持本地 CLI Chat 续写`,
+    };
+  }
+
+  const platform = opts.cliDeps?.platform ?? process.platform;
+  const guard = checkCliTextGuard(text, { platform });
+  let textToSend = text;
+  let promptFile: string | undefined;
+  if (!guard.ok) {
+    if (!opts.dataDir) {
+      return {
+        ok: false,
+        status: 'relay_failed',
+        chatRef: chat.chatRef,
+        chatTitle: chat.title,
+        message: `${guard.message}，且未配置落盘目录`,
+      };
+    }
+    const overflow = await writeOverflowPrompt(opts.dataDir, text);
+    promptFile = overflow.filePath;
+    textToSend = overflow.guidance;
+  }
+
+  const sent = await sendChatMessageViaCli(
+    {
+      orcaSessionId: chat.orcaSessionId,
+      text: textToSend,
+      now: req.now === true,
+      hostId: workspace?.hostId,
+    },
+    opts.cliDeps,
+  );
+  if (!sent.ok) {
+    return {
+      ok: false,
+      status: 'relay_failed',
+      chatRef: chat.chatRef,
+      chatTitle: chat.title,
+      ...(promptFile ? { promptFile } : {}),
+      message: sent.message,
+    };
+  }
+
+  if (opts.recordDispatch && workspace) {
+    await opts.recordDispatch({
+      cwd: workspace.path,
+      workspaceId: workspace.id,
+      terminalId: '',
+      ...(ticketKey || chat.ticketKey ? { ticketKey: ticketKey || chat.ticketKey } : {}),
+      ...(chat.agent ? { agent: chat.agent } : {}),
+      ...(chat.title ? { title: chat.title } : {}),
+      transport: 'T3c',
+    }).catch(() => {});
+  }
+
+  return {
+    ok: true,
+    status: 'sent',
+    chatRef: chat.chatRef,
+    chatTitle: chat.title,
+    ...(sent.requestId ? { requestId: sent.requestId } : {}),
+    ...(promptFile ? { promptFile } : {}),
+  };
 }

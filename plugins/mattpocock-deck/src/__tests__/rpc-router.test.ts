@@ -8,6 +8,8 @@ import type { ApiErr, ApiErrorCode, ApiOk, ApiResult, TicketsCreateData, Tickets
 import type { ChangedDomain, DeckChunkedEnvelope } from '../orca-types.ts';
 import type { DeckCoreModule, DeckCoreRuntime } from '../core-facade.ts';
 import type { DeliveryOptions } from '../delivery.ts';
+import type { ExecFileRunner, SendTerminalPromptDeps } from '../orca-cli.ts';
+import { createWorkspaceSync } from '../workspace-sync.ts';
 import type { RpcChunkStore } from '../rpc-chunk.ts';
 import { createRpcChunkStore, DeckChunkError, splitUtf8Safe } from '../rpc-chunk.ts';
 import { createInFlightTracker, DECK_RPC_HANDLER_COUNT, DeckInvalidParamsError, registerDeckRpcHandlers } from '../rpc-router.ts';
@@ -43,9 +45,13 @@ const UPSTREAM_ROUTES: readonly string[] = [
 ];
 // What the Orca port adds: bootstrap, delivery (+ focus), Ticket Worktree, skill install, onboarding, WorkRoute & navigation intent, and the two-way chunk transport.
 const ORCA_ROUTES: readonly string[] = [
-  'deck.bootstrap', 'deck.chunk.append', 'deck.chunk.begin', 'deck.chunk.read', 'deck.deliver.focus', 'deck.deliver.send', 'deck.deliver.targets',
-  'deck.intent.ack', 'deck.onboarding.dismiss', 'deck.onboarding.state', 'deck.skills.install', 'deck.skills.targets',
-  'deck.workroute.dismiss', 'deck.workroute.focus', 'deck.workroute.release', 'deck.workroute.reopen', 'deck.workroute.snapshot',
+  'deck.agents.catalog', 'deck.bootstrap', 'deck.chat.send', 'deck.checks.vmDoctor', 'deck.chunk.append', 'deck.chunk.begin', 'deck.chunk.read',
+  'deck.deliver.focus', 'deck.deliver.send', 'deck.deliver.targets', 'deck.desktop.openChecks',
+  'deck.intent.ack', 'deck.onboarding.dismiss', 'deck.onboarding.state',
+  'deck.orchestration.launch', 'deck.orchestration.snapshot', 'deck.orchestration.steer',
+  'deck.orchestration.workerRead', 'deck.orchestration.workerRelease', 'deck.orchestration.workerStop',
+  'deck.reference.attach', 'deck.skills.install', 'deck.skills.targets',
+  'deck.workroute.dismiss', 'deck.workroute.focus', 'deck.workroute.release', 'deck.workroute.reopen', 'deck.workroute.resume', 'deck.workroute.snapshot',
   'deck.worktree.create', 'deck.worktree.open',
 ];
 // Withdrawn in v0.2 §6.7: no handler, so the worker answers unknown_method (openPath was the silent OS `open`).
@@ -458,12 +464,12 @@ afterEach(async () => {
 });
 
 describe('rpc router: registration', () => {
-  test('registers the 35 contract routes and the 17 Orca additions, and nothing else', async () => {
+  test('registers the 35 contract routes and the 31 Orca additions, and nothing else', async () => {
     const root = await makeRoot('registration');
     const router = await mountRouter(root);
     assert.equal(UPSTREAM_ROUTES.length, 35);
     assert.equal(router.handled().length, DECK_RPC_HANDLER_COUNT);
-    assert.equal(ORCA_ROUTES.length, 19);
+    assert.equal(ORCA_ROUTES.length, 31);
     assert.deepEqual(router.handled().sort(), [...UPSTREAM_ROUTES, ...ORCA_ROUTES].sort());
     for (const name of ABSENT_ROUTES) {
       assert.equal(router.handled().includes(name), false, name);
@@ -1300,5 +1306,228 @@ describe('rpc router: through the worker', () => {
     assert.ok(Array.isArray(snap.tickets));
     const ack = (await router.invoke('deck.intent.ack', { id: 'missing-id' })) as { acked: boolean; id: string };
     assert.deepEqual(ack, { acked: false, id: 'missing-id' });
+  });
+});
+
+describe('Fix-2: RPC router F2 worktree param passthrough, vmDoctor --path/checks & F4 remote host guards', () => {
+  test('F2 + F4: deck.worktree.create forwards issueUrl/surface/model/effort, vmDoctor passes --path & checks, and remote workspaces fail closed', async () => {
+    const root = await makeRoot('fix2-rpc');
+    const wsLocal = path.join(root, 'local-repo');
+    const dataDir = path.join(root, 'data');
+    await fs.mkdir(wsLocal, { recursive: true });
+    await fs.mkdir(dataDir, { recursive: true });
+
+    const remotePath = '/home/ubuntu/remote-repo';
+    const cliCalls: string[][] = [];
+    let vmDoctorMode: 'warn' | 'fail_nonzero' = 'warn';
+    const execFile: ExecFileRunner = async (_file, args) => {
+      cliCalls.push([...args]);
+      if (args[0] === 'worktree' && args[1] === 'create') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              worktree: {
+                id: `proj-1::${path.join(root, 'ticket-36-fix2')}`,
+                name: 'ticket-36-fix2',
+                branch: 'ticket-36-fix2',
+                path: path.join(root, 'ticket-36-fix2'),
+              },
+              launch: { outcome: { kind: 'chat', handle: 'orca_session_id:11111111-2222-3333-4444-555555555555' } },
+            },
+          }),
+          stderr: '',
+        };
+      }
+      if (args[0] === 'chat' && args[1] === 'rename') {
+        return { stdout: JSON.stringify({ ok: true, result: { title: '#36 Fix2' } }), stderr: '' };
+      }
+      if (args[0] === 'vm' && args[1] === 'env' && args[2] === 'doctor') {
+        if (vmDoctorMode === 'warn') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              checks: [
+                { id: 'git', status: 'pass', message: 'Git ready' },
+                { id: 'vm-disk', status: 'warn', message: 'Low disk space', remediation: 'Free 5 GB' },
+              ],
+            }),
+            stderr: '',
+          };
+        }
+        const err = Object.assign(new Error('Command failed: orca vm env doctor'), {
+          code: 1,
+          stdout: JSON.stringify({
+            ok: false,
+            checks: [
+              { id: 'git', status: 'pass', message: 'Git ready' },
+              { id: 'docker', status: 'fail', message: 'Docker daemon stopped', remediation: 'Start Docker' },
+            ],
+          }),
+          stderr: '',
+        });
+        throw err;
+      }
+      return { stdout: '{"ok":true,"result":{}}', stderr: '' };
+    };
+    const cliDeps: SendTerminalPromptDeps = {
+      platform: 'darwin',
+      resolveCli: async () => '/Applications/Orca.app/Contents/Resources/bin/orca',
+      execFile,
+    };
+
+    const handlers = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
+    const orca = {
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'workspace:create', 'agent:launch'],
+      host: {
+        has: () => true,
+        call: async (method: string) => {
+          if (method === 'workspace.list') {
+            return {
+              workspaces: [
+                { id: 'ws-local', kind: 'worktree', name: 'local-repo', projectId: 'proj-1', path: wsLocal, branch: 'main', hostId: 'local' },
+                { id: 'ws-remote', kind: 'worktree', name: 'remote-repo', projectId: 'proj-r', path: remotePath, branch: 'main', hostId: 'ssh:box-1' },
+              ],
+              truncated: false,
+            };
+          }
+          if (method === 'workspace.readContext') {
+            return { workspaceId: 'ws-local', displayName: 'local-repo', branch: 'main', terminals: [] };
+          }
+          return {};
+        },
+      },
+      panels: {
+        handle: (name: string, handler: (input: unknown, context: unknown) => Promise<unknown>): Disposable => {
+          handlers.set(name, handler);
+          return { dispose: () => undefined };
+        },
+        post: () => {},
+      },
+    };
+
+    const workspaceSync = createWorkspaceSync({
+      orca: orca as never,
+      dataDir,
+      log: () => {},
+    });
+    await workspaceSync.refreshFromHost();
+
+    // Verify F4 workspaceSync retains remote metadata without polluting local workspaces
+    assert.equal(workspaceSync.getWorkspaces().length, 1);
+    assert.equal(workspaceSync.findRemoteWorkspace?.('ws-remote')?.hostId, 'ssh:box-1');
+    assert.equal(workspaceSync.findRemoteWorkspace?.(remotePath)?.id, 'ws-remote');
+
+    const runtime = {
+      dataDir,
+      services: { settingsLogs: { getPrefs: async () => apiOk({ prefs: {} }) } },
+      assembly: { canonicalKey: async (v: string) => v, runtime: { sqliteAvailable: true }, skills: { invalidate: () => {} } },
+    };
+    registerDeckRpcHandlers({
+      orca,
+      inFlight: createInFlightTracker(),
+      core: { apiOk, apiErr },
+      runtime,
+      workspaceSync,
+      chunkStore: createRpcChunkStore(),
+      pluginRoot: PLUGIN_ROOT,
+      pluginVersion: '0.3.0-test',
+      coreVersion: 'test',
+      realHomeDir: path.join(root, 'home'),
+      log: () => {},
+      readDeliveryOptions: async () => ({ workspaces: [], defaultAgent: 'claude', defaultMode: 'launch', defaultAutoEnter: true }),
+      refreshStatusBar: async () => {},
+      cliDeps,
+      enableCliLaunch: true,
+    } as unknown as RpcRouterDeps);
+
+    const invoke = (name: string, input?: unknown) =>
+      handlers.get(name)!(input, { panel: { id: 'p1', surface: 'panel', contributionId: 'deck' }, signal: new AbortController().signal });
+
+    // 1. F2: deck.worktree.create destructures and forwards issueUrl, surface, model, effort
+    const wtCreated = (await invoke('deck.worktree.create', {
+      cwd: wsLocal,
+      ticketKey: '36',
+      title: 'Fix2',
+      prompt: 'Implement Fix2',
+      surface: 'chat',
+      model: 'claude-opus',
+      effort: 'high',
+      issueUrl: 'https://github.com/mm-zcx/Orca-plugin/issues/36',
+    })) as { ok: boolean; referenceAttached?: boolean; launchKind?: string };
+    assert.equal(wtCreated.ok, true);
+    assert.equal(wtCreated.referenceAttached, true);
+    assert.equal(wtCreated.launchKind, 'chat');
+    const createCall = cliCalls.find((c) => c[0] === 'worktree' && c[1] === 'create');
+    assert.ok(createCall?.includes('--reference') && createCall?.includes('https://github.com/mm-zcx/Orca-plugin/issues/36'));
+    assert.ok(createCall?.includes('--surface') && createCall?.includes('chat'));
+    assert.ok(createCall?.includes('--model') && createCall?.includes('claude-opus'));
+    assert.ok(createCall?.includes('--effort') && createCall?.includes('high'));
+
+    // Invalid surface rejected with invalid_params
+    await assert.rejects(
+      () => invoke('deck.worktree.create', { cwd: wsLocal, ticketKey: '36', surface: 'invalid' }),
+      (err: unknown) => (err as { code?: string })?.code === 'invalid_params',
+    );
+
+    // 2. Fix-1 + F2: deck.checks.vmDoctor passes --path <cwd> and returns full checks & warn/fail summary
+    vmDoctorMode = 'warn';
+    const docWarn = (await invoke('deck.checks.vmDoctor', { cwd: wsLocal })) as {
+      ok: boolean;
+      status: string;
+      summary: string;
+      checks?: Array<{ id: string; status: string; remediation?: string }>;
+    };
+    assert.equal(docWarn.ok, true);
+    assert.equal(docWarn.status, 'healthy');
+    assert.ok(docWarn.summary.includes('1 项提醒'));
+    assert.equal(docWarn.checks?.length, 2);
+    assert.equal(docWarn.checks?.[1]?.remediation, 'Free 5 GB');
+    const doctorCall = cliCalls.find((c) => c[0] === 'vm' && c[1] === 'env' && c[2] === 'doctor');
+    assert.ok(doctorCall?.includes('--path') && doctorCall?.includes(wsLocal));
+
+    vmDoctorMode = 'fail_nonzero';
+    const docFail = (await invoke('deck.checks.vmDoctor', { cwd: wsLocal })) as {
+      ok: boolean;
+      status: string;
+      summary: string;
+      checks?: Array<{ id: string; status: string }>;
+    };
+    assert.equal(docFail.ok, true);
+    assert.equal(docFail.status, 'issues');
+    assert.ok(docFail.summary.includes('1 项异常'));
+    assert.equal(docFail.checks?.find((c) => c.id === 'docker')?.status, 'fail');
+
+    // 3. F4: remote workspace blocks local CLI execution for vmDoctor & reference.attach
+    const callsBeforeRemote = cliCalls.length;
+    const remoteDoctor = (await invoke('deck.checks.vmDoctor', { cwd: remotePath })) as {
+      ok: boolean;
+      status: string;
+      summary: string;
+    };
+    assert.equal(remoteDoctor.ok, false);
+    assert.equal(remoteDoctor.status, 'unavailable');
+    assert.equal(
+      remoteDoctor.summary,
+      '远端工作区（ssh:box-1）暂不支持在本机运行 orca vm env doctor，请在该宿主机直接执行',
+    );
+
+    const remoteRef = (await invoke('deck.reference.attach', {
+      cwd: remotePath,
+      url: 'https://github.com/mm-zcx/Orca-plugin/issues/36',
+    })) as { ok: boolean; status: string; message?: string };
+    assert.equal(remoteRef.ok, false);
+    assert.equal(remoteRef.status, 'remote_host');
+    assert.ok(remoteRef.message?.includes('ssh:box-1'));
+
+    const remoteRefById = (await invoke('deck.reference.attach', {
+      workspaceId: 'ws-remote',
+      url: 'https://github.com/mm-zcx/Orca-plugin/issues/36',
+    })) as { ok: boolean; status: string };
+    assert.equal(remoteRefById.ok, false);
+    assert.equal(remoteRefById.status, 'remote_host');
+
+    assert.equal(cliCalls.length, callsBeforeRemote, 'F4: remote workspace must NEVER invoke local CLI');
+    workspaceSync.dispose();
   });
 });

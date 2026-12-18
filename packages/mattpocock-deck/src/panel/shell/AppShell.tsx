@@ -70,6 +70,8 @@ interface PendingWorktreeSetupDecision {
   readonly createCopy?: boolean
   readonly baseBranch?: string
   readonly autoFocus?: boolean
+  readonly issueUrl?: string
+  readonly surface?: TicketWorktreeActionInput['surface']
   readonly worktreeName?: string
   readonly message?: string
 }
@@ -573,6 +575,9 @@ export function AppShell({
     const isZh = localeRef.current !== 'en'
     const targetCwd = input.cwd || activeCwdRef.current || undefined
     try {
+      const remoteIssueUrl = typeof input.issueUrl === 'string' && /^https?:\/\//i.test(input.issueUrl.trim())
+        ? input.issueUrl.trim()
+        : undefined
       const res = await rpc.invoke(
         'deck.worktree.create',
         {
@@ -584,6 +589,8 @@ export function AppShell({
           ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}),
           ...(typeof input.autoFocus === 'boolean' ? { autoFocus: input.autoFocus } : {}),
           ...(input.setup === 'skip' ? { setup: 'skip' as const } : {}),
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+          ...(input.surface ? { surface: input.surface } : {}),
         },
         { timeoutMs: WORKTREE_DISPATCH_TIMEOUT_MS },
       )
@@ -623,6 +630,8 @@ export function AppShell({
           createCopy: input.createCopy,
           baseBranch: input.baseBranch,
           autoFocus: input.autoFocus,
+          issueUrl: remoteIssueUrl,
+          surface: input.surface,
           worktreeName: res.name,
           message: res.message,
         })
@@ -662,6 +671,10 @@ export function AppShell({
       const run = async (): Promise<PromptDeliveryOutcome> => {
         const isZh = localeRef.current !== 'en'
 
+        const remoteIssueUrl = typeof opts?.issueUrl === 'string' && /^https?:\/\//i.test(opts.issueUrl.trim())
+          ? opts.issueUrl.trim()
+          : undefined
+
         // 1. Explicit Confirm Dispatch (Shift+Click, right-click, caret menu "Edit / choose target")
         if (opts?.forceConfirm === true) {
           return openConfirmSheet({
@@ -672,6 +685,7 @@ export function AppShell({
             ticketKey: opts?.ticketKey,
             actionKey,
             initialAutoFocus: opts?.autoFocus,
+            ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
           })
         }
 
@@ -687,6 +701,7 @@ export function AppShell({
             actionKey,
             confirmReason: 'needs_input',
             initialAutoFocus: opts?.autoFocus,
+            ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
           })
         }
 
@@ -708,6 +723,7 @@ export function AppShell({
               ...(opts?.createCopy ? { createCopy: true } : {}),
               ...(opts?.baseBranch ? { baseBranch: opts.baseBranch } : {}),
               ...(opts?.setup === 'skip' ? { setup: 'skip' as const } : {}),
+              ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
             },
             { timeoutMs },
           )
@@ -757,6 +773,7 @@ export function AppShell({
             relayDetail: result.detail,
             suggestedTerminalId: result.terminalId,
             initialAutoFocus: opts?.autoFocus,
+            ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
           })
         }
 
@@ -771,6 +788,7 @@ export function AppShell({
             createCopy: opts?.createCopy,
             baseBranch: opts?.baseBranch,
             autoFocus: opts?.autoFocus,
+            issueUrl: remoteIssueUrl,
             worktreeName: result.worktreeName,
             message: result.detail,
           })
@@ -849,12 +867,17 @@ export function AppShell({
             }
             return outcome
           }
+          const isChatLaunch = outcome.launchKind === 'chat'
           presentSuccessToast(outcome, {
             zh: outcome.via === 'new-session'
-              ? (outcome.focused ? '已在新终端启动并切焦' : '已在新终端启动 agent')
+              ? isChatLaunch
+                ? (outcome.focused ? '已在新 Chat 启动并切焦' : '已在新 Chat 启动 agent')
+                : (outcome.focused ? '已在新终端启动并切焦' : '已在新终端启动 agent')
               : (outcome.focused ? '已发送到终端并切焦' : '已发送到终端'),
             en: outcome.via === 'new-session'
-              ? (outcome.focused ? 'Started in new terminal and focused' : 'Agent started in a new terminal')
+              ? isChatLaunch
+                ? (outcome.focused ? 'Started in new Chat and focused' : 'Agent started in a new Chat')
+                : (outcome.focused ? 'Started in new terminal and focused' : 'Agent started in a new terminal')
               : (outcome.focused ? 'Sent to terminal and focused' : 'Sent to terminal'),
           })
           return outcome
@@ -909,12 +932,17 @@ export function AppShell({
         message: `${isZh ? '未送达：' : 'Not delivered: '}${outcome.error ?? ''}`.trim(),
       })
     } else if (outcome.ok) {
+      const isChatLaunch = outcome.launchKind === 'chat'
       presentSuccessToast(outcome, {
         zh: outcome.via === 'new-session'
-          ? (outcome.focused ? '已在新终端启动并切焦' : '已在新终端启动 agent')
+          ? isChatLaunch
+            ? (outcome.focused ? '已在新 Chat 启动并切焦' : '已在新 Chat 启动 agent')
+            : (outcome.focused ? '已在新终端启动并切焦' : '已在新终端启动 agent')
           : (outcome.focused ? '已发送到终端并切焦' : '已输入到终端'),
         en: outcome.via === 'new-session'
-          ? (outcome.focused ? 'Started in new terminal and focused' : 'Agent started in a new terminal')
+          ? isChatLaunch
+            ? (outcome.focused ? 'Started in new Chat and focused' : 'Agent started in a new Chat')
+            : (outcome.focused ? 'Started in new terminal and focused' : 'Agent started in a new terminal')
           : (outcome.focused ? 'Sent to terminal and focused' : 'Typed into the terminal'),
       })
     }

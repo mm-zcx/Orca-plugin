@@ -9,6 +9,7 @@
 
 import * as React from 'react'
 
+import type { VmEnvDoctorCheckItem } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { WorkspaceDetectData } from '../../../shared/api-contract/index.js'
 import { ONBOARDING_STEPS } from '../../../shared/tracker/guide-steps.js'
 import type { FeatureTabProps } from '../../shell/feature-props.js'
@@ -30,6 +31,7 @@ import {
 export function ChecksFeature({
   store,
   api,
+  rpc,
   host,
   sync,
   locale,
@@ -56,6 +58,9 @@ export function ChecksFeature({
   const [checksRunning, setChecksRunning] = React.useState<boolean>(false)
   const [checksError, setChecksError] = React.useState<string | null>(null)
   const [assisting, setAssisting] = React.useState<boolean>(false)
+  const [vmDoctorRunning, setVmDoctorRunning] = React.useState<boolean>(false)
+  const [vmDoctorSummary, setVmDoctorSummary] = React.useState<string | null>(null)
+  const [vmDoctorChecks, setVmDoctorChecks] = React.useState<VmEnvDoctorCheckItem[]>([])
 
   const activeCwdRef = React.useRef<string>(activeCwd)
   activeCwdRef.current = activeCwd
@@ -376,6 +381,92 @@ export function ChecksFeature({
         onCopyStep={(step) => void handleCopyStep(step)}
         onAssistStepFix={(step) => void handleAssistStepFix(step)}
       />
+
+      <div className="ms-pixel-card ms-orca-checks-card" data-testid="checks-orca-linkage">
+        <div className="ms-onb-reentry-row">
+          <span className="ms-onb-reentry-label">
+            {locale === 'zh' ? 'Orca 宿主联动（PR Checks & 环境体检）' : 'Orca Linkage (PR Checks & Env Doctor)'}
+          </span>
+          <div className="ms-onb-reentry-actions">
+            <button
+              type="button"
+              className="ms-btn ms-onb-sm"
+              data-testid="checks-open-orca-pr-checks-btn"
+              title={locale === 'zh' ? '切换 Orca 右侧栏 PR Checks 面板' : 'Toggle Orca right sidebar PR Checks panel'}
+              onClick={async () => {
+                try {
+                  const res = await rpc.invoke('deck.desktop.openChecks', { cwd: activeCwd })
+                  flashToast(res.message || (res.ok
+                    ? (locale === 'zh' ? '已切换 Orca PR Checks 面板' : 'Toggled Orca PR Checks')
+                    : (locale === 'zh' ? '无法打开 Orca PR Checks' : 'Could not open Orca PR Checks')))
+                } catch (err) {
+                  flashToast(err instanceof Error ? err.message : String(err))
+                }
+              }}
+            >
+              {locale === 'zh' ? '切换 Orca PR Checks' : 'Toggle Orca PR Checks'}
+            </button>
+            <button
+              type="button"
+              className="ms-btn is-ghost ms-onb-sm"
+              data-testid="checks-run-vm-doctor-btn"
+              disabled={vmDoctorRunning}
+              onClick={async () => {
+                setVmDoctorRunning(true)
+                try {
+                  const res = await rpc.invoke('deck.checks.vmDoctor', { cwd: activeCwd })
+                  const rawChecks = Array.isArray(res.checks)
+                    ? res.checks
+                    : Array.isArray(res.raw?.checks)
+                      ? (res.raw.checks as VmEnvDoctorCheckItem[])
+                      : []
+                  const parsedChecks = rawChecks.filter(
+                    (c): c is VmEnvDoctorCheckItem => Boolean(c && typeof c === 'object' && typeof c.id === 'string'),
+                  )
+                  const warnOrFail = parsedChecks.filter((c) => c.status !== 'pass' && c.status !== 'ok')
+                  const summary =
+                    parsedChecks.length > 0 && res.summary === 'Orca 运行环境检查通过' && warnOrFail.length > 0
+                      ? (locale === 'zh'
+                          ? `Orca 运行环境检查通过，含 ${warnOrFail.length} 项提醒（${parsedChecks.length - warnOrFail.length}/${parsedChecks.length} 通过）`
+                          : `Orca env doctor passed with ${warnOrFail.length} warning(s)`)
+                      : res.summary
+                  setVmDoctorSummary(summary)
+                  setVmDoctorChecks(parsedChecks)
+                  flashToast(summary)
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err)
+                  setVmDoctorSummary(msg)
+                  setVmDoctorChecks([])
+                  flashToast(msg)
+                } finally {
+                  setVmDoctorRunning(false)
+                }
+              }}
+            >
+              {vmDoctorRunning
+                ? (locale === 'zh' ? '体检中…' : 'Running…')
+                : (locale === 'zh' ? '运行 Orca 环境体检' : 'Run Orca Env Doctor')}
+            </button>
+          </div>
+        </div>
+        {vmDoctorSummary && (
+          <p className="ms-muted-text ms-orca-checks-summary" data-testid="checks-vm-doctor-summary">
+            {vmDoctorSummary}
+          </p>
+        )}
+        {vmDoctorChecks.some((c) => c.status !== 'pass' && c.status !== 'ok') && (
+          <ul className="ms-muted-text ms-orca-checks-details" data-testid="checks-vm-doctor-details">
+            {vmDoctorChecks
+              .filter((c) => c.status !== 'pass' && c.status !== 'ok')
+              .map((item) => (
+                <li key={item.id}>
+                  <strong>[{item.status}] {item.id}</strong>: {item.message}
+                  {item.remediation ? ` — ${item.remediation}` : ''}
+                </li>
+              ))}
+          </ul>
+        )}
+      </div>
     </section>
   )
 }

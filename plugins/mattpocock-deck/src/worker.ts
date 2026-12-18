@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Disposable, OrcaWorkerApi } from 'orca/worker';
+import { createChatRegistry } from './chat-registry.ts';
+import type { ChatRegistry } from './chat-registry.ts';
 import type { CreateDeckCoreOptions, DeckCoreModule, DeckCoreRuntime } from './core-facade.ts';
 import { loadDeckCoreModule, loadDeckCoreRuntime } from './core-facade.ts';
 import { dataDirPointerPath, defaultDataDir, resolveDataDir, resolveRealHomeDir, syncDataDirPointer } from './data-dir.ts';
@@ -12,6 +14,10 @@ import { readDeliveryOptions, readDeliverySettings, writeBackDeliveryMode } from
 import { syncMcpServerBundle } from './mcp-sync.ts';
 import type { NavigationIntentController } from './navigation-intent.ts';
 import { createNavigationIntentController } from './navigation-intent.ts';
+import { createNotificationController } from './notifications.ts';
+import type { NotificationController } from './notifications.ts';
+import { cleanupOldOrchestrationBriefs, createOrchestrationService } from './orchestration.ts';
+import type { OrchestrationService } from './orchestration.ts';
 import type { DeckNoticeEvent, StatusBarCountsSnapshot } from './orca-types.ts';
 import { createRpcChunkStore } from './rpc-chunk.ts';
 import type { RpcChunkStore } from './rpc-chunk.ts';
@@ -30,6 +36,10 @@ interface WorkerState {
   readonly workspaceSync: WorkspaceSyncController;
   readonly workRouteRuntime: WorkRouteRuntime;
   readonly deliveryTracker: DeliveryTracker;
+  readonly chatRegistry: ChatRegistry;
+  readonly notifications: NotificationController;
+  readonly orchestration: OrchestrationService;
+  readonly orchestrationWatcher: OrchestrationBackgroundWatcher;
   readonly navigationIntent: NavigationIntentController;
   readonly envHint: EnvHintController;
   readonly chunkStore: RpcChunkStore;
@@ -45,6 +55,160 @@ const NO_FOCUS_EN = 'MattPocock Deck: no local workspace is focused';
 const SETTLE_BUDGET_MS = 400;
 // Orca enforces a 10 s activation timeout; remote gh/glab/tea preflight probes must not block readiness.
 const STARTUP_STATUS_BUDGET_MS = 1000;
+export const ORCHESTRATION_BG_WATCH_INTERVAL_MS = 15_000;
+export const ORCHESTRATION_BG_IDLE_LIMIT = 2;
+
+export interface OrchestrationBackgroundWatcherDeps {
+  readonly orchestration: Pick<OrchestrationService, 'snapshot' | 'hasBackgroundWatchNeed'>;
+  readonly isEnabled: () => boolean | Promise<boolean>;
+  readonly intervalMs?: number;
+  readonly idleSleepLimit?: number;
+}
+
+export interface OrchestrationBackgroundWatcher {
+  wake(): void;
+  probeOnce(): Promise<void>;
+  tick(): Promise<void>;
+  isWatching(): boolean;
+  dispose(): void;
+}
+
+function resolveOrchestrationWatchIntervalMs(): number {
+  const raw = process.env.ORCA_MPD_ORCH_WATCH_INTERVAL_MS;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw.trim());
+    if (Number.isFinite(parsed) && parsed >= 25) {
+      return Math.floor(parsed);
+    }
+  }
+  return ORCHESTRATION_BG_WATCH_INTERVAL_MS;
+}
+
+/**
+ * Fix-3 N1: Worker-side low-frequency background orchestration watcher.
+ * Polls read-only `orchestration.snapshot()` when notifications are enabled and
+ * there is an active run or a recent coordinator launch, then auto-sleeps after
+ * `idleSleepLimit` (default 2) consecutive idle ticks to avoid burning CLI calls.
+ */
+export function createOrchestrationBackgroundWatcher(
+  deps: OrchestrationBackgroundWatcherDeps,
+): OrchestrationBackgroundWatcher {
+  const intervalMs =
+    typeof deps.intervalMs === 'number' && Number.isFinite(deps.intervalMs) && deps.intervalMs > 0
+      ? Math.floor(deps.intervalMs)
+      : ORCHESTRATION_BG_WATCH_INTERVAL_MS;
+  const idleSleepLimit =
+    typeof deps.idleSleepLimit === 'number' && Number.isFinite(deps.idleSleepLimit) && deps.idleSleepLimit > 0
+      ? Math.floor(deps.idleSleepLimit)
+      : ORCHESTRATION_BG_IDLE_LIMIT;
+
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let consecutiveIdle = 0;
+  let inFlight = false;
+  let disposed = false;
+
+  function stopTimer(): void {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  function startTimer(): void {
+    if (disposed || timer !== null) return;
+    timer = setInterval(() => {
+      void tick();
+    }, intervalMs);
+    timer.unref?.();
+  }
+
+  async function tick(): Promise<void> {
+    if (disposed || inFlight) return;
+    inFlight = true;
+    try {
+      const enabled = await Promise.resolve(deps.isEnabled()).catch(() => false);
+      if (disposed || !enabled) {
+        consecutiveIdle = 0;
+        stopTimer();
+        return;
+      }
+      if (!deps.orchestration.hasBackgroundWatchNeed() && consecutiveIdle === 0) {
+        stopTimer();
+        return;
+      }
+      const snap = await deps.orchestration.snapshot().catch(() => null);
+      if (disposed) {
+        stopTimer();
+        return;
+      }
+      if (snap?.available && deps.orchestration.hasBackgroundWatchNeed()) {
+        consecutiveIdle = 0;
+      } else {
+        consecutiveIdle += 1;
+        if (consecutiveIdle >= idleSleepLimit) {
+          stopTimer();
+        }
+      }
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  async function probeOnce(): Promise<void> {
+    if (disposed || inFlight) return;
+    inFlight = true;
+    try {
+      const enabled = await Promise.resolve(deps.isEnabled()).catch(() => false);
+      if (disposed || !enabled) return;
+      const snap = await deps.orchestration.snapshot().catch(() => null);
+      if (disposed || !snap?.available) return;
+      if (deps.orchestration.hasBackgroundWatchNeed()) {
+        consecutiveIdle = 0;
+        startTimer();
+      }
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  function wake(): void {
+    if (disposed) return;
+    consecutiveIdle = 0;
+    if (!deps.orchestration.hasBackgroundWatchNeed()) return;
+    try {
+      const maybe = deps.isEnabled();
+      if (maybe === true) {
+        startTimer();
+        return;
+      }
+      if (maybe && typeof (maybe as Promise<boolean>).then === 'function') {
+        void (maybe as Promise<boolean>)
+          .then((enabled) => {
+            if (!disposed && enabled && deps.orchestration.hasBackgroundWatchNeed()) {
+              startTimer();
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function dispose(): void {
+    disposed = true;
+    consecutiveIdle = 0;
+    stopTimer();
+  }
+
+  return {
+    wake,
+    probeOnce,
+    tick,
+    isWatching: () => timer !== null,
+    dispose,
+  };
+}
 const EMPTY_COUNTS: StatusBarCountsSnapshot = Object.freeze({
   cwd: null,
   workspaceName: '',
@@ -170,9 +334,12 @@ function dropHandlers(current: WorkerState): void {
 }
 
 async function teardown(current: WorkerState): Promise<void> {
+  current.orchestrationWatcher.dispose();
   current.navigationIntent.dispose();
   current.envHint.dispose();
   current.deliveryTracker.dispose();
+  current.chatRegistry.clear();
+  current.notifications.reset();
   current.workRouteRuntime.dispose();
   current.workspaceSync.dispose();
   current.chunkStore.dispose();
@@ -185,9 +352,12 @@ export async function deactivate(): Promise<void> {
   state = null;
   dropHandlers(current);
   // Stop timers before settling so nothing reschedules during shutdown.
+  current.orchestrationWatcher.dispose();
   current.navigationIntent.dispose();
   current.envHint.dispose();
   current.deliveryTracker.dispose();
+  current.chatRegistry.clear();
+  current.notifications.reset();
   current.workRouteRuntime.dispose();
   // The worker's work ends first so reads in flight finish before the core is torn down. The
   // core's data-directory injection (snapshots / plan cursors under <dataDir>) is never withdrawn,
@@ -221,8 +391,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   await writeBackDeliveryMode(orca, await readDeliverySettings(orca), log).catch(() => {});
 
   await syncMcpServerBundle(pluginRoot, dataDir, log);
-  // Spec §4.2 / §8.1：启动时清理 <dataDir>/prompts/ 下超过 7 天的过期提示词文件（不阻塞激活）。
+  // Spec §4.2 / §8.1：启动时清理 <dataDir>/prompts/ 与 orchestration-briefs/ 下超过 7 天的过期文件（不阻塞激活）。
   void cleanupOldPromptFiles(dataDir).catch(() => {});
+  void cleanupOldOrchestrationBriefs(dataDir).catch(() => {});
 
   const workspaceSync = createWorkspaceSync({ orca, dataDir, log });
   // MCP write tools and `deck_issue_report` may call back as soon as the IPC port is up, so these exist before the core starts.
@@ -259,12 +430,48 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       void refreshStatusBar();
     },
   });
+  const cliLaunchEnabled = process.env.ORCA_MPD_DISABLE_OS_OPEN !== '1' && process.env.ORCA_MPD_DISABLE_CLI_LAUNCH !== '1';
+  const cliPollEnabled = process.env.ORCA_MPD_DISABLE_OS_OPEN !== '1' && process.env.ORCA_MPD_DISABLE_CLI_POLL !== '1';
+  const chatRegistry = createChatRegistry();
+  const notifications = createNotificationController({
+    orca,
+    isEnabled: async () => (await readDeliveryOptions(orca)).notificationsEnabled !== false,
+  });
+  let orchestrationWatcherRef: OrchestrationBackgroundWatcher | null = null;
+  const orchestration = createOrchestrationService({
+    dataDir,
+    getWorkspaces: () => workspaceSync.getWorkspaces(),
+    getFocusedCwd: () => workspaceSync.getFocusedCwd(),
+    chatRegistry,
+    notifications,
+    defaultAgent: async () => (await readDeliveryOptions(orca)).defaultAgent,
+    defaultModel: async () => (await readDeliveryOptions(orca)).defaultModel ?? '',
+    defaultEffort: async () => (await readDeliveryOptions(orca)).defaultEffort ?? '',
+    onLaunched: () => {
+      if (cliLaunchEnabled || cliPollEnabled) {
+        orchestrationWatcherRef?.wake();
+      }
+    },
+    onActiveSnapshot: () => {
+      if (cliPollEnabled) {
+        orchestrationWatcherRef?.wake();
+      }
+    },
+  });
+  const orchestrationWatcher = createOrchestrationBackgroundWatcher({
+    orchestration,
+    isEnabled: async () => (await readDeliveryOptions(orca)).notificationsEnabled !== false,
+    intervalMs: resolveOrchestrationWatchIntervalMs(),
+  });
+  orchestrationWatcherRef = orchestrationWatcher;
   const workRouteRuntime = createWorkRouteRuntime({
     orca,
     engine: runtime.workRoute,
     workspaceSync,
     refreshStatusBar: () => refreshStatusBar(),
     setEnvHint: (reason, durationMs) => envHint.set(reason, durationMs),
+    chatRegistry,
+    cliPollEnabled,
   });
   onWorkRouteMutatedRef = (info) => {
     workRouteRuntime.handleWorkRouteMutated(info);
@@ -278,6 +485,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     workspaceSync,
     workRouteRuntime,
     deliveryTracker,
+    chatRegistry,
+    notifications,
+    orchestration,
+    orchestrationWatcher,
     navigationIntent,
     envHint,
     chunkStore: createRpcChunkStore(),
@@ -420,6 +631,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         workspaceSync,
         workRouteRuntime,
         deliveryTracker,
+        chatRegistry,
+        orchestration,
+        enableCliLaunch: cliLaunchEnabled,
         navigationIntent,
         chunkStore: current.chunkStore,
         pluginRoot,
@@ -465,6 +679,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       );
     }
     await within(refreshStatusBar(), STARTUP_STATUS_BUDGET_MS);
+    // Fix-3 N1: Non-blocking one-shot probe after activation to attach background watcher if a run is already live.
+    if (cliPollEnabled && state === current) {
+      void orchestrationWatcher.probeOnce().catch(() => {});
+    }
   } catch (err) {
     await deactivate().catch(() => {});
     throw err;

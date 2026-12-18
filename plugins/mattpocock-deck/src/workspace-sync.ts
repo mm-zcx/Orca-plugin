@@ -25,6 +25,13 @@ export interface HostWorkspaceFile {
   byWorkspace: Record<string, never>;
 }
 
+export interface RemoteOrcaWorkspaceMeta {
+  readonly id: string;
+  readonly name: string;
+  readonly path: string;
+  readonly hostId: string;
+}
+
 export interface HostWorkspaceSnapshot {
   readonly workspaces: readonly LocalOrcaWorkspace[];
   readonly focusedCwd: string | null;
@@ -43,6 +50,9 @@ export interface WorkspaceSyncController {
   getSnapshot(): HostWorkspaceSnapshot;
   refreshFromHost(): Promise<HostWorkspaceSnapshot>;
   getWorkspaces(): readonly LocalOrcaWorkspace[];
+  getRemoteWorkspaces?(): readonly RemoteOrcaWorkspaceMeta[];
+  findRemoteWorkspace?(cwdOrId: string | null | undefined): RemoteOrcaWorkspaceMeta | null;
+  getFocusedRemoteWorkspace?(): RemoteOrcaWorkspaceMeta | null;
   getFocusedCwd(): string | null;
   getFocusedWorkspaceId(): string | null;
   notifyChanged(cwd: string, rev: number, changed: readonly ChangedDomain[]): void;
@@ -52,6 +62,7 @@ export interface WorkspaceSyncController {
 interface HostList {
   workspaces: LocalOrcaWorkspace[];
   remoteIds: string[];
+  remoteWorkspaces: RemoteOrcaWorkspaceMeta[];
 }
 
 interface FocusedContext {
@@ -68,6 +79,7 @@ interface PendingChange {
 }
 
 const EMPTY_WORKSPACES: readonly LocalOrcaWorkspace[] = Object.freeze([]);
+const EMPTY_REMOTE_WORKSPACES: readonly RemoteOrcaWorkspaceMeta[] = Object.freeze([]);
 const EMPTY_SNAPSHOT: HostWorkspaceSnapshot = Object.freeze({
   workspaces: EMPTY_WORKSPACES,
   focusedCwd: null,
@@ -144,13 +156,54 @@ function matchFocusedWorkspace(
   return null;
 }
 
+function matchFocusedRemoteWorkspace(
+  context: FocusedContext,
+  remoteWorkspaces: readonly RemoteOrcaWorkspaceMeta[],
+): RemoteOrcaWorkspaceMeta | null {
+  const id = context.workspaceId;
+  if (id) {
+    const byId = remoteWorkspaces.find((workspace) => workspace.id === id);
+    if (byId) return byId;
+  }
+  if (context.displayName === '') return null;
+  const sameName = remoteWorkspaces.filter((workspace) => workspace.name === context.displayName);
+  if (sameName.length === 1) return sameName[0] ?? null;
+  return null;
+}
+
+function matchRemoteWorkspaceQuery(
+  cwdOrId: string | null | undefined,
+  remoteWorkspaces: readonly RemoteOrcaWorkspaceMeta[],
+): RemoteOrcaWorkspaceMeta | null {
+  if (typeof cwdOrId !== 'string') return null;
+  const clean = cwdOrId.trim();
+  if (!clean) return null;
+  const byId = remoteWorkspaces.find((workspace) => workspace.id === clean);
+  if (byId) return byId;
+  const resolvedClean = path.resolve(clean);
+  const posixClean = path.posix.normalize(clean);
+  for (const workspace of remoteWorkspaces) {
+    if (!workspace.path) continue;
+    if (
+      workspace.path === clean
+      || path.resolve(workspace.path) === resolvedClean
+      || path.posix.normalize(workspace.path) === posixClean
+    ) {
+      return workspace;
+    }
+  }
+  return null;
+}
+
 export function createWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSyncController {
   const { orca, log } = deps;
   const filePath = path.join(deps.dataDir, HOST_WORKSPACE_FILENAME);
   const pending = new Map<string, PendingChange>();
   const realPaths = new Map<string, string>();
   let snapshot: HostWorkspaceSnapshot = EMPTY_SNAPSHOT;
+  let remoteWorkspacesList: readonly RemoteOrcaWorkspaceMeta[] = EMPTY_REMOTE_WORKSPACES;
   let focusedWorkspaceId: string | null = null;
+  let focusedRemoteWorkspace: RemoteOrcaWorkspaceMeta | null = null;
   let lastContext: FocusedContext | null = null;
   let lastList: HostList | null = null;
   let lastPersistedKey: string | undefined;
@@ -170,11 +223,24 @@ export function createWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSyncContr
     const nextRealPaths = new Map<string, string>();
     const workspaces: LocalOrcaWorkspace[] = [];
     const remoteIds: string[] = [];
+    const remoteWorkspaces: RemoteOrcaWorkspaceMeta[] = [];
     for (const row of Array.isArray(rows) ? rows : []) {
       const record = asRecord(row);
       if (typeof record.id !== 'string' || record.id === '') continue;
       if (!isLocalHostId(record.hostId)) {
         remoteIds.push(record.id);
+        if (typeof record.hostId === 'string' && record.hostId.trim() !== '') {
+          const rawPath = typeof record.path === 'string' && !record.path.includes('\0') ? record.path.trim() : '';
+          const rawName = typeof record.name === 'string' && record.name.trim() !== ''
+            ? record.name.trim()
+            : (rawPath ? path.posix.basename(rawPath) : record.id);
+          remoteWorkspaces.push({
+            id: record.id,
+            name: rawName,
+            path: rawPath,
+            hostId: record.hostId.trim(),
+          });
+        }
         continue;
       }
       if (typeof record.path !== 'string' || record.path.trim() === '' || record.path.includes('\0')) continue;
@@ -193,7 +259,7 @@ export function createWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSyncContr
     }
     realPaths.clear();
     for (const [key, value] of nextRealPaths) realPaths.set(key, value);
-    return { workspaces, remoteIds };
+    return { workspaces, remoteIds, remoteWorkspaces };
   }
 
   /** `undefined` when the host cannot answer, so that an earlier focus is kept; `null` when nothing is focused. */
@@ -254,7 +320,12 @@ export function createWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSyncContr
       if (context !== undefined) lastContext = context;
       if (listed) lastList = listed;
       const workspaces = lastList?.workspaces ?? EMPTY_WORKSPACES;
+      const remoteWorkspaces = lastList?.remoteWorkspaces ?? EMPTY_REMOTE_WORKSPACES;
+      remoteWorkspacesList = remoteWorkspaces;
       const focused = lastContext ? matchFocusedWorkspace(lastContext, workspaces, lastList?.remoteIds ?? []) : null;
+      focusedRemoteWorkspace = !focused && lastContext
+        ? matchFocusedRemoteWorkspace(lastContext, remoteWorkspaces)
+        : null;
       const focusedCwd = focused ? (realPaths.get(focused.path) ?? focused.path) : null;
       focusedWorkspaceId = focused ? focused.id : null;
       const changed = focusedCwd !== snapshot.focusedCwd || !sameWorkspaces(workspaces, snapshot.workspaces);
@@ -306,6 +377,15 @@ export function createWorkspaceSync(deps: WorkspaceSyncDeps): WorkspaceSyncContr
     },
     getWorkspaces(): readonly LocalOrcaWorkspace[] {
       return snapshot.workspaces;
+    },
+    getRemoteWorkspaces(): readonly RemoteOrcaWorkspaceMeta[] {
+      return remoteWorkspacesList;
+    },
+    findRemoteWorkspace(cwdOrId: string | null | undefined): RemoteOrcaWorkspaceMeta | null {
+      return matchRemoteWorkspaceQuery(cwdOrId, remoteWorkspacesList);
+    },
+    getFocusedRemoteWorkspace(): RemoteOrcaWorkspaceMeta | null {
+      return focusedRemoteWorkspace;
     },
     getFocusedCwd(): string | null {
       return snapshot.focusedCwd;

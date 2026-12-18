@@ -270,7 +270,7 @@ export function TicketDetail({
             type="button"
             className="ms-btn is-primary"
             data-testid="detail-action-auto"
-            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'auto', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd })}
+            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'auto', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...(isRemoteUrl ? { issueUrl: urlText } : {}) })}
           >
             {primaryAction.label}
           </button>
@@ -278,7 +278,7 @@ export function TicketDetail({
             type="button"
             className="ms-btn"
             data-testid="detail-action-context"
-            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'context', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd })}
+            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'context', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...(isRemoteUrl ? { issueUrl: urlText } : {}) })}
           >
             {tr('card.context')}
           </button>
@@ -286,7 +286,7 @@ export function TicketDetail({
             type="button"
             className="ms-btn"
             data-testid="detail-action-new-session"
-            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'new-session', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd })}
+            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'new-session', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...(isRemoteUrl ? { issueUrl: urlText } : {}) })}
           >
             {tr('card.newSession')}
           </button>
@@ -296,7 +296,7 @@ export function TicketDetail({
               type="button"
               className="ms-btn is-ghost"
               data-testid={`detail-action-extra-${act.id}`}
-              onClick={() => void onDeliverPrompt(act.prompt, { mode: 'auto', label: `[#${item.key}] ${act.label}`, title: semanticTitle, cwd: activeCwd })}
+              onClick={() => void onDeliverPrompt(act.prompt, { mode: 'auto', label: `[#${item.key}] ${act.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...(isRemoteUrl ? { issueUrl: urlText } : {}) })}
             >
               {act.label}
             </button>

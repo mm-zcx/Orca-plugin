@@ -116,6 +116,9 @@ export function BoardList({
         const normalizedKey = /^\d+$/.test(strippedKey) ? String(Number(strippedKey)) : strippedKey.toLowerCase()
         const liveState = liveTicketStates?.get(item.key) ?? (normalizedKey ? liveTicketStates?.get(normalizedKey) : undefined) ?? null
         const hasDraft = Boolean(hasDispatchDraft?.(actionKey))
+        const remoteIssueUrl = typeof item.url === 'string' && /^https?:\/\//i.test(item.url.trim())
+          ? item.url.trim()
+          : undefined
 
         return (
           <article
@@ -225,6 +228,7 @@ export function BoardList({
                         cwd: activeCwd,
                         ticketKey: item.key,
                         actionKey,
+                        ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
                       })
                     }}
                     onForceNewTerminal={() => {
@@ -236,6 +240,7 @@ export function BoardList({
                         ticketKey: item.key,
                         actionKey,
                         forceNewTerminal: true,
+                        ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
                       })
                     }}
                     onTicketWorktree={(wtOpts) => {
@@ -246,6 +251,7 @@ export function BoardList({
                           prompt: primary.prompt,
                           cwd: activeCwd,
                           actionKey,
+                          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
                           ...(wtOpts?.createCopy ? { createCopy: true } : {}),
                         })
                         return
@@ -258,6 +264,7 @@ export function BoardList({
                         cwd: activeCwd,
                         ticketKey: item.key,
                         actionKey,
+                        ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
                         ...(wtOpts?.createCopy ? { createCopy: true } : {}),
                       })
                     }}
@@ -270,6 +277,7 @@ export function BoardList({
                         ticketKey: item.key,
                         actionKey,
                         forceConfirm: true,
+                        ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
                       })
                     }}
                     onSaveWorkspaceOverride={onSaveWorkspaceOverride}

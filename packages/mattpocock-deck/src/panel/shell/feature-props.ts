@@ -8,6 +8,7 @@
 
 import type {
   FocusOutcome,
+  LaunchSurfaceSetting,
   OnboardingStateData,
   TicketWorktreeEntry,
   WorkRouteState,
@@ -40,6 +41,8 @@ export interface TicketWorktreeActionInput {
   readonly createCopy?: boolean
   readonly baseBranch?: string
   readonly autoFocus?: boolean
+  readonly issueUrl?: string
+  readonly surface?: LaunchSurfaceSetting
 }
 
 export interface DeliverPromptOptions {
@@ -68,12 +71,15 @@ export interface DeliverPromptOptions {
   readonly baseBranch?: string
   /** 用户经 inline alertdialog 确认跳过未决 setup 脚本后传入 `'skip'`。 */
   readonly setup?: 'skip'
+  /** 远程工单 URL（用于 Ticket Worktree 创建时顺手挂接 `--reference`；本地 Markdown 无远程 URL 不传）。 */
+  readonly issueUrl?: string
 }
 
 /** How a "send this prompt to an agent" request ended; `via: 'empty'` means the person cancelled. */
 export interface PromptDeliveryOutcome {
   readonly ok: boolean
   readonly via: 'message' | 'replace-context' | 'add-context' | 'new-session' | 'clipboard' | 'empty' | 'failed'
+  readonly launchKind?: 'chat' | 'terminal'
   readonly id?: string
   readonly error?: string
   readonly focused?: boolean

@@ -77,6 +77,7 @@ export function deliveryOutcomeOf(result: DeliverSendResult | null | undefined, 
   return {
     ok: true,
     via,
+    ...(result.launchKind ? { launchKind: result.launchKind } : {}),
     ...(result.terminalId ? { id: result.terminalId } : {}),
     ...(result.focused !== undefined ? { focused: result.focused } : {}),
     ...(result.focusOutcome ? { focusOutcome: result.focusOutcome } : {}),

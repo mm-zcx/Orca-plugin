@@ -122,24 +122,24 @@ function stripJsComments(source: string): string {
   return out;
 }
 
-describe('Release Audit (L1): manifest exact-count & v0.2.0 identity gate', () => {
-  test('orca-plugin.json and package.json match Spec §3.1–§3.10 exact counts and version 0.2.0', async () => {
+describe('Release Audit (L1): manifest exact-count & v0.3.0 identity gate', () => {
+  test('orca-plugin.json and package.json match v0.3 exact counts and version 0.3.0', async () => {
     const manifest = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'orca-plugin.json'), 'utf8')) as PluginManifest;
     const pluginPkg = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'package.json'), 'utf8')) as { version: string };
 
     assert.equal(manifest.manifestVersion, 2);
     assert.equal(manifest.id, 'mattpocock-deck');
     assert.equal(manifest.name, 'Orca MattPocock Deck');
-    assert.equal(manifest.version, '0.2.0');
-    assert.equal(pluginPkg.version, '0.2.0');
-    assert.equal(manifest.engines.orca, '>=1.4.308');
+    assert.equal(manifest.version, '0.3.0');
+    assert.equal(pluginPkg.version, '0.3.0');
+    assert.equal(manifest.engines.orca, '>=1.4.312');
     assert.equal(manifest.execution, 'trusted-worker');
     assert.equal(manifest.pluginApi, 1);
     assert.equal(manifest.main, 'src/worker.ts');
 
-    // Exact 7 capabilities (§3.2)
+    // Exact 8 capabilities (v0.2 7 + v0.3 notifications:show)
     const capKinds = manifest.capabilities.map((c) => c.kind);
-    assert.equal(capKinds.length, 7);
+    assert.equal(capKinds.length, 8);
     assert.deepEqual(capKinds, [
       'workspace:read',
       'workspace:write',
@@ -148,9 +148,9 @@ describe('Release Audit (L1): manifest exact-count & v0.2.0 identity gate', () =
       'agent:launch',
       'terminal:send',
       'settings:own',
+      'notifications:show',
     ]);
     for (const forbidden of [
-      'notifications:show',
       'history:read',
       'storage:own',
       'terminal:read',
@@ -176,20 +176,26 @@ describe('Release Audit (L1): manifest exact-count & v0.2.0 identity gate', () =
       'agent.status.changed',
     ]);
 
-    // Exact 5 settings (§3.7)
+    // Exact 9 settings (v0.2 5 + v0.3 launchSurface, defaultModel, defaultEffort, notificationsEnabled)
     const settingKeys = manifest.contributes.settings.map((s) => s.key);
-    assert.equal(settingKeys.length, 5);
+    assert.equal(settingKeys.length, 9);
     assert.deepEqual(settingKeys, [
       'dataDir',
       'defaultAgent',
       'defaultDeliveryMode',
       'dispatchAutoFocus',
       'deliveryAutoEnter',
+      'launchSurface',
+      'defaultModel',
+      'defaultEffort',
+      'notificationsEnabled',
     ]);
-    assert.equal(settingKeys.includes('notificationsEnabled'), false);
     const modeSetting = manifest.contributes.settings.find((s) => s.key === 'defaultDeliveryMode');
     assert.deepEqual(modeSetting?.enum, ['auto', 'new-terminal', 'ticket-worktree']);
     assert.equal(modeSetting?.default, 'auto');
+    const surfaceSetting = manifest.contributes.settings.find((s) => s.key === 'launchSurface');
+    assert.deepEqual(surfaceSetting?.enum, ['auto', 'chat', 'terminal']);
+    assert.equal(surfaceSetting?.default, 'auto');
 
     // Exact 2 status bar items (§3.8)
     assert.equal(manifest.contributes.statusBarItems.length, 2);
@@ -230,7 +236,7 @@ describe('Release Audit (L1): manifest exact-count & v0.2.0 identity gate', () =
     const workspacePkgPath = path.join(PACKAGES_DIR, 'package.json');
     if (await exists(workspacePkgPath)) {
       const workspacePkg = JSON.parse(await fs.readFile(workspacePkgPath, 'utf8')) as { version: string };
-      assert.equal(workspacePkg.version, '0.2.0');
+      assert.equal(workspacePkg.version, '0.3.0');
     }
   });
 });
@@ -260,15 +266,20 @@ describe('Release Audit (L1): capability budget & active call-site audit', () =>
         /host\.call\(\s*['"]terminal\.focus['"]/,
         /host\.call\(\s*['"]workspace\.open['"]/,
         /host\.call\(\s*['"]editor\.open['"]/,
+        /host\.call\(\s*['"]commands\.run['"]/,
       ],
       'workspace:create': [/host\.call\(\s*['"]workspace\.create['"]/],
       'agent:read': [
         /host\.call\(\s*['"]agents\.list['"]/,
         /events\.on\(\s*['"]agent\.status\.changed['"]/,
       ],
-      'agent:launch': [/host\.call\(\s*['"]agent\.launch['"]/],
+      'agent:launch': [
+        /host\.call\(\s*['"]agent\.launch['"]/,
+        /host\.call\(\s*['"]agent\.resume['"]/,
+      ],
       'terminal:send': [/host\.call\(\s*['"]terminal\.sendText['"]/],
       'settings:own': [/settings\.(get|set)\(/],
+      'notifications:show': [/host\.call\(\s*['"]notifications\.show['"]/],
     };
 
     const declared = manifest.capabilities.map((c) => c.kind);
@@ -288,7 +299,7 @@ describe('Release Audit (L1): capability budget & active call-site audit', () =>
       );
     }
 
-    // Also verify every host.call('...') string literal across non-test plugin src is on the approved v0.2 allowlist
+    // Also verify every host.call('...') string literal across non-test plugin src is on the approved v0.3 allowlist
     const ALLOWED_HOST_METHODS = new Set([
       'workspace.list',
       'workspace.readContext',
@@ -296,11 +307,14 @@ describe('Release Audit (L1): capability budget & active call-site audit', () =>
       'terminal.focus',
       'workspace.open',
       'editor.open',
+      'commands.run',
       'workspace.create',
       'agents.list',
       'agent.launch',
+      'agent.resume',
       'terminal.sendText',
       'statusBar.update',
+      'notifications.show',
     ]);
     const calledHostMethods = new Set<string>();
     const hostCallRe = /host\.call\(\s*['"]([^'"]+)['"]/g;
@@ -331,13 +345,10 @@ describe('Release Audit (L1): static forbidden scan & legacy zero-residue gate',
     assert.ok(files.length >= 15, `expected >= 15 source files scanned, got ${files.length}`);
 
     const FORBIDDEN_PATTERNS: Array<{ label: string; re: RegExp }> = [
-      { label: 'commands.run', re: /\bcommands\.run\b/ },
       { label: 'project.setHidden', re: /\bproject\.setHidden\b/ },
       { label: 'sidebar.right.toggle', re: /sidebar\.right\.toggle/ },
       { label: 'orca plugin open', re: /orca\s+plugin\s+open/ },
       { label: 'window.confirm', re: /\bwindow\.confirm\b/ },
-      { label: 'agent.resume', re: /\bagent\.resume\b/ },
-      { label: 'notifications.show', re: /\bnotifications\.show\b/ },
       { label: 'terminal.close', re: /\bterminal\.close\b/ },
       { label: 'team-agent-router cross-plugin import/ref', re: /team-agent-router/ },
     ];

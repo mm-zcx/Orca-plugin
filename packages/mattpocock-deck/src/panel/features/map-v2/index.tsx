@@ -13,11 +13,13 @@
 
 import * as React from 'react'
 
+import type { OrchestrationTicketNode } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { TicketsMapDetailData } from '../../../shared/api-contract/index.js'
 import { isStaleOrAbortedResult } from '../../rpc/DeckApiClient.js'
 import type { FeatureTabProps } from '../../shell/feature-props.js'
 import { canonicalizeWorkspaceCwd, useClientStore } from '../../state/store.js'
 import { MapContainerSelector } from './MapContainerSelector.js'
+import { MapOrchestrationSheet } from './MapOrchestrationSheet.js'
 import { MapProfileHeader } from './MapProfileHeader.js'
 import { MapTicketDetailDrawer, type DrawerBlockerRef } from './MapTicketDetailDrawer.js'
 import { TicketCardWall } from './TicketCardWall.js'
@@ -129,6 +131,7 @@ function extractInitialBlockers(facts: TicketCardFacts, row: MapTicketRow | unde
 export function MapV2Feature({
   store,
   api,
+  rpc,
   host,
   sync,
   locale,
@@ -137,6 +140,7 @@ export function MapV2Feature({
   activeCwd,
   flashToast,
   deliverPrompt,
+  navigateTab,
   liveTicketStates,
   hasDispatchDraft,
   workspaceOverride,
@@ -165,6 +169,7 @@ export function MapV2Feature({
   const [refreshNonce, setRefreshNonce] = React.useState(0)
   const [drawerTarget, setDrawerTarget] = React.useState<DrawerTarget | null>(null)
   const [fetchState, setFetchState] = React.useState<MapDetailFetchState | null>(null)
+  const [orchSheetOpen, setOrchSheetOpen] = React.useState(false)
 
   const loadSeqRef = React.useRef(0)
   const mountedRef = React.useRef(true)
@@ -705,7 +710,62 @@ export function MapV2Feature({
                     cwd: activeCwd,
                   })
                 }}
+                onOrchestrateMap={() => setOrchSheetOpen((prev) => !prev)}
               />
+
+              {orchSheetOpen && !isSelectedArchived && (() => {
+                const rowByKey = new Map<string, MapTicketRow>()
+                for (const row of adapted.model.feed.rows) {
+                  if (row.key !== null && row.key !== undefined) rowByKey.set(String(row.key), row)
+                  if (row.number !== null && row.number !== undefined) rowByKey.set(String(row.number), row)
+                }
+                const openNodes: OrchestrationTicketNode[] = []
+                for (const facts of adapted.model.board.open) {
+                  const key = String(facts.rowKey || (facts.number !== null ? facts.number : '')).trim()
+                  if (!key) continue
+                  const row = rowByKey.get(key)
+                    ?? (facts.number !== null ? rowByKey.get(String(facts.number)) : undefined)
+                  const deps: string[] = []
+                  if (Array.isArray(row?.blockedBy) && row.blockedBy.length > 0) {
+                    for (const dep of row.blockedBy) {
+                      const d = String(dep).replace(/^#/, '').trim()
+                      if (d && !deps.includes(d)) deps.push(d)
+                    }
+                  } else if (facts.blockedBy?.no) {
+                    const d = String(facts.blockedBy.no).replace(/^#/, '').trim()
+                    if (d) deps.push(d)
+                  }
+                  const rawUrl = row && typeof (row as { url?: unknown }).url === 'string'
+                    ? (row as { url: string }).url.trim()
+                    : ''
+                  openNodes.push({
+                    ticketKey: key,
+                    title: facts.title || facts.noText || `#${key}`,
+                    ...(deps.length > 0 ? { deps } : {}),
+                    ...(rawUrl ? { url: rawUrl } : {}),
+                  })
+                }
+                if (openNodes.length === 0) return null
+                return (
+                  <MapOrchestrationSheet
+                    rpc={rpc}
+                    activeCwd={activeCwd}
+                    defaultObjective={adapted.model.profile.title || `#${selectedContainer.key}`}
+                    tickets={openNodes}
+                    locale={locale}
+                    onClose={() => setOrchSheetOpen(false)}
+                    onLaunched={(msg) => {
+                      setOrchSheetOpen(false)
+                      flashToast(msg)
+                      ;(globalThis as Record<string, unknown>).__msDeckPendingWorkRouteSubTab = 'orchestration'
+                      if (typeof CustomEvent === 'function') {
+                        globalThis.dispatchEvent?.(new CustomEvent('ms-deck:open-orchestration'))
+                      }
+                      navigateTab('workroute')
+                    }}
+                  />
+                )
+              })()}
 
               <TicketCardWall
                 model={adapted.model}

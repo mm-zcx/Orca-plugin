@@ -19,8 +19,14 @@ import {
   readWorkspaceDispatchOverride,
   writeOverflowPrompt,
 } from './delivery.ts';
+import {
+  checkCliTextGuard,
+  createWorktreeViaCli,
+  renameChatTabViaCli,
+} from './orca-cli.ts';
 import type {
   FocusOutcome,
+  LaunchSurfaceSetting,
   LocalOrcaWorkspace,
   TicketWorktreeEntry,
   WorktreeConcurrencyLevel,
@@ -29,6 +35,7 @@ import type {
   WorktreeOpenRequest,
   WorktreeOpenResult,
 } from './orca-types.ts';
+import type { RemoteOrcaWorkspaceMeta } from './workspace-sync.ts';
 
 export const TICKET_WORKTREE_RE = /^ticket-([a-z0-9]{1,12})-/;
 export const TICKET_WORKTREE_MAX_LENGTH = 40;
@@ -60,6 +67,8 @@ export interface BaseBranchValidation {
 export interface WorktreeExecutionOptions extends DeliveryOptions {
   /** 建仓成功或疑似孤儿后刷新宿主工作区列表（如 `workspaceSync.refreshFromHost` + `workRouteRuntime.syncAndReconcile`）。 */
   refreshWorkspaces?: () => Promise<readonly LocalOrcaWorkspace[] | void>;
+  /** F4：宿主回报的远端工作区元数据，用于避免远端工作区误报非 Git 仓库或在本机误跑。 */
+  readonly remoteWorkspaces?: readonly RemoteOrcaWorkspaceMeta[];
 }
 
 function hasCapability(orca: DeliveryHost, cap: string): boolean {
@@ -91,6 +100,28 @@ async function realpathOrNull(target: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+function findRemoteWorkspaceMeta(
+  cwd: string | null | undefined,
+  workspaceId: string | null | undefined,
+  remoteWorkspaces: readonly RemoteOrcaWorkspaceMeta[] | undefined,
+): RemoteOrcaWorkspaceMeta | null {
+  if (!Array.isArray(remoteWorkspaces) || remoteWorkspaces.length === 0) return null;
+  const id = typeof workspaceId === 'string' && workspaceId.trim() !== '' ? workspaceId.trim() : null;
+  if (id) {
+    const byId = remoteWorkspaces.find((ws) => ws.id === id);
+    if (byId) return byId;
+  }
+  if (!cwd || cwd.trim() === '') return null;
+  const clean = cwd.trim();
+  const resolved = path.resolve(clean);
+  const posixNorm = path.posix.normalize(clean);
+  return remoteWorkspaces.find(
+    (ws) =>
+      ws.path !== ''
+      && (ws.path === clean || path.resolve(ws.path) === resolved || path.posix.normalize(ws.path) === posixNorm),
+  ) ?? null;
 }
 
 async function findWorkspace(
@@ -566,6 +597,18 @@ export async function createTicketWorktree(
 
   const workspaces = Array.isArray(opts.workspaces) ? opts.workspaces : [];
   const workspace = await findWorkspace(req.cwd, req.workspaceId, workspaces);
+  if (!workspace) {
+    const remoteMatch = findRemoteWorkspaceMeta(req.cwd, req.workspaceId, opts.remoteWorkspaces);
+    if (remoteMatch) {
+      return {
+        ok: false,
+        status: 'failed',
+        concurrentWorktrees: 0,
+        concurrencyLevel: 'none',
+        message: `远端工作区（${remoteMatch.hostId}）暂不支持在本机创建 Ticket Worktree，请在该宿主机直接操作`,
+      };
+    }
+  }
   const summary = inspectProjectWorktrees(workspaces, workspace);
 
   if (!summary.isGitProject || !workspace || !summary.projectId) {
@@ -695,6 +738,179 @@ export async function createTicketWorktree(
     const overflow = await writeOverflowPrompt(opts.dataDir, finalPrompt);
     promptFile = overflow.filePath;
     finalPrompt = overflow.guidance;
+  }
+
+  // v0.3 T2-CLI：本机 Git 仓库走 `orca worktree create`（支持 Chat 形态、模型/思考强度与 `--reference <issueUrl>`）。
+  const effectiveSurface: LaunchSurfaceSetting =
+    req.surface === 'auto' || req.surface === 'chat' || req.surface === 'terminal'
+      ? req.surface
+      : (override?.launchSurface ?? opts.launchSurface ?? 'auto');
+  const effectiveModel =
+    (typeof req.model === 'string' && req.model.trim() !== '' ? req.model.trim() : '')
+    || override?.model
+    || opts.defaultModel
+    || undefined;
+  const effectiveEffort =
+    (typeof req.effort === 'string' && req.effort.trim() !== '' ? req.effort.trim() : '')
+    || override?.effort
+    || opts.defaultEffort
+    || undefined;
+  const issueUrl = typeof req.issueUrl === 'string' && /^https?:\/\//i.test(req.issueUrl.trim())
+    ? req.issueUrl.trim()
+    : undefined;
+
+  const tryCliWorktree = isLocalWorkspace(workspace) && (opts.enableCliLaunch === true || effectiveSurface === 'chat');
+  if (tryCliWorktree) {
+    let cliPrompt = finalPrompt;
+    if (cliPrompt !== undefined) {
+      const platform = opts.cliDeps?.platform ?? process.platform;
+      const guard = checkCliTextGuard(cliPrompt, { platform });
+      if (!guard.ok && opts.dataDir) {
+        const overflow = await writeOverflowPrompt(opts.dataDir, cliPrompt);
+        promptFile = overflow.filePath;
+        cliPrompt = overflow.guidance;
+      }
+    }
+
+    const cliRes = await createWorktreeViaCli(
+      {
+        name: worktreeName,
+        repoSelector: `path:${workspace.path}`,
+        agent,
+        ...(cliPrompt !== undefined ? { prompt: cliPrompt } : {}),
+        surface: effectiveSurface,
+        ...(effectiveModel ? { model: effectiveModel } : {}),
+        ...(effectiveEffort ? { effort: effectiveEffort } : {}),
+        ...(validBaseBranch ? { baseBranch: validBaseBranch } : {}),
+        ...(req.setup === 'skip' ? { setup: 'skip' as const } : {}),
+        activate: autoFocus,
+        ...(issueUrl ? { references: [issueUrl] } : {}),
+        hostId: workspace.hostId,
+      },
+      opts.cliDeps,
+    );
+
+    if (cliRes.ok) {
+      const wt = cliRes.worktree;
+      const createdWorkspaceId = wt.worktreeId;
+      const launch = wt.launch;
+      const createdTerminalId = launch?.kind === 'terminal' ? launch.terminalId : undefined;
+      let chatRef: string | undefined;
+      let chatTitle: string | undefined;
+
+      if (launch?.kind === 'chat' && launch.orcaSessionId) {
+        const desiredTitle = `#${normalizedKey}${req.title ? ` ${req.title}` : ''}`.slice(0, 48);
+        const renamed = await renameChatTabViaCli(
+          { orcaSessionId: launch.orcaSessionId, title: desiredTitle, hostId: workspace.hostId },
+          opts.cliDeps,
+        ).catch(() => ({ ok: false as const }));
+        chatTitle = renamed.ok && renamed.title ? renamed.title : desiredTitle;
+        const registered = opts.chatRegistry?.registerChat({
+          orcaSessionId: launch.orcaSessionId,
+          title: chatTitle,
+          agent,
+          state: 'working',
+          workspaceId: createdWorkspaceId,
+          workspaceName: wt.name ?? worktreeName,
+          ticketKey: req.ticketKey,
+        });
+        chatRef = registered?.chatRef;
+      }
+
+      let refreshedList: readonly LocalOrcaWorkspace[] | undefined;
+      if (opts.refreshWorkspaces) {
+        const res = await opts.refreshWorkspaces().catch(() => undefined);
+        if (Array.isArray(res)) refreshedList = res;
+      }
+
+      // F1: 若刷新后的 Host 工作区列表已包含新建 worktree 路径，则对齐为 Host workspaceId。
+      let alignedWorkspaceId = createdWorkspaceId;
+      if (refreshedList && wt.path) {
+        const matched = await findWorkspace(wt.path, undefined, refreshedList);
+        if (matched?.id) {
+          alignedWorkspaceId = matched.id;
+          if (launch?.kind === 'chat' && launch.orcaSessionId && opts.chatRegistry) {
+            opts.chatRegistry.registerChat({
+              orcaSessionId: launch.orcaSessionId,
+              workspaceId: alignedWorkspaceId,
+            });
+          }
+        }
+      }
+
+      if (createdTerminalId) {
+        opts.tracker?.recordTerminal(alignedWorkspaceId, createdTerminalId);
+      }
+      if (opts.recordDispatch) {
+        await opts.recordDispatch({
+          cwd: wt.path ?? workspace.path,
+          workspaceId: alignedWorkspaceId,
+          terminalId: createdTerminalId ?? '',
+          ticketKey: req.ticketKey,
+          agent,
+          ...(req.title ? { title: req.title } : {}),
+          transport: 'T2',
+          action: 'worktree',
+        }).catch(() => {});
+      }
+
+      const nextCount = refreshedList
+        ? Math.max(summary.concurrentWorktrees + 1, inspectProjectWorktrees(refreshedList, workspace).concurrentWorktrees)
+        : summary.concurrentWorktrees + 1;
+      const nextLevel = worktreeConcurrencyLevel(nextCount);
+      const nextWarning = formatConcurrencyWarning(nextCount);
+
+      return {
+        ok: true,
+        status: 'created',
+        workspaceId: alignedWorkspaceId,
+        ...(createdTerminalId ? { terminalId: createdTerminalId } : {}),
+        name: wt.name ?? worktreeName,
+        branch: wt.branch ?? worktreeName,
+        ...(validBaseBranch ? { baseBranch: validBaseBranch } : {}),
+        focused: autoFocus,
+        ...(autoFocus ? { focusOutcome: 'focused' as const } : {}),
+        ...(promptFile ? { promptFile } : {}),
+        ...(launch ? { launchKind: launch.kind } : {}),
+        ...(chatRef ? { chatRef } : {}),
+        ...(chatTitle ? { chatTitle } : {}),
+        ...(issueUrl ? { referenceAttached: true } : {}),
+        concurrentWorktrees: nextCount,
+        concurrencyLevel: nextLevel,
+        ...(nextWarning ? { concurrencyWarning: nextWarning } : {}),
+      };
+    }
+
+    if (SETUP_DECISION_RE.test(cliRes.message)) {
+      const warning = formatConcurrencyWarning(summary.concurrentWorktrees);
+      return {
+        ok: false,
+        status: 'setup_decision_needed',
+        setupDecisionNeeded: true,
+        name: worktreeName,
+        branch: worktreeName,
+        ...(validBaseBranch ? { baseBranch: validBaseBranch } : {}),
+        concurrentWorktrees: summary.concurrentWorktrees,
+        concurrencyLevel: summary.concurrencyLevel,
+        ...(warning ? { concurrencyWarning: warning } : {}),
+        message: cliRes.message,
+      };
+    }
+
+    if (effectiveSurface === 'chat') {
+      const warning = formatConcurrencyWarning(summary.concurrentWorktrees);
+      return {
+        ok: false,
+        status: 'failed',
+        name: worktreeName,
+        branch: worktreeName,
+        ...(validBaseBranch ? { baseBranch: validBaseBranch } : {}),
+        concurrentWorktrees: summary.concurrentWorktrees,
+        concurrencyLevel: summary.concurrencyLevel,
+        ...(warning ? { concurrencyWarning: warning } : {}),
+        message: `无法以 Chat 形态创建 Ticket Worktree：${cliRes.message}`,
+      };
+    }
   }
 
   // 严格按照 Spec §4.2 / §4.10 构造 workspace.create 入参：

@@ -13,18 +13,28 @@
 import type { JsonValue } from 'orca';
 import type { OrcaWorkerApi } from 'orca/worker';
 import type { DeliveryOptions } from './delivery.ts';
-import type { DeliverMode, DeliveryModeSetting } from './orca-types.ts';
+import type { DeliverMode, DeliveryModeSetting, EffortLevel, LaunchSurfaceSetting } from './orca-types.ts';
 
 export const DELIVERY_MODE_SETTING_KEY = 'defaultDeliveryMode';
 export const DELIVERY_AUTO_ENTER_SETTING_KEY = 'deliveryAutoEnter';
 export const DISPATCH_AUTO_FOCUS_SETTING_KEY = 'dispatchAutoFocus';
 export const DEFAULT_AGENT_SETTING_KEY = 'defaultAgent';
+export const LAUNCH_SURFACE_SETTING_KEY = 'launchSurface';
+export const DEFAULT_MODEL_SETTING_KEY = 'defaultModel';
+export const DEFAULT_EFFORT_SETTING_KEY = 'defaultEffort';
+export const NOTIFICATIONS_ENABLED_SETTING_KEY = 'notificationsEnabled';
 
 export const DELIVERY_MODE_VALUES = ['auto', 'new-terminal', 'ticket-worktree'] as const;
+export const LAUNCH_SURFACE_VALUES = ['auto', 'chat', 'terminal'] as const;
+export const EFFORT_LEVEL_VALUES = ['', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
 export const DEFAULT_DELIVERY_MODE_SETTING: DeliveryModeSetting = 'auto';
 export const DEFAULT_DELIVERY_AUTO_ENTER = true;
 export const DEFAULT_DISPATCH_AUTO_FOCUS = true;
 export const DEFAULT_AGENT = 'claude';
+export const DEFAULT_LAUNCH_SURFACE: LaunchSurfaceSetting = 'auto';
+export const DEFAULT_MODEL = '';
+export const DEFAULT_EFFORT: EffortLevel = '';
+export const DEFAULT_NOTIFICATIONS_ENABLED = true;
 
 /** v0.1 枚举值到 v0.2 的映射（spec §8.2）。 */
 export const DELIVERY_MODE_MIGRATION: Readonly<Record<'launch' | 'type', DeliveryModeSetting>> = Object.freeze({
@@ -51,6 +61,37 @@ export function migrateDeliveryAutoEnter(value: unknown): boolean {
 /** `dispatchAutoFocus`：显式布尔值保留，未显式设置时取 v0.2 默认 `true`（spec §3.7 / §4.4 Step 4）。 */
 export function migrateDispatchAutoFocus(value: unknown): boolean {
   return typeof value === 'boolean' ? value : DEFAULT_DISPATCH_AUTO_FOCUS;
+}
+
+/** v0.3 `launchSurface`：默认 `'auto'`（遵循 Orca 自身 Chat | CLI 选择）。 */
+export function normalizeLaunchSurface(value: unknown): LaunchSurfaceSetting {
+  if (value === 'auto' || value === 'chat' || value === 'terminal') return value;
+  return DEFAULT_LAUNCH_SURFACE;
+}
+
+/** v0.3 `defaultModel`：修剪后的字符串，空串表示 Agent 默认。 */
+export function normalizeDefaultModel(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : DEFAULT_MODEL;
+}
+
+/** v0.3 `defaultEffort`：仅接受枚举值，其余回落空串。 */
+export function normalizeEffortLevel(value: unknown): EffortLevel {
+  if (
+    value === ''
+    || value === 'low'
+    || value === 'medium'
+    || value === 'high'
+    || value === 'xhigh'
+    || value === 'max'
+  ) {
+    return value;
+  }
+  return DEFAULT_EFFORT;
+}
+
+/** v0.3 `notificationsEnabled`：未显式设置时默认 `true`。 */
+export function normalizeNotificationsEnabled(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : DEFAULT_NOTIFICATIONS_ENABLED;
 }
 
 /** 设置值到面板送达方式的降级映射（面板载荷不变）。 */
@@ -92,6 +133,10 @@ export async function readDeliverySettings(orca: Pick<OrcaWorkerApi, 'settings'>
       defaultAutoEnter: migrateDeliveryAutoEnter(values[DELIVERY_AUTO_ENTER_SETTING_KEY]),
       dispatchAutoFocus: migrateDispatchAutoFocus(values[DISPATCH_AUTO_FOCUS_SETTING_KEY]),
       deliveryMode: mode,
+      launchSurface: normalizeLaunchSurface(values[LAUNCH_SURFACE_SETTING_KEY]),
+      defaultModel: normalizeDefaultModel(values[DEFAULT_MODEL_SETTING_KEY]),
+      defaultEffort: normalizeEffortLevel(values[DEFAULT_EFFORT_SETTING_KEY]),
+      notificationsEnabled: normalizeNotificationsEnabled(values[NOTIFICATIONS_ENABLED_SETTING_KEY]),
     },
     legacyMode: isLegacyDeliveryMode(values[DELIVERY_MODE_SETTING_KEY]) ? values[DELIVERY_MODE_SETTING_KEY] : null,
   };

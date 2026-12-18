@@ -10,9 +10,17 @@ import {
   WINDOWS_ARGV_TEXT_LIMIT_BYTES,
   checkCliTextGuard,
   invalidateOrcaCliCache,
+  launchAgentViaCli,
   listOrcaCliCandidates,
+  normalizeOrcaSessionArg,
+  renameChatTabViaCli,
   resolveOrcaCliPath,
+  runVmEnvDoctorViaCli,
+  sanitizeCliErrorText,
+  sendChatMessageViaCli,
   sendTerminalPromptViaCli,
+  stripOrcaSessionPrefix,
+  summarizeVmEnvDoctor,
   type ExecFileOptionsLike,
   type ExecFileRunner,
 } from '../orca-cli.ts';
@@ -368,8 +376,11 @@ describe('static CLI boundary gate (§3.3 / §4.3 / §10 L1)', () => {
       if (/team-agent-router/.test(code)) {
         forbiddenHits.push(`${fileName}: cross-plugin reference to team-agent-router`);
       }
-      if (/['"`]commands\.run['"`]|\bcommands\.run\s*\(/.test(code)) {
-        forbiddenHits.push(`${fileName}: forbidden commands.run invocation`);
+      if (/['"`]commands\.run['"`]|\bcommands\.run\s*\(/.test(code) && fileName !== 'desktop-actions.ts') {
+        forbiddenHits.push(`${fileName}: forbidden commands.run invocation outside desktop-actions.ts`);
+      }
+      if (fileName === 'orca-cli.ts' && /['"`]--from['"`]/.test(code)) {
+        forbiddenHits.push(`${fileName}: forbidden --from forgery in CLI wrapper`);
       }
       if (/orca\s+plugin\s+open/.test(code) || /['"`]plugin['"`]\s*,\s*['"`]open['"`]/.test(code)) {
         forbiddenHits.push(`${fileName}: forbidden orca plugin open invocation`);
@@ -384,5 +395,147 @@ describe('static CLI boundary gate (§3.3 / §4.3 / §10 L1)', () => {
 
     assert.deepEqual(childProcessImporters, ['orca-cli.ts'], 'only orca-cli.ts may import child_process');
     assert.deepEqual(forbiddenHits, [], `static CLI boundary violations:\n${forbiddenHits.join('\n')}`);
+  });
+});
+
+describe('Fix-1 (#35): Chat handle UUID normalization, rename flags, surface guard, error scrubbing & vmDoctor', () => {
+  test('A1/A2/O1/O2: strips structured-agent-session- and paneKey suffix to pure UUID for agent send & chat rename', async () => {
+    const pureUuid = '11111111-2222-3333-4444-555555555555';
+    assert.equal(stripOrcaSessionPrefix(`orca_session_id:structured-agent-session-${pureUuid}`), pureUuid);
+    assert.equal(stripOrcaSessionPrefix(`structured-agent-session-${pureUuid}:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`), pureUuid);
+    assert.equal(normalizeOrcaSessionArg(`structured-agent-session-${pureUuid}`), `orca_session_id:${pureUuid}`);
+
+    const { calls, runner } = makeFakeExec((_file, args) => {
+      if (args[0] === 'agent' && args[1] === 'launch') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              launch: {
+                outcome: {
+                  kind: 'structured',
+                  handle: `orca_session_id:structured-agent-session-${pureUuid}`,
+                },
+              },
+            },
+          }),
+          stderr: '',
+        };
+      }
+      return { stdout: JSON.stringify({ ok: true, result: { requestId: 'req-1' } }), stderr: '' };
+    });
+    const cliDeps = { platform: 'darwin' as const, resolveCli: async () => '/usr/local/bin/orca', execFile: runner };
+
+    const launched = await launchAgentViaCli(
+      { agent: 'claude', worktreeSelector: 'path:/tmp/repo', prompt: 'hi', surface: 'chat', focus: true },
+      cliDeps,
+    );
+    assert.equal(launched.ok, true);
+    if (launched.ok) {
+      assert.equal(launched.launch.kind, 'chat');
+      assert.equal(launched.launch.orcaSessionId, pureUuid);
+    }
+
+    const renamed = await renameChatTabViaCli(
+      { orcaSessionId: `structured-agent-session-${pureUuid}`, title: '#42 Fix handles' },
+      cliDeps,
+    );
+    assert.equal(renamed.ok, true);
+    assert.deepEqual(calls[1]?.args, [
+      'chat',
+      'rename',
+      '--session',
+      pureUuid,
+      '--name',
+      '#42 Fix handles',
+      '--json',
+    ]);
+
+    const sent = await sendChatMessageViaCli(
+      { orcaSessionId: `structured-agent-session-${pureUuid}`, text: 'follow up' },
+      cliDeps,
+    );
+    assert.equal(sent.ok, true);
+    assert.deepEqual(calls[2]?.args, ['agent', 'send', `orca_session_id:${pureUuid}`, 'follow up', '--json']);
+  });
+
+  test('B1: explicit surface:"chat" rejects silent terminal fallback with surface_mismatch', async () => {
+    const { runner } = makeFakeExec(() => ({
+      stdout: JSON.stringify({
+        ok: true,
+        result: {
+          launch: {
+            outcome: { kind: 'terminal', handle: 'term_fallback_1' },
+          },
+        },
+      }),
+      stderr: '',
+    }));
+    const res = await launchAgentViaCli(
+      { agent: 'codex', worktreeSelector: 'path:/tmp/repo', prompt: 'hello', surface: 'chat' },
+      { platform: 'darwin', resolveCli: async () => '/usr/local/bin/orca', execFile: runner },
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.reason, 'surface_mismatch');
+    }
+  });
+
+  test('C1/O3: sanitizes CLI errors so raw argv, --prompt text, and session handles never leak', async () => {
+    const secretPrompt = 'TOP_SECRET_PROMPT_BODY';
+    const rawHandle = 'orca_session_id:structured-agent-session-11111111-2222-3333-4444-555555555555';
+    const cleaned = sanitizeCliErrorText(
+      `Command failed: /Applications/Orca.app/bin/orca agent launch --prompt ${secretPrompt}\nAgent failed for ${rawHandle}`,
+    );
+    assert.equal(cleaned.includes('Command failed:'), false);
+    assert.equal(cleaned.includes(secretPrompt), false);
+    assert.equal(cleaned.includes('11111111-2222'), false);
+    assert.ok(cleaned.includes('orca_session_id:<redacted>'));
+
+    const { runner } = makeFakeExec(() => {
+      throw Object.assign(
+        new Error(`Command failed: /usr/local/bin/orca agent launch --agent claude --prompt ${secretPrompt}`),
+        { code: 1, stderr: '' },
+      );
+    });
+    const res = await launchAgentViaCli(
+      { agent: 'claude', worktreeSelector: 'path:/tmp/repo', prompt: secretPrompt, surface: 'chat' },
+      { platform: 'darwin', resolveCli: async () => '/usr/local/bin/orca', execFile: runner },
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.equal(res.message.includes('Command failed:'), false);
+      assert.equal(res.message.includes(secretPrompt), false);
+    }
+  });
+
+  test('F3: runVmEnvDoctorViaCli passes --path <cwd>, preserves checks[] on exit code 1, and summarizes warn/fail', async () => {
+    const { calls, runner } = makeFakeExec(() => {
+      const payload = JSON.stringify({
+        worktreePath: '/tmp/repo-x',
+        ok: false,
+        checks: [
+          { id: 'tool.git', status: 'pass', message: 'git is installed.' },
+          { id: 'setup.script', status: 'warn', message: 'orca.yaml has no setup script.', remediation: 'Add scripts.setup' },
+          { id: 'git.push', status: 'fail', message: 'Push denied.', remediation: 'Run gh auth login' },
+        ],
+      });
+      throw Object.assign(new Error('Command failed: orca vm env doctor --json'), { code: 1, stdout: payload, stderr: '' });
+    });
+
+    const res = await runVmEnvDoctorViaCli(
+      { cwd: '/tmp/repo-x', hostId: 'local' },
+      { platform: 'darwin', resolveCli: async () => '/usr/local/bin/orca', execFile: runner },
+    );
+    assert.equal(res.ok, true);
+    assert.deepEqual(calls[0]?.args, ['vm', 'env', 'doctor', '--path', '/tmp/repo-x', '--json']);
+    if (res.ok) {
+      const summary = summarizeVmEnvDoctor(res.result);
+      assert.equal(summary.healthy, false);
+      assert.equal(summary.status, 'issues');
+      assert.equal(summary.checks.length, 3);
+      assert.ok(summary.summary.includes('1 项异常'));
+      assert.ok(summary.summary.includes('1 项提醒'));
+    }
   });
 });

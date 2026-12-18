@@ -7,10 +7,12 @@
 import * as React from 'react';
 
 import type {
+  AgentCatalogData,
   ConfirmRequiredReason,
   DeliverMode,
   DeliverTargetsData,
   DeliveryModeSetting,
+  LaunchSurfaceSetting,
   WorkspaceDispatchOverride,
 } from '../../../../../plugins/mattpocock-deck/src/orca-types.ts';
 import { classifyPrompt, findFirstPlaceholderRange } from '../../shared/prompt-classifier.js';
@@ -43,6 +45,7 @@ export interface DeliveryRequest {
   readonly suggestedTerminalId?: string;
   readonly initialAutoFocus?: boolean;
   readonly initialWorktreeMode?: boolean;
+  readonly issueUrl?: string;
 }
 
 export interface DeliveryModalProps {
@@ -141,6 +144,8 @@ export function DeliveryModal({
     restoredDraft?.mode ?? (request.initialWorktreeMode ? 'ticket-worktree' : pickInitialMode(null, request.preferredMode))
   ));
   const [agent, setAgent] = React.useState<string>(() => restoredDraft?.agent ?? workspaceOverride?.agent ?? '');
+  const [launchSurface, setLaunchSurface] = React.useState<LaunchSurfaceSetting>(() => workspaceOverride?.launchSurface ?? 'auto');
+  const [agentCatalog, setAgentCatalog] = React.useState<AgentCatalogData | null>(null);
   const [baseBranch, setBaseBranch] = React.useState<string>(() => restoredDraft?.baseBranch ?? workspaceOverride?.baseBranch ?? '');
   const [terminalId, setTerminalId] = React.useState<string>(() => restoredDraft?.terminalId ?? request.suggestedTerminalId ?? '');
   const [autoEnter, setAutoEnter] = React.useState<boolean>(() => restoredDraft?.autoEnter ?? true);
@@ -231,6 +236,7 @@ export function DeliveryModal({
           }
           setMode(nextMode);
           setAgent(data.defaultAgent ?? '');
+          if (data.launchSurface) setLaunchSurface(data.launchSurface);
           if (data.workspaceOverride?.baseBranch) setBaseBranch(data.workspaceOverride.baseBranch);
           setAutoEnter(data.defaultAutoEnter === true);
           if (typeof data.autoFocus === 'boolean' && request.initialAutoFocus === undefined) {
@@ -246,6 +252,10 @@ export function DeliveryModal({
       (err: unknown) => {
         if (!disposed) setTargetsError(failureText(err));
       },
+    );
+    rpc.invoke('deck.agents.catalog', { ...(request.cwd ? { cwd: request.cwd } : {}), includeModels: false }).then(
+      (cat) => { if (!disposed && cat) setAgentCatalog(cat); },
+      () => {},
     );
     return () => {
       disposed = true;
@@ -319,6 +329,7 @@ export function DeliveryModal({
           await onSaveWorkspaceOverride({
             defaultMode: overrideMode,
             ...(agent.trim() ? { agent: agent.trim() } : {}),
+            launchSurface,
             autoFocus,
           }).catch(() => {});
         }
@@ -347,6 +358,9 @@ export function DeliveryModal({
     setSetupDecision(null);
     let outcome: PromptDeliveryOutcome | null = null;
     try {
+      const remoteIssueUrl = typeof request.issueUrl === 'string' && /^https?:\/\//i.test(request.issueUrl.trim())
+        ? request.issueUrl.trim()
+        : undefined;
       const res = await rpc.invoke(
         'deck.worktree.create',
         {
@@ -356,6 +370,8 @@ export function DeliveryModal({
           ...(request.title ? { title: request.title } : {}),
           prompt: cleanText,
           ...(agent.trim() ? { agent: agent.trim() } : {}),
+          surface: launchSurface,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
           ...(baseBranchCheck.value ? { baseBranch: baseBranchCheck.value } : {}),
           autoFocus,
           ...(opts?.setupSkip ? { setup: 'skip' as const } : {}),
@@ -367,6 +383,7 @@ export function DeliveryModal({
           await onSaveWorkspaceOverride({
             defaultMode: 'ticket-worktree',
             ...(agent.trim() ? { agent: agent.trim() } : {}),
+            launchSurface,
             autoFocus,
             ...(baseBranchCheck.value ? { baseBranch: baseBranchCheck.value } : {}),
           }).catch(() => {});
@@ -428,7 +445,8 @@ export function DeliveryModal({
       ticketKey: request.ticketKey,
       confirmBypass: true,
     });
-    await sendWithPayload(targetMode, payload);
+    const payloadWithSurface = targetMode === 'launch' ? { ...payload, surface: launchSurface } : payload;
+    await sendWithPayload(targetMode, payloadWithSurface);
   };
 
   const retryRelay = async (): Promise<void> => {
@@ -644,10 +662,32 @@ export function DeliveryModal({
                   id="orca-delivery-agent"
                   className="orca-input"
                   data-testid="orca-delivery-agent"
+                  list="orca-installed-agents"
                   value={agent}
                   onChange={(event) => setAgent(event.target.value)}
                   spellCheck={false}
                 />
+                <label className="orca-field-label" htmlFor="orca-delivery-surface">
+                  {t('打开形态', 'Launch Surface')}
+                </label>
+                <select
+                  id="orca-delivery-surface"
+                  className="orca-input"
+                  data-testid="orca-delivery-surface"
+                  value={launchSurface}
+                  onChange={(event) => setLaunchSurface(event.target.value as LaunchSurfaceSetting)}
+                >
+                  <option value="auto">{t('跟随 Orca 设置（自动）', 'Auto (Orca setting)')}</option>
+                  <option value="chat">{t('Chat 聊天界面', 'Chat interface')}</option>
+                  <option value="terminal">{t('Terminal 终端', 'Terminal CLI')}</option>
+                </select>
+                {agentCatalog && agentCatalog.agents.length > 0 && (
+                  <datalist id="orca-installed-agents">
+                    {agentCatalog.agents.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name}</option>
+                    ))}
+                  </datalist>
+                )}
               </div>
             )}
 

@@ -23,6 +23,7 @@ import type {
   DesktopOpenFileData,
   DesktopOpenFileRequest,
 } from './deck-contract.d.ts';
+import type { LocalOrcaWorkspace, OpenChecksRequest, OpenChecksResult } from './orca-types.ts';
 
 /** 规范 §7.4 ②：相对路径长度上限。 */
 export const EDITOR_OPEN_MAX_PATH_LENGTH = 1_024;
@@ -239,4 +240,66 @@ export async function openFileInEditor(deps: DesktopActionsDeps, req: unknown): 
     return hostFailure(deps, err, label, relativePath);
   }
   return deps.apiOk<DesktopOpenFileData>({ opened: true, path: editorPath });
+}
+
+/**
+ * v0.3 M3：一键切换目标工作区并唤起 Orca 原生右侧栏 PR Checks 面板（复用既有 `workspace:write` 权限）。
+ * 仅在用户显式点击「查看 PR Checks」按钮时触发，绝不在后台盲目 toggle。
+ */
+export async function openOrcaChecksPanel(
+  deps: {
+    readonly orca: Pick<OrcaWorkerApi, 'host'> & { readonly grantedCapabilities?: readonly string[] };
+    readonly workspaces: readonly LocalOrcaWorkspace[];
+    readonly focusedWorkspaceId: string | null;
+  },
+  req?: OpenChecksRequest,
+): Promise<OpenChecksResult> {
+  if (
+    !deps.orca.host.has('commands.run')
+    || (Array.isArray(deps.orca.grantedCapabilities) && !deps.orca.grantedCapabilities.includes('workspace:write'))
+  ) {
+    return {
+      ok: false,
+      status: 'unavailable',
+      message: '当前宿主不支持切换 PR Checks 面板（commands.run 不可用）',
+    };
+  }
+
+  let targetWorkspaceId = typeof req?.workspaceId === 'string' && req.workspaceId.trim() !== '' ? req.workspaceId.trim() : undefined;
+  if (!targetWorkspaceId && typeof req?.cwd === 'string' && req.cwd.trim() !== '') {
+    const resolved = path.resolve(req.cwd.trim());
+    targetWorkspaceId = deps.workspaces.find((w) => path.resolve(w.path) === resolved)?.id;
+  }
+
+  if (
+    targetWorkspaceId
+    && targetWorkspaceId !== deps.focusedWorkspaceId
+    && deps.orca.host.has('workspace.open')
+  ) {
+    try {
+      await deps.orca.host.call('workspace.open', { workspaceId: targetWorkspaceId });
+    } catch {
+      // 切工作区失败不阻断后续尝试打开 Checks
+    }
+  }
+
+  try {
+    await deps.orca.host.call('commands.run', { action: 'sidebar.checks.toggle' });
+    return {
+      ok: true,
+      status: 'opened',
+      ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+      message: '已切换 Orca 右侧栏 PR Checks 面板',
+    };
+  } catch (err) {
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (code === 'unavailable') {
+      return { ok: false, status: 'unavailable', message: '仅桌面版 Orca 支持打开 PR Checks 面板' };
+    }
+    return {
+      ok: false,
+      status: 'failed',
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

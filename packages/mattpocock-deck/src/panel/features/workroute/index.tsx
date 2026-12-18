@@ -3,10 +3,14 @@
  */
 import * as React from 'react'
 
-import type { WorkRouteSnapshotTicket } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
+import type {
+  OrchestrationSnapshotData,
+  WorkRouteSnapshotTicket,
+} from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { FeatureTabProps } from '../../shell/feature-props.js'
 import { useClientStore } from '../../state/store.js'
 import { projectBoardItems } from '../board/board-model.js'
+import { countActiveOrchestrationRuns, OrchestrationConsole } from './OrchestrationConsole.js'
 import { WorkRouteView } from './WorkRouteView.js'
 
 function normalizeKey(raw: string): string {
@@ -31,6 +35,17 @@ export function WorkRouteFeature({
   const [loading, setLoading] = React.useState(false)
   const [busyTicketKey, setBusyTicketKey] = React.useState<string | null>(null)
   const [preemptedTicketKey, setPreemptedTicketKey] = React.useState<string | null>(null)
+  const [failedResume, setFailedResume] = React.useState<{ readonly ticketKey: string; readonly message: string } | null>(null)
+  const [subTab, setSubTab] = React.useState<'tickets' | 'orchestration'>(() => {
+    const g = globalThis as Record<string, unknown>
+    if (g.__msDeckPendingWorkRouteSubTab === 'orchestration') {
+      delete g.__msDeckPendingWorkRouteSubTab
+      return 'orchestration'
+    }
+    return 'tickets'
+  })
+  const [orchSnapshot, setOrchSnapshot] = React.useState<OrchestrationSnapshotData | null>(null)
+  const [orchLoading, setOrchLoading] = React.useState(false)
 
   const boardProjection = React.useMemo(() => projectBoardItems(bucket), [bucket])
   const ticketTitles = React.useMemo(() => {
@@ -39,6 +54,17 @@ export function WorkRouteFeature({
       if (item.title) {
         map[item.key] = item.title
         map[normalizeKey(item.key)] = item.title
+      }
+    }
+    return map
+  }, [boardProjection.items])
+  const ticketRemoteUrls = React.useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const item of boardProjection.items) {
+      if (typeof item.url === 'string' && /^https?:\/\//i.test(item.url.trim())) {
+        const clean = item.url.trim()
+        map[item.key] = clean
+        map[normalizeKey(item.key)] = clean
       }
     }
     return map
@@ -58,10 +84,48 @@ export function WorkRouteFeature({
     }
   }, [activeCwd, flashToast, isZh, rpc, store])
 
+  const loadOrchestration = React.useCallback(async () => {
+    setOrchLoading(true)
+    try {
+      const next = await rpc.invoke('deck.orchestration.snapshot', { ...(activeCwd ? { cwd: activeCwd } : {}) })
+      setOrchSnapshot(next)
+    } catch {
+      // keep previous snapshot on transient error
+    } finally {
+      setOrchLoading(false)
+    }
+  }, [activeCwd, rpc])
+
   React.useEffect(() => {
     setPreemptedTicketKey(null)
+    setFailedResume(null)
     void loadSnapshot()
-  }, [loadSnapshot])
+    void loadOrchestration()
+  }, [loadOrchestration, loadSnapshot])
+
+  // O4 协作钩子：接收 Map V2 等入口发起编排后切到「编排运行」子页签的事件。
+  React.useEffect(() => {
+    const onOpenOrchestration = () => {
+      const g = globalThis as Record<string, unknown>
+      if (g.__msDeckPendingWorkRouteSubTab === 'orchestration') {
+        delete g.__msDeckPendingWorkRouteSubTab
+      }
+      setSubTab('orchestration')
+      void loadOrchestration()
+    }
+    globalThis.addEventListener?.('ms-deck:open-orchestration', onOpenOrchestration)
+    return () => {
+      globalThis.removeEventListener?.('ms-deck:open-orchestration', onOpenOrchestration)
+    }
+  }, [loadOrchestration])
+
+  React.useEffect(() => {
+    const timer = globalThis.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (subTab === 'orchestration') void loadOrchestration()
+    }, 6_000)
+    return () => globalThis.clearInterval(timer)
+  }, [loadOrchestration, subTab])
 
   const handleFocusTerminal = React.useCallback(async (ticket: WorkRouteSnapshotTicket) => {
     const terminalId = ticket.terminalIds[0]
@@ -107,7 +171,11 @@ export function WorkRouteFeature({
       })
       if (res.snapshot) store.setWorkRoute(res.snapshot)
       if (res.status === 'opened') {
-        flashToast(isZh ? `已打开 #${ticket.ticketKey} 工作区` : `Opened workspace for #${ticket.ticketKey}`)
+        setFailedResume((cur) => (cur?.ticketKey === ticket.ticketKey ? null : cur))
+        const chatHint = ticket.sessionKind === 'chat' && ticket.chatTitle
+          ? (isZh ? `（Chat 页签：${ticket.chatTitle}）` : ` (Chat tab: ${ticket.chatTitle})`)
+          : ''
+        flashToast(isZh ? `已打开 #${ticket.ticketKey} 工作区${chatHint}` : `Opened workspace for #${ticket.ticketKey}${chatHint}`)
       } else if (res.status === 'worktree-deleted') {
         flashToast(isZh ? `#${ticket.ticketKey} 工作树已删除` : `Worktree for #${ticket.ticketKey} was deleted`)
       } else {
@@ -134,6 +202,7 @@ export function WorkRouteFeature({
       })
       if (res.snapshot) store.setWorkRoute(res.snapshot)
       if (res.status === 'launched') {
+        setFailedResume((cur) => (cur?.ticketKey === ticket.ticketKey ? null : cur))
         flashToast(isZh ? `已为 #${ticket.ticketKey} 新开智能体会话` : `Started new session for #${ticket.ticketKey}`)
       } else if (res.status === 'worktree-deleted') {
         flashToast(isZh ? `#${ticket.ticketKey} 工作树已删除` : `Worktree for #${ticket.ticketKey} was deleted`)
@@ -205,6 +274,11 @@ export function WorkRouteFeature({
 
   const handleRebuildWorktree = React.useCallback(async (ticket: WorkRouteSnapshotTicket) => {
     const title = ticket.title || ticketTitles[ticket.ticketKey]
+    const rawIssueUrl =
+      (ticket.linkedIssue?.url && /^https?:\/\//i.test(ticket.linkedIssue.url.trim()) ? ticket.linkedIssue.url.trim() : '')
+      || ticketRemoteUrls[ticket.ticketKey]
+      || ticketRemoteUrls[normalizeKey(ticket.ticketKey)]
+      || ''
     const heading = title ? `#${ticket.ticketKey} (${title})` : `#${ticket.ticketKey}`
     const prompt = [
       `继续处理工单 ${heading}。`,
@@ -219,6 +293,7 @@ export function WorkRouteFeature({
           prompt,
           cwd: activeCwd,
           actionKey: `workroute:rebuild:${ticket.ticketKey}`,
+          ...(rawIssueUrl ? { issueUrl: rawIssueUrl } : {}),
         })
       } else {
         await rpc.invoke('deck.worktree.create', {
@@ -226,18 +301,142 @@ export function WorkRouteFeature({
           ticketKey: ticket.ticketKey,
           ...(title ? { title } : {}),
           prompt,
+          ...(rawIssueUrl ? { issueUrl: rawIssueUrl } : {}),
         }, { timeoutMs: 120_000 })
       }
       await loadSnapshot()
     } finally {
       setBusyTicketKey(null)
     }
-  }, [activeCwd, loadSnapshot, onTicketWorktree, rpc, ticketTitles])
+  }, [activeCwd, loadSnapshot, onTicketWorktree, rpc, ticketRemoteUrls, ticketTitles])
+
+  const handleSendChat = React.useCallback(async (ticket: WorkRouteSnapshotTicket, text: string, now: boolean): Promise<boolean> => {
+    setBusyTicketKey(ticket.ticketKey)
+    try {
+      const res = await rpc.invoke('deck.chat.send', {
+        ...(ticket.chatRef ? { chatRef: ticket.chatRef } : {}),
+        ticketKey: ticket.ticketKey,
+        cwd: activeCwd,
+        text,
+        now,
+      })
+      if (res.ok) {
+        flashToast(isZh ? `已发送到 Chat：${res.chatTitle || `#${ticket.ticketKey}`}` : `Sent to chat: ${res.chatTitle || `#${ticket.ticketKey}`}`)
+        void loadSnapshot()
+        return true
+      }
+      flashToast(res.message || (isZh ? 'Chat 发送失败' : 'Failed to send chat message'))
+      return false
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : String(err))
+      return false
+    } finally {
+      setBusyTicketKey(null)
+    }
+  }, [activeCwd, flashToast, isZh, loadSnapshot, rpc])
+
+  const handleResumeSession = React.useCallback(async (ticket: WorkRouteSnapshotTicket) => {
+    setBusyTicketKey(ticket.ticketKey)
+    try {
+      const res = await rpc.invoke('deck.workroute.resume', {
+        ticketKey: ticket.ticketKey,
+        cwd: activeCwd,
+        ...(ticket.workspaceIds[0] ? { workspaceId: ticket.workspaceIds[0] } : {}),
+      })
+      if (res.snapshot) store.setWorkRoute(res.snapshot)
+      if (res.ok) {
+        setFailedResume((cur) => (cur?.ticketKey === ticket.ticketKey ? null : cur))
+        flashToast(isZh ? `已恢复 #${ticket.ticketKey} 会话` : `Resumed session for #${ticket.ticketKey}`)
+      } else {
+        // R3: 恢复失败（session_not_found / unavailable / failed）时在行内展示明确警告与一键回落操作，不弹绿边短命 Toast。
+        const fallbackMsg = res.message
+          || (isZh
+            ? '原会话已不可恢复，请在同工作区新开会话或打开工作区。'
+            : 'Original session can no longer be resumed. Start a new session or open the workspace.')
+        setFailedResume({ ticketKey: ticket.ticketKey, message: fallbackMsg })
+      }
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err)
+      setFailedResume({
+        ticketKey: ticket.ticketKey,
+        message: isZh
+          ? `原会话已不可恢复：${raw}`
+          : `Original session can no longer be resumed: ${raw}`,
+      })
+    } finally {
+      setBusyTicketKey(null)
+    }
+  }, [activeCwd, flashToast, isZh, rpc, store])
+
+  const handleOpenChecks = React.useCallback(async (ticket: WorkRouteSnapshotTicket) => {
+    setBusyTicketKey(ticket.ticketKey)
+    try {
+      const res = await rpc.invoke('deck.desktop.openChecks', {
+        cwd: activeCwd,
+        ...(ticket.workspaceIds[0] ? { workspaceId: ticket.workspaceIds[0] } : {}),
+      })
+      flashToast(res.message || (res.ok ? (isZh ? '已切换 Orca PR Checks 面板' : 'Toggled Orca PR Checks') : (isZh ? '打开 PR Checks 失败' : 'Failed to open PR Checks')))
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyTicketKey(null)
+    }
+  }, [activeCwd, flashToast, isZh, rpc])
 
   const effectiveConcurrentWorktrees = Math.max(
     snapshot?.concurrentWorktrees ?? 0,
     worktreeMeta?.concurrentWorktrees ?? 0,
   )
+
+  const orchRunsCount = countActiveOrchestrationRuns(orchSnapshot)
+  const orchAlertCount = (orchSnapshot?.totalPendingGates ?? 0) + (orchSnapshot?.totalActiveWorkers ?? 0)
+
+  const subTabsBar = (
+    <div className="ms-wr-subtabs" role="tablist" aria-label={isZh ? 'WorkRoute 分区' : 'WorkRoute sections'} data-testid="workroute-subtabs">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={subTab === 'tickets'}
+        className={`ms-btn ms-wr-subtab${subTab === 'tickets' ? ' is-primary' : ''}`}
+        data-testid="workroute-tab-tickets"
+        onClick={() => setSubTab('tickets')}
+      >
+        {isZh ? '工单会话' : 'Tickets'}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={subTab === 'orchestration'}
+        className={`ms-btn ms-wr-subtab${subTab === 'orchestration' ? ' is-primary' : ''}`}
+        data-testid="workroute-tab-orchestration"
+        onClick={() => {
+          setSubTab('orchestration')
+          void loadOrchestration()
+        }}
+      >
+        {orchRunsCount > 0
+          ? (isZh ? `编排运行 (${orchRunsCount})` : `Orchestration (${orchRunsCount})`)
+          : (isZh ? '编排运行' : 'Orchestration')}
+        {orchAlertCount > 0 && <span className="ms-wr-dot" aria-hidden="true" />}
+      </button>
+    </div>
+  )
+
+  if (subTab === 'orchestration') {
+    return (
+      <section className="ms-wr-root" data-feature-tab="workroute" data-testid="workroute-root">
+        {subTabsBar}
+        <OrchestrationConsole
+          rpc={rpc}
+          snapshot={orchSnapshot}
+          loading={orchLoading}
+          locale={locale}
+          onRefresh={() => void loadOrchestration()}
+          flashToast={flashToast}
+        />
+      </section>
+    )
+  }
 
   return (
     <WorkRouteView
@@ -247,9 +446,16 @@ export function WorkRouteFeature({
       ticketTitles={ticketTitles}
       busyTicketKey={busyTicketKey}
       preemptedTicketKey={preemptedTicketKey}
+      failedResumeTicketKey={failedResume?.ticketKey ?? null}
+      failedResumeMessage={failedResume?.message ?? null}
       concurrentWorktrees={effectiveConcurrentWorktrees}
       isGitProject={worktreeMeta ? worktreeMeta.isGitProject : true}
-      onRefresh={() => void loadSnapshot()}
+      headerSlot={subTabsBar}
+      onRefresh={() => {
+        setFailedResume(null)
+        void loadSnapshot()
+        void loadOrchestration()
+      }}
       onFocusTerminal={(ticket) => void handleFocusTerminal(ticket)}
       onOpenWorkspace={(ticket) => void handleOpenWorkspace(ticket)}
       onNewSession={(ticket) => void handleNewSession(ticket)}
@@ -257,6 +463,9 @@ export function WorkRouteFeature({
       onViewTicket={handleViewTicket}
       onRelease={(ticket) => void handleRelease(ticket)}
       onDismiss={(ticket) => void handleDismiss(ticket)}
+      onSendChat={handleSendChat}
+      onResumeSession={(ticket) => void handleResumeSession(ticket)}
+      onOpenChecks={(ticket) => void handleOpenChecks(ticket)}
     />
   )
 }

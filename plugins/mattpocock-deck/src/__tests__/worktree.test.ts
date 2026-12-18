@@ -27,6 +27,7 @@ import {
   openTicketWorktree,
   validateBaseBranch,
 } from '../worktree.ts';
+import type { ExecFileRunner, SendTerminalPromptDeps } from '../orca-cli.ts';
 import * as workerMod from '../worker.ts';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -92,7 +93,7 @@ function gitWorkspace(overrides: Partial<LocalOrcaWorkspace> = {}): LocalOrcaWor
 }
 
 describe('Ticket Worktree: manifest capabilities (Spec §3.2)', () => {
-  test('orca-plugin.json declares exact v0.2 7 capabilities including workspace:create', () => {
+  test('orca-plugin.json declares exact v0.3 8 capabilities including workspace:create and notifications:show', () => {
     const manifest = JSON.parse(readFileSync(path.join(PLUGIN_ROOT, 'orca-plugin.json'), 'utf8')) as {
       version: string;
       capabilities: Array<{ kind: string }>;
@@ -107,9 +108,10 @@ describe('Ticket Worktree: manifest capabilities (Spec §3.2)', () => {
         'agent:launch',
         'terminal:send',
         'settings:own',
+        'notifications:show',
       ],
     );
-    assert.equal(manifest.version, '0.2.0');
+    assert.equal(manifest.version, '0.3.0');
   });
 });
 
@@ -671,5 +673,145 @@ describe('Ticket Worktree: mounted worker RPCs (deck.worktree.create / open) & W
     assert.equal(second.transport, 'T2');
     assert.equal(second.workspaceId, 'identity:ws-t2');
     assert.equal(second.worktreeName, 'ticket-19-t2-flow');
+  });
+});
+
+describe('Fix-2: Ticket Worktree F2 --reference forwarding & F4 remote workspace guard', () => {
+  test('F2: passes --reference for remote http(s) issueUrl and omits --reference for local Markdown tickets', async () => {
+    const wsMain = await makeTempDir('f2-ref');
+    const cliCalls: string[][] = [];
+    const execFile: ExecFileRunner = async (_file, args) => {
+      cliCalls.push([...args]);
+      if (args[0] === 'worktree' && args[1] === 'create') {
+        return {
+          stdout: JSON.stringify({
+            ok: true,
+            result: {
+              worktree: {
+                id: `proj-f2::${path.join(wsMain, 'wt-1')}`,
+                name: args[args.indexOf('--name') + 1],
+                branch: args[args.indexOf('--name') + 1],
+                path: path.join(wsMain, 'wt-1'),
+              },
+              launch: { outcome: { kind: 'terminal', handle: 'term-cli-1' } },
+            },
+          }),
+          stderr: '',
+        };
+      }
+      return { stdout: '{"ok":true,"result":{}}', stderr: '' };
+    };
+    const cliDeps: SendTerminalPromptDeps = {
+      platform: 'darwin',
+      resolveCli: async () => '/Applications/Orca.app/Contents/Resources/bin/orca',
+      execFile,
+    };
+
+    const orca: DeliveryHost = {
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'workspace:create', 'agent:launch'],
+      host: {
+        has: () => true,
+        call: async () => ({}),
+      } as never,
+    };
+    const ws: LocalOrcaWorkspace = {
+      id: 'ws-main',
+      name: 'main',
+      path: wsMain,
+      branch: 'main',
+      kind: 'worktree',
+      projectId: 'proj-f2',
+      hostId: 'local',
+    };
+
+    // 1. Remote GitHub issue URL -> passes --reference
+    const remoteRes = await createTicketWorktree(
+      orca,
+      {
+        cwd: wsMain,
+        workspaceId: 'ws-main',
+        ticketKey: '42',
+        title: 'Add Reference',
+        prompt: 'Implement #42',
+        surface: 'auto',
+        model: 'claude-sonnet',
+        effort: 'high',
+        issueUrl: 'https://github.com/mm-zcx/Orca-plugin/issues/42',
+      },
+      {
+        workspaces: [ws],
+        defaultAgent: 'claude',
+        defaultMode: 'launch',
+        defaultAutoEnter: true,
+        enableCliLaunch: true,
+        cliDeps,
+      },
+    );
+    assert.equal(remoteRes.ok, true);
+    assert.equal(remoteRes.referenceAttached, true);
+    assert.ok(cliCalls[0]?.includes('--reference'));
+    assert.ok(cliCalls[0]?.includes('https://github.com/mm-zcx/Orca-plugin/issues/42'));
+    assert.ok(cliCalls[0]?.includes('--model') && cliCalls[0]?.includes('claude-sonnet'));
+    assert.ok(cliCalls[0]?.includes('--effort') && cliCalls[0]?.includes('high'));
+
+    // 2. Local Markdown path (not http(s)) -> does NOT pass --reference
+    const localRes = await createTicketWorktree(
+      orca,
+      {
+        cwd: wsMain,
+        workspaceId: 'ws-main',
+        ticketKey: 'md-07',
+        title: 'Local Markdown Task',
+        prompt: 'Implement md-07',
+        issueUrl: '/Users/dev/repo/docs/tickets/md-07.md',
+      },
+      {
+        workspaces: [ws],
+        defaultAgent: 'claude',
+        defaultMode: 'launch',
+        defaultAutoEnter: true,
+        enableCliLaunch: true,
+        cliDeps,
+      },
+    );
+    assert.equal(localRes.ok, true);
+    assert.equal(localRes.referenceAttached, undefined);
+    assert.equal(cliCalls[1]?.includes('--reference'), false, 'local Markdown ticket must NOT pass --reference');
+  });
+
+  test('F4: remote workspace returns honest remote error instead of misleading non_git refusal', async () => {
+    const orcaCalls: string[] = [];
+    const orca: DeliveryHost = {
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'workspace:create', 'agent:launch'],
+      host: {
+        has: () => true,
+        call: async (method: string) => {
+          orcaCalls.push(method);
+          return {};
+        },
+      } as never,
+    };
+
+    const res = await createTicketWorktree(
+      orca,
+      {
+        cwd: '/srv/remote/repo',
+        ticketKey: '88',
+        title: 'Remote work',
+      },
+      {
+        workspaces: [],
+        remoteWorkspaces: [{ id: 'ws-ssh-1', name: 'remote-repo', path: '/srv/remote/repo', hostId: 'ssh:prod-box' }],
+        defaultAgent: 'claude',
+        defaultMode: 'launch',
+        defaultAutoEnter: true,
+        enableCliLaunch: true,
+      },
+    );
+
+    assert.equal(res.ok, false);
+    assert.equal(res.status, 'failed');
+    assert.ok(res.message?.includes('ssh:prod-box'), 'must surface remote hostId honestly');
+    assert.equal(orcaCalls.length, 0, 'must NOT call workspace.create on local host for remote workspace');
   });
 });
