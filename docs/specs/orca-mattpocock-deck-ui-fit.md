@@ -273,9 +273,9 @@
 | 3-20e | P-06、P-07、P-08、P-09 | `BoardList.tsx:95–99,133`（内联 `borderColor`）、`:157`（「被挡住」chip）、`:165`（💬）；`board.css:150–156`（左 3 px 色条）；其余见 2-15a、2-15c（归切 2） | 删内联四边色与左色条；类型徽章中性 + 6 px 点（2-14c）；「被 1 挡住」改文字 `--ms-blocked-fg` 12/400 + 6 px 橙点；💬 换 Lucide `message-circle` 16 | `list--content--w320--light`、`--w600--dark` | 一张票卡上没有蓝 / 绿 / 紫边框；彩色只在点；无 💬 字符 |
 | 3-20f | P-10 | `BoardList.tsx:165`；`shared/SplitDispatchButton.tsx`（归切 2，2-12d） | 字符图标全换 Lucide（`message-circle`、`chevron-down`、`play`） | `list--content--w320--light`、`--w600--light` | DOM 无 ▶ ▾ ⟳ ● 💬 |
 | 3-20g | P-11 | `board.css:138`（卡间距 8 → 6）、`:20`（10 → 6）；`base.css:375`（归切 2，第 3.5 节） | 6 / 6 / 6 | `list--content--w320--light` | 实测卡间距 6 |
-| 3-20h | P-12（C2） | 见 2-18 | — | — | 粗样 #46 已确认；切片 4 看 `list--content--w320--light` 底部 |
+| 3-20h | P-12（C2） | 见 2-18 | — | 同 2-18 | 粗样 #46 已确认；切片 4 看 `list--content--w320--light` 底部 |
 | 3-20i | P-13 | `BoardList.tsx:67–87`；`shell/i18n.ts`（空态标题文案键） | 去卡片描边（容器套 2-15b）；标题 14/600 写具体「没有匹配的工单」（筛选无匹配）/「工作区还没有工单」（真空）；说明 12；主按钮 32 | `list--empty--w320--light`、`--w600--dark` | 标题不是「暂无」；按钮 ≥ 28 |
-| 3-20j | P-14 | 见 3-27a | — | — | — |
+| 3-20j | P-14 | 见 3-27a | 同 3-27a | 同 3-27a | 同 3-27a |
 | 3-20k | P-15 | `BoardList.tsx`（loading 分支）；`base.css`（`.ms-skeleton`、`.ms-spinner`，归切 2） | 3 张骨架卡（高 = 改后票卡高）；刷新按钮内 16 px Spinner | `list--loading--w320--light`、`--w600--dark` | 加载格无「加载中…」文字卡 |
 | 3-20l | C3 行（只改样式）、P-10（▾ 字形同 2-12d） | `BoardList.tsx:211–222`（卡片动作行的 `SplitDispatchButton`）；`orca.css:708–753`（`.ms-split-primary`，归切 2） | 票卡的拆分主按钮改描边次按钮：`BoardList.tsx` 传 `variant="outline"`（2-12d 定义），两段都 1 px `var(--orca-border)` + 底 `var(--orca-background)`；一屏只留工具栏「新建」那一颗实心 | `list--content--w320--light`、`--w380--{light,dark}`、`--w600--dark` | 票卡上没有实心黑钮；拆分钮两段 28、描边 1 px `#e5e5e5` / `rgba(255,255,255,.07)` |
 | 3-20m | P-08（窄屏） | `BoardList.tsx:95–99`（元信息徽章）、`:157`（「被挡住」chip）；`board.css:150–200`（归切 3）、`pixel-cards.css:41–47`（`.ms-pixel-badge`，归切 2 的 2-14c） | 容器 <360 px：票卡元信息徽章去底色与内边距（只剩圆点 + 文字）；元信息行 `white-space: nowrap`，标题徽章可省略（`display: none`） | `list--content--w320--light`、`--w320--dark` | 320 格元信息行单行、「被挡住」chip 不掉行；徽章无底色、无 padding |
@@ -294,7 +294,7 @@
 | 3-21h | P-24 | `map-v2.css:205`（gap 10 → 6） | 6 | `map--content--w600--light` | 实测 6 |
 | 3-21i | P-25 | `map-v2.css:117–120`（头卡标题 → `--ms-text-lg` 16/600）、`:250–259`（子票标题 → `--ms-text-base` 14/600）、`:174–180`（「同步详情」11 → 12） | 见左 | `map--content--w320--light` | 头卡标题 16、子票标题 14、无 11 |
 | 3-21j | P-26 | `features/map-v2/index.tsx:613–620`；`map-v2.css:63–78`；`shell/i18n.ts` | 加 14/600 标题「没有进行中的地图」+ 主按钮「新建地图」（接现有创建容器入口）；说明改界面用语（去 `wayfinder / no-spec`）；空态下工具栏禁用 | `map--empty--w320--light`、`--w600--dark` | 空格有标题与动作 |
-| 3-21k | P-27 | 见 3-27b | — | — | — |
+| 3-21k | P-27 | 见 3-27b | 同 3-27b | 同 3-27b | 同 3-27b |
 | 3-21l | P-28 | `features/map-v2/index.tsx:609` | 骨架：头卡一块 + 子票两块；刷新按钮 Spinner | `map--loading--w320--light`（暗色带离线横幅的格不用，用同组其它格） | 无文字卡 |
 
 ### W-22 WorkRoute 票单与编排台（`workroute.tickets`、`workroute.orchestration`）
@@ -309,7 +309,7 @@
 | 3-22f | P-34（C3 不动） | `WorkRouteView.tsx:251,283,298,358,373,528`（`is-primary ms-wr-btn`）、`:647` 起（陈旧区「清理记录」） | 行内主按钮改 `is-outline` 28；页面级不设主按钮 | `workroute.tickets--content--w320--light`（陈旧区开关在 `stale` 态才出现，`workroute.tickets--stale--*` 为 `n/a`，台架拍不到：验收时真机造一条陈旧记录补拍 `workroute.tickets--stale--w320--{light,dark}`） | 一屏黑主按钮 0 |
 | 3-22g | P-35 | `orca.css:1329–1335`（`.ms-wr-presence`、`.ms-wr-sessions`） | 11 → 12；「存活」标签与值同色 12/500（内部词的替换属用语，推迟） | 同上 | 无 11 px；无两种灰并排 |
 | 3-22h | P-36 | `WorkRouteView.tsx:630–634`（`workroute-empty`）；`orca.css:1236–1244`（`.ms-wr-empty`）；`shell/i18n.ts` | 去虚线（容器套 2-15b）；14/600 标题 + 12 说明 + 主按钮「去派发」（接 Quick Dispatch）；文案去 `deck_issue_report` | `workroute.tickets--empty--w320--light`、`--dark` | 无 `border-style: dashed`；有标题与动作 |
-| 3-22i | P-37 | 见 3-27c | — | — | — |
+| 3-22i | P-37 | 见 3-27c | 同 3-27c | 同 3-27c | 同 3-27c |
 | 3-22j | P-38 | `WorkRouteView.tsx:626`（`workroute-loading`） | 三条骨架行（高 = 改后行高）；刷新 Spinner | `workroute.tickets--loading--w320--light` | 无虚线文字框 |
 | 3-22k | P-39 | `WorkRouteView.tsx:607,618`（两处 `.ms-wr-banner.is-warning`）；`orca.css:1225–1234` | 改 Callout warning（左 2 px 色条、12 px、无描边无底）；文案去 API 名（`agents.list` 进 `title`）；陈旧区主按钮改描边（3-22f） | 无基线格：`workroute.tickets--offline--*` 与 `--stale--*` 都是 `n/a`，台架拍不到。以 `workroute.tickets--content--w320--light` 对照 Callout 形（3-16b 已验），真机断网 / 造陈旧记录补拍 `workroute.tickets--{offline,stale}--w320--{light,dark}` | 横幅无橙底；可见文字无 `agents.list` |
 | 3-22l | P-40 | `WorkRouteView.tsx:647`（`.ms-wr-stale-toggle`）；`orca.css:1377` | 改 Collapsible 标题行：12/500 + Lucide `chevron-right` / `chevron-down` 16，`aria-expanded`；括号计数改 Badge | `workroute.tickets--stale--w320--light` | 开关有 chevron |
@@ -329,7 +329,7 @@
 | 3-23e | P-49 | `skills.css:184–186`（`[data-installed="false"]` dashed + opacity .78）、`:213–217`（未安装徽章虚线） | 去虚线：边 `var(--orca-border)` 实线；「未安装」neutral Badge；去 opacity | `skills--content--w320--light`、`--dark` | 无 `border-style: dashed` |
 | 3-23f | P-50 | `skills.css:221–243`（状态徽章三色四元） | 去三处上色：`var(--orca-secondary)` 底、字 12/500、6 px 点 | 无现成格（`w460--dark` 未见 outdated 行）：验收时在 `skills--content--w460--dark` 复现 outdated 行补拍 | 徽章无彩边 |
 | 3-23g | P-51 | `SkillsList.tsx:161–162` | 加 14/600 标题 + 16 px 图标；「重置筛选」改主按钮 32 | `skills--empty--w320--light`、`--w460--dark` | 有标题 |
-| 3-23h | P-52 | 见 3-27d | — | — | — |
+| 3-23h | P-52 | 见 3-27d | 同 3-27d | 同 3-27d | 同 3-27d |
 
 ### W-24 环境检查（`checks`）
 
@@ -343,7 +343,7 @@
 | 3-24f | P-58 | `checks-settings.css:141–155`（`[data-step-tone="fail"]`）、`:181–194`（symbol）、`:213–227`（actions、btn） | 改 Callout danger：左 2 px `var(--orca-destructive)` 色条、无底无边；「!」与 chip 二选一（留 chip 文字）；「修复此项」描边 28；动作行去 `border-top`，靠 gap 6 | 同上 | 失败项卡无红底 `#f9ede9` |
 | 3-24g | P-59 | `checks-settings.css:230–246`（`.ms-checks-passed-*`）；`CheckChainSection.tsx`（折叠） | 改 Collapsible 标题行：12/500 `var(--orca-foreground)`「已通过 8 项」+ Lucide `chevron-right` 16；绿只留 6 px 点；去外框（并入失败项卡属 C8，不做） | 同上 | 无绿字标题、无文字「▶」 |
 | 3-24h | P-60 | `CheckChainSection.tsx:212` | 骨架：汇总行 + 两张步骤卡 | `checks--loading--w320--light`、`--w460--dark` | 无「检查中…」文字卡 |
-| 3-24i | P-61 | 见 3-27e | — | — | — |
+| 3-24i | P-61 | 见 3-27e | 同 3-27e | 同 3-27e | 同 3-27e |
 | 3-24j | P-62 | `checks/index.tsx:385–411`（`.ms-orca-checks-card`）；`orca.css:1547`（`.ms-onb-sm`，归切 2） | 标题 14/600「Orca 宿主联动」（括号英文进说明）；按钮 28 / 12 | `checks--content--w320--light` | 标题 14；按钮 28 |
 
 ### W-25 配置四个子页签（`settings.prefs` / `.local` / `.logs` / `.all`）
@@ -359,7 +359,7 @@
 | 3-25g | P-69 | `checks-settings.css:510–512`（`.ms-logs-box` 内框）、`:323`（`.ms-btn.is-danger`）；`LogsSection.tsx` | 去内框（留白 8 分组）；「导出诊断日志包」改描边；「清理历史日志」改 `is-danger` 文字按钮（字 `var(--orca-destructive)`、透明底；实底变体字 `--ms-on-destructive`）放行末；说明折叠一句 + 「详情」 | `settings.logs--content--w{320,460}--light` | 卡内无第二层边框 |
 | 3-25h | P-70（C9 不动） | `checks-settings.css:11`（gap 10 → 6） | 只收紧 | `settings.all--content--w320--light`、`--w460--light` | 实测 6 |
 | 3-25i | P-71 | `useSettingsController.ts`（刷新文案处）；`features/settings/index.tsx` | 首次加载骨架（标题行 + 两行）；刷新用按钮内 Spinner（「同步中…」保留为 `aria-label`） | `settings.prefs--loading--w320--light`、`--w460--dark` | 加载格有骨架 |
-| 3-25j | P-72 | 见 3-26b（调用处）、3-27f（页面内） | — | — | — |
+| 3-25j | P-72 | 见 3-26b（调用处）、3-27f（页面内） | 同 3-26b（调用处）、3-27f（页面内） | 同 3-26b（调用处）、3-27f（页面内） | 同 3-26b（调用处）、3-27f（页面内） |
 
 ## 6. 结构改动三处（C1、C2、S-39）
 
