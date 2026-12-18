@@ -47,6 +47,54 @@
           ]
         }
       ]
+    },
+    {
+      "id": "mm-zcx.mattpocock-deck",
+      "source": {
+        "kind": "git",
+        "url": "https://github.com/mm-zcx/Orca-plugin.git",
+        "ref": "main",
+        "path": "plugins/mattpocock-deck"
+      },
+      "ownerId": 23428120,
+      "description": "Orca MattPocock Deck: 27 bilingual mattpocock/skills, Chat-first Quick Dispatch, Orca native orchestration console, Ticket Worktree + PR/Issue reference linkage, live WorkRoute, 4-backend issue tracker, Map V2 card wall, and 11-tool MCP server.",
+      "releases": [
+        {
+          "version": "0.3.0",
+          "commit": "1f229303be559d181536a99885ac0b4f22c2b00f",
+          "contentHash": "b3c56031f365f438a89bb631721653a2e2e79fda1a34998d1af5e3643aac844e",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.312",
+          "name": "Orca MattPocock Deck",
+          "contributes": [
+            { "kind": "panels", "name": "MattPocock Deck" },
+            { "kind": "commands", "name": "MattPocock Deck: Open WorkRoute" },
+            { "kind": "commands", "name": "MattPocock Deck: New Demand (Explore / Implement)" },
+            { "kind": "commands", "name": "MattPocock Deck: Force Refresh Snapshot & Checks" },
+            { "kind": "commands", "name": "MattPocock Deck: Focus Active Ticket Terminal" },
+            { "kind": "commands", "name": "MattPocock Deck: Run Skill Quick-Pick" },
+            { "kind": "commands", "name": "MattPocock Deck: Run Environment Checks" },
+            { "kind": "events", "name": "workspace.changed" },
+            { "kind": "events", "name": "workspace.created" },
+            { "kind": "events", "name": "workspace.removed" },
+            { "kind": "events", "name": "agent.status.changed" },
+            { "kind": "hooks", "name": "agent.tool.after" },
+            { "kind": "statusBarItems", "name": "Deck: --" },
+            { "kind": "statusBarItems", "name": "环境 --" },
+            { "kind": "mcpServers", "name": "mattpocock-deck", "detail": "Node.js 11-tool MCP server for 4-backend issue tracking, Map V2 planning, and live WorkRoute reporting." }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "workspace:write",
+            "workspace:create",
+            "agent:read",
+            "agent:launch",
+            "terminal:send",
+            "settings:own",
+            "notifications:show"
+          ]
+        }
+      ]
     }
   ]
 }
