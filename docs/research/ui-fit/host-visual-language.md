@@ -7,7 +7,7 @@
 ## 0. 结论（先看这段）
 
 1. **宿主只向 HTML 面板暴露 22 个变量，其中 20 个是颜色、1 个圆角、2 个字体栈。** 没有间距、字号、行高、阴影、动效时长这类非颜色令牌。清单来自宿主渲染层 `plugin-panel-design-tokens-D_4IkLkS.js`，官方作者指南「Theme variables in frames」一节逐条给了用途。
-2. **面板目前只别名了其中 17 个**，漏掉 `--orca-primary`、`--orca-primary-foreground`、`--orca-destructive`、`--orca-destructive-foreground`、`--orca-radius` 五个。`orca.css` 里 `--ring` 的兜底值 `#4f46e5`（靛蓝）和面板截图里的蓝色按钮，是宿主里不存在的颜色。
+2. **面板已接其中 20 个，没接的只有 `--orca-destructive-foreground` 和 `--orca-radius`。** `orca.css` 第 7–60 行把 17 个别名到无前缀名（`--background`、`--border`、`--ring` 等），第 67–80 行再把 `--ms-primary`、`--ms-primary-hover`、`--ms-primary-fg` 和 5 个 `--ms-danger*` 接到 `--orca-primary`、`--orca-primary-foreground`、`--orca-destructive`。宿主里没有的颜色另有来源：`tokens.css` 里写死的 `--ms-info`、`--ms-info-accent`、`--ms-info-border`（`#0284c7`）、`--ms-info-fg`（`#0369a1`）、`--ms-spec-blue`、`--ms-spec-accent`、`--ms-spec-fg`、`--ms-spec-border`（`#1D4ED8` / `#2563eb` / `#3b82f6` / `#60a5fa`），以及 `--ms-ring` 与 `orca.css` `--ring` 的兜底值 `#4f46e5`（靛蓝，只在宿主缺 `--orca-ring` 时生效）。截图里的蓝色按钮具体走哪个令牌，留给对照审查票逐个追。
 3. **宿主是中性灰设计：主按钮是近黑色（明 `#171717`、暗 `#e5e5e5`），没有品牌色主按钮。** 强调色只有一个可配置的链接蓝（默认 `#0969da` / `#4493f8`），只出现在链接、选中态、AI 动作上；其余是语义色（危险红、警告黄、状态绿/琥珀/浅褐）。
 4. **控件规格（实测 + 样式表一致）：** 默认按钮 `h-9`（36px）、小按钮 32px、工具栏按钮 28px、图标按钮 36/32/24px；输入框 36px；圆角 `rounded-md` = 8px，卡片 14px，胶囊全圆；边框 1px `#e5e5e5`；阴影极轻（`0 1px 2px #0000000d`），浮层 `0 10px 24px #0000002e`；过渡默认 150ms `cubic-bezier(.4,0,.2,1)`。字号阶 10/11/12/14/16/18/20px，字重 400/500/600。
 5. **图标是 Lucide，描边 2，按钮内 16px**（小尺寸 12px，标签栏 14px）。面板拿不到图标集，只能自带 Lucide 同名 SVG。
@@ -16,6 +16,8 @@
 8. 暗色没有截图，暗值全部取自样式表 `.dark` 规则（下表标「样式表」）。
 
 > 版本说明：本机 `/Applications/Orca.app` 实际是 **1.4.313**（`Info.plist`、`orca --version`），不是票面写的 1.4.312。下列取值来自 1.4.313 的渲染层；两版差异未查。
+
+> 勘误（2026-12-18，领队核对）：初稿第 0 节第 2 条写「面板只别名 17 个、漏 5 个」。按 `grep -- '--orca-'` 核对 `packages/mattpocock-deck/src/panel/styles/orca.css`，L67–80 已把 primary 与 destructive 接上，实为已接 20 个、没接 2 个；第 2 节表与第 4、5 节的相关行已同步改正。
 
 ## 1. 来源与方法
 
@@ -43,15 +45,15 @@
 | `--orca-card-foreground` | `#0a0a0a` | `#f0f0f0` | 卡片上的文字 | 确定 |
 | `--orca-popover` | `#fff` | `#171717` | 菜单、弹出层、对话框 | 确定 |
 | `--orca-popover-foreground` | `#0a0a0a` | `#f0f0f0` | 弹出层上的文字 | 确定 |
-| `--orca-primary` | `#171717` | `#e5e5e5` | 主按钮 | 确定（面板未用） |
-| `--orca-primary-foreground` | `#fafafa` | `#171717` | 主按钮上的文字 | 确定（面板未用） |
+| `--orca-primary` | `#171717` | `#e5e5e5` | 主按钮 | 确定（已接：`orca.css` L67–68 `--ms-primary`、`--ms-primary-hover`） |
+| `--orca-primary-foreground` | `#fafafa` | `#171717` | 主按钮上的文字 | 确定（已接：`orca.css` L69 `--ms-primary-fg`） |
 | `--orca-secondary` | `#f5f5f5` | `#262626` | 次按钮 | 确定 |
 | `--orca-secondary-foreground` | `#171717` | `#f0f0f0` | 次按钮上的文字 | 确定 |
 | `--orca-muted` | `#f5f5f5` | `#262626` | 安静填充 | 确定 |
 | `--orca-muted-foreground` | `#696969` | `#acacac` | 次要文字 | 确定 |
 | `--orca-accent` | `#f5f5f5` | `#404040` | 悬停与选中填充 | 确定 |
 | `--orca-accent-foreground` | `#171717` | `#f0f0f0` | 悬停/选中填充上的文字 | 确定 |
-| `--orca-destructive` | `#e40014` | `#ff6568` | 危险 | 确定（CSS L6762/L6763；面板未用） |
+| `--orca-destructive` | `#e40014` | `#ff6568` | 危险 | 确定（CSS L6762/L6763；已接：`orca.css` L75–80 `--ms-danger*`） |
 | `--orca-destructive-foreground` | `#450a0a` | `#fff` | 危险上的文字 | 确定（面板未用） |
 | `--orca-border` | `#e5e5e5` | `#ffffff12` | 边框与分隔线 | 确定 |
 | `--orca-input` | `#e5e5e5` | `#ffffff26` | 输入框边框 | 确定 |
@@ -116,7 +118,7 @@ px 均为 CSS 像素。Tailwind 刻度（CSS L6）：`--spacing .25rem`（4px �
 | 选中态 | 列表行 `--accent` 或 `--worktree-sidebar-accent`；标签胶囊 `--tab-active`（前景混 14%/20%）；分段开关开启 = 前景色填充。 | CSS、cva；确定 |
 | 图标集 | Lucide（渲染层含 `createLucideIcon`/`__iconNode`）；面板图标可用内置名或内联单条 SVG path，`stroke` 模式「2 单位描边、圆头圆角，viewBox 约 24」。 | 渲染层检索、GUIDE PanelContribution `icon`；确定 |
 | 图标尺寸 | 按钮/输入框 16px（`size-4`）；xs、pill、strip 12px（`size-3`）；标签栏图标 14px（`size-3.5`）；徽标 12px。 | BTN、各 cva；确定 |
-| 面板现状对照 | 截图里面板顶部「认领 / 更新 / 已领取」等是蓝色实心或蓝描边，`orca.css` `--ring` 兜底 `#4f46e5`；宿主主按钮是黑色，蓝只做链接。 | `/tmp/orca-deck-ui/host-visual/deck-top-2x.png`、`packages/mattpocock-deck/src/panel/styles/orca.css`；较可靠 |
+| 面板现状对照 | 截图里面板顶部「认领 / 更新 / 已领取」等是蓝色实心或蓝描边；`--ms-primary` 已接宿主主色（近黑），所以这些蓝（推断）来自 `tokens.css` 里没接宿主的 `--ms-info*`、`--ms-spec-*` 一类，或样式表里的写死值；宿主主按钮是黑色，蓝只做链接。 | `/tmp/orca-deck-ui/host-visual/deck-top-2x.png`、`packages/mattpocock-deck/src/panel/styles/orca.css`；较可靠 |
 
 ## 5. HTML 面板可用性表
 
@@ -131,7 +133,7 @@ px 均为 CSS 像素。Tailwind 刻度（CSS L6）：`--spacing .25rem`（4px �
 | 控件高度 | 拿不到 | 仿：36 默认、32 小、28 工具栏、24 迷你；输入框 36；列表行 28；标签胶囊 26；状态栏项 24。 | 确定 |
 | 边框 / 阴影 | 半可用 | 边框色用 `--orca-border` / `--orca-input`，1px；阴影仿 `0 1px 2px #0000000d`（控件）与 `0 10px 24px #0000002e`（浮层）。 | 确定 |
 | 动效时长 | 拿不到 | 仿：150ms `cubic-bezier(.4,0,.2,1)`；tooltip 出现延迟 600ms。 | 确定 |
-| 语义色 | 部分可用 | 危险用 `--orca-destructive(-foreground)`（面板还没接）；警告/成功/状态色拿不到，仿 `#ca8a04`/`#eab308`、`#16a34a`、`#d4a300`、`#c7a594`。 | 确定 |
+| 语义色 | 部分可用 | 危险色已接 `--orca-destructive`，`--orca-destructive-foreground` 没接；警告/成功/状态色拿不到，仿 `#ca8a04`/`#eab308`、`#16a34a`、`#d4a300`、`#c7a594`。 | 确定 |
 | 强调色（链接蓝） | 拿不到 | 不在 22 个变量里；仿 `#0969da` / `#4493f8`，但用户可改主题，改后会脱节。能不用就不用，只在链接上用。 | 确定 |
 | Lucide 图标 | 拿不到 | 自带 Lucide 同名 SVG，`stroke-width 2`，`viewBox 24`，16px。面板在活动栏的图标可用内置名或单条 path。 | 确定 |
 | 原生控件外观（按钮、输入框、菜单） | `ui: html` 拿不到 | 按第 3 节仿；或改 `ui: "components"`，由宿主画原生控件（见下）。 | 确定 |
