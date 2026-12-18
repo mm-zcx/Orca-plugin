@@ -114,3 +114,33 @@ _Avoid_: blockers, bug list
 **Friction**:
 The extra clicks, waiting, or attention a flow costs compared with the previous release.
 _Avoid_: 费劲, UX issue, papercut
+
+### Fitting the host interface
+
+**贴合 (UI fit)**:
+A Deck panel that reads as a page Orca shipped itself: tokens, control shapes, colour use, type scale and density all come from the host and can each be measured. 贴合 is judged per screen against the host reference, not by overall impression.
+_Avoid_: 视觉统一, 界面一致, 风格对齐, 和 Orca 一样
+
+**令牌映射表 (Token Map)**:
+The table that lists, for every token or alias a wave changes, its current value and place in the source, its new value (host variable or measured value, light and dark), and the finding ids the change closes.
+_Avoid_: 令牌对照表, 变量表, palette
+
+**同屏验收矩阵 (Side-by-side Acceptance Matrix)**:
+The set of surface × width × theme screenshot cells that counts as acceptance, each closed one by one against a 贴合前 | 改后 | 宿主参照 triptych and a measured value.
+_Avoid_: 截图清单, 验收表, 对比图
+
+**信得过 (Trust Rider)**:
+A repair outside 贴合 itself that rides along with the wave because it is small and clearly makes the panel more honest (a failure no longer shown as success, an error drawn differently from an empty state, copy that says what happened).
+_Avoid_: 顺手修, 附带修复, 信任项
+
+**推迟清单 (Deferral List)**:
+The changes the verdict explicitly leaves out of this wave, each with its finding ids; they are not counted as debt at acceptance.
+_Avoid_: 待办, 后续, backlog
+
+**例外清单 (Exception List)**:
+The situations where a 贴合 rule deliberately does not apply (type colour appears only in a 6 px dot; the 36 px control height is reserved for Confirm Dispatch). Used to settle reviews that disagree.
+_Avoid_: 特例, 除外, 豁免
+
+**结构候选 (Structure Candidate)**:
+A proposed change to DOM structure rather than to styling. It enters an implementation ticket only after a prototype triptych and the maintainer's confirmation.
+_Avoid_: 结构改动（指已确认的）, 布局方案, 重排
