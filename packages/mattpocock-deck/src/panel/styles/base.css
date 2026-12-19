@@ -473,18 +473,6 @@ body {
   display: none;
 }
 
-.ms-pathbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: var(--ms-space-4);
-  padding: var(--ms-space-4) var(--ms-space-8);
-  border-bottom: 1px solid var(--ms-border);
-  background: var(--ms-card);
-  flex-shrink: 0;
-  min-width: 0;
-}
-
 /* 输入框族（2-13a）：透明底 + 1 px --input + shadow-xs */
 .ms-path-input {
   flex: 1 1 0;
@@ -765,8 +753,7 @@ body {
 /* ── 通用空态、加载、错误卡片（2-15b：与卡片同一套容器形） ─────────────── */
 .ms-empty-state,
 .ms-loading,
-.ms-error-card,
-.ms-transition-card {
+.ms-error-card {
   padding: var(--ms-space-12);
   border-radius: var(--ms-radius-xl);
   border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
@@ -782,8 +769,7 @@ body {
   margin: var(--ms-space-6) 0;
 }
 
-.ms-action-row,
-.ms-chip-row {
+.ms-action-row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ms-space-6);
@@ -1007,13 +993,6 @@ body {
   border-radius: var(--ms-radius-sm);
   border: 1px solid var(--ms-border);
   background: var(--ms-bg);
-}
-
-.ms-detail-actions-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ms-space-6);
 }
 
 .ms-detail-labels-panel {
@@ -1288,14 +1267,6 @@ body {
 .ms-skeleton-line.is-w50 { width: 50%; }
 .ms-skeleton-line.is-w75 { width: 75%; }
 
-.ms-skeleton-circle {
-  flex: 0 0 16px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--orca-muted);
-}
-
 .ms-spinner {
   display: inline-block;
   flex-shrink: 0;
@@ -1319,7 +1290,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .ms-skeleton,
   .ms-skeleton-line,
-  .ms-skeleton-circle,
   .ms-spinner {
     animation: none;
   }
@@ -1452,21 +1422,6 @@ body {
   overflow-wrap: break-word;
 }
 
-.ms-dropdown-footer-reset {
-  flex: 0 0 auto;
-  padding: 2px var(--ms-space-6);
-  border-radius: var(--ms-radius-xs);
-  border: 1px solid var(--ms-control-border, var(--ms-border));
-  background: transparent;
-  color: var(--ms-fg);
-  font-size: var(--ms-text-xs);
-  cursor: pointer;
-}
-
-.ms-dropdown-footer-reset:hover {
-  background: var(--ms-interactive-hover);
-}
-
 /* ── Map V2 DAG 编排按票指定 Worker Agent（AG-05） ─────────────────────── */
 .ms-orch-ticket-row {
   display: flex;
@@ -1532,28 +1487,6 @@ body {
   gap: var(--ms-space-6);
   flex-wrap: wrap;
   min-width: 0;
-}
-
-.ms-agent-readiness-controls {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--ms-space-6);
-  min-width: 0;
-}
-
-.ms-agent-readiness-controls .ms-agent-selector {
-  flex: 1 1 auto;
-}
-
-.ms-icon-btn-32 {
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--ms-radius-md);
 }
 
 .ms-status-pill {

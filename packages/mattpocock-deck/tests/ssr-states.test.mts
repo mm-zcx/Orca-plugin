@@ -629,10 +629,29 @@ test('panel states render in zh and en', async (t) => {
       'orca-delivery-send',
     ]) assert.ok(hasId(delivery, id), `missing ${id}`);
     assert.ok(!hasId(delivery, 'orca-delivery-mode-type'), 'FS-13 G3: prompts with placeholders hide single-line existing terminal option');
+    assert.ok(!/\b(?:T1|T2|T3a|T3b|T3c|T4)\b/.test(plainText(delivery)), 'FS-13: zero internal transport codes in visible DeliveryModal copy');
+    assert.ok(!/[▶▾▸■]/.test(plainText(delivery)), 'FS-13: zero forbidden UI glyphs in visible DeliveryModal copy');
     assert.ok(delivery.includes('aria-labelledby="orca-delivery-title"'));
     assert.ok(delivery.includes('Diagnose the login failure for'), 'the prompt is shown in the editor');
     // 2-17c：「▶ 确认派发」的字符已换 Lucide play（DOM 无「▶」），只断言文字
     expectCopy(delivery, ...(zh ? ['确认派发', '共 1 处【待填】'] : ['Confirm Dispatch', '1 slot(s) to fill in']));
+
+    const multilineDelivery = p.renderToStaticMarkup(p.createElement(p.DeliveryModal, {
+      rpc: f.props('board').rpc,
+      request: { text: 'Line 1\nLine 2', title: 'Multiline' },
+      locale,
+      onDone: () => {},
+    }));
+    assert.ok(!hasId(multilineDelivery, 'orca-delivery-mode-type'), 'FS-13 G3: multiline prompt must NOT render orca-delivery-mode-type');
+
+    const singleLineDelivery = p.renderToStaticMarkup(p.createElement(p.DeliveryModal, {
+      rpc: f.props('board').rpc,
+      request: { text: '/code-review', title: 'Single line' },
+      locale,
+      onDone: () => {},
+    }));
+    assert.ok(hasId(singleLineDelivery, 'orca-delivery-mode-type'), 'FS-13 G3: single-line safe prompt renders orca-delivery-mode-type');
+    assert.ok(!/\b(?:T1|T2|T3a|T3b|T3c|T4)\b/.test(plainText(singleLineDelivery)) && !/[▶▾▸■]/.test(plainText(singleLineDelivery)));
 
     const emptyDelivery = p.renderToStaticMarkup(p.createElement(p.DeliveryModal, { rpc: f.props('board').rpc, request: { text: '   ' }, locale, onDone: () => {} }));
     assert.ok(new RegExp('data-testid="orca-delivery-send"[^>]*disabled').test(emptyDelivery), 'an empty prompt cannot be sent');

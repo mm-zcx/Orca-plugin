@@ -57,11 +57,6 @@
     padding: var(--ms-space-4) var(--ms-space-6);
   }
 
-  .ms-diff-box {
-    font-size: 10.5px;
-    padding: 6px;
-  }
-
   .ms-capsule-chip {
     padding: 0 var(--ms-space-6);
   }

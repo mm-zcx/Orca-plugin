@@ -102,6 +102,7 @@
 .ms-main .ms-skills-root.is-detail-open,
 .ms-main .ms-map-v2-root.is-detail-open {
   height: auto;
+  flex: 1 0 auto;
 }
 
 .ms-main .ms-detail-shell,
@@ -111,7 +112,6 @@
 
 .ms-main .ms-detail-scroll-body,
 .ms-main .ms-skills-reader-body,
-.ms-main .ms-settings-pre,
 .ms-main .ms-tpl-preview {
   max-height: none;
   overflow: visible;
@@ -129,7 +129,6 @@
 .ms-main .ms-skills-reader-bot {
   position: sticky;
   bottom: 0;
-  margin-bottom: calc(-1 * var(--ms-main-pb, 0px));
   z-index: 5;
 }
 
@@ -213,8 +212,7 @@
   padding: 0;
 }
 
-.orca-subview-title,
-.orca-section-title {
+.orca-subview-title {
   margin: 0;
   font-size: var(--ms-text-md);
   font-weight: 600;
@@ -222,29 +220,8 @@
   word-break: break-word;
 }
 
-.orca-subview-title:focus-visible,
-.orca-section-title:focus-visible {
+.orca-subview-title:focus-visible {
   outline: none;
-}
-
-.orca-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ms-space-2) var(--ms-space-8);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--ms-text-xs);
-  color: var(--ms-muted-fg);
-}
-
-.orca-steps li.is-current {
-  color: var(--ms-fg);
-  font-weight: 600;
-}
-
-.orca-steps li.is-done {
-  color: var(--ms-success-fg);
 }
 
 .orca-subview-body {
@@ -258,8 +235,8 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  margin: auto calc(-1 * var(--ms-space-10)) calc(-1 * var(--ms-main-pb, 0px)) calc(-1 * var(--ms-space-10));
-  padding: var(--ms-space-6) var(--ms-space-10) var(--ms-space-8);
+  margin: auto calc(-1 * var(--ms-space-6)) 0 calc(-1 * var(--ms-space-6));
+  padding: var(--ms-space-6) var(--ms-space-8) var(--ms-space-8);
   /* Pinned in the pane's single scroll flow, so the primary action stays in view under a long prompt. */
   position: sticky;
   bottom: 0;
@@ -269,7 +246,8 @@
 }
 
 .ms-main.has-subview,
-.ms-main:has(> .orca-subview) {
+.ms-main:has(> .orca-subview),
+.ms-main:has(.orca-tab-host:not([hidden]) .ms-detail-footer) {
   --ms-main-pb: 0px;
   padding-bottom: 0;
 }
@@ -416,13 +394,6 @@
   overflow-wrap: anywhere;
 }
 
-.orca-choice-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  padding: 0 var(--ms-space-10) var(--ms-space-8) calc(var(--ms-space-10) + 18px);
-}
-
 .orca-check {
   display: flex;
   align-items: center;
@@ -524,7 +495,6 @@
 }
 
 .orca-inline-error,
-.orca-inline-success,
 .orca-report-line {
   margin: 0;
   padding: var(--ms-space-6) var(--ms-space-8);
@@ -534,7 +504,7 @@
   overflow-wrap: anywhere;
 }
 
-/* 2-16c：行内错误/成功与报告行改成 Callout 形（语义色只在 1px 边 50%，底统一 --orca-secondary） */
+/* 2-16c：行内错误与报告行改成 Callout 形（语义色只在 1px 边 50%，底统一 --orca-secondary） */
 .orca-inline-error,
 .orca-report-line.is-fail {
   border: 1px solid color-mix(in srgb, var(--ms-danger) 50%, transparent);
@@ -542,7 +512,6 @@
   color: var(--orca-foreground);
 }
 
-.orca-inline-success,
 .orca-report-line.is-ok {
   border: 1px solid color-mix(in srgb, var(--ms-success) 50%, transparent);
   background: var(--orca-secondary);
@@ -892,8 +861,7 @@
   background: var(--orca-border);
 }
 
-.ms-dropdown-check,
-.ms-dropdown-chevron {
+.ms-dropdown-check {
   display: inline-flex;
   color: var(--orca-foreground);
   flex-shrink: 0;
@@ -946,7 +914,7 @@
   --ms-toast-bottom: 58px;
 }
 
-.ms-shell-root:has(.orca-subview-actions) {
+.ms-shell-root:has(.orca-subview[data-orca-step] .orca-subview-actions) {
   --ms-toast-bottom: 64px;
 }
 
@@ -1069,37 +1037,6 @@
   }
 }
 
-.ms-diff-box {
-  margin: 0;
-  padding: 8px;
-  border: 1px solid var(--ms-border);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg);
-  color: var(--ms-fg);
-  font-family: var(--ms-font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  overflow: visible;
-}
-
-.ms-diff-add {
-  display: block;
-  padding: 0 3px;
-  background: var(--ms-success-bg);
-  color: var(--ms-success-fg);
-  border-radius: 2px;
-}
-
-.ms-diff-del {
-  display: block;
-  padding: 0 3px;
-  background: var(--ms-danger-bg);
-  color: var(--ms-danger-fg);
-  border-radius: 2px;
-}
-
 @container ms-shell (min-width: 360px) {
   .ms-short-cta {
     display: none;
@@ -1127,7 +1064,7 @@
 
   .orca-subview-actions {
     justify-content: stretch;
-    margin: auto calc(-1 * var(--ms-space-8)) 0 calc(-1 * var(--ms-space-8));
+    margin: auto calc(-1 * var(--ms-space-6)) 0 calc(-1 * var(--ms-space-6));
     padding-right: var(--ms-space-8);
     padding-left: var(--ms-space-8);
   }
@@ -1141,20 +1078,12 @@
     flex: 1 1 auto;
   }
 
-  .orca-choice-detail {
-    padding-left: var(--ms-space-10);
-  }
-
   .orca-skill-install-panel {
     padding: var(--ms-space-8);
   }
 }
 
 @container ms-shell (max-width: 380px) {
-  .orca-steps {
-    flex-direction: column;
-  }
-
   .orca-chip-grid {
     grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   }
@@ -1163,11 +1092,6 @@
 @container ms-shell (max-width: 359px) {
   .orca-subview-actions {
     margin: auto -6px 0 -6px;
-    padding: 6px;
-  }
-
-  .ms-diff-box {
-    font-size: 10.5px;
     padding: 6px;
   }
 
@@ -1226,12 +1150,6 @@
 }
 
 /* ── 9. WorkRoute tab badge & real-time WorkRoute view (Spec §6.3 / §6.4 / §7.5) ──────────── */
-.ms-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
 /* FS-20：一级 WorkRoute Tab 唯一 16px 中性胶囊徽章，3 阶语义色（danger 红点 / warning 黄点 / working 蓝字） */
 #root .ms-tab-count {
   display: inline-flex;
@@ -1282,32 +1200,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--ms-space-8);
-  min-width: 0;
-}
-
-.ms-wr-summary {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: var(--ms-space-6);
-  padding: var(--ms-space-8);
-  border: 1px solid var(--ms-border);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-card);
-  min-width: 0;
-}
-
-.ms-wr-summary > .ms-wr-btn {
-  flex-shrink: 0;
-}
-
-.ms-wr-counts {
-  display: flex;
-  align-items: center;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  gap: var(--ms-space-4);
   min-width: 0;
 }
 
@@ -1459,21 +1351,6 @@
   line-height: 16px;
 }
 
-.ms-wr-presence {
-  color: var(--orca-secondary-foreground);
-  font-weight: 500;
-}
-
-/* 3-22g：「存活」标签与值同色 12/500 */
-.ms-wr-sessions {
-  color: var(--orca-secondary-foreground);
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
 .ms-wr-preempted {
   display: flex;
   align-items: center;
@@ -1494,18 +1371,6 @@
   flex-wrap: wrap;
   gap: var(--ms-space-4);
   min-width: 0;
-}
-
-/* 3-22f：行内按钮回到工具条档（默认 .ms-btn 28），不再压到 24 */
-.ms-wr-stale-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  min-width: 0;
-}
-
-.ms-wr-stale-toggle {
-  align-self: flex-start;
 }
 
 .orca-relay-recovery {
@@ -1707,20 +1572,6 @@
   color: var(--orca-foreground);
 }
 
-/* 2-17e：成功/失败提示改 Callout 形（语义色只在 1px 边 50%，底 --orca-secondary） */
-.ms-onb-callout-success {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border: 1px solid color-mix(in srgb, var(--ms-success) 50%, transparent);
-  border-radius: var(--ms-radius-sm);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-size: var(--ms-text-xs);
-  line-height: 16px;
-}
-
 .ms-onb-err {
   padding: var(--ms-space-6) var(--ms-space-8);
   border-radius: var(--ms-radius-sm);
@@ -1836,18 +1687,10 @@
   min-width: 0;
 }
 
-/* 2-17e：阶段 4 失败项是 danger Callout（边、底、图标由 .ms-callout 给），这里只排右侧按钮 */
+/* 2-17e：阶段 3/4 失败项是 danger Callout（边、底、图标由 .ms-callout 给），这里只排右侧按钮 */
 .ms-onb-check-row.ms-callout {
   align-items: center;
   min-width: 0;
-}
-
-.ms-onb-check-info {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  flex: 1 1 auto;
 }
 
 .ms-onb-check-title {
@@ -1879,10 +1722,6 @@
 }
 
 /* Checks & Settings permanent onboarding reentry bar */
-.ms-onb-reentry-card {
-  padding: 8px 10px;
-}
-
 .ms-onb-reentry-row {
   display: flex;
   align-items: center;
@@ -2264,62 +2103,8 @@
   padding: 12px;
 }
 
-/* ── 12. v0.3 WorkRoute Subtabs, Chat T3c Reply, Orchestration Console & Checks Linkage ── */
-/* 2-11c：WorkRoute 子页签套宿主分段控件（TSX 换 .ms-segmented-group 在切片 3，这里先把 .ms-btn 实心用法盖掉） */
-.ms-wr-subtabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--ms-space-2);
-  height: var(--ms-control-h-sm);
-  padding: 3px;
-  border-radius: var(--ms-radius-lg);
-  background: var(--orca-muted);
-}
-
-.ms-wr-subtabs .ms-btn.ms-wr-subtab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--ms-space-4);
-  height: 22px;
-  min-width: 0;
-  padding: var(--ms-space-4) var(--ms-space-8);
-  border: 1px solid transparent;
-  border-radius: var(--ms-radius-sm);
-  background: transparent;
-  color: var(--orca-muted-foreground);
-  font-size: var(--ms-text-control);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ms-wr-subtabs .ms-btn.ms-wr-subtab:hover {
-  color: var(--orca-foreground);
-  background: color-mix(in srgb, var(--orca-background) 50%, transparent);
-}
-
-.ms-wr-subtabs .ms-btn.ms-wr-subtab.is-primary {
-  border-color: var(--orca-border);
-  background: var(--orca-background);
-  color: var(--orca-foreground);
-  font-weight: 500;
-  opacity: 1;
-}
-
-.ms-wr-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--ms-warning-accent);
-  flex-shrink: 0;
-}
-
+/* ── 12. v0.3 Chat T3c Reply, Orchestration Console & Checks Linkage ── */
 .ms-orch-root,
-.ms-orch-workers,
 .ms-orch-read-list,
 .ms-orch-ticket-picks {
   display: flex;
@@ -2344,34 +2129,6 @@
   min-width: 0;
 }
 
-/* 3-22o：Gate 改 Callout warning 形（描边按钮由切片 3 的 TSX 加 is-outline） */
-.ms-orch-gate {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
-  border-radius: var(--ms-radius-sm);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-size: var(--ms-text-xs);
-}
-
-.ms-orch-gate-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-/* 3-22o：Gate 编号是次要信息 —— 12/500、muted */
-.ms-orch-gate-id {
-  font-size: var(--ms-text-xs);
-  font-weight: 500;
-  color: var(--orca-muted-foreground);
-}
-
-.ms-orch-gate-q,
 .ms-orch-read-text,
 .ms-orca-checks-summary {
   margin: 0;
@@ -2379,17 +2136,6 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-.ms-orch-worker {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--ms-radius-sm);
-  background: var(--orca-card);
-  min-width: 0;
 }
 
 /* 3-22o：「确认停机」改 Callout danger 形（alertdialog 语义与描边按钮在切片 3 的 TSX） */

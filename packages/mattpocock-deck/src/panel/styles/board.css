@@ -38,7 +38,7 @@
 .ms-board-label-group { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: var(--ms-space-4); flex-shrink: 0; }
 .ms-board-label-group.is-expanded { flex-wrap: wrap; }
 .ms-board-filters .ms-btn.ms-board-palette-btn { flex-shrink: 0; width: var(--ms-control-h-sm); min-width: var(--ms-control-h-sm); padding: 0; }
-.ms-board-measure { position: absolute; top: 0; left: 0; z-index: -1; display: inline-flex; flex-wrap: nowrap; gap: var(--ms-space-4); visibility: hidden; pointer-events: none; white-space: nowrap; }
+.ms-board-measure { position: absolute; top: 0; left: 0; z-index: -1; max-width: 100%; overflow: hidden; display: inline-flex; flex-wrap: nowrap; gap: var(--ms-space-4); visibility: hidden; pointer-events: none; white-space: nowrap; }
 .ms-board-quick-group .ms-capsule-chip.is-active { border-color: var(--orca-border); background: var(--orca-background); color: var(--orca-foreground); font-weight: 500; }
 .ms-board-label-chip { cursor: pointer; white-space: nowrap; flex-shrink: 0; }
 .ms-board-label-chip:hover { background: var(--ms-interactive-hover); }

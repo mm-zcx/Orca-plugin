@@ -785,7 +785,7 @@
   var require_react_dom_production = __commonJS({
     "packages/mattpocock-deck/node_modules/react-dom/cjs/react-dom.production.js"(exports) {
       "use strict";
-      var React45 = require_react();
+      var React40 = require_react();
       function formatProdErrorMessage(code) {
         var url = "https://react.dev/errors/" + code;
         if (1 < arguments.length) {
@@ -827,7 +827,7 @@
           implementation
         };
       }
-      var ReactSharedInternals = React45.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      var ReactSharedInternals = React40.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
       function getCrossOriginStringAs(as, input) {
         if ("font" === as) return "";
         if ("string" === typeof input)
@@ -969,7 +969,7 @@
     "packages/mattpocock-deck/node_modules/react-dom/cjs/react-dom-client.production.js"(exports) {
       "use strict";
       var Scheduler = require_scheduler();
-      var React45 = require_react();
+      var React40 = require_react();
       var ReactDOM = require_react_dom();
       function formatProdErrorMessage(code) {
         var url = "https://react.dev/errors/" + code;
@@ -1260,7 +1260,7 @@
         return null;
       }
       var isArrayImpl = Array.isArray;
-      var ReactSharedInternals = React45.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+      var ReactSharedInternals = React40.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
       var ReactDOMSharedInternals = ReactDOM.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
       var sharedNotPendingObject = {
         pending: false,
@@ -2431,7 +2431,7 @@
       var SyntheticClipboardEvent = createSyntheticEvent(ClipboardEventInterface);
       var CompositionEventInterface = assign({}, EventInterface, { data: 0 });
       var SyntheticCompositionEvent = createSyntheticEvent(CompositionEventInterface);
-      var normalizeKey2 = {
+      var normalizeKey = {
         Esc: "Escape",
         Spacebar: " ",
         Left: "ArrowLeft",
@@ -2499,7 +2499,7 @@
       var KeyboardEventInterface = assign({}, UIEventInterface, {
         key: function(nativeEvent) {
           if (nativeEvent.key) {
-            var key = normalizeKey2[nativeEvent.key] || nativeEvent.key;
+            var key = normalizeKey[nativeEvent.key] || nativeEvent.key;
             if ("Unidentified" !== key) return key;
           }
           return "keypress" === nativeEvent.type ? (nativeEvent = getEventCharCode(nativeEvent), 13 === nativeEvent ? "Enter" : String.fromCharCode(nativeEvent)) : "keydown" === nativeEvent.type || "keyup" === nativeEvent.type ? translateToKey[nativeEvent.keyCode] || "Unidentified" : "";
@@ -14409,7 +14409,7 @@
           0 === i && attemptExplicitHydrationTarget(target);
         }
       };
-      var isomorphicReactPackageVersion$jscomp$inline_2043 = React45.version;
+      var isomorphicReactPackageVersion$jscomp$inline_2043 = React40.version;
       if ("19.3.1" !== isomorphicReactPackageVersion$jscomp$inline_2043)
         throw Error(
           formatProdErrorMessage(
@@ -14577,7 +14577,7 @@
   });
 
   // packages/mattpocock-deck/src/panel/main.tsx
-  var React44 = __toESM(require_react(), 1);
+  var React39 = __toESM(require_react(), 1);
   var import_client = __toESM(require_client(), 1);
 
   // packages/mattpocock-deck/src/shared/api-contract/index.ts
@@ -15450,7 +15450,7 @@
   }
 
   // packages/mattpocock-deck/src/panel/shell/AppShell.tsx
-  var React43 = __toESM(require_react(), 1);
+  var React38 = __toESM(require_react(), 1);
 
   // packages/mattpocock-deck/src/shared/dispatch-override.ts
   function isDispatchMode(value) {
@@ -16207,6 +16207,11 @@
     }
     return fallback;
   }
+  function hasExplicitLocalePref(entries) {
+    if (!entries || typeof entries !== "object") return false;
+    const raw = entries[PREF_KEY_LOCALE];
+    return raw === "zh" || raw === "en";
+  }
   function parseSkillLangPref(raw) {
     if (raw === "en" || raw === "zh") {
       return raw;
@@ -16772,34 +16777,20 @@
                 }
               )
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "ms-split-actions ms-board-new-split", children: [
-              onToggleNewDemand && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: `ms-btn is-primary ms-split-primary${newDemandOpen ? " is-active" : ""}`,
-                  "data-testid": "new-demand-toggle-btn",
-                  "aria-expanded": newDemandOpen,
-                  onClick: onToggleNewDemand,
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "ms-long-cta", children: isZh ? "+ 新建需求" : "+ New Demand" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "ms-short-cta", children: isZh ? "+ 新建" : "+ New" })
-                  ]
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn is-primary ms-split-caret",
-                  "data-testid": "board-open-create-btn",
-                  "aria-label": `+ ${tr2("board.newTicket")}`,
-                  title: `+ ${tr2("board.newTicket")}`,
-                  onClick: onOpenCreate,
-                  children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Icon, { name: "chevron-down", size: 16 })
-                }
-              )
-            ] })
+            /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+              "button",
+              {
+                type: "button",
+                className: `ms-btn is-primary ms-board-new-btn${newDemandOpen ? " is-active" : ""}`,
+                "data-testid": "new-demand-toggle-btn",
+                "aria-expanded": onToggleNewDemand ? newDemandOpen : void 0,
+                onClick: onToggleNewDemand ?? onOpenCreate,
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "ms-long-cta", children: isZh ? "+ 新建" : "+ New" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "ms-short-cta", children: isZh ? "新建" : "New" })
+                ]
+              }
+            )
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "ms-board-filter-row2", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "ms-segmented-group", role: "group", "aria-label": tr2("list.filterActive"), children: stateOptions.map((opt) => {
             const active = draft.filterState === opt.id;
@@ -17088,24 +17079,6 @@
       }
     );
   }
-  function ChevronRightSvg({ className = "ms-icon-14" }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-      "svg",
-      {
-        className,
-        width: "14",
-        height: "14",
-        viewBox: "0 0 24 24",
-        fill: "none",
-        stroke: "currentColor",
-        strokeWidth: "2",
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-        "aria-hidden": "true",
-        children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("path", { d: "m9 18 6-6-6-6" })
-      }
-    );
-  }
   function PlaySvg({ className = "ms-icon-12" }) {
     return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
       "svg",
@@ -17245,31 +17218,49 @@
   // packages/mattpocock-deck/src/panel/shared/SplitDispatchButton.tsx
   var import_jsx_runtime5 = __toESM(require_jsx_runtime());
   var MAX_INLINE_DISPATCH_AGENTS = 5;
+  var MAX_EXTRA_ITEMS = 3;
+  var DROPDOWN_MAX_HEIGHT = 360;
   var DROPDOWN_VIEWPORT_PAD = 6;
   var DROPDOWN_OFFSET = 4;
   function clampDropdownPosition(anchor, menu, viewport, pad = DROPDOWN_VIEWPORT_PAD) {
     const maxLeft = Math.max(pad, viewport.width - menu.width - pad);
     const rawLeft = anchor.right - menu.width;
     const left = Math.min(maxLeft, Math.max(pad, rawLeft));
+    const hardCap = Math.min(DROPDOWN_MAX_HEIGHT, Math.max(80, viewport.height - pad * 2));
     const belowTop = anchor.bottom + DROPDOWN_OFFSET;
-    const fitsBelow = belowTop + menu.height <= viewport.height - pad;
-    const aboveTop = anchor.top - menu.height - DROPDOWN_OFFSET;
-    const fitsAbove = aboveTop >= pad;
+    const spaceBelow = Math.max(0, viewport.height - pad - belowTop);
+    const spaceAbove = Math.max(0, anchor.top - DROPDOWN_OFFSET - pad);
+    const desiredHeight = Math.min(menu.height, hardCap);
     let top;
     let flipped = false;
-    if (fitsBelow) {
+    let maxHeight;
+    if (desiredHeight <= spaceBelow) {
+      flipped = false;
       top = belowTop;
-    } else if (fitsAbove) {
-      top = aboveTop;
+      maxHeight = Math.min(hardCap, spaceBelow);
+    } else if (desiredHeight <= spaceAbove) {
       flipped = true;
+      maxHeight = Math.min(hardCap, spaceAbove);
+      top = anchor.top - desiredHeight - DROPDOWN_OFFSET;
     } else {
-      const spaceBelow = viewport.height - pad - belowTop;
-      const spaceAbove = anchor.top - DROPDOWN_OFFSET - pad;
       flipped = spaceAbove > spaceBelow;
-      const maxTop = Math.max(pad, viewport.height - menu.height - pad);
-      top = Math.min(maxTop, Math.max(pad, flipped ? aboveTop : belowTop));
+      if (flipped) {
+        maxHeight = Math.max(80, Math.min(hardCap, spaceAbove));
+        const renderedH = Math.min(menu.height, maxHeight);
+        top = Math.max(pad, anchor.top - renderedH - DROPDOWN_OFFSET);
+      } else {
+        maxHeight = Math.max(80, Math.min(hardCap, spaceBelow));
+        const renderedH = Math.min(menu.height, maxHeight);
+        const maxTop = Math.max(pad, viewport.height - renderedH - pad);
+        top = Math.min(maxTop, Math.max(pad, belowTop));
+      }
     }
-    return { top: Math.round(top), left: Math.round(left), flipped };
+    return {
+      top: Math.round(top),
+      left: Math.round(left),
+      flipped,
+      maxHeight: Math.round(maxHeight)
+    };
   }
   var ZH_SHORT_LABELS = {
     推进工单: "推进",
@@ -17283,6 +17274,11 @@
     核对收尾: "核对",
     调研推进: "调研",
     原型验证: "原型",
+    处理裁决: "裁决",
+    处理阻塞: "阻塞",
+    查看阻塞: "阻塞",
+    行内回复: "回复",
+    打开工作区: "打开",
     查看终端: "查看",
     继续处理: "继续",
     拆票: "拆票"
@@ -17301,6 +17297,11 @@
     "Complete Map": "Verify",
     Research: "Study",
     Prototype: "Proto",
+    "Resolve Gate": "Gate",
+    "Handle Blocked": "Block",
+    "View Blocked": "Block",
+    "Reply Inline": "Reply",
+    "Open Workspace": "Open",
     "View Terminal": "View",
     Continue: "Next",
     Split: "Split"
@@ -17311,6 +17312,18 @@
       return EN_SHORT_LABELS[clean] ?? (clean.length <= 6 ? clean : clean.slice(0, 6));
     }
     return ZH_SHORT_LABELS[clean] ?? (clean.length <= 4 ? clean : clean.slice(0, 2));
+  }
+  function resolveRuntimeActionLabel(state, sessionKind, isZh) {
+    switch (state) {
+      case "gate":
+        return isZh ? "处理裁决" : "Resolve Gate";
+      case "blocked":
+        return isZh ? "处理阻塞" : "Handle Blocked";
+      case "waiting":
+        return sessionKind === "chat" ? isZh ? "行内回复" : "Reply Inline" : isZh ? "继续处理" : "Continue";
+      case "working":
+        return sessionKind === "chat" ? isZh ? "打开工作区" : "Open Workspace" : isZh ? "查看终端" : "View Terminal";
+    }
   }
   function SplitDispatchButton({
     label,
@@ -17325,6 +17338,8 @@
     variant = "primary",
     hasDraft = false,
     liveState = null,
+    runtimeInfo = null,
+    onTakeoverRuntime,
     ticketKey,
     worktreeMeta = null,
     workspaceOverride = null,
@@ -17337,25 +17352,26 @@
     onForceNewTerminal,
     onConfirmDispatch,
     onDispatchWithAgent,
-    onTicketWorktree,
-    onSaveWorkspaceOverride,
-    onResetWorkspaceOverride
+    onTicketWorktree
   }) {
     const isZh = locale !== "en";
     const [open, setOpen] = React5.useState(false);
-    const [copySubmenuOpen, setCopySubmenuOpen] = React5.useState(false);
     const [moreAgentsOpen, setMoreAgentsOpen] = React5.useState(false);
-    const [coords, setCoords] = React5.useState({ top: -9999, left: -9999, flipped: false });
+    const [coords, setCoords] = React5.useState({
+      top: -9999,
+      left: -9999,
+      flipped: false,
+      maxHeight: DROPDOWN_MAX_HEIGHT
+    });
     const caretRef = React5.useRef(null);
     const menuRef = React5.useRef(null);
     const focusFirstOnOpenRef = React5.useRef(false);
-    const isLiveBusy = liveState === "working" || liveState === "blocked";
-    const isLiveIdle = liveState === "waiting" || liveState === "done";
-    const effectiveLabel = isLiveBusy ? isZh ? "查看终端" : "View Terminal" : isLiveIdle ? isZh ? "继续处理" : "Continue" : label;
+    const effectiveRuntimeState = runtimeInfo?.state ?? (liveState === "blocked" || liveState === "waiting" || liveState === "working" ? liveState : null);
+    const effectiveLabel = effectiveRuntimeState ? resolveRuntimeActionLabel(effectiveRuntimeState, runtimeInfo?.sessionKind, isZh) : label;
     const effectiveShort = shortActionLabel(effectiveLabel, locale);
+    const isPulsingRuntime = effectiveRuntimeState === "working" || effectiveRuntimeState === "gate";
     const closeMenu = React5.useCallback((restoreFocus) => {
       setOpen(false);
-      setCopySubmenuOpen(false);
       setMoreAgentsOpen(false);
       if (restoreFocus) {
         caretRef.current?.focus();
@@ -17365,7 +17381,7 @@
       const items = [
         {
           id: "new-terminal",
-          label: isZh ? "在新终端启动" : "Launch in new terminal",
+          label: isZh ? "新开会话派发" : "New session dispatch",
           testId: caretTestId ? `${caretTestId}-new-terminal` : void 0,
           disabled,
           onSelect: () => {
@@ -17383,7 +17399,7 @@
         if (isNonGit) {
           items.push({
             id: "ticket-worktree",
-            label: isZh ? "在 Ticket Worktree 启动" : "Start in Ticket Worktree",
+            label: "Ticket Worktree",
             subtitle: nonGitHint,
             subtitleTone: "muted",
             title: nonGitHint,
@@ -17393,49 +17409,41 @@
             }
           });
         } else if (existingWt) {
-          const nextSuffix = nextCopySuffixForTicket(ticketKey ?? normKey, worktreeMeta?.existingWorktreeNames ?? [existingWt.name, existingWt.branch]);
-          items.push({
-            id: "ticket-worktree",
-            label: isZh ? `跳转到 Worktree (#${displayKey})` : `Jump to Worktree (#${displayKey})`,
-            subtitle: existingWt.branch || existingWt.name,
-            subtitleTone: "muted",
-            testId: caretTestId ? `${caretTestId}-worktree` : void 0,
-            disabled,
-            onSelect: () => {
-              closeMenu(false);
-              onTicketWorktree({ createCopy: false });
-            }
-          });
-          items.push({
-            id: "ticket-worktree-more",
-            label: isZh ? "更多 Worktree 副本选项" : "More worktree copy options",
-            expandsSubmenu: copySubmenuOpen,
-            testId: caretTestId ? `${caretTestId}-worktree-more` : void 0,
-            disabled,
-            onSelect: () => {
-              setCopySubmenuOpen((prev) => !prev);
-            }
-          });
-          if (copySubmenuOpen) {
-            items.push({
+          const nextSuffix = nextCopySuffixForTicket(
+            ticketKey ?? normKey,
+            worktreeMeta?.existingWorktreeNames ?? [existingWt.name, existingWt.branch]
+          );
+          items.push(
+            {
+              id: "ticket-worktree",
+              label: isZh ? `跳转到 Worktree (#${displayKey})` : `Jump to Worktree (#${displayKey})`,
+              subtitle: existingWt.branch || existingWt.name,
+              subtitleTone: "muted",
+              testId: caretTestId ? `${caretTestId}-worktree` : void 0,
+              disabled,
+              onSelect: () => {
+                closeMenu(false);
+                onTicketWorktree({ createCopy: false });
+              }
+            },
+            {
               id: "ticket-worktree-copy",
               label: isZh ? `另建副本 (${nextSuffix})` : `Create copy (${nextSuffix})`,
               testId: caretTestId ? `${caretTestId}-worktree-copy` : void 0,
               disabled,
-              indent: true,
               onSelect: () => {
                 closeMenu(false);
                 onTicketWorktree({ createCopy: true });
               }
-            });
-          }
+            }
+          );
         } else {
           const concurrent = worktreeMeta?.concurrentWorktrees ?? 0;
           const level = worktreeConcurrencyLevel(concurrent);
           const concurrencySub = level === "high" ? isZh ? `并行工作树较多（${concurrent} 个）` : `${concurrent} parallel worktrees` : level === "warn" ? isZh ? `当前已有 ${concurrent} 个在办` : `${concurrent} active worktrees` : void 0;
           items.push({
             id: "ticket-worktree",
-            label: isZh ? "在 Ticket Worktree 启动" : "Start in Ticket Worktree",
+            label: "Ticket Worktree",
             ...concurrencySub ? { subtitle: concurrencySub, subtitleTone: "warning" } : {},
             testId: caretTestId ? `${caretTestId}-worktree` : void 0,
             disabled,
@@ -17448,7 +17456,7 @@
       }
       items.push({
         id: "confirm-dispatch",
-        label: isZh ? "编辑完整提示词 / 指定目标 (Confirm Dispatch)" : "Edit prompt / choose target (Confirm Dispatch)",
+        label: isZh ? "编辑提示词 / 选择目标…" : "Edit prompt / choose target…",
         testId: caretTestId ? `${caretTestId}-confirm` : void 0,
         disabled,
         onSelect: () => {
@@ -17456,15 +17464,20 @@
           onConfirmDispatch();
         }
       });
-      if (onDispatchWithAgent && installedAgents.length > 0) {
+      if (onDispatchWithAgent && installedAgents.length >= 2) {
         const resolvedEffective = effectiveAgent || workspaceOverride?.agent || defaultAgent || "claude";
-        const inlineAgents = installedAgents.slice(0, MAX_INLINE_DISPATCH_AGENTS);
-        const overflowAgents = installedAgents.slice(MAX_INLINE_DISPATCH_AGENTS);
+        const orderedAgents = [...installedAgents].sort((a, b) => {
+          const aEff = a.id === resolvedEffective ? 0 : 1;
+          const bEff = b.id === resolvedEffective ? 0 : 1;
+          return aEff - bEff;
+        });
+        const inlineAgents = orderedAgents.slice(0, MAX_INLINE_DISPATCH_AGENTS);
+        const overflowAgents = orderedAgents.slice(MAX_INLINE_DISPATCH_AGENTS);
         inlineAgents.forEach((ag, index) => {
           items.push({
             id: `dispatch-agent-${ag.id}`,
             separatorBefore: index === 0,
-            sectionHeader: index === 0 ? isZh ? "用指定 Agent 派发此票（不改默认）" : "Dispatch this ticket with Agent (one-shot)" : void 0,
+            sectionHeader: index === 0 ? isZh ? "单次用指定 Agent 派发" : "Dispatch once with Agent" : void 0,
             label: formatAgentOptionLabel(ag),
             subtitle: ag.id === resolvedEffective ? isZh ? "当前生效" : "Active" : void 0,
             subtitleTone: "muted",
@@ -17506,59 +17519,9 @@
           }
         }
       }
-      if (onSaveWorkspaceOverride) {
-        const currentMode = workspaceOverride?.defaultMode ?? "auto";
-        const nextMode = currentMode === "auto" ? "new-terminal" : currentMode === "new-terminal" ? worktreeMeta?.isGitProject === false ? "auto" : "ticket-worktree" : "auto";
-        const currentModeLabel = isZh ? currentMode === "new-terminal" ? "始终新终端" : currentMode === "ticket-worktree" ? "Ticket Worktree" : "自动（空闲复用）" : currentMode === "new-terminal" ? "New terminal" : currentMode === "ticket-worktree" ? "Ticket Worktree" : "Auto";
-        const currentAutoFocus = workspaceOverride?.autoFocus ?? true;
-        items.push(
-          {
-            id: "ws-mode",
-            separatorBefore: true,
-            label: isZh ? `本工作区默认：${currentModeLabel}` : `Workspace default: ${currentModeLabel}`,
-            testId: caretTestId ? `${caretTestId}-ws-mode` : void 0,
-            checked: Boolean(workspaceOverride?.defaultMode),
-            onSelect: () => {
-              closeMenu(false);
-              void onSaveWorkspaceOverride({ defaultMode: nextMode });
-            }
-          },
-          {
-            id: "ws-autofocus",
-            label: isZh ? `本工作区自动切焦：${currentAutoFocus ? "开" : "关"}` : `Workspace auto-focus: ${currentAutoFocus ? "On" : "Off"}`,
-            testId: caretTestId ? `${caretTestId}-ws-autofocus` : void 0,
-            checked: workspaceOverride?.autoFocus !== void 0,
-            onSelect: () => {
-              closeMenu(false);
-              void onSaveWorkspaceOverride({ autoFocus: !currentAutoFocus });
-            }
-          }
-        );
-        if (workspaceOverride && onResetWorkspaceOverride) {
-          items.push({
-            id: "ws-reset",
-            label: isZh ? "恢复跟随全局默认" : "Reset workspace override",
-            testId: caretTestId ? `${caretTestId}-ws-reset` : void 0,
-            onSelect: () => {
-              closeMenu(false);
-              void onResetWorkspaceOverride();
-            }
-          });
-        }
-      } else if ((workspaceOverride || effectiveSource === "workspace-override") && onResetWorkspaceOverride) {
-        items.push({
-          id: "ws-reset",
-          separatorBefore: true,
-          label: isZh ? "恢复跟随全局默认" : "Reset workspace override",
-          testId: caretTestId ? `${caretTestId}-ws-reset` : void 0,
-          onSelect: () => {
-            closeMenu(false);
-            void onResetWorkspaceOverride();
-          }
-        });
-      }
-      if (extraItems.length > 0) {
-        extraItems.forEach((extra, index) => {
+      const cappedExtra = extraItems.slice(0, MAX_EXTRA_ITEMS);
+      if (cappedExtra.length > 0) {
+        cappedExtra.forEach((extra, index) => {
           items.push({
             id: extra.id,
             label: extra.label,
@@ -17576,7 +17539,6 @@
     }, [
       caretTestId,
       closeMenu,
-      copySubmenuOpen,
       defaultAgent,
       disabled,
       effectiveAgent,
@@ -17587,8 +17549,6 @@
       onConfirmDispatch,
       onDispatchWithAgent,
       onForceNewTerminal,
-      onResetWorkspaceOverride,
-      onSaveWorkspaceOverride,
       onTicketWorktree,
       ticketKey,
       workspaceOverride,
@@ -17600,9 +17560,10 @@
       if (!anchorEl || !menuEl || typeof window === "undefined") return;
       const anchorRect = anchorEl.getBoundingClientRect();
       const menuRect = menuEl.getBoundingClientRect();
+      const measuredH = Math.max(menuRect.height || 0, menuEl.scrollHeight || 0) || 120;
       const next = clampDropdownPosition(
         anchorRect,
-        { width: menuRect.width || 220, height: menuRect.height || 120 },
+        { width: menuRect.width || 220, height: measuredH },
         { width: window.innerWidth, height: window.innerHeight }
       );
       setCoords(next);
@@ -17615,7 +17576,7 @@
         const first = menuRef.current?.querySelector('button[role="menuitem"]:not(:disabled)');
         first?.focus();
       }
-    }, [copySubmenuOpen, moreAgentsOpen, open, reposition]);
+    }, [moreAgentsOpen, open, reposition]);
     React5.useEffect(() => {
       if (!open || typeof document === "undefined") return;
       const handlePointerDown = (ev) => {
@@ -17623,7 +17584,12 @@
         if (target && (menuRef.current?.contains(target) || caretRef.current?.contains(target))) return;
         closeMenu(false);
       };
-      const handleScrollOrResize = () => {
+      const handleResize = () => {
+        closeMenu(false);
+      };
+      const handleScroll = (ev) => {
+        const target = ev.target;
+        if (target && menuRef.current?.contains(target)) return;
         closeMenu(false);
       };
       const handleDocKeyDown = (ev) => {
@@ -17635,13 +17601,13 @@
       };
       document.addEventListener("pointerdown", handlePointerDown, true);
       document.addEventListener("keydown", handleDocKeyDown, true);
-      window.addEventListener("resize", handleScrollOrResize);
-      window.addEventListener("scroll", handleScrollOrResize, true);
+      window.addEventListener("resize", handleResize);
+      window.addEventListener("scroll", handleScroll, true);
       return () => {
         document.removeEventListener("pointerdown", handlePointerDown, true);
         document.removeEventListener("keydown", handleDocKeyDown, true);
-        window.removeEventListener("resize", handleScrollOrResize);
-        window.removeEventListener("scroll", handleScrollOrResize, true);
+        window.removeEventListener("resize", handleResize);
+        window.removeEventListener("scroll", handleScroll, true);
       };
     }, [closeMenu, open]);
     const handleCaretKeyDown = (e) => {
@@ -17702,15 +17668,23 @@
               className: `ms-btn ${variant === "outline" ? "is-outline" : "is-primary"} ms-split-primary${busy ? " is-busy" : ""}`,
               "data-testid": primaryTestId,
               "data-prompt-template": promptTemplate,
-              "data-live-state": liveState ?? void 0,
+              "data-live-state": effectiveRuntimeState ?? liveState ?? void 0,
+              "data-runtime-state": effectiveRuntimeState ?? void 0,
               disabled: disabled || busy,
               "aria-disabled": disabled || busy ? "true" : void 0,
               title: title ?? (isZh ? `${effectiveLabel}（Shift+点击或右键可编辑提示词）` : `${effectiveLabel} (Shift+Click or right-click to edit)`),
               onClick: (e) => {
                 e.stopPropagation();
                 if (disabled || busy) return;
-                if (e.shiftKey) onConfirmDispatch();
-                else onQuickDispatch();
+                if (e.shiftKey) {
+                  onConfirmDispatch();
+                  return;
+                }
+                if (runtimeInfo && onTakeoverRuntime) {
+                  void onTakeoverRuntime(runtimeInfo);
+                  return;
+                }
+                onQuickDispatch();
               },
               onContextMenu: (e) => {
                 e.preventDefault();
@@ -17719,7 +17693,13 @@
                 onConfirmDispatch();
               },
               children: [
-                isLiveBusy ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-dot is-pulse", "aria-hidden": "true" }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-split-icon", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "play", size: 12 }) }),
+                effectiveRuntimeState ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+                  "span",
+                  {
+                    className: `ms-dot${isPulsingRuntime ? " is-pulse" : ""} is-runtime-${effectiveRuntimeState}`,
+                    "aria-hidden": "true"
+                  }
+                ) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-split-icon", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "play", size: 12 }) }),
                 /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-long-cta", children: effectiveLabel }),
                 /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-short-cta", children: effectiveShort }),
                 hasDraft && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
@@ -17764,14 +17744,18 @@
                 role: "menu",
                 "data-testid": menuTestId ?? (caretTestId ? `${caretTestId}-menu` : "split-dropdown-menu"),
                 "data-flipped": coords.flipped ? "true" : "false",
-                style: { top: `${coords.top}px`, left: `${coords.left}px` },
+                style: {
+                  top: `${coords.top}px`,
+                  left: `${coords.left}px`,
+                  maxHeight: `${coords.maxHeight}px`
+                },
                 onClick: (e) => e.stopPropagation(),
                 onKeyDown: handleMenuKeyDown,
                 children: [
                   entries.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(React5.Fragment, { children: [
                     entry.separatorBefore && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "ms-dropdown-sep", role: "separator" }),
                     entry.sectionHeader && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "ms-dropdown-section-label", role: "presentation", children: entry.sectionHeader }),
-                    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+                    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
                       "button",
                       {
                         type: "button",
@@ -17781,55 +17765,34 @@
                         title: entry.title,
                         disabled: entry.disabled,
                         "aria-disabled": entry.disabled ? "true" : void 0,
-                        "aria-expanded": entry.expandsSubmenu === void 0 ? void 0 : entry.expandsSubmenu,
                         onClick: (e) => {
                           e.stopPropagation();
                           if (entry.disabled) return;
                           entry.onSelect();
                         },
-                        children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "ms-dropdown-item-main", children: [
-                            /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "ms-dropdown-label-row", children: [
-                              entry.chevron === "right" && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(ChevronRightSvg, { className: "ms-icon-12" }),
-                              entry.chevron === "down" && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(ChevronDownSvg, { className: "ms-icon-12" }),
-                              /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: entry.label })
-                            ] }),
-                            entry.subtitle && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: `ms-dropdown-sub${entry.subtitleTone === "warning" ? " is-warning" : ""}`, children: entry.subtitle })
+                        children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "ms-dropdown-item-main", children: [
+                          /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("span", { className: "ms-dropdown-label-row", children: [
+                            entry.chevron === "right" && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "chevron-right", size: 12 }),
+                            entry.chevron === "down" && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "chevron-down", size: 12 }),
+                            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: entry.label })
                           ] }),
-                          entry.expandsSubmenu !== void 0 && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-dropdown-chevron", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: entry.expandsSubmenu ? "chevron-down" : "chevron-right", size: 12 }) }),
-                          entry.checked && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-dropdown-check", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Icon, { name: "check" }) })
-                        ]
+                          entry.subtitle && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: `ms-dropdown-sub${entry.subtitleTone === "warning" ? " is-warning" : ""}`, children: entry.subtitle })
+                        ] })
                       }
                     )
                   ] }, entry.id)),
                   (effectiveAgent || defaultAgent || workspaceOverride?.agent) && (() => {
                     const eff = effectiveAgent || workspaceOverride?.agent || defaultAgent || "claude";
                     const isOverride = effectiveSource === "workspace-override" || Boolean(workspaceOverride?.agent);
-                    const src = isOverride ? isZh ? "工作区覆写" : "Workspace override" : isZh ? "全局默认" : "Global default";
+                    const src = isOverride ? isZh ? "工作区预设" : "Workspace preset" : isZh ? "全局默认" : "Global default";
                     return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
                       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "ms-dropdown-sep", role: "separator" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+                      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
                         "div",
                         {
                           className: "ms-dropdown-footer",
                           "data-testid": caretTestId ? `${caretTestId}-effective-footer` : "split-dispatch-effective-footer",
-                          children: [
-                            /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-dropdown-footer-text", children: isZh ? `当前生效：${eff}（${src}）` : `Effective: ${eff} (${src})` }),
-                            isOverride && onResetWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
-                              "button",
-                              {
-                                type: "button",
-                                className: "ms-dropdown-footer-reset",
-                                "data-testid": caretTestId ? `${caretTestId}-footer-reset` : "split-dispatch-footer-reset",
-                                onClick: (e) => {
-                                  e.stopPropagation();
-                                  closeMenu(false);
-                                  void onResetWorkspaceOverride();
-                                },
-                                children: isZh ? "恢复全局" : "Reset"
-                              }
-                            )
-                          ]
+                          children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "ms-dropdown-footer-text", children: isZh ? `当前生效：${eff} · ${src}` : `Effective: ${eff} · ${src}` })
                         }
                       )
                     ] });
@@ -18299,9 +18262,19 @@ ${base}`,
 
   // packages/mattpocock-deck/src/panel/features/board/BoardList.tsx
   var import_jsx_runtime6 = __toESM(require_jsx_runtime());
+  function lookupKeyed(map, rawKey) {
+    if (!map) return null;
+    const direct = map.get(rawKey);
+    if (direct !== void 0) return direct;
+    const stripped = rawKey.trim().replace(/^#/, "");
+    if (!stripped) return null;
+    const normalized = /^\d+$/.test(stripped) ? String(Number(stripped)) : stripped.toLowerCase();
+    return map.get(stripped) ?? map.get(normalized) ?? null;
+  }
   function BoardList({
     items,
     hasSnapshot,
+    totalWorkspaceItems = 0,
     loading,
     loadError = null,
     locale,
@@ -18312,16 +18285,18 @@ ${base}`,
     onDeliverPrompt,
     onOpenMapV2,
     onOpenCreate,
+    onStartNewDemand,
     onClearFilters,
     liveTicketStates,
+    liveTicketRuntimeMap,
+    onTakeoverTicketRuntime,
     hasDispatchDraft,
     workspaceOverride,
     worktreeMeta,
     onTicketWorktree,
-    onSaveWorkspaceOverride,
-    onResetWorkspaceOverride,
     agentCatalog = null
   }) {
+    const isZh = locale !== "en";
     if (!hasSnapshot && loading) {
       return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "ms-board-ticket-list ms-board-skeleton-list", "data-testid": "board-loading", role: "status", "aria-label": tr2("list.loading"), children: [0, 1, 2].map((i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "ms-skeleton ms-board-card", "aria-hidden": "true", children: [
         /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "ms-board-card-meta", children: [
@@ -18334,16 +18309,64 @@ ${base}`,
     }
     if (items.length === 0) {
       if (loadError) return null;
-      const emptyTitle = hasSnapshot ? tr2("list.emptyFilteredTitle") : tr2("list.emptyWorkspaceTitle");
-      const emptyDesc = hasSnapshot ? tr2("list.emptyFilteredDesc") : tr2("list.emptyWorkspaceDesc");
-      return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "ms-empty-state ms-board-empty", "data-testid": "board-empty", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("strong", { className: "ms-board-empty-title", children: emptyTitle }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "ms-muted-text", children: emptyDesc }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "ms-action-row", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: "ms-btn is-outline", onClick: onOpenCreate, children: tr2("list.emptyCreate") }),
-          hasSnapshot && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("button", { type: "button", className: "ms-btn", onClick: onClearFilters, children: tr2("list.filterClear") })
-        ] })
-      ] });
+      const isFilteredEmpty = hasSnapshot && totalWorkspaceItems > 0;
+      const emptyTitle = isFilteredEmpty ? tr2("list.emptyFilteredTitle") : tr2("list.emptyWorkspaceTitle");
+      const emptyDesc = isFilteredEmpty ? tr2("list.emptyFilteredDesc") : tr2("list.emptyWorkspaceDesc");
+      return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+        "div",
+        {
+          className: "ms-empty-state ms-board-empty",
+          "data-testid": "board-empty",
+          "data-empty-kind": isFilteredEmpty ? "filtered" : "workspace",
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("strong", { className: "ms-board-empty-title", children: emptyTitle }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "ms-muted-text", children: emptyDesc }),
+            /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "ms-action-row", children: isFilteredEmpty ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-outline",
+                  "data-testid": "board-empty-clear-btn",
+                  onClick: onClearFilters,
+                  children: tr2("list.filterClear")
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn",
+                  "data-testid": "board-empty-new-btn",
+                  onClick: onStartNewDemand ?? onOpenCreate,
+                  children: isZh ? "新建" : "New"
+                }
+              )
+            ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-outline",
+                  "data-testid": "board-empty-start-demand-btn",
+                  onClick: onStartNewDemand ?? onOpenCreate,
+                  children: tr2("wr.startNewDemand")
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn",
+                  "data-testid": "board-empty-create-btn",
+                  onClick: onOpenCreate,
+                  children: isZh ? "手动建票" : "Manual ticket"
+                }
+              )
+            ] }) })
+          ]
+        }
+      );
     }
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "ms-board-ticket-list", "data-testid": "board-ticket-list", children: items.map((item) => {
       const actions = buildTicketPromptActions(item, locale, renderPrompt2);
@@ -18354,11 +18377,10 @@ ${base}`,
       const isContainer = item.kind === "map" || item.kind === "spec";
       const containerKey = item.id || (item.effortId ? `${item.effortId}:${item.key}` : item.key);
       const actionKey = primary ? `ticket:${item.key}:${primary.id}` : `ticket:${item.key}`;
-      const strippedKey = item.key.trim().replace(/^#/, "");
-      const normalizedKey = /^\d+$/.test(strippedKey) ? String(Number(strippedKey)) : strippedKey.toLowerCase();
-      const liveState = liveTicketStates?.get(item.key) ?? (normalizedKey ? liveTicketStates?.get(normalizedKey) : void 0) ?? null;
+      const liveState = lookupKeyed(liveTicketStates, item.key);
+      const runtimeInfo = lookupKeyed(liveTicketRuntimeMap, item.key);
       const hasDraft = Boolean(hasDispatchDraft?.(actionKey));
-      const remoteIssueUrl = typeof item.url === "string" && /^https?:\/\//i.test(item.url.trim()) ? item.url.trim() : void 0;
+      const remoteIssueUrl = remoteIssueUrlOf(item.url);
       return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
         "article",
         {
@@ -18388,6 +18410,30 @@ ${base}`,
                 ] })
               ] }),
               /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "ms-board-card-stats", children: [
+                runtimeInfo && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-runtime-pill",
+                    "data-testid": `ticket-runtime-${item.key}`,
+                    "data-runtime-state": runtimeInfo.state,
+                    title: isZh ? "点击定位或接管当前运行态会话" : "Click to focus or take over active runtime session",
+                    onClick: (e) => {
+                      e.stopPropagation();
+                      void onTakeoverTicketRuntime?.(runtimeInfo);
+                    },
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
+                        "span",
+                        {
+                          className: `ms-badge-dot is-runtime-${runtimeInfo.state}${runtimeInfo.state === "gate" || runtimeInfo.state === "working" ? " is-pulse" : ""}`,
+                          "aria-hidden": "true"
+                        }
+                      ),
+                      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: tr2(`wr.runtime.${runtimeInfo.state}`) })
+                    ]
+                  }
+                ),
                 isContainer && item.childTotal > 0 && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("span", { className: "ms-pixel-num", children: [
                   item.childClosed,
                   "/",
@@ -18451,6 +18497,8 @@ ${base}`,
                       ticketKey: item.key,
                       worktreeMeta,
                       liveState,
+                      runtimeInfo,
+                      onTakeoverRuntime: onTakeoverTicketRuntime,
                       hasDraft,
                       workspaceOverride,
                       installedAgents: agentCatalog?.available ? agentCatalog.agents : [],
@@ -18530,9 +18578,7 @@ ${base}`,
                           forceConfirm: true,
                           ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
                         });
-                      },
-                      onSaveWorkspaceOverride,
-                      onResetWorkspaceOverride
+                      }
                     }
                   ),
                   isContainer && onOpenMapV2 && /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(
@@ -18542,7 +18588,7 @@ ${base}`,
                       className: `ms-btn ${item.kind === "map" ? "is-map-v2" : "is-spec-v2"}`,
                       "data-testid": "open-map-v2-btn",
                       "data-container-key": containerKey,
-                      title: locale === "zh" ? "在探索地图 V2 卡片墙打开" : "Open in Map V2 Card Wall",
+                      title: locale === "zh" ? "在地图卡片墙打开" : "Open in Map Card Wall",
                       onClick: () => onOpenMapV2(item),
                       children: tr2("card.cardWall")
                     }
@@ -19122,6 +19168,7 @@ ${desc}`;
     renderPrompt: renderPrompt2,
     onDeliverPrompt,
     onClose,
+    onOpenCreate,
     defaultFlow = "explore",
     worktreeMeta = null
   }) {
@@ -19130,7 +19177,7 @@ ${desc}`;
     const [description, setDescription] = React8.useState("");
     const [busy, setBusy] = React8.useState(false);
     const [menuOpen, setMenuOpen] = React8.useState(false);
-    const [menuCoords, setMenuCoords] = React8.useState({ top: -9999, left: -9999, flipped: false });
+    const [menuCoords, setMenuCoords] = React8.useState({ top: -9999, left: -9999, flipped: false, maxHeight: DROPDOWN_MAX_HEIGHT });
     const textareaRef = React8.useRef(null);
     const caretRef = React8.useRef(null);
     const menuRef = React8.useRef(null);
@@ -19277,17 +19324,30 @@ ${desc}`;
         children: [
           /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "ms-demand-header", children: [
             /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "ms-demand-heading", children: isZh ? "新建需求 · 选路直发" : "New Demand · Pick a Flow" }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost is-sm",
-                "data-testid": "new-demand-close-btn",
-                "aria-label": isZh ? "收起新建需求" : "Close New Demand",
-                onClick: onClose,
-                children: isZh ? "收起" : "Close"
-              }
-            )
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "ms-demand-header-actions", children: [
+              onOpenCreate && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost is-sm ms-demand-manual-btn",
+                  "data-testid": "board-open-create-btn",
+                  onClick: onOpenCreate,
+                  children: isZh ? "手动建票" : "Manual ticket"
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost is-icon is-sm ms-demand-close-btn",
+                  "data-testid": "new-demand-close-btn",
+                  "aria-label": isZh ? "收起新建需求" : "Close New Demand",
+                  title: isZh ? "收起新建需求" : "Close New Demand",
+                  onClick: onClose,
+                  children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Icon, { name: "x", size: 16 })
+                }
+              )
+            ] })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
             "div",
@@ -19409,7 +19469,7 @@ ${desc}`;
                 className: "ms-dropdown-menu",
                 role: "menu",
                 "data-testid": "demand-dispatch-menu",
-                style: { top: `${menuCoords.top}px`, left: `${menuCoords.left}px` },
+                style: { top: `${menuCoords.top}px`, left: `${menuCoords.left}px`, maxHeight: `${menuCoords.maxHeight}px` },
                 onKeyDown: handleMenuKeyDown,
                 children: [
                   /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
@@ -19444,7 +19504,7 @@ ${desc}`;
                         closeMenu(false);
                         void dispatchWith("confirm");
                       },
-                      children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: isZh ? "编辑完整提示词 (Confirm Dispatch)" : "Edit full prompt (Confirm Dispatch)" })
+                      children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: isZh ? "编辑提示词 / 选择目标…" : "Edit prompt / choose target…" })
                     }
                   )
                 ]
@@ -20008,7 +20068,17 @@ ${desc}`;
     onUpdateCommentDraft,
     onCloseDetail,
     onDeliverPrompt,
-    flashToast
+    flashToast,
+    liveState = null,
+    runtimeInfo = null,
+    onTakeoverRuntime,
+    hasDispatchDraft,
+    worktreeMeta = null,
+    onTicketWorktree,
+    workspaceOverride = null,
+    agentCatalog = null,
+    linkedPR = null,
+    onOpenOrcaChecks
   }) {
     const [loading, setLoading] = React11.useState(true);
     const [errorMsg, setErrorMsg] = React11.useState("");
@@ -20090,7 +20160,123 @@ ${desc}`;
       host.openExternal(url);
     }, [host]);
     const semanticTitle = `[#${item.key}] ${titleText}`;
-    const isRemoteUrl = /^https?:\/\//i.test(urlText);
+    const remoteIssueUrl = remoteIssueUrlOf(urlText);
+    const linkedPrUrl = remoteIssueUrlOf(linkedPR?.url);
+    const primaryActionKey = primaryAction ? `ticket:${item.key}:${primaryAction.id}` : `ticket:${item.key}`;
+    const hasDraft = Boolean(hasDispatchDraft?.(primaryActionKey));
+    const footerNode = primaryAction ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+      SplitDispatchButton,
+      {
+        variant: "primary",
+        label: primaryAction.label,
+        locale,
+        primaryTestId: "detail-action-auto",
+        caretTestId: "detail-action-caret",
+        menuTestId: "detail-action-menu",
+        promptTemplate: primaryAction.templateId,
+        ticketKey: item.key,
+        worktreeMeta,
+        liveState,
+        runtimeInfo,
+        onTakeoverRuntime,
+        hasDraft,
+        workspaceOverride,
+        installedAgents: agentCatalog?.available ? agentCatalog.agents : [],
+        defaultAgent: agentCatalog?.defaultAgent,
+        effectiveAgent: agentCatalog?.effectiveAgent,
+        effectiveSource: agentCatalog?.effectiveSource,
+        extraItems: actions.slice(1, 4).map((act) => ({
+          id: act.id,
+          label: act.label,
+          testId: `detail-action-extra-${act.id}`,
+          onClick: () => {
+            void onDeliverPrompt(act.prompt, {
+              mode: "auto",
+              label: `[#${item.key}] ${act.label}`,
+              title: semanticTitle,
+              cwd: activeCwd,
+              ticketKey: item.key,
+              actionKey: `ticket:${item.key}:${act.id}`,
+              ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+            });
+          }
+        })),
+        onQuickDispatch: () => {
+          void onDeliverPrompt(primaryAction.prompt, {
+            mode: "auto",
+            label: `[#${item.key}] ${primaryAction.label}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey: item.key,
+            actionKey: primaryActionKey,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+          });
+        },
+        onForceNewTerminal: () => {
+          void onDeliverPrompt(primaryAction.prompt, {
+            mode: "new-session",
+            label: `[#${item.key}] ${primaryAction.label}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey: item.key,
+            actionKey: primaryActionKey,
+            forceNewTerminal: true,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+          });
+        },
+        onConfirmDispatch: () => {
+          void onDeliverPrompt(primaryAction.prompt, {
+            mode: "auto",
+            label: `[#${item.key}] ${primaryAction.label}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey: item.key,
+            actionKey: primaryActionKey,
+            forceConfirm: true,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+          });
+        },
+        onDispatchWithAgent: (chosenAgent) => {
+          void onDeliverPrompt(primaryAction.prompt, {
+            mode: "new-session",
+            strategy: "new-terminal",
+            agent: chosenAgent,
+            label: `[#${item.key}] ${primaryAction.label}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey: item.key,
+            actionKey: primaryActionKey,
+            forceNewTerminal: true,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+          });
+        },
+        onTicketWorktree: (wtOpts) => {
+          if (onTicketWorktree) {
+            void onTicketWorktree({
+              ticketKey: item.key,
+              title: titleText,
+              prompt: primaryAction.prompt,
+              cwd: activeCwd,
+              actionKey: primaryActionKey,
+              ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {},
+              ...wtOpts?.createCopy ? { createCopy: true } : {}
+            });
+            return;
+          }
+          void onDeliverPrompt(primaryAction.prompt, {
+            strategy: "ticket-worktree",
+            mode: "new-session",
+            label: `[#${item.key}] ${primaryAction.label}`,
+            title: titleText,
+            cwd: activeCwd,
+            ticketKey: item.key,
+            actionKey: primaryActionKey,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {},
+            ...wtOpts?.createCopy ? { createCopy: true } : {}
+          });
+        }
+      }
+    ) : void 0;
     return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
       DetailShell,
       {
@@ -20103,15 +20289,37 @@ ${desc}`;
         backTestId: "detail-back-btn",
         backLabel: `← ${tr2("list.back")}`,
         onBack: onCloseDetail,
+        footer: footerNode,
         headerLeading: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: `ms-pixel-badge ${item.kind === "map" ? "is-map" : item.kind === "spec" ? "is-spec" : ""}`, children: [
             "#",
             item.key
           ] }),
           item.effortId && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "ms-pixel-chip", children: item.effortId }),
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: `ms-pixel-badge ${currentState === "open" ? "is-ready" : ""}`, children: currentState === "closed" ? tr2("card.closedSeal") : tr2("card.openState") })
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: `ms-pixel-badge ${currentState === "open" ? "is-ready" : ""}`, children: currentState === "closed" ? tr2("card.closedSeal") : tr2("card.openState") }),
+          linkedPR && (linkedPrUrl ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-detail-pr-badge",
+              "data-testid": "detail-linked-pr",
+              title: linkedPrUrl,
+              onClick: () => host.openExternal(linkedPrUrl),
+              children: linkedPR.label
+            }
+          ) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "ms-detail-pr-badge", "data-testid": "detail-linked-pr", title: linkedPR.url || linkedPR.label, children: linkedPR.label }))
         ] }),
         headerTrailing: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+          linkedPR && onOpenOrcaChecks && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-btn is-outline ms-detail-checks-btn",
+              "data-testid": "detail-orca-checks-btn",
+              onClick: () => void onOpenOrcaChecks(),
+              children: "Orca Checks"
+            }
+          ),
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
             "button",
             {
@@ -20133,7 +20341,7 @@ ${desc}`;
               className: "ms-btn is-ghost",
               "data-testid": "detail-open-source-btn",
               onClick: () => {
-                if (isRemoteUrl) host.openExternal(urlText);
+                if (remoteIssueUrl) host.openExternal(remoteIssueUrl);
                 else host.openFile(urlText);
               },
               children: tr2("detail.viewOnTracker")
@@ -20153,49 +20361,6 @@ ${desc}`;
             ] }, b.key))
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "ms-detail-body-card", "data-testid": "detail-body", children: loading && !detailTicket ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "ms-muted-text", children: tr2("list.loading") }) : bodyText.trim() ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(SafeMarkdown, { md: bodyText, onOpenExternalUrl: handleOpenExternal }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "ms-muted-text", children: tr2("detail.noBody") }) }),
-          primaryAction && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "ms-detail-actions-bar", "data-testid": "detail-actions", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-primary",
-                "data-testid": "detail-action-auto",
-                onClick: () => void onDeliverPrompt(primaryAction.prompt, { mode: "auto", label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...isRemoteUrl ? { issueUrl: urlText } : {} }),
-                children: primaryAction.label
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "detail-action-context",
-                onClick: () => void onDeliverPrompt(primaryAction.prompt, { mode: "context", label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...isRemoteUrl ? { issueUrl: urlText } : {} }),
-                children: tr2("card.context")
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "detail-action-new-session",
-                onClick: () => void onDeliverPrompt(primaryAction.prompt, { mode: "new-session", label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...isRemoteUrl ? { issueUrl: urlText } : {} }),
-                children: tr2("card.newSession")
-              }
-            ),
-            actions.slice(1).map((act) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost",
-                "data-testid": `detail-action-extra-${act.id}`,
-                onClick: () => void onDeliverPrompt(act.prompt, { mode: "auto", label: `[#${item.key}] ${act.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...isRemoteUrl ? { issueUrl: urlText } : {} }),
-                children: act.label
-              },
-              act.id
-            ))
-          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "ms-detail-labels-panel", children: [
             currentLabels.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "ms-detail-label-chips", children: currentLabels.map((lbl) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "ms-pixel-chip", "data-testid": `detail-label-${lbl.name}`, children: [
               lbl.color && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
@@ -20308,6 +20473,7 @@ ${desc}`;
   function BoardFeature({
     store,
     api,
+    rpc,
     host,
     sync,
     locale,
@@ -20318,10 +20484,10 @@ ${desc}`;
     deliverPrompt,
     navigateTab,
     liveTicketStates,
+    liveTicketRuntimeMap,
+    onTakeoverTicketRuntime,
     hasDispatchDraft,
     workspaceOverride,
-    onSaveWorkspaceOverride,
-    onResetWorkspaceOverride,
     worktreeMeta,
     onTicketWorktree,
     agentCatalog
@@ -20329,6 +20495,7 @@ ${desc}`;
     const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd));
     const draft = useClientStore(store, (s) => store.getWorkspaceDraft(activeCwd));
     const newDemandOpen = useClientStore(store, (s) => s.view.newDemandOpen);
+    const workRoute = useClientStore(store, (s) => s.view.workRoute);
     const rootRef = React12.useRef(null);
     const savedScrollTopRef = React12.useRef(0);
     const prevOverlayOpenRef = React12.useRef(false);
@@ -20426,16 +20593,45 @@ ${desc}`;
     );
     const handleOpenCreate = React12.useCallback(() => {
       if (!overlayOpen) captureListScroll();
+      store.setNewDemandOpen(false);
       setShowLabelColors(false);
       setShowCreate(true);
-    }, [captureListScroll, overlayOpen]);
+    }, [captureListScroll, overlayOpen, store]);
     const handleOpenLabelColors = React12.useCallback(() => {
       if (!overlayOpen) captureListScroll();
       setShowCreate(false);
       setShowLabelColors(true);
     }, [captureListScroll, overlayOpen]);
+    const selectedWorkRouteTicket = React12.useMemo(() => {
+      if (!selectedItem || !Array.isArray(workRoute?.tickets)) return null;
+      const targetNorm = normalizeTicketKey(selectedItem.key);
+      if (!targetNorm) return null;
+      return workRoute.tickets.find((t) => normalizeTicketKey(t.ticketKey) === targetNorm) ?? null;
+    }, [selectedItem, workRoute]);
+    const handleOpenOrcaChecks = React12.useCallback(async (workspaceId) => {
+      try {
+        const res = await rpc.invoke("deck.desktop.openChecks", {
+          cwd: activeCwd,
+          ...workspaceId ? { workspaceId } : {}
+        });
+        const isZh = locale !== "en";
+        flashToast(
+          res.message || (res.ok ? isZh ? "已切换 Orca PR Checks 面板" : "Toggled Orca PR Checks" : isZh ? "打开 Orca Checks 失败" : "Failed to open Orca Checks"),
+          res.ok ? "success" : "danger"
+        );
+      } catch (err) {
+        flashToast(err instanceof Error ? err.message : String(err), "danger");
+      }
+    }, [activeCwd, flashToast, locale, rpc]);
     const hasSnapshot = Boolean(bucket && bucket.snapshot);
     const isLoading = bucket?.syncState === "loading";
+    const lookupSelectedKey = (map, key) => {
+      if (!map) return null;
+      const direct = map.get(key);
+      if (direct !== void 0) return direct;
+      const norm = normalizeTicketKey(key);
+      return norm ? map.get(norm) ?? null : null;
+    };
     return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
       "section",
       {
@@ -20470,7 +20666,17 @@ ${desc}`;
               onUpdateCommentDraft: (commentDraft) => updateDraft({ commentDraft }),
               onCloseDetail: () => updateDraft({ selectedTicketKey: null }),
               onDeliverPrompt: deliverPrompt,
-              flashToast
+              flashToast,
+              liveState: lookupSelectedKey(liveTicketStates, selectedItem.key),
+              runtimeInfo: lookupSelectedKey(liveTicketRuntimeMap, selectedItem.key),
+              onTakeoverRuntime: onTakeoverTicketRuntime,
+              hasDispatchDraft,
+              worktreeMeta,
+              onTicketWorktree,
+              workspaceOverride,
+              agentCatalog,
+              linkedPR: selectedWorkRouteTicket?.linkedPR ?? null,
+              onOpenOrcaChecks: selectedWorkRouteTicket?.linkedPR ? () => handleOpenOrcaChecks(selectedWorkRouteTicket.workspaceIds[0]) : void 0
             }
           ),
           !selectedItem && showCreate && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
@@ -20528,6 +20734,7 @@ ${desc}`;
                 renderPrompt: renderPrompt2,
                 onDeliverPrompt: deliverPrompt,
                 onClose: () => store.setNewDemandOpen(false),
+                onOpenCreate: handleOpenCreate,
                 worktreeMeta
               }
             ),
@@ -20552,6 +20759,7 @@ ${desc}`;
               {
                 items: filteredItems,
                 hasSnapshot,
+                totalWorkspaceItems: projection.items.length,
                 loading: isLoading,
                 loadError: bucket?.lastError ?? null,
                 locale,
@@ -20562,14 +20770,15 @@ ${desc}`;
                 onDeliverPrompt: deliverPrompt,
                 onOpenMapV2: handleOpenMapV2,
                 onOpenCreate: handleOpenCreate,
+                onStartNewDemand: () => store.setNewDemandOpen(true),
                 onClearFilters: handleClearFilters,
                 liveTicketStates,
+                liveTicketRuntimeMap,
+                onTakeoverTicketRuntime,
                 hasDispatchDraft,
                 workspaceOverride,
                 worktreeMeta,
                 onTicketWorktree,
-                onSaveWorkspaceOverride,
-                onResetWorkspaceOverride,
                 agentCatalog
               }
             )
@@ -20581,7 +20790,7 @@ ${desc}`;
   var board_default = BoardFeature;
 
   // packages/mattpocock-deck/src/panel/features/map-v2/index.tsx
-  var React17 = __toESM(require_react());
+  var React18 = __toESM(require_react());
 
   // packages/mattpocock-deck/src/panel/features/map-v2/MapContainerSelector.tsx
   var import_jsx_runtime14 = __toESM(require_jsx_runtime());
@@ -20593,10 +20802,8 @@ ${desc}`;
     selectedId,
     locale,
     tr: tr2,
-    refreshing,
     onChangeArchiveMode,
-    onSelectContainer,
-    onRefresh
+    onSelectContainer
   }) {
     const activeContainer = containers.find((c) => c.id === selectedId) ?? containers[0] ?? null;
     const emptyOptionText = archiveMode === "archived" ? locale === "zh" ? "暂无已归档的地图/规格" : "No archived maps or specs" : locale === "zh" ? "暂无进行中的地图/规格" : "No active maps or specs";
@@ -20646,21 +20853,7 @@ ${desc}`;
                 ]
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "ms-sr-only", "data-testid": "map-v2-container-count", children: locale === "zh" ? `${containers.length} 个容器` : `${containers.length} containers` }),
-            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn ms-map-refresh-btn",
-                "data-testid": "map-v2-refresh-btn",
-                disabled: refreshing || containers.length === 0,
-                onClick: onRefresh,
-                children: refreshing ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "ms-spinner", "aria-hidden": "true" }),
-                  tr2("list.refresh")
-                ] }) : tr2("list.refresh")
-              }
-            )
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "ms-sr-only", "data-testid": "map-v2-container-count", children: locale === "zh" ? `${containers.length} 个容器` : `${containers.length} containers` })
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "ms-map-selector-row2", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "ms-map-selector-wrap", children: [
             /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
@@ -20720,6 +20913,7 @@ ${desc}`;
       }
       return initial;
     });
+    const [ticketsExpanded, setTicketsExpanded] = React13.useState(false);
     const [catalog, setCatalog] = React13.useState(null);
     const [agent, setAgent] = React13.useState("claude");
     const [model, setModel] = React13.useState("");
@@ -20758,11 +20952,32 @@ ${desc}`;
       () => catalog?.models.find((m) => m.id === model) ?? null,
       [catalog, model]
     );
+    const customAgentCount = React13.useMemo(() => {
+      let n = 0;
+      for (const tk of tickets) {
+        if (selectedKeys.has(tk.ticketKey) && ticketAgents[tk.ticketKey]?.trim()) {
+          n += 1;
+        }
+      }
+      return n;
+    }, [selectedKeys, ticketAgents, tickets]);
     const toggleTicket = (key) => {
       setSelectedKeys((prev) => {
         const next = new Set(prev);
         if (next.has(key)) next.delete(key);
         else next.add(key);
+        return next;
+      });
+    };
+    const handleSelectAll = () => {
+      setSelectedKeys(new Set(tickets.map((tk) => tk.ticketKey)));
+    };
+    const handleInvertSelection = () => {
+      setSelectedKeys((prev) => {
+        const next = /* @__PURE__ */ new Set();
+        for (const tk of tickets) {
+          if (!prev.has(tk.ticketKey)) next.add(tk.ticketKey);
+        }
         return next;
       });
     };
@@ -20801,173 +21016,335 @@ ${desc}`;
         setLaunching(false);
       }
     };
-    return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("section", { className: "ms-pixel-card ms-orch-sheet", "data-testid": "map-orchestration-sheet", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-wr-top", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("h3", { className: "ms-pixel-card-title", children: t("Orca 原生 DAG 编排", "Orca Native DAG Orchestration") }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("button", { type: "button", className: "ms-btn is-ghost ms-wr-btn", onClick: onClose, disabled: launching, children: t("收起", "Close") })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "ms-muted-text", children: t(
-        "将选中的工单与依赖关系整理为编排简报，以 Chat 形态拉起领队（Coordinator）按波次并发派发受监管 Worker。",
-        "Writes a structured DAG brief and launches a Coordinator Chat to dispatch supervised workers by wave."
-      ) }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-objective", children: t("编排目标", "Objective") }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
-          "input",
-          {
-            id: "ms-orch-objective",
-            className: "orca-input",
-            value: objective,
-            onChange: (e) => setObjective(e.target.value),
-            disabled: launching
-          }
-        )
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "orca-field-label", "data-testid": "map-orch-tickets-heading", children: t(`按票指定 Worker Agent (${selectedKeys.size}/${tickets.length})`, `Per-ticket Worker Agent (${selectedKeys.size}/${tickets.length})`) }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "ms-orch-ticket-picks", children: tickets.map((tk) => {
-          const checked = selectedKeys.has(tk.ticketKey);
-          const pickedAgent = ticketAgents[tk.ticketKey] ?? "";
-          return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-ticket-row", "data-testid": `map-orch-ticket-row-${tk.ticketKey}`, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("label", { className: "orca-check ms-orch-ticket-check", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
-                "input",
-                {
-                  type: "checkbox",
-                  checked,
-                  disabled: launching,
-                  onChange: () => toggleTicket(tk.ticketKey)
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "ms-orch-ticket-title", children: [
-                "#",
-                tk.ticketKey,
-                " ",
-                tk.title,
-                tk.deps && tk.deps.length > 0 ? ` ← ${tk.deps.map((d) => `#${d}`).join(", ")}` : ""
-              ] })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
-              "select",
+    const summaryHeading = isZh ? `纳入工单：已选 ${selectedKeys.size}/${tickets.length} 张 · ${customAgentCount > 0 ? `${customAgentCount} 票指定 Agent` : "全部跟随主控"}` : `Tickets: ${selectedKeys.size}/${tickets.length} selected · ${customAgentCount > 0 ? `${customAgentCount} custom Agent` : "all follow Coordinator"}`;
+    return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+      DetailShell,
+      {
+        as: "section",
+        className: "ms-orch-sheet",
+        testId: "map-orchestration-sheet",
+        ariaLabel: t("Orca 原生 DAG 编排", "Orca Native DAG Orchestration"),
+        backTestId: "map-orch-back-btn",
+        backLabel: `← ${t("返回", "Back")}`,
+        onBack: onClose,
+        headerLeading: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("h3", { className: "ms-orch-sheet-title", children: t("编排此图", "Orchestrate Map") }),
+        footer: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-footer-actions", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-btn ms-orch-cancel-btn",
+              "data-testid": "map-orch-cancel-btn",
+              disabled: launching,
+              onClick: onClose,
+              children: t("取消", "Cancel")
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-btn is-primary ms-orch-launch-btn",
+              "data-testid": "map-orch-launch-btn",
+              disabled: launching || selectedKeys.size === 0,
+              onClick: () => void handleLaunch(),
+              children: launching ? t("正在拉起领队 Chat…", "Launching Coordinator…") : t(`启动编排（${selectedKeys.size} 张）`, `Launch Orchestration (${selectedKeys.size})`)
+            }
+          )
+        ] }),
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "ms-muted-text ms-orch-intro", children: t(
+            "将选中的工单与依赖关系整理为编排简报，以 Chat 形态拉起领队（Coordinator）按波次并发派发受监管 Worker。",
+            "Writes a structured DAG brief and launches a Coordinator Chat to dispatch supervised workers by wave."
+          ) }),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-objective", children: t("编排目标", "Objective") }),
+            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+              "input",
               {
-                className: "orca-input ms-orch-ticket-agent",
-                "data-testid": `map-orch-ticket-agent-${tk.ticketKey}`,
-                "aria-label": t(`工单 #${tk.ticketKey} 的 Worker Agent`, `Worker Agent for ticket #${tk.ticketKey}`),
-                value: pickedAgent,
-                disabled: launching || !checked,
-                onChange: (e) => {
-                  const nextVal = e.target.value;
-                  setTicketAgents((prev) => ({ ...prev, [tk.ticketKey]: nextVal }));
-                },
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "", children: t("跟随领队", "Follow Coordinator") }),
-                  pickedAgent && !(catalog?.agents ?? []).some((a) => a.id === pickedAgent) && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: pickedAgent, children: isZh ? `${pickedAgent}（未检测到）` : `${pickedAgent} (not detected)` }),
-                  (catalog?.agents ?? []).map((a) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: a.id, children: formatAgentOptionLabel(a) }, a.id))
-                ]
+                id: "ms-orch-objective",
+                className: "orca-input",
+                value: objective,
+                onChange: (e) => setObjective(e.target.value),
+                disabled: launching
               }
             )
-          ] }, tk.ticketKey);
-        }) })
-      ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-grid", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-agent", children: t("领队 Agent", "Coordinator Agent") }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
-            AgentSelector,
-            {
-              id: "ms-orch-agent",
-              testId: "map-orch-agent",
-              value: agent,
-              agents: catalog?.agents ?? [],
-              available: Boolean(catalog?.available),
-              locale,
-              disabled: launching,
-              fallbackHint: catalog?.detail,
-              onChange: (nextAgent) => {
-                if (catalog?.available) loadModelsForAgent(nextAgent);
-                else setAgent(nextAgent);
-              }
-            }
-          )
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-wt", children: t("Worker 隔离", "Worker Isolation") }),
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-grid", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-agent", children: t("领队 Agent", "Coordinator Agent") }),
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                AgentSelector,
+                {
+                  id: "ms-orch-agent",
+                  testId: "map-orch-agent",
+                  value: agent,
+                  agents: catalog?.agents ?? [],
+                  available: Boolean(catalog?.available),
+                  locale,
+                  disabled: launching,
+                  fallbackHint: catalog?.detail,
+                  onChange: (nextAgent) => {
+                    if (catalog?.available) loadModelsForAgent(nextAgent);
+                    else setAgent(nextAgent);
+                  }
+                }
+              )
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-wt", children: t("Worker 隔离", "Worker Isolation") }),
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+                "select",
+                {
+                  id: "ms-orch-wt",
+                  className: "orca-input",
+                  value: worktreeMode,
+                  disabled: launching,
+                  onChange: (e) => setWorktreeMode(e.target.value === "current" ? "current" : "new-child"),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "new-child", children: t("独立子 Worktree（推荐）", "Isolated child worktree") }),
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "current", children: t("复用当前工作区", "Share current workspace") })
+                  ]
+                }
+              )
+            ] })
+          ] }),
+          catalog && catalog.models.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-grid", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-model", children: t("模型（可选）", "Model (optional)") }),
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+                "select",
+                {
+                  id: "ms-orch-model",
+                  className: "orca-input",
+                  value: model,
+                  disabled: launching,
+                  onChange: (e) => {
+                    setModel(e.target.value);
+                    setEffort("");
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "", children: t("跟随 Agent 默认", "Agent default") }),
+                    catalog.models.map((m) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: m.id, children: m.label }, m.id))
+                  ]
+                }
+              )
+            ] }),
+            selectedModelInfo && selectedModelInfo.efforts.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-effort", children: t("思考强度", "Effort") }),
+              /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+                "select",
+                {
+                  id: "ms-orch-effort",
+                  className: "orca-input",
+                  value: effort,
+                  disabled: launching,
+                  onChange: (e) => setEffort(e.target.value),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "", children: t("模型默认", "Model default") }),
+                    selectedModelInfo.efforts.map((ef) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: ef.value, children: ef.label }, ef.value))
+                  ]
+                }
+              )
+            ] })
+          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
-            "select",
+            "details",
             {
-              id: "ms-orch-wt",
-              className: "orca-input",
-              value: worktreeMode,
-              disabled: launching,
-              onChange: (e) => setWorktreeMode(e.target.value === "current" ? "current" : "new-child"),
+              className: "ms-orch-tickets-details",
+              "data-testid": "map-orch-tickets-details",
+              open: ticketsExpanded,
+              onToggle: (e) => setTicketsExpanded(Boolean(e.currentTarget.open)),
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "new-child", children: t("独立子 Worktree（推荐）", "Isolated child worktree") }),
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "current", children: t("复用当前工作区", "Share current workspace") })
+                /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+                  "summary",
+                  {
+                    className: "ms-orch-tickets-summary",
+                    "data-testid": "map-orch-tickets-toggle",
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "ms-orch-tickets-summary-text", "data-testid": "map-orch-tickets-heading", children: summaryHeading }),
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "ms-orch-tickets-summary-cue", children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { children: ticketsExpanded ? t("收起", "Done") : t("调整", "Adjust") }),
+                        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Icon, { name: ticketsExpanded ? "chevron-up" : "chevron-down", size: 14 })
+                      ] })
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-tickets-panel", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-tickets-toolbar", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-ghost is-sm",
+                        "data-testid": "map-orch-select-all",
+                        disabled: launching,
+                        onClick: handleSelectAll,
+                        children: t("全选", "Select all")
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-ghost is-sm",
+                        "data-testid": "map-orch-invert",
+                        disabled: launching,
+                        onClick: handleInvertSelection,
+                        children: t("反选", "Invert")
+                      }
+                    )
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "ms-orch-ticket-picks", children: tickets.map((tk) => {
+                    const checked = selectedKeys.has(tk.ticketKey);
+                    const pickedAgent = ticketAgents[tk.ticketKey] ?? "";
+                    return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-ticket-row", "data-testid": `map-orch-ticket-row-${tk.ticketKey}`, children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("label", { className: "orca-check ms-orch-ticket-check", children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+                          "input",
+                          {
+                            type: "checkbox",
+                            checked,
+                            disabled: launching,
+                            onChange: () => toggleTicket(tk.ticketKey)
+                          }
+                        ),
+                        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "ms-orch-ticket-title", children: [
+                          "#",
+                          tk.ticketKey,
+                          " ",
+                          tk.title,
+                          tk.deps && tk.deps.length > 0 ? ` ← ${tk.deps.map((d) => `#${d}`).join(", ")}` : ""
+                        ] })
+                      ] }),
+                      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
+                        "select",
+                        {
+                          className: "orca-input ms-orch-ticket-agent",
+                          "data-testid": `map-orch-ticket-agent-${tk.ticketKey}`,
+                          "aria-label": t(`工单 #${tk.ticketKey} 的 Worker Agent`, `Worker Agent for ticket #${tk.ticketKey}`),
+                          value: pickedAgent,
+                          disabled: launching || !checked,
+                          onChange: (e) => {
+                            const nextVal = e.target.value;
+                            setTicketAgents((prev) => ({ ...prev, [tk.ticketKey]: nextVal }));
+                          },
+                          children: [
+                            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "", children: t("跟随领队", "Follow Coordinator") }),
+                            pickedAgent && !(catalog?.agents ?? []).some((a) => a.id === pickedAgent) && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: pickedAgent, children: isZh ? `${pickedAgent}（未检测到）` : `${pickedAgent} (not detected)` }),
+                            (catalog?.agents ?? []).map((a) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: a.id, children: formatAgentOptionLabel(a) }, a.id))
+                          ]
+                        }
+                      )
+                    ] }, tk.ticketKey);
+                  }) })
+                ] })
               ]
             }
-          )
-        ] })
-      ] }),
-      catalog && catalog.models.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-orch-grid", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-model", children: t("模型（可选）", "Model (optional)") }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
-            "select",
-            {
-              id: "ms-orch-model",
-              className: "orca-input",
-              value: model,
-              disabled: launching,
-              onChange: (e) => {
-                setModel(e.target.value);
-                setEffort("");
-              },
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "", children: t("跟随 Agent 默认", "Agent default") }),
-                catalog.models.map((m) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: m.id, children: m.label }, m.id))
-              ]
-            }
-          )
-        ] }),
-        selectedModelInfo && selectedModelInfo.efforts.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "orca-field", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("label", { className: "orca-field-label", htmlFor: "ms-orch-effort", children: t("思考强度", "Effort") }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(
-            "select",
-            {
-              id: "ms-orch-effort",
-              className: "orca-input",
-              value: effort,
-              disabled: launching,
-              onChange: (e) => setEffort(e.target.value),
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: "", children: t("模型默认", "Model default") }),
-                selectedModelInfo.efforts.map((ef) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("option", { value: ef.value, children: ef.label }, ef.value))
-              ]
-            }
-          )
-        ] })
-      ] }),
-      error && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "orca-inline-error", role: "alert", "data-testid": "map-orch-error", children: error }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "ms-wr-actions", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
-          "button",
-          {
-            type: "button",
-            className: "ms-btn is-primary",
-            "data-testid": "map-orch-launch-btn",
-            disabled: launching || selectedKeys.size === 0,
-            onClick: () => void handleLaunch(),
-            children: launching ? t("正在拉起领队 Chat…", "Launching Coordinator…") : t("启动编排领队 Chat", "Launch Coordinator Chat")
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("button", { type: "button", className: "ms-btn is-ghost", disabled: launching, onClick: onClose, children: t("取消", "Cancel") })
-      ] })
-    ] });
+          ),
+          error && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "orca-inline-error", role: "alert", "data-testid": "map-orch-error", children: error })
+        ]
+      }
+    );
   }
 
   // packages/mattpocock-deck/src/panel/features/map-v2/MapProfileHeader.tsx
+  var React15 = __toESM(require_react());
+
+  // packages/mattpocock-deck/src/panel/shared/CardMoreMenu.tsx
   var React14 = __toESM(require_react());
   var import_jsx_runtime16 = __toESM(require_jsx_runtime());
+  function CardMoreMenu({
+    items,
+    testId,
+    ariaLabel,
+    title
+  }) {
+    const detailsRef = React14.useRef(null);
+    const [isOpen, setIsOpen] = React14.useState(false);
+    const closeMenu = React14.useCallback(() => {
+      const el = detailsRef.current;
+      if (el) {
+        el.open = false;
+        if (typeof el.removeAttribute === "function") {
+          el.removeAttribute("open");
+        }
+      }
+      setIsOpen(false);
+    }, []);
+    React14.useEffect(() => {
+      if (!isOpen || typeof document === "undefined" || typeof document.addEventListener !== "function") {
+        return;
+      }
+      const handlePointerDown = (ev) => {
+        const el = detailsRef.current;
+        const target = ev.target;
+        if (el && target && typeof el.contains === "function" && el.contains(target)) {
+          return;
+        }
+        closeMenu();
+      };
+      const handleKeyDown = (ev) => {
+        if (ev.key === "Escape") {
+          closeMenu();
+        }
+      };
+      document.addEventListener("pointerdown", handlePointerDown, true);
+      document.addEventListener("keydown", handleKeyDown);
+      return () => {
+        document.removeEventListener("pointerdown", handlePointerDown, true);
+        document.removeEventListener("keydown", handleKeyDown);
+      };
+    }, [closeMenu, isOpen]);
+    if (items.length === 0) return null;
+    return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+      "details",
+      {
+        ref: detailsRef,
+        className: "ms-more-menu",
+        onClick: (e) => e.stopPropagation(),
+        onToggle: (e) => {
+          const nextOpen = Boolean(e.currentTarget.open);
+          setIsOpen(nextOpen);
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            "summary",
+            {
+              className: "ms-btn is-ghost is-icon ms-more-trigger",
+              "data-testid": testId,
+              "aria-label": ariaLabel,
+              title: title ?? ariaLabel,
+              children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Icon, { name: "more-horizontal" })
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "ms-more-popover", role: "menu", children: items.map((item) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            "button",
+            {
+              type: "button",
+              role: "menuitem",
+              className: "ms-more-item",
+              "data-testid": item.testId,
+              disabled: item.disabled,
+              "aria-disabled": item.disabled ? "true" : void 0,
+              title: item.title ?? item.label,
+              onClick: (e) => {
+                e.stopPropagation();
+                if (item.disabled) return;
+                closeMenu();
+                item.onClick();
+              },
+              children: item.label
+            },
+            item.id
+          )) })
+        ]
+      }
+    );
+  }
+
+  // packages/mattpocock-deck/src/panel/features/map-v2/MapProfileHeader.tsx
+  var import_jsx_runtime17 = __toESM(require_jsx_runtime());
   function formatBadgeText(profile) {
     if (profile.badgeKey === null || profile.badgeKey === void 0) return "";
     return profile.badgeEffortId ? `#${profile.badgeEffortId}/${String(profile.badgeKey)}` : `#${String(profile.badgeKey)}`;
@@ -20991,7 +21368,7 @@ ${desc}`;
     onTriggerContainerAction,
     onOrchestrateMap
   }) {
-    const [feedDetailsOpen, setFeedDetailsOpen] = React14.useState(false);
+    const [feedDetailsOpen, setFeedDetailsOpen] = React15.useState(false);
     const isSpec = profile.kind === "spec";
     const badgeText = formatBadgeText(profile);
     const kindText = tr2(isSpec ? "type.spec" : "type.map");
@@ -21000,7 +21377,25 @@ ${desc}`;
     const hasProfileError = Boolean(profile.errorText);
     const showRetry = Boolean(feedFailed || feedPartial);
     const hasFeedAlert = Boolean(liveSyncing || feedFailed || hasProfileError || feedPartial || feed.capped);
-    return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+    const moreItems = [];
+    if (!archived) {
+      moreItems.push({
+        id: "archive",
+        label: tr2("map.archive"),
+        testId: "map-v2-container-archive-btn",
+        title: tr2("map.archiveTitle"),
+        onClick: onOpenContainerArchive
+      });
+    }
+    if (hasSourceUrl) {
+      moreItems.push({
+        id: "open-source",
+        label: tr2("card.openLink"),
+        testId: "map-v2-container-open-btn",
+        onClick: onOpenContainerSource
+      });
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
       "section",
       {
         className: `ms-pixel-card ms-map-header ${isSpec ? "is-spec" : "is-map"}${archived ? " is-archived" : ""}`,
@@ -21008,68 +21403,68 @@ ${desc}`;
         "data-container-kind": profile.kind,
         "data-archived": archived ? "1" : "0",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "ms-pixel-card-hd ms-map-header-top", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "ms-map-header-meta", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-pixel-card-hd ms-map-header-top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-map-header-meta", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
                 "span",
                 {
                   className: `ms-pixel-badge ms-map-kind-badge ${isSpec ? "is-spec" : "is-map"}`,
                   "data-testid": "map-v2-kind-badge",
                   "data-container-kind": profile.kind,
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: `ms-badge-dot is-${profile.kind}`, "aria-hidden": "true" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: `ms-badge-dot is-${profile.kind}`, "aria-hidden": "true" }),
                     kindText
                   ]
                 }
               ),
-              badgeText && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-pixel-num ms-map-badge-key", "data-testid": "map-v2-badge-key", children: badgeText }),
-              archived && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-pixel-badge is-archived", "data-testid": "map-v2-archived-badge", children: locale === "zh" ? "已归档" : "Archived" })
+              badgeText && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-pixel-num ms-map-badge-key", "data-testid": "map-v2-badge-key", children: badgeText }),
+              archived && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-pixel-badge is-archived", "data-testid": "map-v2-archived-badge", children: locale === "zh" ? "已归档" : "Archived" })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "ms-map-header-actions", children: [
-              !archived && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-map-header-actions", children: [
+              !archived ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn is-primary",
+                    "data-testid": "map-v2-container-action-btn",
+                    onClick: onTriggerContainerAction,
+                    children: containerActionLabel
+                  }
+                ),
+                onOrchestrateMap && counts.total > counts.closed && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn is-outline",
+                    "data-testid": "map-v2-orchestrate-btn",
+                    onClick: onOrchestrateMap,
+                    children: locale === "zh" ? "编排此图" : "Orchestrate"
+                  }
+                )
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                 "button",
                 {
                   type: "button",
                   className: "ms-btn is-primary",
-                  "data-testid": "map-v2-container-action-btn",
-                  onClick: onTriggerContainerAction,
-                  children: containerActionLabel
-                }
-              ),
-              !archived && onOrchestrateMap && counts.total > counts.closed && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn",
-                  "data-testid": "map-v2-orchestrate-btn",
-                  onClick: onOrchestrateMap,
-                  children: locale === "zh" ? "编排此图" : "Orchestrate"
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: `ms-btn${archived ? " is-primary" : ""}`,
                   "data-testid": "map-v2-container-archive-btn",
                   title: tr2("map.archiveTitle"),
                   onClick: onOpenContainerArchive,
                   children: tr2("map.archive")
                 }
               ),
-              hasSourceUrl && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
-                "button",
+              moreItems.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                CardMoreMenu,
                 {
-                  type: "button",
-                  className: "ms-btn is-ghost",
-                  "data-testid": "map-v2-container-open-btn",
-                  onClick: onOpenContainerSource,
-                  children: tr2("card.openLink")
+                  items: moreItems,
+                  testId: "map-v2-header-more",
+                  ariaLabel: tr2("card.moreActions"),
+                  title: tr2("card.moreActions")
                 }
               )
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
             "h2",
             {
               className: "ms-pixel-card-title ms-map-header-title",
@@ -21077,25 +21472,33 @@ ${desc}`;
               children: profile.title || badgeText
             }
           ),
-          profile.hasDestination ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "ms-muted-text ms-map-destination", "data-testid": "map-v2-destination", children: profile.destination }) : profile.kind === "map" && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "ms-muted-text ms-map-destination is-empty", "data-testid": "map-v2-destination-empty", children: tr2("list.noDest") }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "ms-map-metrics-block", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "ms-map-counts", "data-testid": "map-v2-counts", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-pixel-badge ms-map-count ms-map-count-total", "data-testid": "map-v2-count-total", children: locale === "zh" ? `总计 ${counts.total}` : `Total ${counts.total}` }),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { className: "ms-pixel-badge ms-map-count", "data-testid": "map-v2-count-ready", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-badge-dot is-ready", "aria-hidden": "true" }),
+          profile.hasDestination && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+            "p",
+            {
+              className: "ms-muted-text ms-map-destination",
+              "data-testid": "map-v2-destination",
+              title: profile.destination,
+              children: profile.destination
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-map-metrics-block", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-map-counts", "data-testid": "map-v2-counts", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-pixel-badge ms-map-count ms-map-count-total", "data-testid": "map-v2-count-total", children: locale === "zh" ? `总计 ${counts.total}` : `Total ${counts.total}` }),
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "ms-pixel-badge ms-map-count", "data-testid": "map-v2-count-ready", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-badge-dot is-ready", "aria-hidden": "true" }),
                 tr2("map.grpTakeable", { n: counts.ready })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { className: "ms-pixel-badge ms-map-count", "data-testid": "map-v2-count-doing", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-badge-dot is-doing", "aria-hidden": "true" }),
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "ms-pixel-badge ms-map-count", "data-testid": "map-v2-count-doing", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-badge-dot is-doing", "aria-hidden": "true" }),
                 tr2("map.grpClaimed", { n: counts.doing })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { className: "ms-pixel-badge ms-map-count", "data-testid": "map-v2-count-blocked", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-badge-dot is-blocked", "aria-hidden": "true" }),
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "ms-pixel-badge ms-map-count", "data-testid": "map-v2-count-blocked", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-badge-dot is-blocked", "aria-hidden": "true" }),
                 tr2("map.grpBlocked", { n: counts.blocked })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-pixel-badge ms-map-count", "data-testid": "map-v2-count-closed", children: tr2("map.grpClosed", { n: counts.closed }) })
+              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-pixel-badge ms-map-count", "data-testid": "map-v2-count-closed", children: tr2("map.grpClosed", { n: counts.closed }) })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
               "div",
               {
                 className: "ms-map-feed-bar",
@@ -21104,8 +21507,8 @@ ${desc}`;
                 "data-feed-source": feedSource,
                 "data-live-syncing": liveSyncing ? "1" : "0",
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-pixel-num", children: tr2("map.progressCap") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "ms-map-progress-track", "data-testid": "map-v2-progress-track", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-pixel-num", children: tr2("map.progressCap") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ms-map-progress-track", "data-testid": "map-v2-progress-track", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                     "div",
                     {
                       className: "ms-map-progress-fill",
@@ -21113,11 +21516,11 @@ ${desc}`;
                       style: { width: `${profile.progressPercent}%` }
                     }
                   ) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-pixel-num", "data-testid": "map-v2-progress-percent", children: `${profile.progressPercent}%` })
+                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-pixel-num", "data-testid": "map-v2-progress-percent", children: `${profile.progressPercent}%` })
                 ]
               }
             ),
-            (segmentsText || hasFeedAlert) && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(
+            hasFeedAlert && /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
               "details",
               {
                 className: "ms-map-feed-details",
@@ -21125,16 +21528,16 @@ ${desc}`;
                 open: feedDetailsOpen,
                 onToggle: (e) => setFeedDetailsOpen(Boolean(e.currentTarget.open)),
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("summary", { className: "ms-map-feed-summary", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: tr2("map.feedDetailsSummary") }),
-                    liveSyncing && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-sync-badge is-loading", "data-testid": "map-v2-live-syncing", children: tr2("map.subCountLoading") }),
-                    feedPartial && !liveSyncing && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-sync-badge is-reconnecting", "data-testid": "map-v2-feed-partial", children: locale === "zh" ? "部分/降级数据" : "Partial / fallback" }),
-                    feed.capped && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-sync-badge is-reconnecting", "data-testid": "map-v2-feed-capped", children: tr2("map.subCountCapped", { n: 1e3 }) }),
-                    (feedFailed || hasProfileError) && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-sync-badge is-degraded", "data-testid": "map-v2-feed-error", role: "alert", children: tr2("map.feedErrorShort") })
+                  /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("summary", { className: "ms-map-feed-summary", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: tr2("map.feedDetailsSummary") }),
+                    liveSyncing && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-sync-badge is-loading", "data-testid": "map-v2-live-syncing", children: tr2("map.subCountLoading") }),
+                    feedPartial && !liveSyncing && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-sync-badge is-reconnecting", "data-testid": "map-v2-feed-partial", children: locale === "zh" ? "部分/降级数据" : "Partial / fallback" }),
+                    feed.capped && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-sync-badge is-reconnecting", "data-testid": "map-v2-feed-capped", children: tr2("map.subCountCapped", { n: 1e3 }) }),
+                    (feedFailed || hasProfileError) && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-sync-badge is-degraded", "data-testid": "map-v2-feed-error", role: "alert", children: tr2("map.feedErrorShort") })
                   ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "ms-map-feed-details-body", children: [
-                    segmentsText && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "ms-pixel-num ms-map-feed-segments", "data-testid": "map-v2-feed-segments", children: segmentsText }),
-                    feedFailed && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-map-feed-details-body", children: [
+                    segmentsText && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-pixel-num ms-map-feed-segments", "data-testid": "map-v2-feed-segments", children: segmentsText }),
+                    feedFailed && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                       Callout,
                       {
                         tone: "danger",
@@ -21145,8 +21548,8 @@ ${desc}`;
                         children: feedErrorMessage || feed.failedMessage
                       }
                     ),
-                    hasProfileError && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Callout, { tone: "danger", title: tr2("map.feedErrorTitle"), testId: "map-v2-profile-error", className: "ms-map-feed-callout", children: profile.errorText }),
-                    showRetry && !feedFailed && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+                    hasProfileError && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Callout, { tone: "danger", title: tr2("map.feedErrorTitle"), testId: "map-v2-profile-error", className: "ms-map-feed-callout", children: profile.errorText }),
+                    showRetry && !feedFailed && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
                       "button",
                       {
                         type: "button",
@@ -21167,8 +21570,8 @@ ${desc}`;
   }
 
   // packages/mattpocock-deck/src/panel/features/map-v2/MapTicketDetailDrawer.tsx
-  var React15 = __toESM(require_react());
-  var import_jsx_runtime17 = __toESM(require_jsx_runtime());
+  var React16 = __toESM(require_react());
+  var import_jsx_runtime18 = __toESM(require_jsx_runtime());
   var SPEC_TRIAGE_LABELS = [
     "needs-triage",
     "needs-info",
@@ -21263,29 +21666,40 @@ ${desc}`;
     locale,
     tr: tr2,
     promptText,
+    actionId = "execute",
     actionLabel,
     actionDisabled,
     onClose,
     onTicketMutated,
     onDeliverPrompt,
-    flashToast
+    flashToast,
+    liveState = null,
+    runtimeInfo = null,
+    onTakeoverRuntime,
+    hasDispatchDraft,
+    worktreeMeta = null,
+    onTicketWorktree,
+    workspaceOverride = null,
+    agentCatalog = null,
+    linkedPR = null,
+    onOpenOrcaChecks
   }) {
-    const [loading, setLoading] = React15.useState(true);
-    const [errorMsg, setErrorMsg] = React15.useState("");
-    const [ticket, setTicket] = React15.useState(null);
-    const [comments, setComments] = React15.useState([]);
-    const [commentDraft, setCommentDraft] = React15.useState("");
-    const [submitting, setSubmitting] = React15.useState(false);
-    const [patching, setPatching] = React15.useState(false);
-    const [newLabelInput, setNewLabelInput] = React15.useState("");
-    const mountedRef = React15.useRef(true);
-    React15.useEffect(() => {
+    const [loading, setLoading] = React16.useState(true);
+    const [errorMsg, setErrorMsg] = React16.useState("");
+    const [ticket, setTicket] = React16.useState(null);
+    const [comments, setComments] = React16.useState([]);
+    const [commentDraft, setCommentDraft] = React16.useState("");
+    const [submitting, setSubmitting] = React16.useState(false);
+    const [patching, setPatching] = React16.useState(false);
+    const [newLabelInput, setNewLabelInput] = React16.useState("");
+    const mountedRef = React16.useRef(true);
+    React16.useEffect(() => {
       mountedRef.current = true;
       return () => {
         mountedRef.current = false;
       };
     }, []);
-    const loadDetail = React15.useCallback(async () => {
+    const loadDetail = React16.useCallback(async () => {
       setLoading(true);
       setErrorMsg("");
       const epoch = api.getSwitchEpoch();
@@ -21304,7 +21718,7 @@ ${desc}`;
       }
       setLoading(false);
     }, [activeCwd, api, scope, ticketKey]);
-    React15.useEffect(() => {
+    React16.useEffect(() => {
       setTicket(null);
       setComments([]);
       setCommentDraft("");
@@ -21314,17 +21728,21 @@ ${desc}`;
     const titleText = ticket && typeof ticket.title === "string" && ticket.title.trim() ? ticket.title.trim() : fallbackTitle;
     const bodyText = ticket && typeof ticket.body === "string" ? ticket.body : "";
     const urlText = ticket && typeof ticket.url === "string" && ticket.url.trim() ? ticket.url.trim() : fallbackUrl;
-    const labels = React15.useMemo(() => normalizeDrawerLabels(ticket?.labels, colorOf), [colorOf, ticket]);
-    const labelLowers = React15.useMemo(() => labels.map((l) => l.name.toLowerCase()), [labels]);
-    const blockedByList = React15.useMemo(
+    const labels = React16.useMemo(() => normalizeDrawerLabels(ticket?.labels, colorOf), [colorOf, ticket]);
+    const labelLowers = React16.useMemo(() => labels.map((l) => l.name.toLowerCase()), [labels]);
+    const blockedByList = React16.useMemo(
       () => normalizeDrawerBlockedBy(ticket?.blockedBy, initialBlockedBy),
       [initialBlockedBy, ticket]
     );
     const stateRaw = ticket && typeof ticket.state === "string" ? ticket.state.trim().toUpperCase() : "";
     const isClosed = stateRaw === "CLOSED" || stateRaw === "MERGED";
-    const isRemoteUrl = /^https?:\/\//i.test(urlText);
+    const remoteIssueUrl = remoteIssueUrlOf(urlText);
+    const linkedPrUrl = remoteIssueUrlOf(linkedPR?.url);
     const semanticTitle = `[#${ticketKey}] ${titleText}`;
-    const handleOpenExternal = React15.useCallback((url) => {
+    const normalizedActionId = actionId.trim() || "execute";
+    const actionKey = isContainerSelf ? `map-container:${ticketKey}:${normalizedActionId}` : `map:${ticketKey}:${normalizedActionId}`;
+    const hasDraft = Boolean(hasDispatchDraft?.(actionKey));
+    const handleOpenExternal = React16.useCallback((url) => {
       host.openExternal(url);
     }, [host]);
     const applyPatch = async (patch, okToast) => {
@@ -21413,7 +21831,111 @@ ${desc}`;
         if (mountedRef.current) setSubmitting(false);
       }
     };
-    return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+    const hideFooter = archived && !promptText.trim();
+    const dispatchDisabled = actionDisabled || !promptText.trim();
+    const footerNode = !hideFooter ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+      SplitDispatchButton,
+      {
+        variant: "primary",
+        label: actionLabel,
+        locale,
+        primaryTestId: "map-v2-detail-action-auto",
+        caretTestId: "map-v2-detail-action-caret",
+        menuTestId: "map-v2-detail-action-menu",
+        ticketKey,
+        disabled: dispatchDisabled,
+        worktreeMeta,
+        liveState,
+        runtimeInfo,
+        onTakeoverRuntime,
+        hasDraft,
+        workspaceOverride,
+        installedAgents: agentCatalog?.available ? agentCatalog.agents : [],
+        defaultAgent: agentCatalog?.defaultAgent,
+        effectiveAgent: agentCatalog?.effectiveAgent,
+        effectiveSource: agentCatalog?.effectiveSource,
+        onQuickDispatch: () => {
+          if (dispatchDisabled) return;
+          void onDeliverPrompt(promptText, {
+            mode: "auto",
+            label: `[#${ticketKey}] ${actionLabel}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey,
+            actionKey,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+          });
+        },
+        onForceNewTerminal: () => {
+          if (dispatchDisabled) return;
+          void onDeliverPrompt(promptText, {
+            mode: "new-session",
+            label: `[#${ticketKey}] ${actionLabel}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey,
+            actionKey,
+            forceNewTerminal: true,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+          });
+        },
+        onConfirmDispatch: () => {
+          if (dispatchDisabled) return;
+          void onDeliverPrompt(promptText, {
+            mode: "auto",
+            label: `[#${ticketKey}] ${actionLabel}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey,
+            actionKey,
+            forceConfirm: true,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+          });
+        },
+        onDispatchWithAgent: (chosenAgent) => {
+          if (dispatchDisabled) return;
+          void onDeliverPrompt(promptText, {
+            mode: "new-session",
+            strategy: "new-terminal",
+            agent: chosenAgent,
+            label: `[#${ticketKey}] ${actionLabel}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey,
+            actionKey,
+            forceNewTerminal: true,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
+          });
+        },
+        onTicketWorktree: (wtOpts) => {
+          if (dispatchDisabled) return;
+          if (onTicketWorktree) {
+            void onTicketWorktree({
+              ticketKey,
+              title: titleText,
+              prompt: promptText,
+              cwd: activeCwd,
+              actionKey,
+              ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {},
+              ...wtOpts?.createCopy ? { createCopy: true } : {}
+            });
+            return;
+          }
+          void onDeliverPrompt(promptText, {
+            strategy: "ticket-worktree",
+            mode: "new-session",
+            label: `[#${ticketKey}] ${actionLabel}`,
+            title: titleText,
+            cwd: activeCwd,
+            ticketKey,
+            actionKey,
+            ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {},
+            ...wtOpts?.createCopy ? { createCopy: true } : {}
+          });
+        }
+      }
+    ) : void 0;
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
       DetailShell,
       {
         as: "aside",
@@ -21425,12 +21947,34 @@ ${desc}`;
         backTestId: "map-v2-detail-close-btn",
         backLabel: `← ${tr2("list.back")}`,
         onBack: onClose,
-        headerLeading: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: `ms-pixel-badge ${containerKind === "spec" ? "is-spec" : "is-map"}`, children: `#${ticketKey}` }),
-          stateRaw && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: `ms-pixel-badge ${isClosed ? "" : "is-ready"}`, children: isClosed ? tr2("card.closedSeal") : tr2("card.openState") })
+        footer: footerNode,
+        headerLeading: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: `ms-pixel-badge ${containerKind === "spec" ? "is-spec" : "is-map"}`, children: `#${ticketKey}` }),
+          stateRaw && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: `ms-pixel-badge ${isClosed ? "" : "is-ready"}`, children: isClosed ? tr2("card.closedSeal") : tr2("card.openState") }),
+          linkedPR && (linkedPrUrl ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-detail-pr-badge",
+              "data-testid": "map-v2-detail-linked-pr",
+              title: linkedPrUrl,
+              onClick: () => host.openExternal(linkedPrUrl),
+              children: linkedPR.label
+            }
+          ) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-detail-pr-badge", "data-testid": "map-v2-detail-linked-pr", title: linkedPR.url || linkedPR.label, children: linkedPR.label }))
         ] }),
-        headerTrailing: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
-          !archived && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+        headerTrailing: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
+          linkedPR && onOpenOrcaChecks && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-btn is-outline ms-detail-checks-btn",
+              "data-testid": "map-v2-detail-orca-checks-btn",
+              onClick: () => void onOpenOrcaChecks(),
+              children: "Orca Checks"
+            }
+          ),
+          !archived && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             "button",
             {
               type: "button",
@@ -21444,14 +21988,14 @@ ${desc}`;
               children: isClosed ? tr2("detail.reopenBtn") : tr2("detail.closeBtn")
             }
           ),
-          urlText && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+          urlText && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
             "button",
             {
               type: "button",
               className: "ms-btn is-ghost",
               "data-testid": "map-v2-detail-open-source",
               onClick: () => {
-                if (isRemoteUrl) host.openExternal(urlText);
+                if (remoteIssueUrl) host.openExternal(remoteIssueUrl);
                 else host.openFile(urlText);
               },
               children: tr2("detail.viewOnTracker")
@@ -21459,71 +22003,21 @@ ${desc}`;
           )
         ] }),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("h3", { className: "ms-detail-title", "data-testid": "map-v2-detail-title", children: titleText }),
-          errorMsg && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ms-error-card ms-map-profile-error", "data-testid": "map-v2-detail-error", role: "alert", children: errorMsg }),
-          blockedByList.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-detail-blocked-row", "data-testid": "map-v2-detail-blocked-by", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-pixel-num", children: tr2("detail.blockedPrefix") }),
-            blockedByList.map((b) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: `ms-pixel-chip ${b.state === "closed" ? "" : "is-blocked"}`, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("h3", { className: "ms-detail-title", "data-testid": "map-v2-detail-title", children: titleText }),
+          errorMsg && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ms-error-card ms-map-profile-error", "data-testid": "map-v2-detail-error", role: "alert", children: errorMsg }),
+          blockedByList.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ms-detail-blocked-row", "data-testid": "map-v2-detail-blocked-by", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-pixel-num", children: tr2("detail.blockedPrefix") }),
+            blockedByList.map((b) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: `ms-pixel-chip ${b.state === "closed" ? "" : "is-blocked"}`, children: [
               "#",
               b.key,
               b.title ? ` ${b.title}` : "",
               b.state ? ` (${b.state})` : ""
             ] }, b.key))
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ms-detail-body-card", "data-testid": "map-v2-detail-body", children: loading && !ticket ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-muted-text", children: tr2("list.loading") }) : bodyText.trim() ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(SafeMarkdown, { md: bodyText, onOpenExternalUrl: handleOpenExternal }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-muted-text", children: tr2("detail.noBody") }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-detail-actions-bar", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-primary",
-                "data-testid": "map-v2-detail-action-auto",
-                disabled: actionDisabled || !promptText,
-                onClick: () => void onDeliverPrompt(promptText, {
-                  mode: "auto",
-                  label: `[#${ticketKey}] ${actionLabel}`,
-                  title: semanticTitle,
-                  cwd: activeCwd
-                }),
-                children: actionLabel
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "map-v2-detail-action-context",
-                disabled: actionDisabled || !promptText,
-                onClick: () => void onDeliverPrompt(promptText, {
-                  mode: "context",
-                  label: `[#${ticketKey}] ${actionLabel}`,
-                  title: semanticTitle,
-                  cwd: activeCwd
-                }),
-                children: tr2("card.context")
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "map-v2-detail-action-new",
-                disabled: actionDisabled || !promptText,
-                onClick: () => void onDeliverPrompt(promptText, {
-                  mode: "new-session",
-                  label: `[#${ticketKey}] ${actionLabel}`,
-                  title: semanticTitle,
-                  cwd: activeCwd
-                }),
-                children: tr2("card.newSession")
-              }
-            )
-          ] }),
-          (labels.length > 0 || !archived) && /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-detail-labels-panel", children: [
-            labels.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ms-detail-label-chips", children: labels.map((lbl) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "ms-pixel-chip", "data-testid": `map-v2-detail-label-${lbl.name}`, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ms-detail-body-card", "data-testid": "map-v2-detail-body", children: loading && !ticket ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-muted-text", children: tr2("list.loading") }) : bodyText.trim() ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(SafeMarkdown, { md: bodyText, onOpenExternalUrl: handleOpenExternal }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-muted-text", children: tr2("detail.noBody") }) }),
+          (labels.length > 0 || !archived) && /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ms-detail-labels-panel", children: [
+            labels.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ms-detail-label-chips", children: labels.map((lbl) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ms-pixel-chip", "data-testid": `map-v2-detail-label-${lbl.name}`, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                 "span",
                 {
                   className: "ms-label-dot",
@@ -21531,8 +22025,8 @@ ${desc}`;
                   style: { background: lbl.color ? `#${lbl.color}` : "var(--ms-primary)" }
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: lbl.name }),
-              !archived && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: lbl.name }),
+              !archived && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                 "button",
                 {
                   type: "button",
@@ -21548,9 +22042,9 @@ ${desc}`;
                 }
               )
             ] }, lbl.name)) }),
-            !archived && !isContainerSelf && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ms-detail-triage-switcher", "data-testid": "map-v2-detail-stage-switcher", children: containerKind === "spec" ? SPEC_TRIAGE_LABELS.map((triageLabel) => {
+            !archived && !isContainerSelf && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ms-detail-triage-switcher", "data-testid": "map-v2-detail-stage-switcher", children: containerKind === "spec" ? SPEC_TRIAGE_LABELS.map((triageLabel) => {
               const active = labelLowers.includes(triageLabel);
-              return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+              return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                 "button",
                 {
                   type: "button",
@@ -21562,10 +22056,10 @@ ${desc}`;
                 },
                 triageLabel
               );
-            }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+            }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
               MAP_WAYFINDER_LABELS.map((wfLabel) => {
                 const active = labelLowers.includes(wfLabel);
-                return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                   "button",
                   {
                     type: "button",
@@ -21580,7 +22074,7 @@ ${desc}`;
               }),
               MAP_TRIAGE_FALLBACK_LABELS.map((triageLabel) => {
                 const active = labelLowers.includes(triageLabel);
-                return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                   "button",
                   {
                     type: "button",
@@ -21594,7 +22088,7 @@ ${desc}`;
                 );
               })
             ] }) }),
-            !archived && /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+            !archived && /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
               "form",
               {
                 className: "ms-detail-add-label-form",
@@ -21603,7 +22097,7 @@ ${desc}`;
                   handleAddCustomLabel();
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                     "input",
                     {
                       type: "text",
@@ -21614,7 +22108,7 @@ ${desc}`;
                       placeholder: tr2("detail.addLabelPlaceholder")
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
                     "button",
                     {
                       type: "button",
@@ -21632,11 +22126,11 @@ ${desc}`;
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-detail-comments-section", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("strong", { className: "ms-detail-section-title", children: tr2("detail.commentsTitle", { n: comments.length }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ms-detail-comments-list", "data-testid": "map-v2-detail-comments", children: comments.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "ms-muted-text", children: tr2("detail.noComments") }) : comments.map((cmt, idx) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "ms-comment-card", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ms-pixel-num ms-comment-meta", children: `@${cmt.author}${cmt.createdAt ? ` · ${cmt.createdAt.slice(0, 16)}` : ""}` }),
-              /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ms-detail-comments-section", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("strong", { className: "ms-detail-section-title", children: tr2("detail.commentsTitle", { n: comments.length }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ms-detail-comments-list", "data-testid": "map-v2-detail-comments", children: comments.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-muted-text", children: tr2("detail.noComments") }) : comments.map((cmt, idx) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ms-comment-card", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ms-pixel-num ms-comment-meta", children: `@${cmt.author}${cmt.createdAt ? ` · ${cmt.createdAt.slice(0, 16)}` : ""}` }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                 SafeMarkdown,
                 {
                   md: cmt.body,
@@ -21645,7 +22139,7 @@ ${desc}`;
                 }
               )
             ] }, `${idx}-${cmt.createdAt}`)) }),
-            /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
               "form",
               {
                 className: "ms-comment-form",
@@ -21654,7 +22148,7 @@ ${desc}`;
                   void handleSubmitComment();
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                     "textarea",
                     {
                       className: "ms-textarea",
@@ -21671,7 +22165,7 @@ ${desc}`;
                       placeholder: tr2("detail.cmtPlaceholder")
                     }
                   ),
-                  /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "ms-comment-form-actions", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ms-comment-form-actions", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
                     "button",
                     {
                       type: "submit",
@@ -21691,10 +22185,10 @@ ${desc}`;
   }
 
   // packages/mattpocock-deck/src/panel/features/map-v2/TicketCardWall.tsx
-  var React16 = __toESM(require_react());
+  var React17 = __toESM(require_react());
 
   // packages/mattpocock-deck/src/panel/features/map-v2/MapTicketCard.tsx
-  var import_jsx_runtime18 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime19 = __toESM(require_jsx_runtime());
   function resolveTagColorHex(rawColor, colorOf, label) {
     const direct = normalizeColor(rawColor);
     if (direct) return `#${direct}`;
@@ -21709,13 +22203,14 @@ ${desc}`;
     lit,
     onFocusBlocker,
     liveState = null,
+    runtimeInfo = null,
+    onTakeoverRuntime,
     hasDraft = false,
     worktreeMeta = null,
     workspaceOverride = null,
-    onSaveWorkspaceOverride,
-    onResetWorkspaceOverride,
     agentCatalog = null
   }) {
+    const isZh = locale !== "en";
     const isClosed = Boolean(card.closed);
     const actionDisabled = Boolean(card.actionGate?.disabled);
     const actionTip = card.actionGate?.tip || "";
@@ -21737,7 +22232,7 @@ ${desc}`;
         onClick: () => card.onOpen?.()
       }
     ];
-    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
       "article",
       {
         id: card.cardId ?? void 0,
@@ -21747,37 +22242,65 @@ ${desc}`;
         "data-ticket-status": facts.status,
         "data-ticket-action": card.action || "execute",
         "data-lit": lit ? "1" : "0",
+        onClick: () => card.onCard?.(),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ms-pixel-card-hd ms-map-card-hd", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ms-map-card-hd-leading", children: [
-              card.noText && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-pixel-num ms-map-card-no", "data-testid": `map-v2-card-no-${rowKey}`, children: card.noText }),
-              card.bugCorner && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-pixel-chip is-bug", "data-testid": `map-v2-card-bug-${rowKey}`, children: tr2("card.bug") }),
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: statusBadgeClass, "data-testid": `map-v2-card-status-${rowKey}`, children: [
-                !isClosed && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: `ms-badge-dot is-${facts.status}`, "aria-hidden": "true" }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "ms-pixel-card-hd ms-map-card-hd", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "ms-map-card-hd-leading", children: [
+              card.noText && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "ms-pixel-num ms-map-card-no", "data-testid": `map-v2-card-no-${rowKey}`, children: card.noText }),
+              card.bugCorner && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "ms-pixel-chip is-bug", "data-testid": `map-v2-card-bug-${rowKey}`, children: tr2("card.bug") }),
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: statusBadgeClass, "data-testid": `map-v2-card-status-${rowKey}`, children: [
+                !isClosed && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: `ms-badge-dot is-${facts.status}`, "aria-hidden": "true" }),
                 statusText
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ms-map-card-hd-trailing", children: [
-              card.claimedBy && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-pixel-chip", "data-testid": `map-v2-card-claimed-${rowKey}`, children: tr2("card.claimedBy", { n: card.claimedBy }) }),
-              card.updatedText && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-pixel-num", children: tr2("card.updated", { n: card.updatedText }) })
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "ms-map-card-hd-trailing", children: [
+              runtimeInfo && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-runtime-pill",
+                  "data-testid": `map-v2-card-runtime-${rowKey}`,
+                  "data-runtime-state": runtimeInfo.state,
+                  title: isZh ? "点击定位或接管当前运行态会话" : "Click to focus or take over active runtime session",
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    void onTakeoverRuntime?.(runtimeInfo);
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                      "span",
+                      {
+                        className: `ms-badge-dot is-runtime-${runtimeInfo.state}${runtimeInfo.state === "gate" || runtimeInfo.state === "working" ? " is-pulse" : ""}`,
+                        "aria-hidden": "true"
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: tr2(`wr.runtime.${runtimeInfo.state}`) })
+                  ]
+                }
+              ),
+              card.claimedBy && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "ms-pixel-chip", "data-testid": `map-v2-card-claimed-${rowKey}`, children: tr2("card.claimedBy", { n: card.claimedBy }) }),
+              card.updatedText && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "ms-pixel-num", children: tr2("card.updated", { n: card.updatedText }) })
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             "button",
             {
               type: "button",
               className: "ms-pixel-card-title ms-map-card-title-btn",
               "data-testid": `map-v2-card-open-${rowKey}`,
-              onClick: () => card.onCard?.(),
+              onClick: (e) => {
+                e.stopPropagation();
+                card.onCard?.();
+              },
               children: card.title || card.noText
             }
           ),
-          Array.isArray(card.tags) && card.tags.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "ms-map-card-tags", children: card.tags.map((tag, idx) => {
+          Array.isArray(card.tags) && card.tags.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "ms-map-card-tags", children: card.tags.map((tag, idx) => {
             const labelText = tag.text || "";
             if (!labelText) return null;
             const dotColor = resolveTagColorHex(tag.color, card.colorOf, labelText);
-            return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ms-pixel-chip ms-map-tag", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+            return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "ms-pixel-chip ms-map-tag", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
                 "span",
                 {
                   className: "ms-label-dot",
@@ -21785,10 +22308,10 @@ ${desc}`;
                   style: { background: dotColor }
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: labelText })
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: labelText })
             ] }, `${labelText}-${idx}`);
           }) }),
-          card.blockedBy && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          card.blockedBy && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
             Callout,
             {
               tone: "warning",
@@ -21796,16 +22319,19 @@ ${desc}`;
               icon: null,
               className: "ms-map-blocked-seal",
               testId: `map-v2-card-blocked-${rowKey}`,
-              children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+              children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
                 "button",
                 {
                   type: "button",
                   className: "ms-map-blocked-seal-btn",
-                  onClick: () => onFocusBlocker?.(card.blockedBy?.cardId ?? null),
+                  onClick: (e) => {
+                    e.stopPropagation();
+                    onFocusBlocker?.(card.blockedBy?.cardId ?? null);
+                  },
                   title: card.blockedBy.title || void 0,
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: tr2("card.blockedSeal", { n: `#${card.blockedBy.no || ""}` }) }),
-                    card.blockedBy.title && /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "ms-map-seal-title", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: tr2("card.blockedSeal", { n: `#${card.blockedBy.no || ""}` }) }),
+                    card.blockedBy.title && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "ms-map-seal-title", children: [
                       " ",
                       card.blockedBy.title
                     ] })
@@ -21814,95 +22340,99 @@ ${desc}`;
               )
             }
           ),
-          card.blocksChip && /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+          card.blocksChip && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
             "div",
             {
               className: "ms-map-blocks-chip",
               "data-testid": `map-v2-card-blocks-${rowKey}`,
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: tr2("card.blockerIs") }),
-                /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: `#${card.blocksChip.no || ""}` }),
-                card.blocksChip.title && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "ms-map-ellipsis-text", children: card.blocksChip.title })
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: tr2("card.blockerIs") }),
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: `#${card.blocksChip.no || ""}` }),
+                card.blocksChip.title && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "ms-map-ellipsis-text", children: card.blocksChip.title })
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "ms-map-card-actions", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-              SplitDispatchButton,
-              {
-                variant: "outline",
-                label: actionLabel,
-                locale,
-                primaryTestId: `map-v2-card-main-${rowKey}`,
-                caretTestId: `map-v2-card-caret-${rowKey}`,
-                menuTestId: `map-v2-card-menu-${rowKey}`,
-                ticketKey: rowKey,
-                worktreeMeta,
-                disabled: actionDisabled,
-                title: actionTip || actionLabel,
-                liveState,
-                hasDraft,
-                workspaceOverride,
-                installedAgents: agentCatalog?.available ? agentCatalog.agents : [],
-                defaultAgent: agentCatalog?.defaultAgent,
-                effectiveAgent: agentCatalog?.effectiveAgent,
-                effectiveSource: agentCatalog?.effectiveSource,
-                extraItems,
-                onQuickDispatch: () => {
-                  if (!actionDisabled) card.onMain?.();
-                },
-                onForceNewTerminal: () => {
-                  if (!actionDisabled) card.onNew?.();
-                },
-                onDispatchWithAgent: card.onDispatchWithAgent ? (chosenAgent) => {
-                  if (!actionDisabled) card.onDispatchWithAgent?.(chosenAgent);
-                } : void 0,
-                onTicketWorktree: card.onWorktree ? (wtOpts) => {
-                  if (!actionDisabled) card.onWorktree?.(wtOpts);
-                } : void 0,
-                onConfirmDispatch: () => {
-                  if (!actionDisabled) (card.onConfirm ?? card.onMain)?.();
-                },
-                onSaveWorkspaceOverride,
-                onResetWorkspaceOverride
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost ms-map-card-btn-detail",
-                "data-testid": `map-v2-card-detail-${rowKey}`,
-                onClick: () => card.onCard?.(),
-                children: tr2("card.detail")
-              }
-            )
-          ] })
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+            "div",
+            {
+              className: "ms-map-card-actions",
+              onClick: (e) => e.stopPropagation(),
+              children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                SplitDispatchButton,
+                {
+                  variant: "outline",
+                  label: actionLabel,
+                  locale,
+                  primaryTestId: `map-v2-card-main-${rowKey}`,
+                  caretTestId: `map-v2-card-caret-${rowKey}`,
+                  menuTestId: `map-v2-card-menu-${rowKey}`,
+                  ticketKey: rowKey,
+                  worktreeMeta,
+                  disabled: actionDisabled,
+                  title: actionTip || actionLabel,
+                  liveState,
+                  runtimeInfo,
+                  onTakeoverRuntime,
+                  hasDraft,
+                  workspaceOverride,
+                  installedAgents: agentCatalog?.available ? agentCatalog.agents : [],
+                  defaultAgent: agentCatalog?.defaultAgent,
+                  effectiveAgent: agentCatalog?.effectiveAgent,
+                  effectiveSource: agentCatalog?.effectiveSource,
+                  extraItems,
+                  onQuickDispatch: () => {
+                    if (!actionDisabled) card.onMain?.();
+                  },
+                  onForceNewTerminal: () => {
+                    if (!actionDisabled) card.onNew?.();
+                  },
+                  onDispatchWithAgent: card.onDispatchWithAgent ? (chosenAgent) => {
+                    if (!actionDisabled) card.onDispatchWithAgent?.(chosenAgent);
+                  } : void 0,
+                  onTicketWorktree: card.onWorktree ? (wtOpts) => {
+                    if (!actionDisabled) card.onWorktree?.(wtOpts);
+                  } : void 0,
+                  onConfirmDispatch: () => {
+                    if (!actionDisabled) (card.onConfirm ?? card.onMain)?.();
+                  }
+                }
+              )
+            }
+          )
         ]
       }
     );
   }
 
   // packages/mattpocock-deck/src/panel/features/map-v2/TicketCardWall.tsx
-  var import_jsx_runtime19 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime20 = __toESM(require_jsx_runtime());
+  function lookupKeyed2(map, rawKey) {
+    if (!map || !rawKey) return null;
+    const direct = map.get(rawKey);
+    if (direct !== void 0) return direct;
+    const stripped = rawKey.trim().replace(/^#/, "");
+    if (!stripped) return null;
+    const normalized = /^\d+$/.test(stripped) ? String(Number(stripped)) : stripped.toLowerCase();
+    return map.get(stripped) ?? map.get(normalized) ?? null;
+  }
   function TicketCardWall({
     model,
     locale,
     tr: tr2,
     liveTicketStates,
+    liveTicketRuntimeMap,
+    onTakeoverTicketRuntime,
     hasDispatchDraft,
     worktreeMeta = null,
     workspaceOverride,
-    onSaveWorkspaceOverride,
-    onResetWorkspaceOverride,
     agentCatalog = null
   }) {
-    const [litCardId, setLitCardId] = React16.useState(null);
-    const orderedFacts = React16.useMemo(
+    const [litCardId, setLitCardId] = React17.useState(null);
+    const orderedFacts = React17.useMemo(
       () => model.board.open.concat(model.board.closed),
       [model.board.open, model.board.closed]
     );
-    const handleFocusBlocker = React16.useCallback((blockerCardId) => {
+    const handleFocusBlocker = React17.useCallback((blockerCardId) => {
       if (!blockerCardId) return;
       setLitCardId((prev) => {
         const next = prev === blockerCardId ? null : blockerCardId;
@@ -21916,9 +22446,9 @@ ${desc}`;
       });
     }, []);
     if (model.feed.empty || model.cards.sequence.length === 0) {
-      return /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "ms-empty-state ms-map-empty-wall", "data-testid": "map-v2-empty-wall", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "ms-muted-text ms-map-empty-text", children: tr2(model.profile.kind === "spec" ? "map.specSubCount" : "map.subCount", { n: 0, c: 0 }) }) });
+      return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "ms-empty-state ms-map-empty-wall", "data-testid": "map-v2-empty-wall", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-muted-text ms-map-empty-text", children: tr2(model.profile.kind === "spec" ? "map.specSubCount" : "map.subCount", { n: 0, c: 0 }) }) });
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
       "div",
       {
         className: "ms-map-wall",
@@ -21930,7 +22460,7 @@ ${desc}`;
           const reactKey = card.cardId || facts.rowKey || String(idx);
           const ticketKey = facts.rowKey || (facts.number !== null ? String(facts.number) : "");
           const actionKey = `map:${ticketKey}:${facts.action}`;
-          return /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
             MapTicketCard,
             {
               card,
@@ -21939,16 +22469,12 @@ ${desc}`;
               tr: tr2,
               lit: Boolean(card.cardId && litCardId === card.cardId),
               onFocusBlocker: handleFocusBlocker,
-              liveState: ticketKey ? (() => {
-                const stripped = ticketKey.trim().replace(/^#/, "");
-                const normalized = /^\d+$/.test(stripped) ? String(Number(stripped)) : stripped.toLowerCase();
-                return liveTicketStates?.get(ticketKey) ?? (normalized ? liveTicketStates?.get(normalized) : void 0) ?? null;
-              })() : null,
+              liveState: lookupKeyed2(liveTicketStates, ticketKey),
+              runtimeInfo: lookupKeyed2(liveTicketRuntimeMap, ticketKey),
+              onTakeoverRuntime: onTakeoverTicketRuntime,
               hasDraft: Boolean(hasDispatchDraft?.(actionKey)),
               worktreeMeta,
               workspaceOverride,
-              onSaveWorkspaceOverride,
-              onResetWorkspaceOverride,
               agentCatalog
             },
             reactKey
@@ -22916,6 +23442,7 @@ ${desc}`;
     if (container.kind === "spec") {
       if (total === 0) {
         return {
+          id: "spec-split",
           label: locale === "zh" ? "拆票" : "Split",
           prompt: renderPrompt2("specSplit", { url: itemRef }),
           title
@@ -22923,12 +23450,14 @@ ${desc}`;
       }
       if (closed >= total) {
         return {
+          id: "spec-complete",
           label: locale === "zh" ? "核对完成" : "Verify & Complete",
           prompt: renderPrompt2("specComplete", { url: itemRef, closed, total }),
           title
         };
       }
       return {
+        id: "spec-execute",
         label: locale === "zh" ? "推进规格" : "Execute Spec",
         prompt: renderPrompt2("specExecute", { url: itemRef }),
         title
@@ -22936,12 +23465,14 @@ ${desc}`;
     }
     if (total > 0 && closed >= total) {
       return {
+        id: "map-complete",
         label: locale === "zh" ? "核对收尾" : "Complete Map",
         prompt: renderPrompt2("complete", { url: itemRef, closed, total }),
         title
       };
     }
     return {
+      id: "map-execute",
       label: locale === "zh" ? "推进地图" : "Advance Map",
       prompt: `/wayfinder ${itemRef}
 
@@ -22951,7 +23482,7 @@ ${renderPrompt2("mapExecute")}`,
   }
 
   // packages/mattpocock-deck/src/panel/features/map-v2/index.tsx
-  var import_jsx_runtime20 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime21 = __toESM(require_jsx_runtime());
   async function copyTextSafe(text2) {
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -23010,6 +23541,13 @@ ${renderPrompt2("mapExecute")}`,
     }
     return out;
   }
+  function lookupKeyed3(map, rawKey) {
+    if (!map || !rawKey) return null;
+    const direct = map.get(rawKey);
+    if (direct !== void 0) return direct;
+    const norm = normalizeTicketKey(rawKey);
+    return norm ? map.get(norm) ?? null : null;
+  }
   function MapV2Feature({
     store,
     api,
@@ -23024,36 +23562,38 @@ ${renderPrompt2("mapExecute")}`,
     deliverPrompt,
     navigateTab,
     liveTicketStates,
+    liveTicketRuntimeMap,
+    onTakeoverTicketRuntime,
     hasDispatchDraft,
     workspaceOverride,
-    onSaveWorkspaceOverride,
-    onResetWorkspaceOverride,
     worktreeMeta,
     onTicketWorktree,
     agentCatalog
   }) {
     const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd));
     const draft = useClientStore(store, (s) => store.getWorkspaceDraft(activeCwd));
-    const rootRef = React17.useRef(null);
-    const savedScrollTopRef = React17.useRef(0);
-    const prevDetailOpenRef = React17.useRef(false);
-    const containers = React17.useMemo(() => extractContainersFromBucket(bucket), [bucket]);
-    const partitioned = React17.useMemo(
+    const workRoute = useClientStore(store, (s) => s.view.workRoute);
+    const rootRef = React18.useRef(null);
+    const savedScrollTopRef = React18.useRef(0);
+    const prevOverlayOpenRef = React18.useRef(false);
+    const prevBucketRevRef = React18.useRef(null);
+    const containers = React18.useMemo(() => extractContainersFromBucket(bucket), [bucket]);
+    const partitioned = React18.useMemo(
       () => partitionContainersByArchiveState(containers),
       [containers]
     );
-    const colorOf = React17.useMemo(() => buildColorMapForModel(bucket), [bucket]);
+    const colorOf = React18.useMemo(() => buildColorMapForModel(bucket), [bucket]);
     const canonCwd = canonicalizeWorkspaceCwd(activeCwd) || activeCwd;
-    const [archiveModeByCwd, setArchiveModeByCwd] = React17.useState({});
-    const [selectedByCwdAndMode, setSelectedByCwdAndMode] = React17.useState({});
-    const [refreshNonce, setRefreshNonce] = React17.useState(0);
-    const [drawerTarget, setDrawerTarget] = React17.useState(null);
-    const [fetchState, setFetchState] = React17.useState(null);
-    const [orchSheetOpen, setOrchSheetOpen] = React17.useState(false);
-    const loadSeqRef = React17.useRef(0);
-    const mountedRef = React17.useRef(true);
-    const syncedClosedRef = React17.useRef(/* @__PURE__ */ new Set());
-    React17.useEffect(() => {
+    const [archiveModeByCwd, setArchiveModeByCwd] = React18.useState({});
+    const [selectedByCwdAndMode, setSelectedByCwdAndMode] = React18.useState({});
+    const [refreshNonce, setRefreshNonce] = React18.useState(0);
+    const [drawerTarget, setDrawerTarget] = React18.useState(null);
+    const [fetchState, setFetchState] = React18.useState(null);
+    const [orchSheetOpen, setOrchSheetOpen] = React18.useState(false);
+    const loadSeqRef = React18.useRef(0);
+    const mountedRef = React18.useRef(true);
+    const syncedClosedRef = React18.useRef(/* @__PURE__ */ new Set());
+    React18.useEffect(() => {
       mountedRef.current = true;
       return () => {
         mountedRef.current = false;
@@ -23061,8 +23601,17 @@ ${renderPrompt2("mapExecute")}`,
         api.abortDomain("map-v2-detail");
       };
     }, [api]);
+    const bucketRev = bucket?.rev ?? 0;
+    React18.useEffect(() => {
+      if (!activeCwd || bucketRev <= 0) return;
+      const prev = prevBucketRevRef.current;
+      if (prev && prev.cwd === activeCwd && prev.rev !== bucketRev) {
+        setRefreshNonce((n) => n + 1);
+      }
+      prevBucketRevRef.current = { cwd: activeCwd, rev: bucketRev };
+    }, [activeCwd, bucketRev]);
     const draftContainerKey = readDraftContainerKey(draft);
-    const draftMatchedContainer = React17.useMemo(
+    const draftMatchedContainer = React18.useMemo(
       () => findContainerByDraftKey(containers, draftContainerKey),
       [containers, draftContainerKey]
     );
@@ -23070,39 +23619,33 @@ ${renderPrompt2("mapExecute")}`,
     const visibleContainers = archiveMode === "archived" ? partitioned.archived : partitioned.active;
     const selectionScopeKey = `${canonCwd}:${archiveMode}`;
     const localSelectedId = selectedByCwdAndMode[selectionScopeKey] ?? null;
-    const selectedContainerId = React17.useMemo(() => {
+    const selectedContainerId = React18.useMemo(() => {
       if (draftMatchedContainer && visibleContainers.some((c) => c.id === draftMatchedContainer.id)) {
         return draftMatchedContainer.id;
       }
       return resolveSelectedContainerId(visibleContainers, localSelectedId, draftContainerKey);
     }, [draftContainerKey, draftMatchedContainer, localSelectedId, visibleContainers]);
-    const selectedContainer = React17.useMemo(
+    const selectedContainer = React18.useMemo(
       () => visibleContainers.find((c) => c.id === selectedContainerId) ?? null,
       [selectedContainerId, visibleContainers]
     );
     const activeDetail = drawerTarget && drawerTarget.cwd === activeCwd ? drawerTarget : null;
-    const getMainScrollContainer = React17.useCallback(() => {
+    const getMainScrollContainer = React18.useCallback(() => {
       const root = rootRef.current;
       if (!root || typeof root.closest !== "function") return null;
       return root.closest(".ms-main");
     }, []);
-    const captureWallScroll = React17.useCallback(() => {
+    const captureWallScroll = React18.useCallback(() => {
       const mainEl = getMainScrollContainer();
       if (mainEl && typeof mainEl.scrollTop === "number") {
         savedScrollTopRef.current = mainEl.scrollTop;
       }
     }, [getMainScrollContainer]);
-    React17.useEffect(() => {
-      const isOpen = Boolean(activeDetail);
-      const mainEl = getMainScrollContainer();
-      if (isOpen && !prevDetailOpenRef.current) {
-        if (mainEl) mainEl.scrollTop = 0;
-      } else if (!isOpen && prevDetailOpenRef.current) {
-        if (mainEl) mainEl.scrollTop = savedScrollTopRef.current;
-      }
-      prevDetailOpenRef.current = isOpen;
-    }, [activeDetail, getMainScrollContainer]);
-    React17.useEffect(() => {
+    React18.useEffect(() => {
+      setDrawerTarget(null);
+      setOrchSheetOpen(false);
+    }, [activeCwd, selectedContainerId]);
+    React18.useEffect(() => {
       if (!activeCwd || !draftMatchedContainer) return;
       const targetMode = draftMatchedContainer.state === "closed" ? "archived" : "active";
       const nextScopeKey = `${canonCwd}:${targetMode}`;
@@ -23112,10 +23655,7 @@ ${renderPrompt2("mapExecute")}`,
         store.updateWorkspaceDraft(activeCwd, { selectedContainerKey: "" });
       }
     }, [activeCwd, canonCwd, draftMatchedContainer, store]);
-    React17.useEffect(() => {
-      setDrawerTarget(null);
-    }, [activeCwd, selectedContainerId]);
-    const runTwoPhaseLoad = React17.useCallback(async (targetCwd, container, skipProjection) => {
+    const runTwoPhaseLoad = React18.useCallback(async (targetCwd, container, skipProjection) => {
       const seq = ++loadSeqRef.current;
       const epoch = api.getSwitchEpoch();
       const scope = scopeForContainer(container);
@@ -23191,7 +23731,7 @@ ${renderPrompt2("mapExecute")}`,
         };
       });
     }, [api, sync]);
-    React17.useEffect(() => {
+    React18.useEffect(() => {
       if (!activeCwd || !selectedContainer) {
         loadSeqRef.current += 1;
         setFetchState(null);
@@ -23201,7 +23741,7 @@ ${renderPrompt2("mapExecute")}`,
       void runTwoPhaseLoad(activeCwd, selectedContainer, skipProjection);
     }, [activeCwd, selectedContainer?.id, refreshNonce, runTwoPhaseLoad]);
     const activeFetchState = fetchState && selectedContainer && fetchState.cwd === activeCwd && fetchState.containerId === selectedContainer.id ? fetchState : null;
-    const openTicketDrawer = React17.useCallback((facts, rowByKey, container) => {
+    const openTicketDrawer = React18.useCallback((facts, rowByKey, container) => {
       const row = rowByKey.get(facts.rowKey) ?? (facts.number !== null ? rowByKey.get(String(facts.number)) : void 0);
       const payload = buildTicketPromptPayload({
         facts,
@@ -23213,12 +23753,14 @@ ${renderPrompt2("mapExecute")}`,
       const key = facts.rowKey || (facts.number !== null ? String(facts.number) : "");
       if (!key) return;
       captureWallScroll();
+      setOrchSheetOpen(false);
       setDrawerTarget({
         cwd: activeCwd,
         ticketKey: key,
         fallbackTitle: facts.title || facts.noText,
         fallbackUrl: payload.url,
         promptText: payload.prompt,
+        actionId: facts.action || "execute",
         actionLabel: payload.actionLabel,
         actionDisabled: !facts.actionGate.clickable,
         scope: scopeForContainer(container),
@@ -23227,7 +23769,7 @@ ${renderPrompt2("mapExecute")}`,
         initialBlockedBy: extractInitialBlockers(facts, row)
       });
     }, [activeCwd, captureWallScroll, renderPrompt2, tr2]);
-    const adapted = React17.useMemo(() => {
+    const adapted = React18.useMemo(() => {
       if (!selectedContainer) return null;
       return buildMapDetailPageModel({
         cwd: activeCwd,
@@ -23258,13 +23800,15 @@ ${renderPrompt2("mapExecute")}`,
                 renderPrompt: renderPrompt2
               });
               const key = facts.rowKey || (facts.number !== null ? String(facts.number) : "");
+              const remoteIssueUrl = remoteIssueUrlOf(p.url);
               void deliverPrompt(p.prompt, {
                 mode: "auto",
                 label: p.shortLabel,
                 title: p.semanticTitle,
                 cwd: activeCwd,
                 ...key ? { ticketKey: key } : {},
-                actionKey: `map:${key}:${facts.action}`
+                actionKey: `map:${key}:${facts.action}`,
+                ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
               });
             },
             onNew: (facts) => {
@@ -23276,6 +23820,7 @@ ${renderPrompt2("mapExecute")}`,
                 renderPrompt: renderPrompt2
               });
               const key = facts.rowKey || (facts.number !== null ? String(facts.number) : "");
+              const remoteIssueUrl = remoteIssueUrlOf(p.url);
               void deliverPrompt(p.prompt, {
                 mode: "new-session",
                 label: p.shortLabel,
@@ -23283,7 +23828,8 @@ ${renderPrompt2("mapExecute")}`,
                 cwd: activeCwd,
                 ...key ? { ticketKey: key } : {},
                 actionKey: `map:${key}:${facts.action}`,
-                forceNewTerminal: true
+                forceNewTerminal: true,
+                ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
               });
             },
             onConfirm: (facts) => {
@@ -23295,6 +23841,7 @@ ${renderPrompt2("mapExecute")}`,
                 renderPrompt: renderPrompt2
               });
               const key = facts.rowKey || (facts.number !== null ? String(facts.number) : "");
+              const remoteIssueUrl = remoteIssueUrlOf(p.url);
               void deliverPrompt(p.prompt, {
                 mode: "auto",
                 label: p.shortLabel,
@@ -23302,7 +23849,8 @@ ${renderPrompt2("mapExecute")}`,
                 cwd: activeCwd,
                 ...key ? { ticketKey: key } : {},
                 actionKey: `map:${key}:${facts.action}`,
-                forceConfirm: true
+                forceConfirm: true,
+                ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
               });
             },
             onDispatchWithAgent: (facts, chosenAgent) => {
@@ -23314,6 +23862,7 @@ ${renderPrompt2("mapExecute")}`,
                 renderPrompt: renderPrompt2
               });
               const key = facts.rowKey || (facts.number !== null ? String(facts.number) : "");
+              const remoteIssueUrl = remoteIssueUrlOf(p.url);
               void deliverPrompt(p.prompt, {
                 mode: "new-session",
                 strategy: "new-terminal",
@@ -23323,7 +23872,8 @@ ${renderPrompt2("mapExecute")}`,
                 cwd: activeCwd,
                 ...key ? { ticketKey: key } : {},
                 actionKey: `map:${key}:${facts.action}`,
-                forceNewTerminal: true
+                forceNewTerminal: true,
+                ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
               });
             },
             onWorktree: (facts, wtOpts) => {
@@ -23336,6 +23886,7 @@ ${renderPrompt2("mapExecute")}`,
               });
               const key = facts.rowKey || (facts.number !== null ? String(facts.number) : "");
               if (!key) return;
+              const remoteIssueUrl = remoteIssueUrlOf(p.url);
               if (onTicketWorktree) {
                 void onTicketWorktree({
                   ticketKey: key,
@@ -23343,6 +23894,7 @@ ${renderPrompt2("mapExecute")}`,
                   prompt: p.prompt,
                   cwd: activeCwd,
                   actionKey: `map:${key}:${facts.action}`,
+                  ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {},
                   ...wtOpts?.createCopy ? { createCopy: true } : {}
                 });
                 return;
@@ -23355,6 +23907,7 @@ ${renderPrompt2("mapExecute")}`,
                 cwd: activeCwd,
                 ticketKey: key,
                 actionKey: `map:${key}:${facts.action}`,
+                ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {},
                 ...wtOpts?.createCopy ? { createCopy: true } : {}
               });
             },
@@ -23384,7 +23937,7 @@ ${renderPrompt2("mapExecute")}`,
         }
       });
     }, [activeCwd, activeFetchState, colorOf, deliverPrompt, flashToast, host, locale, onTicketWorktree, openTicketDrawer, renderPrompt2, selectedContainer, tr2]);
-    const containerAction = React17.useMemo(() => {
+    const containerAction = React18.useMemo(() => {
       if (!selectedContainer || !adapted) return null;
       return buildContainerPromptPayload({
         container: selectedContainer,
@@ -23394,39 +23947,99 @@ ${renderPrompt2("mapExecute")}`,
         renderPrompt: renderPrompt2
       });
     }, [adapted, locale, renderPrompt2, selectedContainer]);
-    const handleChangeArchiveMode = React17.useCallback((nextMode) => {
+    const handleChangeArchiveMode = React18.useCallback((nextMode) => {
       setArchiveModeByCwd((prev) => ({ ...prev, [canonCwd]: nextMode }));
     }, [canonCwd]);
-    const handleSelectContainer = React17.useCallback((nextId) => {
+    const handleSelectContainer = React18.useCallback((nextId) => {
       if (!nextId) return;
       setSelectedByCwdAndMode((prev) => ({ ...prev, [selectionScopeKey]: nextId }));
     }, [selectionScopeKey]);
-    const handleRefresh = React17.useCallback(() => {
-      if (!activeCwd) return;
-      void sync.refreshCurrent(true);
-      setRefreshNonce((n) => n + 1);
-    }, [activeCwd, sync]);
-    const handleRetry = React17.useCallback(() => {
+    const handleRetry = React18.useCallback(() => {
       setRefreshNonce((n) => n + 1);
     }, []);
-    const handleTicketMutated = React17.useCallback(() => {
+    const handleTicketMutated = React18.useCallback(() => {
       setRefreshNonce((n) => n + 1);
     }, []);
+    const handleOpenOrcaChecks = React18.useCallback(async (workspaceId) => {
+      try {
+        const res = await rpc.invoke("deck.desktop.openChecks", {
+          cwd: activeCwd,
+          ...workspaceId ? { workspaceId } : {}
+        });
+        const isZh = locale !== "en";
+        flashToast(
+          res.message || (res.ok ? isZh ? "已切换 Orca PR Checks 面板" : "Toggled Orca PR Checks" : isZh ? "打开 Orca Checks 失败" : "Failed to open Orca Checks"),
+          res.ok ? "success" : "danger"
+        );
+      } catch (err) {
+        flashToast(err instanceof Error ? err.message : String(err), "danger");
+      }
+    }, [activeCwd, flashToast, locale, rpc]);
     const isSnapshotLoading = bucket?.syncState === "loading";
-    const isRefreshing = Boolean(isSnapshotLoading || activeFetchState?.liveSyncing);
     const isSelectedArchived = Boolean(
       selectedContainer?.state === "closed" || isClosedContainerState(activeFetchState?.detailData?.map?.state ?? activeFetchState?.detailData?.map?.status)
     );
-    return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
+    const openOrchNodes = React18.useMemo(() => {
+      if (!orchSheetOpen || isSelectedArchived || !adapted) return [];
+      const rowByKey = /* @__PURE__ */ new Map();
+      for (const row of adapted.model.feed.rows) {
+        if (row.key !== null && row.key !== void 0) rowByKey.set(String(row.key), row);
+        if (row.number !== null && row.number !== void 0) rowByKey.set(String(row.number), row);
+      }
+      const nodes = [];
+      for (const facts of adapted.model.board.open) {
+        const key = String(facts.rowKey || (facts.number !== null ? facts.number : "")).trim();
+        if (!key) continue;
+        const row = rowByKey.get(key) ?? (facts.number !== null ? rowByKey.get(String(facts.number)) : void 0);
+        const deps = [];
+        if (Array.isArray(row?.blockedBy) && row.blockedBy.length > 0) {
+          for (const dep of row.blockedBy) {
+            const d = String(dep).replace(/^#/, "").trim();
+            if (d && !deps.includes(d)) deps.push(d);
+          }
+        } else if (facts.blockedBy?.no) {
+          const d = String(facts.blockedBy.no).replace(/^#/, "").trim();
+          if (d) deps.push(d);
+        }
+        const rawUrl = row && typeof row.url === "string" ? row.url.trim() : "";
+        nodes.push({
+          ticketKey: key,
+          title: facts.title || facts.noText || `#${key}`,
+          ...deps.length > 0 ? { deps } : {},
+          ...rawUrl ? { url: rawUrl } : {}
+        });
+      }
+      return nodes;
+    }, [adapted, isSelectedArchived, orchSheetOpen]);
+    const activeOrchSheet = Boolean(
+      !activeDetail && orchSheetOpen && !isSelectedArchived && selectedContainer && adapted && openOrchNodes.length > 0
+    );
+    const overlayOpen = Boolean(activeDetail || activeOrchSheet);
+    React18.useEffect(() => {
+      const mainEl = getMainScrollContainer();
+      if (overlayOpen && !prevOverlayOpenRef.current) {
+        if (mainEl) mainEl.scrollTop = 0;
+      } else if (!overlayOpen && prevOverlayOpenRef.current) {
+        if (mainEl) mainEl.scrollTop = savedScrollTopRef.current;
+      }
+      prevOverlayOpenRef.current = overlayOpen;
+    }, [getMainScrollContainer, overlayOpen]);
+    const detailWorkRouteTicket = React18.useMemo(() => {
+      if (!activeDetail || !Array.isArray(workRoute?.tickets)) return null;
+      const norm = normalizeTicketKey(activeDetail.ticketKey);
+      if (!norm) return null;
+      return workRoute.tickets.find((t) => normalizeTicketKey(t.ticketKey) === norm) ?? null;
+    }, [activeDetail, workRoute]);
+    return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
       "section",
       {
         ref: rootRef,
-        className: `ms-map-v2-root${activeDetail ? " is-detail-open" : ""}`,
+        className: `ms-map-v2-root${overlayOpen ? " is-detail-open" : ""}`,
         "data-feature-tab": "map-v2",
         "data-testid": "map-v2-root",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-map-wall-pane", hidden: Boolean(activeDetail), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-map-wall-pane", hidden: overlayOpen, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
               MapContainerSelector,
               {
                 containers: visibleContainers,
@@ -23436,52 +24049,47 @@ ${renderPrompt2("mapExecute")}`,
                 selectedId: selectedContainerId,
                 locale,
                 tr: tr2,
-                refreshing: isRefreshing,
                 onChangeArchiveMode: handleChangeArchiveMode,
-                onSelectContainer: handleSelectContainer,
-                onRefresh: handleRefresh
+                onSelectContainer: handleSelectContainer
               }
             ),
-            !bucket || !bucket.snapshot && isSnapshotLoading ? (
-              // 3-21l：首屏骨架（档案头一块 + 两张子票卡），不再是一张「加载中…」文字卡
-              /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-map-skeleton", "data-testid": "map-v2-loading-snapshot", role: "status", "aria-label": tr2("list.loading"), children: [
-                /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-skeleton ms-map-skeleton-head", "aria-hidden": "true", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-skeleton-row", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-title is-w50" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w75" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-skeleton-row", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line" })
+            !bucket || !bucket.snapshot && isSnapshotLoading ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-map-skeleton", "data-testid": "map-v2-loading-snapshot", role: "status", "aria-label": tr2("list.loading"), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton ms-map-skeleton-head", "aria-hidden": "true", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton-row", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" })
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-skeleton ms-map-skeleton-card", "aria-hidden": "true", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-skeleton-row", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-title is-w75" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w50" })
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-title is-w50" }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w75" }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton-row", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" })
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-skeleton ms-map-skeleton-card", "aria-hidden": "true", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-skeleton-row", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w25" })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-title is-w50" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "ms-skeleton-line is-w75" })
-                ] })
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line" })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton ms-map-skeleton-card", "aria-hidden": "true", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton-row", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-title is-w75" }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w50" })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton ms-map-skeleton-card", "aria-hidden": "true", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton-row", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-title is-w50" }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w75" })
               ] })
-            ) : containers.length === 0 ? (
-              // 3-21j：14/600 标题 + 12 px 说明 + 实心「新建地图」（走列表页现有的「新建需求」入口）
-              /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-empty-state ms-map-no-containers", "data-testid": "map-v2-empty-containers", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("strong", { className: "ms-map-empty-title", children: tr2("map.emptyTitle") }),
-                /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "ms-muted-text ms-map-empty-text", children: tr2("map.emptyDesc") }),
-                /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "ms-map-empty-action", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+            ] }) : containers.length === 0 ? (
+              // FS-14：Map 无容器空态统一 —— 主「新建探索地图」（去 V2 且不硬编码他页按钮名）
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-empty-state ms-map-no-containers", "data-testid": "map-v2-empty-containers", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("strong", { className: "ms-map-empty-title", children: tr2("map.emptyTitle") }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "ms-muted-text ms-map-empty-text", children: tr2("map.emptyDesc") }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-map-empty-action", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
                   "button",
                   {
                     type: "button",
@@ -23491,14 +24099,14 @@ ${renderPrompt2("mapExecute")}`,
                       store.setNewDemandOpen(true);
                       navigateTab("board");
                     },
-                    children: tr2("map.emptyCreate")
+                    children: tr2("map.emptyCreateExplore")
                   }
                 ) })
               ] })
-            ) : visibleContainers.length === 0 ? archiveMode === "active" ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-empty-state ms-map-empty-active", "data-testid": "map-v2-empty-active", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("strong", { className: "ms-map-empty-title", children: tr2("map.emptyActiveTitle") }),
-              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "ms-muted-text ms-map-empty-text", children: locale === "zh" ? "当前工作区暂无进行中的探索地图或规格容器。" : "No active exploration maps or spec containers in this workspace." }),
-              partitioned.archived.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "ms-map-empty-action", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+            ) : visibleContainers.length === 0 ? archiveMode === "active" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-empty-state ms-map-empty-active", "data-testid": "map-v2-empty-active", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("strong", { className: "ms-map-empty-title", children: tr2("map.emptyActiveTitle") }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "ms-muted-text ms-map-empty-text", children: locale === "zh" ? "当前工作区暂无进行中的探索地图或规格容器。" : "No active exploration maps or spec containers in this workspace." }),
+              partitioned.archived.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-map-empty-action", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
                 "button",
                 {
                   type: "button",
@@ -23508,10 +24116,10 @@ ${renderPrompt2("mapExecute")}`,
                   children: locale === "zh" ? `查看已完成归档 (${partitioned.archived.length})` : `View Archived (${partitioned.archived.length})`
                 }
               ) })
-            ] }) : /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "ms-empty-state ms-map-empty-archived", "data-testid": "map-v2-empty-archived", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("strong", { className: "ms-map-empty-title", children: tr2("map.emptyArchivedTitle") }),
-              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "ms-muted-text ms-map-empty-text", children: locale === "zh" ? "当前工作区暂无已完成归档的探索地图或规格容器。" : "No archived exploration maps or spec containers in this workspace yet." }),
-              partitioned.active.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "ms-map-empty-action", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+            ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-empty-state ms-map-empty-archived", "data-testid": "map-v2-empty-archived", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("strong", { className: "ms-map-empty-title", children: tr2("map.emptyArchivedTitle") }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "ms-muted-text ms-map-empty-text", children: locale === "zh" ? "当前工作区暂无已完成归档的探索地图或规格容器。" : "No archived exploration maps or spec containers in this workspace yet." }),
+              partitioned.active.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-map-empty-action", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
                 "button",
                 {
                   type: "button",
@@ -23521,8 +24129,8 @@ ${renderPrompt2("mapExecute")}`,
                   children: locale === "zh" ? `返回进行中 (${partitioned.active.length})` : `Back to In Progress (${partitioned.active.length})`
                 }
               ) })
-            ] }) : selectedContainer && adapted && /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+            ] }) : selectedContainer && adapted && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
                 MapProfileHeader,
                 {
                   profile: adapted.model.profile,
@@ -23540,12 +24148,14 @@ ${renderPrompt2("mapExecute")}`,
                   onRetry: handleRetry,
                   onOpenContainerArchive: () => {
                     captureWallScroll();
+                    setOrchSheetOpen(false);
                     setDrawerTarget({
                       cwd: activeCwd,
                       ticketKey: selectedContainer.key,
                       fallbackTitle: selectedContainer.title,
                       fallbackUrl: selectedContainer.url,
                       promptText: isSelectedArchived ? "" : containerAction?.prompt || "",
+                      actionId: containerAction?.id || "map-execute",
                       actionLabel: containerAction?.label || tr2("card.execute"),
                       actionDisabled: isSelectedArchived,
                       scope: scopeForContainer(selectedContainer),
@@ -23561,85 +24171,57 @@ ${renderPrompt2("mapExecute")}`,
                   },
                   onTriggerContainerAction: () => {
                     if (!containerAction) return;
+                    const remoteIssueUrl = remoteIssueUrlOf(selectedContainer.url);
                     void deliverPrompt(containerAction.prompt, {
                       mode: "auto",
                       label: `[#${selectedContainer.key}] ${containerAction.label}`,
                       title: containerAction.title,
-                      cwd: activeCwd
+                      cwd: activeCwd,
+                      ticketKey: selectedContainer.key,
+                      actionKey: `map-container:${selectedContainer.key}:${containerAction.id}`,
+                      ...remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}
                     });
                   },
-                  onOrchestrateMap: () => setOrchSheetOpen((prev) => !prev)
+                  onOrchestrateMap: () => {
+                    captureWallScroll();
+                    setOrchSheetOpen(true);
+                  }
                 }
               ),
-              orchSheetOpen && !isSelectedArchived && (() => {
-                const rowByKey = /* @__PURE__ */ new Map();
-                for (const row of adapted.model.feed.rows) {
-                  if (row.key !== null && row.key !== void 0) rowByKey.set(String(row.key), row);
-                  if (row.number !== null && row.number !== void 0) rowByKey.set(String(row.number), row);
-                }
-                const openNodes = [];
-                for (const facts of adapted.model.board.open) {
-                  const key = String(facts.rowKey || (facts.number !== null ? facts.number : "")).trim();
-                  if (!key) continue;
-                  const row = rowByKey.get(key) ?? (facts.number !== null ? rowByKey.get(String(facts.number)) : void 0);
-                  const deps = [];
-                  if (Array.isArray(row?.blockedBy) && row.blockedBy.length > 0) {
-                    for (const dep of row.blockedBy) {
-                      const d = String(dep).replace(/^#/, "").trim();
-                      if (d && !deps.includes(d)) deps.push(d);
-                    }
-                  } else if (facts.blockedBy?.no) {
-                    const d = String(facts.blockedBy.no).replace(/^#/, "").trim();
-                    if (d) deps.push(d);
-                  }
-                  const rawUrl = row && typeof row.url === "string" ? row.url.trim() : "";
-                  openNodes.push({
-                    ticketKey: key,
-                    title: facts.title || facts.noText || `#${key}`,
-                    ...deps.length > 0 ? { deps } : {},
-                    ...rawUrl ? { url: rawUrl } : {}
-                  });
-                }
-                if (openNodes.length === 0) return null;
-                return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
-                  MapOrchestrationSheet,
-                  {
-                    rpc,
-                    activeCwd,
-                    defaultObjective: adapted.model.profile.title || `#${selectedContainer.key}`,
-                    tickets: openNodes,
-                    locale,
-                    onClose: () => setOrchSheetOpen(false),
-                    onLaunched: (msg) => {
-                      setOrchSheetOpen(false);
-                      flashToast(msg);
-                      globalThis.__msDeckPendingWorkRouteSubTab = "orchestration";
-                      if (typeof CustomEvent === "function") {
-                        globalThis.dispatchEvent?.(new CustomEvent("ms-deck:open-orchestration"));
-                      }
-                      navigateTab("workroute");
-                    }
-                  }
-                );
-              })(),
-              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
                 TicketCardWall,
                 {
                   model: adapted.model,
                   locale,
                   tr: tr2,
                   liveTicketStates,
+                  liveTicketRuntimeMap,
+                  onTakeoverTicketRuntime,
                   hasDispatchDraft,
                   worktreeMeta,
                   workspaceOverride,
-                  onSaveWorkspaceOverride,
-                  onResetWorkspaceOverride,
                   agentCatalog
                 }
               )
             ] })
           ] }),
-          activeDetail && /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+          activeOrchSheet && selectedContainer && adapted && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+            MapOrchestrationSheet,
+            {
+              rpc,
+              activeCwd,
+              defaultObjective: adapted.model.profile.title || `#${selectedContainer.key}`,
+              tickets: openOrchNodes,
+              locale,
+              onClose: () => setOrchSheetOpen(false),
+              onLaunched: (msg) => {
+                setOrchSheetOpen(false);
+                flashToast(msg);
+                navigateTab("workroute", { filter: "orchestration" });
+              }
+            }
+          ),
+          activeDetail && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
             MapTicketDetailDrawer,
             {
               activeCwd,
@@ -23658,12 +24240,23 @@ ${renderPrompt2("mapExecute")}`,
               locale,
               tr: tr2,
               promptText: activeDetail.promptText,
+              actionId: activeDetail.actionId,
               actionLabel: activeDetail.actionLabel,
               actionDisabled: activeDetail.actionDisabled,
               onClose: () => setDrawerTarget(null),
               onTicketMutated: handleTicketMutated,
               onDeliverPrompt: deliverPrompt,
-              flashToast
+              flashToast,
+              liveState: lookupKeyed3(liveTicketStates, activeDetail.ticketKey),
+              runtimeInfo: lookupKeyed3(liveTicketRuntimeMap, activeDetail.ticketKey),
+              onTakeoverRuntime: onTakeoverTicketRuntime,
+              hasDispatchDraft,
+              worktreeMeta,
+              onTicketWorktree,
+              workspaceOverride,
+              agentCatalog,
+              linkedPR: detailWorkRouteTicket?.linkedPR ?? null,
+              onOpenOrcaChecks: detailWorkRouteTicket?.linkedPR ? () => handleOpenOrcaChecks(detailWorkRouteTicket.workspaceIds[0]) : void 0
             }
           )
         ]
@@ -23675,473 +24268,350 @@ ${renderPrompt2("mapExecute")}`,
   // packages/mattpocock-deck/src/panel/features/workroute/index.tsx
   var React20 = __toESM(require_react());
 
-  // packages/mattpocock-deck/src/panel/features/workroute/OrchestrationConsole.tsx
-  var React18 = __toESM(require_react());
-  var import_jsx_runtime21 = __toESM(require_jsx_runtime());
+  // packages/mattpocock-deck/src/panel/features/workroute/unified-stream.ts
   var PENDING_COORDINATOR_RUN_PREFIX = "pending-coordinator:";
+  var DONE_OVERFLOW_FOLD_THRESHOLD = 3;
   function isPendingCoordinatorRun(run) {
-    return run.runId.startsWith(PENDING_COORDINATOR_RUN_PREFIX);
+    return typeof run.runId === "string" && run.runId.startsWith(PENDING_COORDINATOR_RUN_PREFIX);
   }
   function isSettledHistoryRun(run) {
     if (isPendingCoordinatorRun(run)) return false;
-    if ((run.counts.activeWorkers ?? 0) > 0 || (run.counts.pendingGates ?? 0) > 0) return false;
-    if (run.gates.some((g) => g.status === "pending")) return false;
-    const hasUnreleasedWorker = run.workers.some(
+    if ((run.counts?.activeWorkers ?? 0) > 0 || (run.counts?.pendingGates ?? 0) > 0) return false;
+    if (Array.isArray(run.gates) && run.gates.some((g) => g.status === "pending")) return false;
+    const workers = Array.isArray(run.workers) ? run.workers : [];
+    const hasUnreleasedWorker = workers.some(
       (w) => w.liveness !== "exited" || w.terminalState !== "released"
     );
     if (hasUnreleasedWorker) return false;
-    const allTasksSettled = run.counts.totalTasks > 0 && run.counts.completedTasks + run.counts.failedTasks >= run.counts.totalTasks;
-    return allTasksSettled || run.workers.length > 0 || run.legacy === true;
+    const totalTasks = run.counts?.totalTasks ?? 0;
+    const completedTasks = run.counts?.completedTasks ?? 0;
+    const failedTasks = run.counts?.failedTasks ?? 0;
+    const allTasksSettled = totalTasks > 0 && completedTasks + failedTasks >= totalTasks;
+    return allTasksSettled || workers.length > 0 || run.legacy === true;
   }
-  function countActiveOrchestrationRuns(snapshot) {
-    if (!snapshot || !Array.isArray(snapshot.runs)) return 0;
-    return snapshot.runs.filter((run) => !isSettledHistoryRun(run)).length;
+  function isWorkerLive(worker) {
+    const liveness = (worker.liveness ?? "").trim().toLowerCase();
+    const terminalState = (worker.terminalState ?? "").trim().toLowerCase();
+    return liveness === "live" || terminalState === "active";
   }
-  function workerStateTone(state, liveness) {
-    if (state === "failed" || state === "lost") return "is-danger";
-    if (liveness === "live" || state === "working" || state === "dispatched") return "is-working";
-    if (state === "succeeded" || state === "completed") return "is-success";
-    return "is-muted";
+  function canReleaseWorker(worker) {
+    if (isWorkerLive(worker)) return false;
+    const terminalState = (worker.terminalState ?? "").trim().toLowerCase();
+    return terminalState === "reclaimable" || terminalState === "retained";
   }
-  function OrchestrationConsole({
-    rpc,
-    snapshot,
-    loading,
-    locale,
-    onRefresh,
-    flashToast,
-    defaultShowHistory = false,
-    onGoMap,
-    tr: tr2
-  }) {
-    const isZh = locale !== "en";
-    const t = (zh, en) => isZh ? zh : en;
-    const tk = (key, zh, en) => tr2 ? tr2(key) : isZh ? zh : en;
-    const [busyId, setBusyId] = React18.useState(null);
-    const [confirmStopId, setConfirmStopId] = React18.useState(null);
-    const [readDrawer, setReadDrawer] = React18.useState(null);
-    const [historyExpanded, setHistoryExpanded] = React18.useState(defaultShowHistory);
-    const [steerTarget, setSteerTarget] = React18.useState(null);
-    const [steerText, setSteerText] = React18.useState("");
-    const handleWorkerRead = React18.useCallback(async (worker) => {
-      setBusyId(worker.dispatchId);
-      try {
-        const res = await rpc.invoke("deck.orchestration.workerRead", { dispatchId: worker.dispatchId, limit: 15 });
-        setReadDrawer(res);
-        if (!res.ok) {
-          flashToast(res.message || t("读取 Worker 输出失败", "Failed to read worker output"), "danger");
-        }
-      } catch (err) {
-        flashToast(err instanceof Error ? err.message : String(err), "danger");
-      } finally {
-        setBusyId(null);
-      }
-    }, [flashToast, rpc, t]);
-    const handleWorkerStop = React18.useCallback(async (dispatchId) => {
-      setBusyId(dispatchId);
-      try {
-        const res = await rpc.invoke("deck.orchestration.workerStop", { dispatchId });
-        setConfirmStopId(null);
-        flashToast(res.message || (res.ok ? t("已停机", "Stopped") : t("停机失败", "Stop failed")), res.ok ? "success" : "danger");
-        onRefresh();
-      } catch (err) {
-        flashToast(err instanceof Error ? err.message : String(err), "danger");
-      } finally {
-        setBusyId(null);
-      }
-    }, [flashToast, onRefresh, rpc, t]);
-    const handleWorkerRelease = React18.useCallback(async (dispatchId) => {
-      setBusyId(dispatchId);
-      try {
-        const res = await rpc.invoke("deck.orchestration.workerRelease", { dispatchId });
-        flashToast(res.message || (res.ok ? t("已释放", "Released") : t("释放失败", "Release failed")), res.ok ? "success" : "danger");
-        onRefresh();
-      } catch (err) {
-        flashToast(err instanceof Error ? err.message : String(err), "danger");
-      } finally {
-        setBusyId(null);
-      }
-    }, [flashToast, onRefresh, rpc, t]);
-    const handleSendSteer = React18.useCallback(async (textOverride, targetOverride) => {
-      const target = targetOverride ?? steerTarget;
-      const body = (textOverride ?? steerText).trim();
-      if (!target || !body) return;
-      setBusyId(target.gateId || target.dispatchId || target.runId);
-      try {
-        const res = await rpc.invoke("deck.orchestration.steer", {
-          runId: target.runId,
-          kind: target.kind,
-          ...target.gateId ? { gateId: target.gateId } : {},
-          ...target.dispatchId ? { dispatchId: target.dispatchId } : {},
-          text: body
+  function isWorkerSettledReleased(worker) {
+    const liveness = (worker.liveness ?? "").trim().toLowerCase();
+    const terminalState = (worker.terminalState ?? "").trim().toLowerCase();
+    return liveness === "exited" && terminalState === "released";
+  }
+  function parseTimestamp(raw, fallback) {
+    if (typeof raw !== "string" || !raw.trim()) return fallback;
+    const ms = Date.parse(raw);
+    return Number.isFinite(ms) ? ms : fallback;
+  }
+  function ticketStateRank(state) {
+    switch (state) {
+      case "blocked":
+        return 4;
+      case "waiting":
+        return 3;
+      case "working":
+        return 2;
+      case "done":
+        return 1;
+      case "stale":
+        return 0;
+    }
+  }
+  function rankToEffectiveState(rank) {
+    switch (rank) {
+      case 4:
+        return "blocked";
+      case 3:
+        return "waiting";
+      case 2:
+        return "working";
+      case 1:
+        return "done";
+      case 0:
+        return "stale";
+    }
+  }
+  function rankToTier(rank) {
+    if (rank >= 3) return 2;
+    if (rank === 2) return 3;
+    return 4;
+  }
+  function classifyWorkerRank(worker) {
+    const state = (worker.state ?? "").trim().toLowerCase();
+    const liveness = (worker.liveness ?? "").trim().toLowerCase();
+    const terminalState = (worker.terminalState ?? "").trim().toLowerCase();
+    const waiting = (worker.waitingOnHuman ?? "").trim().toLowerCase();
+    if ((state === "failed" || state === "lost") && terminalState !== "released") {
+      return 4;
+    }
+    if (waiting === "blocked") {
+      return 4;
+    }
+    if (waiting && waiting !== "none" && waiting !== "unknown") {
+      return 3;
+    }
+    if (liveness === "live" || state !== "succeeded" && state !== "completed" && state !== "failed" && state !== "lost" && state !== "done" && terminalState === "active" || state === "working" || state === "dispatched") {
+      return 2;
+    }
+    return 1;
+  }
+  function compareUnifiedItems(a, b) {
+    if (b.rank !== a.rank) return b.rank - a.rank;
+    const focusDiff = Number(b.isInFocusedWorkspace) - Number(a.isInFocusedWorkspace);
+    if (focusDiff !== 0) return focusDiff;
+    if (b.lastActivityAt !== a.lastActivityAt) return b.lastActivityAt - a.lastActivityAt;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  }
+  function resolveGateTicketKey(run, gate) {
+    if (gate.taskId) {
+      const taskMatch = Array.isArray(run.tasks) ? run.tasks.find((task) => task.id === gate.taskId && task.ticketKey) : void 0;
+      if (taskMatch?.ticketKey) return taskMatch.ticketKey;
+      const workerMatch = Array.isArray(run.workers) ? run.workers.find((worker) => worker.taskId === gate.taskId && worker.ticketKey) : void 0;
+      if (workerMatch?.ticketKey) return workerMatch.ticketKey;
+    }
+    return null;
+  }
+  function isRunFocused(run, focusedWorkspaceId) {
+    if (!focusedWorkspaceId) return false;
+    if (run.coordinatorWorkspaceId && run.coordinatorWorkspaceId === focusedWorkspaceId) return true;
+    return false;
+  }
+  function isWorkerFocused(worker, run, focusedWorkspaceId) {
+    if (!focusedWorkspaceId) return false;
+    if (worker.workspace && worker.workspace === focusedWorkspaceId) return true;
+    return isRunFocused(run, focusedWorkspaceId);
+  }
+  function buildUnifiedWorkRouteStream(input) {
+    const filter = input.filter ?? "all";
+    const workRoute = input.workRoute;
+    const orchestration = input.orchestration;
+    const focusedWorkspaceId = input.focusedWorkspaceId !== void 0 ? input.focusedWorkspaceId : workRoute?.workspaceId ?? null;
+    const urgency = computeWorkRouteUrgencyCounts(workRoute, orchestration);
+    const orchFallbackAt = orchestration?.at ?? 0;
+    const allRuns = orchestration && orchestration.available !== false && Array.isArray(orchestration.runs) ? orchestration.runs : [];
+    const activeRuns = allRuns.filter((run) => !isSettledHistoryRun(run));
+    const settledRuns = allRuns.filter((run) => isSettledHistoryRun(run));
+    const allTickets = Array.isArray(workRoute?.tickets) ? workRoute.tickets : [];
+    const hasOrchestrationIntent = Boolean(
+      filter === "orchestration" || allRuns.length > 0 || allTickets.some((ticket) => Boolean(ticket.orchestrationRunId))
+    );
+    const gateItems = [];
+    const runSummaryItems = [];
+    const workersByNormalizedKey = /* @__PURE__ */ new Map();
+    const keylessWorkers = [];
+    for (const run of activeRuns) {
+      const runAt = parseTimestamp(run.updatedAt ?? run.createdAt, orchFallbackAt);
+      const runFocused = isRunFocused(run, focusedWorkspaceId);
+      const gates = Array.isArray(run.gates) ? run.gates : [];
+      for (const gate of gates) {
+        if (!gate || gate.status !== "pending") continue;
+        const ticketKey = resolveGateTicketKey(run, gate);
+        gateItems.push({
+          kind: "gate",
+          id: `gate:${run.runId}:${gate.id}`,
+          tier: 1,
+          rank: 5,
+          isInFocusedWorkspace: runFocused,
+          lastActivityAt: runAt,
+          isOrchestration: true,
+          isAttention: true,
+          gate,
+          run,
+          ticketKey,
+          normalizedTicketKey: normalizeTicketKey(ticketKey)
         });
-        if (res.ok) {
-          setSteerTarget(null);
-          setSteerText("");
-          flashToast(res.message || t("已发送给编排领队 Chat", "Sent to coordinator chat"));
-          onRefresh();
-        } else {
-          flashToast(res.message || t("发送失败", "Failed to send"), "danger");
-        }
-      } catch (err) {
-        flashToast(err instanceof Error ? err.message : String(err), "danger");
-      } finally {
-        setBusyId(null);
       }
-    }, [flashToast, onRefresh, rpc, steerTarget, steerText, t]);
-    const renderGate = (run, gate) => {
-      const isBusy = busyId === gate.id;
-      return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-        Callout,
-        {
-          tone: "warning",
-          compact: true,
-          className: "ms-orch-gate",
-          testId: `orch-gate-${gate.id}`,
-          title: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-            tk("orch.gateTitle", "待裁决 Gate", "Pending Gate"),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-pixel-num ms-orch-gate-id", children: gate.id })
-          ] }),
-          actions: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-            Array.isArray(gate.options) && gate.options.slice(0, 3).map((opt) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-outline ms-wr-btn",
-                disabled: isBusy,
-                onClick: () => void handleSendSteer(opt, {
-                  runId: run.runId,
-                  kind: "gate_resolution",
-                  gateId: gate.id,
-                  label: gate.question
-                }),
-                children: opt
-              },
-              opt
-            )),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost ms-wr-btn",
-                disabled: isBusy,
-                onClick: () => {
-                  setSteerTarget({
-                    runId: run.runId,
-                    kind: "gate_resolution",
-                    gateId: gate.id,
-                    label: gate.question
-                  });
-                  setSteerText("");
-                },
-                children: tk("orch.customVerdict", "自定义裁决…", "Custom…")
-              }
-            )
-          ] }),
-          children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "ms-orch-gate-q", children: gate.question })
-        },
-        gate.id
-      );
-    };
-    const renderWorker = (run, worker) => {
-      const isBusy = busyId === worker.dispatchId;
-      const isLive = worker.liveness === "live" || worker.terminalState === "active";
-      const canRelease = !isLive && (worker.terminalState === "reclaimable" || worker.terminalState === "retained");
-      return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-orch-worker", "data-testid": `orch-worker-${worker.dispatchId}`, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-top", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-heading", children: [
-            worker.ticketKey && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "ms-wr-key ms-pixel-num", children: [
-              "#",
-              worker.ticketKey
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-title", title: worker.taskTitle || worker.dispatchId, children: worker.taskTitle || worker.dispatchId })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-badges", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-pill is-muted", children: worker.isChatWorker ? "Chat" : "CLI" }),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: `ms-wr-pill ${workerStateTone(worker.state, worker.liveness)}`, children: worker.state })
-          ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-meta", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "ms-wr-presence", children: [
-            worker.liveness,
-            " · ",
-            worker.terminalState
-          ] }),
-          worker.waitingOnHuman && worker.waitingOnHuman !== "none" && worker.waitingOnHuman !== "unknown" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-pill is-warning", children: t("等待人工输入", "Waiting on human") })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-actions", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn ms-wr-btn",
-              "data-testid": `orch-read-${worker.dispatchId}`,
-              disabled: isBusy,
-              onClick: () => void handleWorkerRead(worker),
-              children: t("查看输出", "Read Output")
-            }
-          ),
-          run.coordinatorChatRef && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn ms-wr-btn",
-              disabled: isBusy,
-              onClick: () => {
-                setSteerTarget({
-                  runId: run.runId,
-                  kind: "worker_guidance",
-                  dispatchId: worker.dispatchId,
-                  label: worker.taskTitle || worker.dispatchId
-                });
-                setSteerText("");
-              },
-              children: t("引导", "Guide")
-            }
-          ),
-          isLive && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost ms-wr-btn",
-              "data-testid": `orch-stop-${worker.dispatchId}`,
-              disabled: isBusy,
-              onClick: () => setConfirmStopId(worker.dispatchId),
-              children: t("停机", "Stop")
-            }
-          ),
-          canRelease && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost ms-wr-btn",
-              "data-testid": `orch-release-${worker.dispatchId}`,
-              disabled: isBusy,
-              onClick: () => void handleWorkerRelease(worker.dispatchId),
-              children: t("释放", "Release")
-            }
-          )
-        ] }),
-        confirmStopId === worker.dispatchId && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
-          "div",
-          {
-            className: "ms-orch-confirm ms-callout is-danger is-compact",
-            "data-tone": "danger",
-            role: "alertdialog",
-            "aria-label": tk("orch.stopTitle", "确认停机", "Confirm Stop"),
-            children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-callout-body", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-callout-title", children: tk("orch.stopTitle", "确认停机", "Confirm Stop") }),
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-callout-text", children: tk("orch.stopConfirm", "确认停止该受监管 Worker？（不删除 worktree）", "Stop this supervised worker? (Worktree is kept)") })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-callout-actions", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    disabled: isBusy,
-                    onClick: () => void handleWorkerStop(worker.dispatchId),
-                    children: tk("orch.stopTitle", "确认停机", "Confirm Stop")
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-ghost ms-wr-btn",
-                    onClick: () => setConfirmStopId(null),
-                    children: t("取消", "Cancel")
-                  }
-                )
-              ] })
-            ]
-          }
-        )
-      ] }, worker.dispatchId);
-    };
-    const renderRunCard = (run) => {
-      const pendingGates = run.gates.filter((g) => g.status === "pending");
-      const isPendingPlaceholder = isPendingCoordinatorRun(run);
-      return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("article", { className: "ms-wr-row ms-orch-run", "data-testid": `orch-run-${run.runId}`, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-top", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-wr-heading", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-title", title: run.objective, children: run.objective }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-badges", children: [
-            isPendingPlaceholder ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-pill is-working", "data-testid": `orch-pending-${run.runId}`, children: t("领队启动中", "Launching") }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "ms-wr-pill is-muted ms-pixel-num", children: [
-              run.counts.completedTasks,
-              "/",
-              run.counts.totalTasks
-            ] }),
-            run.coordinatorChatRef && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-pill is-working", title: run.coordinatorTitle || "Coordinator Chat", children: t("领队 Chat", "Coord Chat") })
-          ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-meta", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-presence ms-pixel-num", children: run.runId }),
-          run.counts.failedTasks > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-pill is-danger", children: t(`${run.counts.failedTasks} 失败`, `${run.counts.failedTasks} failed`) })
-        ] }),
-        isPendingPlaceholder && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "ms-muted-text", "data-testid": `orch-pending-hint-${run.runId}`, children: t(
-          `编排领队已启动（等待创建 Run${run.counts.totalTasks > 0 ? ` · 计划 ${run.counts.totalTasks} 张工单` : ""}），真实 Run 就绪后将自动归并。`,
-          `Coordinator chat launched (waiting for run-create${run.counts.totalTasks > 0 ? ` · ${run.counts.totalTasks} planned tickets` : ""}); merges automatically once ready.`
-        ) }),
-        pendingGates.map((g) => renderGate(run, g)),
-        run.workers.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-orch-workers", children: run.workers.map((w) => renderWorker(run, w)) })
-      ] }, run.runId);
-    };
-    const activeRuns = snapshot ? snapshot.runs.filter((run) => !isSettledHistoryRun(run)) : [];
-    const historyRuns = snapshot ? snapshot.runs.filter((run) => isSettledHistoryRun(run)) : [];
-    return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-orch-root", "data-testid": "orchestration-console", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-summary", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-counts", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "ms-wr-pill is-working", children: [
-            t("活跃 Worker", "Active"),
-            " ",
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("strong", { className: "ms-pixel-num", children: snapshot?.totalActiveWorkers ?? 0 })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: `ms-wr-pill ${(snapshot?.totalPendingGates ?? 0) > 0 ? "is-warning" : "is-muted"}`, children: [
-            t("待决 Gate", "Gates"),
-            " ",
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("strong", { className: "ms-pixel-num", children: snapshot?.totalPendingGates ?? 0 })
-          ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-          "button",
-          {
-            type: "button",
-            className: "ms-btn is-icon ms-wr-btn",
-            "data-testid": "orch-refresh-btn",
-            "aria-label": tk("orch.refresh", "刷新", "Refresh"),
-            title: tk("orch.refresh", "刷新", "Refresh"),
-            "aria-busy": loading,
-            disabled: loading,
-            onClick: onRefresh,
-            children: loading ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-spinner", "aria-hidden": "true" }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Icon, { name: "refresh-cw", size: 16 })
-          }
-        )
-      ] }),
-      snapshot && !snapshot.available && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-wr-banner-host", title: snapshot.detail || void 0, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-        Callout,
-        {
-          tone: "warning",
-          variant: "bar",
-          testId: "orch-unavailable",
-          title: tk("orch.unavailableTitle", "编排服务不可用", "Orchestration service unavailable"),
-          children: isZh || !snapshot.detail ? tk("orch.unavailableDesc", "无法读取本机 Orca 编排状态，请确认本机 Orca CLI 可用后重试。", "Cannot read local Orca orchestration status. Confirm the Orca CLI is available and retry.") : snapshot.detail
+      runSummaryItems.push({
+        kind: "run",
+        id: `run:${run.runId}`,
+        tier: 3,
+        rank: 2,
+        isInFocusedWorkspace: runFocused,
+        lastActivityAt: runAt,
+        isOrchestration: true,
+        isAttention: false,
+        run,
+        isPendingCoordinator: isPendingCoordinatorRun(run)
+      });
+      const workers = Array.isArray(run.workers) ? run.workers : [];
+      for (const worker of workers) {
+        if (!worker || isWorkerSettledReleased(worker)) continue;
+        const entry = {
+          worker,
+          run,
+          rank: classifyWorkerRank(worker),
+          updatedAt: runAt
+        };
+        const normKey = normalizeTicketKey(worker.ticketKey);
+        if (normKey) {
+          const list = workersByNormalizedKey.get(normKey);
+          if (list) list.push(entry);
+          else workersByNormalizedKey.set(normKey, [entry]);
+        } else {
+          keylessWorkers.push(entry);
         }
-      ) }),
-      steerTarget && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-orch-steer-box", "data-testid": "orch-steer-box", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-top", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-title", children: steerTarget.kind === "gate_resolution" ? t("经领队 Chat 裁决 Gate", "Send Gate Resolution via Coordinator") : t(`经领队 Chat 引导：${steerTarget.label}`, `Guide via Coordinator: ${steerTarget.label}`) }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("button", { type: "button", className: "ms-btn is-ghost ms-wr-btn", onClick: () => setSteerTarget(null), children: t("关闭", "Close") })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-          "textarea",
-          {
-            className: "orca-input ms-orch-textarea",
-            rows: 2,
-            value: steerText,
-            placeholder: t("输入裁决结论或转向指示…", "Enter resolution or guidance…"),
-            onChange: (e) => setSteerText(e.target.value)
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-wr-actions", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-          "button",
-          {
-            type: "button",
-            className: "ms-btn is-outline ms-wr-btn",
-            disabled: !steerText.trim() || busyId !== null,
-            onClick: () => void handleSendSteer(),
-            children: tk("orch.sendToCoordinator", "发送给领队", "Send to Coordinator")
-          }
-        ) })
-      ] }),
-      readDrawer && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-orch-read-box", "data-testid": "orch-read-drawer", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-top", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "ms-wr-title", children: [
-            t("Worker 输出", "Worker Output"),
-            " · ",
-            readDrawer.dispatchId,
-            readDrawer.provider ? ` (${readDrawer.provider})` : ""
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("button", { type: "button", className: "ms-btn is-ghost ms-wr-btn", onClick: () => setReadDrawer(null), children: t("收起", "Close") })
-        ] }),
-        readDrawer.messages.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "ms-muted-text", children: readDrawer.message || t("暂无可读输出。", "No readable output yet.") }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-orch-read-list", children: readDrawer.messages.map((m) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-orch-read-item", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-wr-presence", children: m.role }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "ms-orch-read-text", children: m.text })
-        ] }, m.id)) })
-      ] }),
-      !snapshot && loading ? (
-        // 3-22n：骨架 —— 一张 Run 卡（含两张 Worker 卡），不再显示虚线文字框
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-          "div",
-          {
-            className: "ms-wr-list ms-orch-skeleton",
-            role: "status",
-            "aria-label": tk("orch.loading", "正在读取 Orca 编排状态…", "Loading Orca orchestration runs…"),
-            "data-testid": "orch-loading",
-            children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton ms-orch-skeleton-run", "aria-hidden": "true", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-title is-w50" }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-orch-workers", children: [0, 1].map((i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-skeleton ms-orch-skeleton-worker", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-title is-w75" }),
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-skeleton-line is-w25" })
-              ] }, i)) })
-            ] })
-          }
-        )
-      ) : !snapshot || snapshot.runs.length === 0 ? (
-        // 3-22m：空态 = 14/600 标题 + 说明 + 主按钮「去地图 V2 编排」（接现有切页）
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-empty", "data-testid": "orch-empty", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("strong", { className: "ms-wr-empty-title", children: tk("orch.emptyTitle", "还没有编排运行", "No orchestration runs yet") }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "ms-muted-text ms-wr-empty-text", children: tk(
-            "orch.emptyDesc",
-            "可在「地图 V2」页点击「编排此图」拉起领队 Chat 并行推进多张工单。",
-            'Use "Orchestrate Map" in Map V2 to launch a Coordinator Chat.'
-          ) }),
-          onGoMap && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-primary",
-              "data-testid": "orch-go-map-btn",
-              onClick: onGoMap,
-              children: tk("orch.goMap", "去地图 V2 编排", "Go to Map V2")
-            }
-          ) })
-        ] })
-      ) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "ms-wr-list", "data-testid": "orch-run-list", children: [
-        activeRuns.length > 0 ? activeRuns.map((run) => renderRunCard(run)) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-wr-empty", "data-testid": "orch-no-active", children: t("当前没有进行中的编排 Run。", "No active orchestration runs right now.") }),
-        historyRuns.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("section", { className: "ms-orch-history", "data-testid": "orch-history-section", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-wr-actions", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost ms-wr-btn",
-              "aria-expanded": historyExpanded,
-              "data-testid": "orch-history-toggle",
-              onClick: () => setHistoryExpanded((prev) => !prev),
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Icon, { name: historyExpanded ? "chevron-down" : "chevron-right", size: 16 }),
-                tk("orch.historyShow", "历史已完结 Run", "Completed Runs"),
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "ms-tab-count", children: historyRuns.length })
-              ]
-            }
-          ) }),
-          historyExpanded && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "ms-wr-list ms-orch-history-list", "data-testid": "orch-history-list", children: historyRuns.map((run) => renderRunCard(run)) })
-        ] })
-      ] })
-    ] });
+      }
+    }
+    const consumedWorkerKeys = /* @__PURE__ */ new Set();
+    const ticketActiveItems = [];
+    const staleTicketItems = [];
+    const dedupedTickets = /* @__PURE__ */ new Map();
+    const ticketOrder = [];
+    for (const ticket of allTickets) {
+      if (!ticket) continue;
+      const norm = normalizeTicketKey(ticket.ticketKey) || ticket.ticketKey;
+      const existing = dedupedTickets.get(norm);
+      if (!existing) {
+        dedupedTickets.set(norm, ticket);
+        ticketOrder.push(norm);
+      } else {
+        const nextRank = ticketStateRank(ticket.state);
+        const prevRank = ticketStateRank(existing.state);
+        if (nextRank > prevRank || nextRank === prevRank && (ticket.lastActivityAt || 0) > (existing.lastActivityAt || 0)) {
+          dedupedTickets.set(norm, ticket);
+        }
+      }
+    }
+    for (const normKey of ticketOrder) {
+      const ticket = dedupedTickets.get(normKey);
+      const matchedEntries = workersByNormalizedKey.get(normKey) ?? [];
+      if (matchedEntries.length > 0) {
+        consumedWorkerKeys.add(normKey);
+      }
+      const sortedWorkers = matchedEntries.slice().sort((a, b) => {
+        if (b.rank !== a.rank) return b.rank - a.rank;
+        if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+        return a.worker.dispatchId < b.worker.dispatchId ? -1 : a.worker.dispatchId > b.worker.dispatchId ? 1 : 0;
+      });
+      const primaryWorkerEntry = sortedWorkers[0] ?? null;
+      const tRank = ticketStateRank(ticket.state);
+      const wRank = primaryWorkerEntry ? primaryWorkerEntry.rank : 0;
+      const mergedRank = Math.max(tRank, wRank);
+      const effectiveState = rankToEffectiveState(mergedRank);
+      const ticketFocused = Boolean(focusedWorkspaceId && Array.isArray(ticket.workspaceIds) && ticket.workspaceIds.includes(focusedWorkspaceId));
+      const workerFocused = primaryWorkerEntry ? isWorkerFocused(primaryWorkerEntry.worker, primaryWorkerEntry.run, focusedWorkspaceId) : false;
+      const lastActivityAt = Math.max(
+        Number(ticket.lastActivityAt || 0),
+        primaryWorkerEntry ? primaryWorkerEntry.updatedAt : 0
+      );
+      const unifiedTicket = {
+        kind: "ticket",
+        id: `ticket:${normKey}`,
+        tier: rankToTier(mergedRank),
+        rank: mergedRank,
+        isInFocusedWorkspace: ticketFocused || workerFocused,
+        lastActivityAt,
+        isOrchestration: Boolean(primaryWorkerEntry || ticket.orchestrationRunId),
+        isAttention: mergedRank >= 3,
+        effectiveState,
+        ticket,
+        normalizedTicketKey: normKey,
+        mergedWorker: primaryWorkerEntry ? primaryWorkerEntry.worker : null,
+        mergedWorkers: sortedWorkers.map((e) => e.worker),
+        mergedRun: primaryWorkerEntry ? primaryWorkerEntry.run : null
+      };
+      if (mergedRank === 0) {
+        staleTicketItems.push(unifiedTicket);
+      } else {
+        ticketActiveItems.push(unifiedTicket);
+      }
+    }
+    const standaloneWorkerItems = [];
+    for (const [normKey, entries] of workersByNormalizedKey.entries()) {
+      if (consumedWorkerKeys.has(normKey)) continue;
+      const sorted = entries.slice().sort((a, b) => {
+        if (b.rank !== a.rank) return b.rank - a.rank;
+        if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+        return a.worker.dispatchId < b.worker.dispatchId ? -1 : a.worker.dispatchId > b.worker.dispatchId ? 1 : 0;
+      });
+      const best = sorted[0];
+      const eff = rankToEffectiveState(best.rank);
+      standaloneWorkerItems.push({
+        kind: "worker",
+        id: `worker:${best.worker.dispatchId}`,
+        tier: rankToTier(best.rank),
+        rank: best.rank,
+        isInFocusedWorkspace: isWorkerFocused(best.worker, best.run, focusedWorkspaceId),
+        lastActivityAt: best.updatedAt,
+        isOrchestration: true,
+        isAttention: best.rank >= 3,
+        effectiveState: eff,
+        worker: best.worker,
+        run: best.run,
+        normalizedTicketKey: normKey
+      });
+    }
+    for (const entry of keylessWorkers) {
+      const eff = rankToEffectiveState(entry.rank);
+      standaloneWorkerItems.push({
+        kind: "worker",
+        id: `worker:${entry.worker.dispatchId}`,
+        tier: rankToTier(entry.rank),
+        rank: entry.rank,
+        isInFocusedWorkspace: isWorkerFocused(entry.worker, entry.run, focusedWorkspaceId),
+        lastActivityAt: entry.updatedAt,
+        isOrchestration: true,
+        isAttention: entry.rank >= 3,
+        effectiveState: eff,
+        worker: entry.worker,
+        run: entry.run,
+        normalizedTicketKey: ""
+      });
+    }
+    const historyRunItems = settledRuns.map((run) => ({
+      kind: "history-run",
+      id: `history-run:${run.runId}`,
+      tier: 4,
+      rank: 0,
+      isInFocusedWorkspace: isRunFocused(run, focusedWorkspaceId),
+      lastActivityAt: parseTimestamp(run.updatedAt ?? run.createdAt, orchFallbackAt),
+      isOrchestration: true,
+      isAttention: false,
+      run
+    }));
+    const allActiveItems = [
+      ...gateItems,
+      ...ticketActiveItems,
+      ...runSummaryItems,
+      ...standaloneWorkerItems
+    ];
+    const allHistoryItems = [
+      ...staleTicketItems,
+      ...historyRunItems
+    ];
+    const totalUnfilteredItems = allActiveItems.length + allHistoryItems.length;
+    const matchesFilter = (item) => {
+      if (filter === "all") return true;
+      if (filter === "attention") return item.isAttention;
+      return item.isOrchestration;
+    };
+    const filteredActive = allActiveItems.filter(matchesFilter).sort(compareUnifiedItems);
+    const filteredHistory = filter === "attention" ? [] : allHistoryItems.filter(matchesFilter).sort(compareUnifiedItems);
+    const primaryItems = filteredActive.filter((item) => item.rank >= 2);
+    const doneItems = filteredActive.filter((item) => item.rank === 1);
+    const collapseDone = primaryItems.length > 0 && doneItems.length > DONE_OVERFLOW_FOLD_THRESHOLD;
+    return {
+      filter,
+      urgency,
+      primaryItems,
+      doneItems,
+      collapseDone,
+      historyItems: filteredHistory,
+      totalUnfilteredItems,
+      hasOrchestrationIntent
+    };
   }
 
   // packages/mattpocock-deck/src/panel/features/workroute/WorkRouteView.tsx
   var React19 = __toESM(require_react());
   var import_jsx_runtime22 = __toESM(require_jsx_runtime());
-  var STATE_RANK = {
-    blocked: 5,
-    waiting: 4,
-    working: 3,
-    done: 2,
-    stale: 1
-  };
+  var WORKER_READ_PAGE_SIZE = 8;
   function stateLabel(state, isZh) {
     switch (state) {
       case "blocked":
@@ -24170,105 +24640,786 @@ ${renderPrompt2("mapExecute")}`,
         return "is-muted";
     }
   }
-  function presenceLabel(presence, isZh) {
-    switch (presence) {
+  function formatTicketPresenceCopy(ticket, isZh) {
+    switch (ticket.presence) {
       case "live":
-        return isZh ? "存活" : "Live";
+        if (ticket.sessionKind === "chat") return isZh ? "Chat 会话" : "Chat session";
+        if (ticket.terminalIds.length > 0) return isZh ? "终端进行中" : "Terminal active";
+        return isZh ? "会话进行中" : "Session active";
       case "exited":
-        return isZh ? "已退出" : "Exited";
+        return isZh ? "会话已结束" : "Session ended";
       case "worktree-only":
-        return isZh ? "仅 worktree" : "Worktree only";
+        return isZh ? "工作树已就绪" : "Worktree ready";
       case "worktree-deleted":
-        return isZh ? "worktree 已删除" : "Worktree deleted";
+        return isZh ? "工作树已移除" : "Worktree removed";
     }
   }
-  function sortTicketsForView(tickets) {
-    return tickets.slice().sort((a, b) => {
-      const rank = STATE_RANK[b.state] - STATE_RANK[a.state];
-      if (rank !== 0) return rank;
-      return b.lastActivityAt - a.lastActivityAt || (a.ticketKey < b.ticketKey ? -1 : a.ticketKey > b.ticketKey ? 1 : 0);
-    });
+  function cleanSessionLabel(raw, isChat) {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (isChat && /^chat:\s*/i.test(trimmed)) {
+      return trimmed.replace(/^chat:\s*/i, "").trim();
+    }
+    return trimmed;
+  }
+  function formatTicketMetaLine(ticket, mergedWorker, mergedRun, isZh) {
+    const parts = [formatTicketPresenceCopy(ticket, isZh)];
+    const isChat = ticket.sessionKind === "chat";
+    const labels = (ticket.sessionLabels ?? []).map((label) => cleanSessionLabel(label, isChat)).filter(Boolean);
+    if (labels.length > 0) {
+      parts.push(labels.join(" · "));
+    }
+    if (mergedWorker) {
+      if (mergedWorker.waitingOnHuman === "blocked" || mergedWorker.waitingOnHuman === "waiting") {
+        parts.push(isZh ? "等待人工介入" : "Needs human input");
+      } else if (mergedRun?.objective) {
+        parts.push(isZh ? `编排：${mergedRun.objective}` : `Run: ${mergedRun.objective}`);
+      } else {
+        parts.push(isZh ? "编排任务" : "Orchestrated");
+      }
+    }
+    return parts.join(" · ");
+  }
+  function formatWorkerMetaLine(worker, run, isZh) {
+    const parts = [];
+    const live = isWorkerLive(worker);
+    if (live) {
+      parts.push(worker.isChatWorker ? isZh ? "Chat 执行中" : "Chat active" : isZh ? "终端执行中" : "CLI active");
+    } else if (canReleaseWorker(worker)) {
+      parts.push(isZh ? "已结束待释放" : "Ended · Reclaimable");
+    } else {
+      parts.push(isZh ? "已结束" : "Ended");
+    }
+    if (worker.waitingOnHuman && worker.waitingOnHuman !== "none" && worker.waitingOnHuman !== "unknown") {
+      parts.push(isZh ? "等待人工介入" : "Needs human input");
+    }
+    if (run.objective) {
+      parts.push(run.objective);
+    }
+    return parts.join(" · ");
+  }
+  function mergeReadMessages(existing, incoming, appendEarlier) {
+    if (!existing || !appendEarlier) return incoming;
+    const seen = /* @__PURE__ */ new Set();
+    const combined = [];
+    for (const m of [...incoming.messages, ...existing.messages]) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      combined.push(m);
+    }
+    return {
+      ...incoming,
+      messages: combined
+    };
   }
   function WorkRouteView({
     snapshot,
+    orchestration = null,
     loading = false,
+    orchLoading = false,
     loadError = null,
+    orchLoadError = null,
     locale,
     tr: tr2,
+    filter: controlledFilter,
+    onFilterChange,
+    focusTicketKey = null,
+    boardOpenCount = 0,
+    onGoBoardDispatch,
+    onStartNewDemand,
     onGoDispatch,
+    onGoMap,
     ticketTitles,
     busyTicketKey = null,
+    busyActionId = null,
     preemptedTicketKey = null,
     failedResumeTicketKey = null,
     failedResumeMessage = null,
     concurrentWorktrees,
     isGitProject = true,
+    defaultShowHistory = false,
+    defaultShowDone = false,
+    initialAccordion = null,
+    initialWorkerReads,
     onRefresh,
+    onRetryWorkRoute,
+    onRetryOrchestration,
     onFocusTerminal,
     onOpenWorkspace,
     onNewSession,
     onRebuildWorktree,
     onViewTicket,
+    onViewTicketKey,
     onRelease,
     onDismiss,
     onSendChat,
     onResumeSession,
     onOpenChecks,
-    headerSlot
+    onOpenCoordinatorWorkspace,
+    onSteerOrchestration,
+    onWorkerRead,
+    onWorkerStop,
+    onWorkerRelease
   }) {
     const isZh = locale !== "en";
     const t = React19.useCallback(
       (key, zh, en) => tr2 ? tr2(key) : isZh ? zh : en,
       [isZh, tr2]
     );
-    const [staleExpanded, setStaleExpanded] = React19.useState(false);
-    const [replyTicketKey, setReplyTicketKey] = React19.useState(null);
-    const [replyText, setReplyText] = React19.useState("");
-    const [sendingReply, setSendingReply] = React19.useState(false);
+    const copy = React19.useCallback((zh, en) => isZh ? zh : en, [isZh]);
+    const [localFilter, setLocalFilter] = React19.useState(controlledFilter ?? "all");
+    const activeFilter = controlledFilter ?? localFilter;
+    const setFilter = React19.useCallback(
+      (next) => {
+        if (onFilterChange) onFilterChange(next);
+        else setLocalFilter(next);
+      },
+      [onFilterChange]
+    );
+    const [historyExpanded, setHistoryExpanded] = React19.useState(defaultShowHistory);
+    const [doneExpanded, setDoneExpanded] = React19.useState(defaultShowDone);
+    const [accordion, setAccordion] = React19.useState(initialAccordion);
+    const [inputText, setInputText] = React19.useState("");
+    const [submittingInline, setSubmittingInline] = React19.useState(false);
+    const [loadingReadId, setLoadingReadId] = React19.useState(null);
+    const [workerReads, setWorkerReads] = React19.useState(
+      () => initialWorkerReads ? { ...initialWorkerReads } : {}
+    );
     const effectiveConcurrent = typeof concurrentWorktrees === "number" ? concurrentWorktrees : snapshot?.concurrentWorktrees ?? 0;
     const concurrencyLevel = worktreeConcurrencyLevel(effectiveConcurrent);
     const concurrencyMessage = formatConcurrencyWarning(effectiveConcurrent, isZh ? "zh" : "en");
-    const tickets = React19.useMemo(
-      () => snapshot ? sortTicketsForView(snapshot.tickets) : [],
-      [snapshot]
+    const stream = React19.useMemo(
+      () => buildUnifiedWorkRouteStream({
+        workRoute: snapshot,
+        orchestration,
+        filter: activeFilter
+      }),
+      [activeFilter, orchestration, snapshot]
     );
-    const activeTickets = React19.useMemo(
-      () => tickets.filter((t2) => t2.state !== "stale"),
-      [tickets]
+    const normalizedFocusKey = React19.useMemo(
+      () => normalizeTicketKey(focusTicketKey),
+      [focusTicketKey]
     );
-    const staleTickets = React19.useMemo(
-      () => tickets.filter((t2) => t2.state === "stale"),
-      [tickets]
-    );
-    const counts = snapshot?.counts ?? {
-      blocked: 0,
-      waiting: 0,
-      working: 0,
-      done: 0,
-      stale: 0,
-      activeSessions: 0,
-      idleTerminals: 0
+    const lastAutoFocusedKeyRef = React19.useRef("");
+    React19.useEffect(() => {
+      if (!normalizedFocusKey || normalizedFocusKey === lastAutoFocusedKeyRef.current) return;
+      lastAutoFocusedKeyRef.current = normalizedFocusKey;
+      const matchedTicket = [...stream.primaryItems, ...stream.doneItems].find(
+        (item) => item.kind === "ticket" && item.normalizedTicketKey === normalizedFocusKey
+      );
+      if (matchedTicket && matchedTicket.ticket.sessionKind === "chat" && matchedTicket.ticket.chatRef && onSendChat) {
+        setAccordion({ kind: "chat-reply", ticketKey: matchedTicket.ticket.ticketKey });
+        setInputText("");
+      }
+    }, [normalizedFocusKey, onSendChat, stream.doneItems, stream.primaryItems]);
+    const openAccordion = React19.useCallback((next) => {
+      setInputText("");
+      setAccordion(next);
+    }, []);
+    const handleOpenWorkerRead = React19.useCallback(async (dispatchId) => {
+      if (accordion?.kind === "worker-read" && accordion.dispatchId === dispatchId) {
+        setAccordion(null);
+        return;
+      }
+      setAccordion({ kind: "worker-read", dispatchId, visibleCount: WORKER_READ_PAGE_SIZE });
+      if (!onWorkerRead) return;
+      setLoadingReadId(dispatchId);
+      try {
+        const res = await onWorkerRead(dispatchId, { limit: WORKER_READ_PAGE_SIZE });
+        if (res) {
+          setWorkerReads((prev) => ({
+            ...prev,
+            [dispatchId]: mergeReadMessages(prev[dispatchId], res, false)
+          }));
+        }
+      } finally {
+        setLoadingReadId((cur) => cur === dispatchId ? null : cur);
+      }
+    }, [accordion, onWorkerRead]);
+    const handleLoadEarlierMessages = React19.useCallback(async (dispatchId) => {
+      const currentData = workerReads[dispatchId];
+      const currentVisible = accordion?.kind === "worker-read" && accordion.dispatchId === dispatchId ? accordion.visibleCount : WORKER_READ_PAGE_SIZE;
+      const nextVisible = currentVisible + WORKER_READ_PAGE_SIZE;
+      if (currentData && currentData.messages.length > currentVisible) {
+        setAccordion({ kind: "worker-read", dispatchId, visibleCount: nextVisible });
+        return;
+      }
+      if (!onWorkerRead || !currentData?.nextCursor) {
+        setAccordion({ kind: "worker-read", dispatchId, visibleCount: nextVisible });
+        return;
+      }
+      setLoadingReadId(dispatchId);
+      try {
+        const res = await onWorkerRead(dispatchId, {
+          limit: WORKER_READ_PAGE_SIZE,
+          cursor: currentData.nextCursor
+        });
+        if (res) {
+          setWorkerReads((prev) => ({
+            ...prev,
+            [dispatchId]: mergeReadMessages(prev[dispatchId], res, true)
+          }));
+        }
+        setAccordion({ kind: "worker-read", dispatchId, visibleCount: nextVisible });
+      } finally {
+        setLoadingReadId((cur) => cur === dispatchId ? null : cur);
+      }
+    }, [accordion, onWorkerRead, workerReads]);
+    const handleSubmitSteer = React19.useCallback(async (req, closeAfter = true) => {
+      if (!onSteerOrchestration || !req.text.trim()) return;
+      setSubmittingInline(true);
+      try {
+        const ok = await onSteerOrchestration({ ...req, text: req.text.trim() });
+        if (ok && closeAfter) {
+          setAccordion(null);
+          setInputText("");
+        }
+      } finally {
+        setSubmittingInline(false);
+      }
+    }, [onSteerOrchestration]);
+    const renderWorkerReadInline = (dispatchId) => {
+      if (accordion?.kind !== "worker-read" || accordion.dispatchId !== dispatchId) return null;
+      const readData = workerReads[dispatchId];
+      const isReading = loadingReadId === dispatchId;
+      const allMessages = readData?.messages ?? [];
+      const visibleMessages = allMessages.slice(-accordion.visibleCount);
+      const hasMore = allMessages.length > accordion.visibleCount || Boolean(readData?.nextCursor);
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+        "div",
+        {
+          className: "ms-wr-accordion ms-orch-read-box",
+          "data-testid": "orch-read-drawer",
+          "data-dispatch-id": dispatchId,
+          onClick: (e) => e.stopPropagation(),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-accordion-hd", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-accordion-title", children: [
+                copy("Worker 输出", "Worker Output"),
+                readData?.provider ? ` · ${readData.provider}` : ""
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost ms-wr-btn",
+                  "data-testid": `orch-read-close-${dispatchId}`,
+                  onClick: () => setAccordion(null),
+                  children: copy("收起", "Close")
+                }
+              )
+            ] }),
+            hasMore && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-read-pager", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-outline ms-wr-btn",
+                "data-testid": `orch-read-more-${dispatchId}`,
+                disabled: isReading,
+                onClick: () => void handleLoadEarlierMessages(dispatchId),
+                children: isReading ? copy("加载中…", "Loading…") : copy(`加载更早（+${WORKER_READ_PAGE_SIZE}）`, `Load earlier (+${WORKER_READ_PAGE_SIZE})`)
+              }
+            ) }),
+            isReading && visibleMessages.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "ms-muted-text ms-wr-accordion-note", children: copy("正在读取输出…", "Loading output…") }) : visibleMessages.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "ms-muted-text ms-wr-accordion-note", children: readData?.message || copy("暂无可读输出。", "No readable output yet.") }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-orch-read-list", "data-testid": `orch-read-list-${dispatchId}`, children: visibleMessages.map((m) => /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-orch-read-item", "data-testid": `orch-read-msg-${m.id}`, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-read-role", children: m.role }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "ms-orch-read-text", children: m.text })
+            ] }, m.id)) })
+          ]
+        }
+      );
     };
-    const renderRow = (ticket) => {
-      const key = ticket.ticketKey;
-      const displayTitle = ticket.title || ticketTitles?.[key] || "";
-      const isLive = ticket.presence === "live";
-      const canFocus = isLive && ticket.terminalIds.length > 0;
-      const isBusy = busyTicketKey === key;
-      const isPreempted = preemptedTicketKey === key;
-      const isResumeFailed = failedResumeTicketKey === key;
-      const canReplyChat = ticket.sessionKind === "chat" && Boolean(ticket.chatRef) && Boolean(onSendChat);
-      const sessionText = ticket.sessionLabels.length > 0 ? ticket.sessionLabels.join(" · ") : "";
-      const handleRowFocus = () => {
-        if (canFocus && !isBusy) onFocusTerminal?.(ticket);
+    const renderWorkerGuideInline = (runId, dispatchId) => {
+      if (accordion?.kind !== "worker-guide" || accordion.dispatchId !== dispatchId) return null;
+      const busy = submittingInline || busyActionId === dispatchId;
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+        "div",
+        {
+          className: "ms-wr-accordion ms-orch-steer-box",
+          "data-testid": "orch-steer-box",
+          "data-accordion-kind": "worker-guide",
+          onClick: (e) => e.stopPropagation(),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-accordion-hd", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-accordion-title", children: copy(`引导 Worker：${accordion.label}`, `Guide worker: ${accordion.label}`) }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("button", { type: "button", className: "ms-btn is-ghost ms-wr-btn", onClick: () => setAccordion(null), children: copy("取消", "Cancel") })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+              "textarea",
+              {
+                className: "orca-input ms-orch-textarea",
+                rows: 2,
+                value: inputText,
+                disabled: busy,
+                placeholder: copy("输入转向说明或补充要求，经领队转达…", "Enter guidance to send via coordinator…"),
+                onChange: (e) => setInputText(e.target.value)
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-actions", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-outline ms-wr-btn",
+                "data-testid": `orch-guide-send-${dispatchId}`,
+                disabled: busy || !inputText.trim(),
+                onClick: () => void handleSubmitSteer({
+                  runId,
+                  kind: "worker_guidance",
+                  dispatchId,
+                  text: inputText
+                }),
+                children: t("orch.sendToCoordinator", "发送给领队", "Send to Coordinator")
+              }
+            ) })
+          ]
+        }
+      );
+    };
+    const renderConfirmStopInline = (dispatchId) => {
+      if (accordion?.kind !== "confirm-stop" || accordion.dispatchId !== dispatchId) return null;
+      const busy = submittingInline || busyActionId === dispatchId;
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+        "div",
+        {
+          className: "ms-wr-accordion ms-orch-confirm ms-callout is-danger is-compact",
+          "data-tone": "danger",
+          role: "alertdialog",
+          "data-testid": `orch-confirm-stop-${dispatchId}`,
+          "aria-label": t("orch.stopTitle", "确认停机", "Confirm Stop"),
+          onClick: (e) => e.stopPropagation(),
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-callout-icon", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Icon, { name: "circle-alert", size: 16 }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-callout-body", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-callout-title", children: t("orch.stopTitle", "确认停机", "Confirm Stop") }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-callout-text", children: t("orch.stopConfirm", "确认停止该受监管 Worker？（不删除 worktree）", "Stop this supervised worker? (Worktree is kept)") })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-callout-actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-outline ms-wr-btn",
+                  "data-testid": `orch-confirm-stop-submit-${dispatchId}`,
+                  disabled: busy,
+                  onClick: async () => {
+                    if (!onWorkerStop) return;
+                    setSubmittingInline(true);
+                    try {
+                      const ok = await onWorkerStop(dispatchId);
+                      if (ok) setAccordion(null);
+                    } finally {
+                      setSubmittingInline(false);
+                    }
+                  },
+                  children: t("orch.stopTitle", "确认停机", "Confirm Stop")
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost ms-wr-btn",
+                  disabled: busy,
+                  onClick: () => setAccordion(null),
+                  children: copy("取消", "Cancel")
+                }
+              )
+            ] })
+          ]
+        }
+      );
+    };
+    const renderGateCard = (item) => {
+      const { gate, run, ticketKey } = item;
+      const isBusy = busyActionId === gate.id || submittingInline;
+      const isFocused = Boolean(normalizedFocusKey && item.normalizedTicketKey === normalizedFocusKey);
+      const options = Array.isArray(gate.options) ? gate.options.slice(0, 3) : [];
+      const isSteerOpen = accordion?.kind === "gate-steer" && accordion.gateId === gate.id;
+      const openCustomVerdict = () => {
+        if (isSteerOpen) {
+          setAccordion(null);
+        } else {
+          openAccordion({
+            kind: "gate-steer",
+            runId: run.runId,
+            gateId: gate.id,
+            label: gate.question
+          });
+        }
       };
+      const moreItems = [];
+      if (options.length > 0) {
+        moreItems.push({
+          id: "custom-verdict",
+          label: t("orch.customVerdict", "自定义裁决…", "Custom…"),
+          testId: `orch-gate-custom-${gate.id}`,
+          disabled: isBusy,
+          onClick: openCustomVerdict
+        });
+      }
+      if (run.coordinatorWorkspaceId && onOpenCoordinatorWorkspace) {
+        moreItems.push({
+          id: "open-coordinator-ws",
+          label: copy("打开领队工作区", "Open Coordinator Workspace"),
+          testId: `orch-gate-open-coord-${gate.id}`,
+          disabled: isBusy,
+          onClick: () => onOpenCoordinatorWorkspace(run.coordinatorWorkspaceId, run)
+        });
+      }
+      if (ticketKey && onViewTicketKey) {
+        moreItems.push({
+          id: "view-ticket",
+          label: copy("查看工单", "View Ticket"),
+          testId: `orch-gate-view-ticket-${gate.id}`,
+          disabled: isBusy,
+          onClick: () => onViewTicketKey(ticketKey)
+        });
+      }
       return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
         "article",
         {
-          className: `ms-wr-row${canFocus ? " is-clickable" : ""}`,
+          className: `ms-wr-row ms-wr-gate-card${isFocused ? " is-focused" : ""}`,
+          "data-testid": `orch-gate-${gate.id}`,
+          "data-tier": "1",
+          "data-focused": isFocused ? "true" : void 0,
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-top", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-heading", children: [
+                ticketKey && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-key ms-pixel-num", children: [
+                  "#",
+                  ticketKey
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-title", title: gate.question, children: gate.question })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-badges", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-pill is-danger", "data-testid": `orch-gate-state-${gate.id}`, children: t("wr.runtime.gate", "待裁决", "Gate") }) })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-meta", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-meta-text", title: run.objective, children: copy(`编排裁决 · ${run.objective}`, `Decision gate · ${run.objective}`) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-actions ms-wr-gate-actions", children: [
+              options.length > 0 ? options.map((opt, idx) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-outline ms-wr-btn",
+                  "data-testid": `orch-gate-opt-${gate.id}-${idx}`,
+                  disabled: isBusy,
+                  onClick: () => void handleSubmitSteer({
+                    runId: run.runId,
+                    kind: "gate_resolution",
+                    gateId: gate.id,
+                    text: opt
+                  }, false),
+                  children: opt
+                },
+                `${gate.id}-opt-${idx}`
+              )) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-outline ms-wr-btn",
+                  "data-testid": `orch-gate-custom-${gate.id}`,
+                  disabled: isBusy,
+                  onClick: openCustomVerdict,
+                  children: t("orch.customVerdict", "自定义裁决…", "Custom…")
+                }
+              ),
+              options.length === 0 && run.coordinatorWorkspaceId && onOpenCoordinatorWorkspace && moreItems.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost ms-wr-btn",
+                  "data-testid": `orch-gate-open-coord-${gate.id}`,
+                  disabled: isBusy,
+                  onClick: () => onOpenCoordinatorWorkspace(run.coordinatorWorkspaceId, run),
+                  children: copy("打开领队工作区", "Coordinator")
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                CardMoreMenu,
+                {
+                  items: moreItems,
+                  testId: `orch-gate-more-${gate.id}`,
+                  ariaLabel: copy("更多裁决操作", "More gate actions")
+                }
+              )
+            ] }),
+            isSteerOpen && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+              "div",
+              {
+                className: "ms-wr-accordion ms-orch-steer-box",
+                "data-testid": "orch-steer-box",
+                "data-accordion-kind": "gate-steer",
+                onClick: (e) => e.stopPropagation(),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-accordion-hd", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-accordion-title", children: copy("自定义裁决（经领队转达）", "Custom verdict via coordinator") }),
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("button", { type: "button", className: "ms-btn is-ghost ms-wr-btn", onClick: () => setAccordion(null), children: copy("取消", "Cancel") })
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                    "textarea",
+                    {
+                      className: "orca-input ms-orch-textarea",
+                      rows: 2,
+                      value: inputText,
+                      disabled: isBusy,
+                      placeholder: copy("输入裁决结论或补充条件…", "Enter verdict or conditions…"),
+                      onChange: (e) => setInputText(e.target.value)
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-actions", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      className: "ms-btn is-outline ms-wr-btn",
+                      "data-testid": `orch-gate-steer-send-${gate.id}`,
+                      disabled: isBusy || !inputText.trim(),
+                      onClick: () => void handleSubmitSteer({
+                        runId: run.runId,
+                        kind: "gate_resolution",
+                        gateId: gate.id,
+                        text: inputText
+                      }),
+                      children: t("orch.sendToCoordinator", "发送给领队", "Send to Coordinator")
+                    }
+                  ) })
+                ]
+              }
+            )
+          ]
+        },
+        item.id
+      );
+    };
+    const renderTicketCard = (item) => {
+      const { ticket, effectiveState, mergedWorker, mergedRun } = item;
+      const key = ticket.ticketKey;
+      const displayTitle = ticket.title || ticketTitles?.[key] || ticketTitles?.[item.normalizedTicketKey] || "";
+      const isLive = ticket.presence === "live";
+      const canFocus = isLive && ticket.terminalIds.length > 0;
+      const isBusy = busyTicketKey === key || mergedWorker != null && busyActionId === mergedWorker.dispatchId;
+      const isPreempted = preemptedTicketKey === key;
+      const isResumeFailed = failedResumeTicketKey === key;
+      const isFocused = Boolean(normalizedFocusKey && item.normalizedTicketKey === normalizedFocusKey);
+      const canReplyChat = ticket.sessionKind === "chat" && Boolean(ticket.chatRef) && Boolean(onSendChat);
+      const metaText = formatTicketMetaLine(ticket, mergedWorker, mergedRun, isZh);
+      const inlineActions = [];
+      const moreItems = [];
+      const pushAction = (action, preferInline) => {
+        if (preferInline && inlineActions.length < 2) {
+          inlineActions.push(action);
+        } else {
+          moreItems.push({
+            id: action.id,
+            label: action.label,
+            testId: action.testId,
+            title: action.title,
+            disabled: action.disabled,
+            onClick: action.onClick
+          });
+        }
+      };
+      if (ticket.presence === "live") {
+        if (canReplyChat) {
+          pushAction({
+            id: "chat-reply",
+            label: copy("继续对话", "Reply"),
+            testId: `wr-chat-reply-toggle-${key}`,
+            variant: "outline",
+            disabled: isBusy,
+            onClick: () => {
+              if (accordion?.kind === "chat-reply" && accordion.ticketKey === key) setAccordion(null);
+              else openAccordion({ kind: "chat-reply", ticketKey: key });
+            }
+          }, true);
+        }
+        if (canFocus) {
+          pushAction({
+            id: "focus",
+            label: copy("切到终端", "Focus"),
+            testId: `wr-focus-${key}`,
+            variant: inlineActions.length === 0 ? "outline" : "ghost",
+            disabled: isBusy,
+            onClick: () => onFocusTerminal?.(ticket)
+          }, true);
+        }
+        if (mergedWorker && onWorkerRead) {
+          pushAction({
+            id: "worker-read",
+            label: copy("查看输出", "Output"),
+            testId: `orch-read-${mergedWorker.dispatchId}`,
+            variant: inlineActions.length === 0 ? "outline" : "ghost",
+            disabled: isBusy,
+            onClick: () => void handleOpenWorkerRead(mergedWorker.dispatchId)
+          }, true);
+        }
+        if (ticket.workspaceIds.length > 0) {
+          pushAction({
+            id: "open-ws",
+            label: copy("打开工作区", "Workspace"),
+            testId: `wr-open-ws-${key}`,
+            variant: inlineActions.length === 0 ? "outline" : "ghost",
+            disabled: isBusy,
+            onClick: () => onOpenWorkspace?.(ticket)
+          }, true);
+        }
+      } else if (ticket.presence === "exited" || ticket.presence === "worktree-only") {
+        if (canReplyChat) {
+          pushAction({
+            id: "chat-reply",
+            label: copy("继续对话", "Reply"),
+            testId: `wr-chat-reply-toggle-${key}`,
+            variant: "outline",
+            disabled: isBusy,
+            onClick: () => {
+              if (accordion?.kind === "chat-reply" && accordion.ticketKey === key) setAccordion(null);
+              else openAccordion({ kind: "chat-reply", ticketKey: key });
+            }
+          }, true);
+        }
+        if (ticket.resumable === true && onResumeSession) {
+          pushAction({
+            id: "resume",
+            label: copy("恢复会话", "Resume"),
+            testId: `wr-resume-${key}`,
+            variant: inlineActions.length === 0 ? "outline" : "ghost",
+            disabled: isBusy,
+            onClick: () => onResumeSession(ticket)
+          }, true);
+        }
+        pushAction({
+          id: "open-ws",
+          label: copy("打开工作区", "Workspace"),
+          testId: `wr-open-ws-${key}`,
+          variant: inlineActions.length === 0 ? "outline" : "ghost",
+          disabled: isBusy,
+          onClick: () => onOpenWorkspace?.(ticket)
+        }, true);
+        pushAction({
+          id: "new-session",
+          label: copy("新开会话", "New Session"),
+          testId: `wr-new-session-${key}`,
+          variant: "ghost",
+          disabled: isBusy,
+          onClick: () => onNewSession?.(ticket)
+        }, inlineActions.length < 2);
+      } else if (ticket.presence === "worktree-deleted") {
+        pushAction({
+          id: "dismiss",
+          label: copy("清理记录", "Dismiss"),
+          testId: `wr-dismiss-${key}`,
+          variant: "outline",
+          disabled: isBusy,
+          onClick: () => onDismiss?.(ticket)
+        }, true);
+        if (onRebuildWorktree) {
+          pushAction({
+            id: "rebuild-worktree",
+            label: copy("重建工作树", "Rebuild"),
+            testId: `wr-rebuild-worktree-${key}`,
+            title: !isGitProject ? copy("仅 Git 仓库支持 Ticket Worktree", "Ticket Worktree requires a Git repository") : void 0,
+            variant: "ghost",
+            disabled: isBusy || !isGitProject,
+            onClick: () => {
+              if (!isGitProject) return;
+              onRebuildWorktree(ticket);
+            }
+          }, true);
+        }
+      }
+      if (mergedWorker) {
+        if (onWorkerRead && !inlineActions.some((a) => a.id === "worker-read") && !moreItems.some((m) => m.id === "worker-read")) {
+          moreItems.push({
+            id: "worker-read",
+            label: copy("查看输出", "Read Output"),
+            testId: `orch-read-${mergedWorker.dispatchId}`,
+            disabled: isBusy,
+            onClick: () => void handleOpenWorkerRead(mergedWorker.dispatchId)
+          });
+        }
+        if (mergedRun?.coordinatorChatRef && onSteerOrchestration) {
+          moreItems.push({
+            id: "worker-guide",
+            label: copy("引导 Worker", "Guide Worker"),
+            testId: `orch-guide-${mergedWorker.dispatchId}`,
+            disabled: isBusy,
+            onClick: () => openAccordion({
+              kind: "worker-guide",
+              runId: mergedRun.runId,
+              dispatchId: mergedWorker.dispatchId,
+              label: displayTitle || `#${key}`
+            })
+          });
+        }
+        if (isWorkerLive(mergedWorker) && onWorkerStop) {
+          moreItems.push({
+            id: "worker-stop",
+            label: copy("停机", "Stop Worker"),
+            testId: `orch-stop-${mergedWorker.dispatchId}`,
+            disabled: isBusy,
+            onClick: () => openAccordion({ kind: "confirm-stop", dispatchId: mergedWorker.dispatchId })
+          });
+        }
+        if (canReleaseWorker(mergedWorker) && onWorkerRelease) {
+          moreItems.push({
+            id: "worker-release",
+            label: copy("释放 Worker", "Release Worker"),
+            testId: `orch-release-${mergedWorker.dispatchId}`,
+            disabled: isBusy,
+            onClick: () => void onWorkerRelease(mergedWorker.dispatchId)
+          });
+        }
+      }
+      if (ticket.linkedPR && onOpenChecks) {
+        moreItems.push({
+          id: "orca-checks",
+          label: "Orca Checks",
+          testId: `wr-open-checks-${key}`,
+          title: copy("打开 Orca Checks 面板", "Open Orca Checks"),
+          disabled: isBusy,
+          onClick: () => onOpenChecks(ticket)
+        });
+      }
+      if (onViewTicket) {
+        pushAction({
+          id: "view-ticket",
+          label: copy("查看工单", "View Ticket"),
+          testId: `wr-view-ticket-${key}`,
+          variant: "ghost",
+          disabled: isBusy,
+          onClick: () => onViewTicket(ticket)
+        }, false);
+      }
+      if (ticket.releasable === true && onRelease) {
+        moreItems.push({
+          id: "release",
+          label: copy("释放误报", "Release"),
+          testId: `wr-release-${key}`,
+          disabled: isBusy,
+          onClick: () => onRelease(ticket)
+        });
+      }
+      if (ticket.state === "stale" && ticket.presence !== "worktree-deleted" && onDismiss) {
+        moreItems.push({
+          id: "dismiss",
+          label: copy("清理记录", "Dismiss"),
+          testId: `wr-dismiss-${key}`,
+          disabled: isBusy,
+          onClick: () => onDismiss(ticket)
+        });
+      }
+      const handleRowFocus = () => {
+        if (canFocus && !isBusy) onFocusTerminal?.(ticket);
+      };
+      const showPrBadge = Boolean(ticket.linkedPR);
+      const showChatBadge = !showPrBadge && (ticket.sessionKind === "chat" || mergedWorker?.isChatWorker === true);
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+        "article",
+        {
+          className: `ms-wr-row${canFocus ? " is-clickable" : ""}${isFocused ? " is-focused" : ""}`,
           "data-testid": `wr-row-${key}`,
-          "data-state": ticket.state,
+          "data-state": effectiveState,
           "data-presence": ticket.presence,
+          "data-tier": String(item.tier),
+          "data-merged-worker": mergedWorker ? mergedWorker.dispatchId : void 0,
+          "data-focused": isFocused ? "true" : void 0,
           tabIndex: canFocus ? 0 : void 0,
           onClick: canFocus ? handleRowFocus : void 0,
           onKeyDown: canFocus ? (e) => {
@@ -24288,35 +25439,50 @@ ${renderPrompt2("mapExecute")}`,
                 displayTitle && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-title", title: displayTitle, children: displayTitle })
               ] }),
               /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-badges", children: [
-                ticket.sessionKind === "chat" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-pill is-working", "data-testid": `wr-chat-badge-${key}`, title: ticket.chatTitle || "Orca Chat", children: "Chat" }),
-                ticket.linkedPR && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-pill is-muted", "data-testid": `wr-pr-badge-${key}`, title: ticket.linkedPR.url || ticket.linkedPR.label, children: ticket.linkedPR.label }),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: `ms-wr-pill ${stateToneClass(ticket.state)}`, "data-testid": `wr-state-${key}`, children: stateLabel(ticket.state, isZh) }),
-                ticket.outcome === "failure" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-pill is-danger", "data-testid": `wr-failure-${key}`, children: isZh ? "失败" : "Failed" })
+                showPrBadge && ticket.linkedPR && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                  "span",
+                  {
+                    className: "ms-wr-pill is-meta",
+                    "data-testid": `wr-pr-badge-${key}`,
+                    title: ticket.linkedPR.url || ticket.linkedPR.label,
+                    children: ticket.linkedPR.label
+                  }
+                ),
+                showChatBadge && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                  "span",
+                  {
+                    className: "ms-wr-pill is-meta",
+                    "data-testid": `wr-chat-badge-${key}`,
+                    title: ticket.chatTitle || "Orca Chat",
+                    children: "Chat"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: `ms-wr-pill ${stateToneClass(effectiveState)}`, "data-testid": `wr-state-${key}`, children: stateLabel(effectiveState, isZh) })
               ] })
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-meta", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-presence", "data-testid": `wr-presence-${key}`, children: presenceLabel(ticket.presence, isZh) }),
-              sessionText && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-sessions", "data-testid": `wr-sessions-${key}`, title: sessionText, children: sessionText })
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-meta-text", "data-testid": `wr-meta-${key}`, title: metaText, children: metaText }),
+              ticket.outcome === "failure" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-meta-danger", "data-testid": `wr-failure-${key}`, children: copy("上次失败", "Last run failed") })
             ] }),
-            isPreempted && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-preempted", role: "status", "data-testid": `wr-preempted-${key}`, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: isZh ? "焦点被其他操作接管" : "Focus was preempted by another action" }),
+            isPreempted && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-preempted", role: "status", "data-testid": `wr-preempted-${key}`, onClick: (e) => e.stopPropagation(), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: copy("焦点被其他操作接管", "Focus was preempted by another action") }),
               /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                 "button",
                 {
                   type: "button",
-                  className: "ms-btn ms-wr-btn",
+                  className: "ms-btn is-outline ms-wr-btn",
                   "data-testid": `wr-retry-focus-${key}`,
                   disabled: isBusy,
-                  onClick: (e) => {
-                    e.stopPropagation();
-                    onFocusTerminal?.(ticket);
-                  },
-                  children: isZh ? "重试聚焦" : "Retry Focus"
+                  onClick: () => onFocusTerminal?.(ticket),
+                  children: copy("重试聚焦", "Retry Focus")
                 }
               )
             ] }),
-            isResumeFailed && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-preempted is-warning", role: "alert", "data-testid": `wr-resume-failed-${key}`, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: failedResumeMessage || (isZh ? "原会话已不可恢复，请在同工作区新开会话或打开工作区。" : "Original session can no longer be resumed. Start a new session or open the workspace.") }),
+            isResumeFailed && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-preempted is-warning", role: "alert", "data-testid": `wr-resume-failed-${key}`, onClick: (e) => e.stopPropagation(), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: failedResumeMessage || copy(
+                "原会话已不可恢复，请在同工作区新开会话或打开工作区。",
+                "Original session can no longer be resumed. Start a new session or open the workspace."
+              ) }),
               /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-actions", children: [
                 /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                   "button",
@@ -24325,382 +25491,547 @@ ${renderPrompt2("mapExecute")}`,
                     className: "ms-btn is-outline ms-wr-btn",
                     "data-testid": `wr-resume-fallback-new-session-${key}`,
                     disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onNewSession?.(ticket);
-                    },
-                    children: isZh ? "在同工作区新开会话" : "New Session Here"
+                    onClick: () => onNewSession?.(ticket),
+                    children: copy("在同工作区新开会话", "New Session Here")
                   }
                 ),
                 /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                   "button",
                   {
                     type: "button",
-                    className: "ms-btn ms-wr-btn",
+                    className: "ms-btn is-ghost ms-wr-btn",
                     "data-testid": `wr-resume-fallback-open-ws-${key}`,
                     disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onOpenWorkspace?.(ticket);
-                    },
-                    children: isZh ? "打开工作区" : "Open Workspace"
+                    onClick: () => onOpenWorkspace?.(ticket),
+                    children: copy("打开工作区", "Open Workspace")
                   }
                 )
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-actions", children: [
-              ticket.presence === "live" && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
-                canReplyChat && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    "data-testid": `wr-chat-reply-toggle-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      setReplyTicketKey((cur) => cur === key ? null : key);
-                      setReplyText("");
-                    },
-                    children: isZh ? "继续对话" : "Reply Chat"
-                  }
-                ),
-                canFocus && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    "data-testid": `wr-focus-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onFocusTerminal?.(ticket);
-                    },
-                    children: isZh ? "切到终端" : "Focus Terminal"
-                  }
-                ),
-                ticket.workspaceIds.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn ms-wr-btn",
-                    "data-testid": `wr-open-ws-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onOpenWorkspace?.(ticket);
-                    },
-                    children: isZh ? "打开工作区" : "Open Workspace"
-                  }
-                ),
-                ticket.linkedPR && onOpenChecks && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn ms-wr-btn",
-                    "data-testid": `wr-open-checks-${key}`,
-                    disabled: isBusy,
-                    title: isZh ? "切换 Orca 右侧栏 PR Checks 面板" : "Toggle Orca PR Checks sidebar",
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onOpenChecks(ticket);
-                    },
-                    children: isZh ? "PR Checks" : "PR Checks"
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-ghost ms-wr-btn",
-                    "data-testid": `wr-view-ticket-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onViewTicket?.(ticket);
-                    },
-                    children: isZh ? "查看工单" : "View Ticket"
-                  }
-                )
-              ] }),
-              (ticket.presence === "exited" || ticket.presence === "worktree-only") && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
-                canReplyChat && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    "data-testid": `wr-chat-reply-toggle-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      setReplyTicketKey((cur) => cur === key ? null : key);
-                      setReplyText("");
-                    },
-                    children: isZh ? "继续对话" : "Reply Chat"
-                  }
-                ),
-                ticket.resumable === true && onResumeSession && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    "data-testid": `wr-resume-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onResumeSession(ticket);
-                    },
-                    children: isZh ? "恢复会话" : "Resume Session"
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    "data-testid": `wr-open-ws-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onOpenWorkspace?.(ticket);
-                    },
-                    children: isZh ? "打开工作区" : "Open Workspace"
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn ms-wr-btn",
-                    "data-testid": `wr-new-session-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onNewSession?.(ticket);
-                    },
-                    children: isZh ? "新开会话" : "New Session"
-                  }
-                ),
-                ticket.linkedPR && onOpenChecks && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn ms-wr-btn",
-                    "data-testid": `wr-open-checks-${key}`,
-                    disabled: isBusy,
-                    title: isZh ? "切换 Orca 右侧栏 PR Checks 面板" : "Toggle Orca PR Checks sidebar",
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onOpenChecks(ticket);
-                    },
-                    children: isZh ? "PR Checks" : "PR Checks"
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-ghost ms-wr-btn",
-                    "data-testid": `wr-view-ticket-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onViewTicket?.(ticket);
-                    },
-                    children: isZh ? "查看工单" : "View Ticket"
-                  }
-                ),
-                ticket.releasable === true && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-ghost ms-wr-btn",
-                    "data-testid": `wr-release-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onRelease?.(ticket);
-                    },
-                    children: isZh ? "释放误报" : "Release"
-                  }
-                ),
-                ticket.state === "stale" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    "data-testid": `wr-dismiss-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onDismiss?.(ticket);
-                    },
-                    children: isZh ? "清理记录" : "Dismiss"
-                  }
-                )
-              ] }),
-              ticket.presence === "worktree-deleted" && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    "data-testid": `wr-dismiss-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onDismiss?.(ticket);
-                    },
-                    children: isZh ? "清理记录" : "Dismiss"
-                  }
-                ),
-                onRebuildWorktree && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn ms-wr-btn",
-                    "data-testid": `wr-rebuild-worktree-${key}`,
-                    disabled: isBusy || !isGitProject,
-                    "aria-disabled": isBusy || !isGitProject ? "true" : void 0,
-                    title: !isGitProject ? isZh ? "仅 Git 仓库支持 Ticket Worktree" : "Ticket Worktree requires a Git repository" : void 0,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      if (!isGitProject) return;
-                      onRebuildWorktree(ticket);
-                    },
-                    children: isZh ? "新建 Ticket Worktree" : "New Ticket Worktree"
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-ghost ms-wr-btn",
-                    "data-testid": `wr-view-ticket-${key}`,
-                    disabled: isBusy,
-                    onClick: (e) => {
-                      e.stopPropagation();
-                      onViewTicket?.(ticket);
-                    },
-                    children: isZh ? "查看工单" : "View Ticket"
-                  }
-                )
-              ] })
-            ] }),
-            replyTicketKey === key && ticket.chatRef && onSendChat && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-chat-reply-box", onClick: (e) => e.stopPropagation(), "data-testid": `wr-chat-reply-box-${key}`, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                "textarea",
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-actions", onClick: (e) => e.stopPropagation(), children: [
+              inlineActions.map((act) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
                 {
-                  className: "orca-input ms-orch-textarea",
-                  rows: 2,
-                  value: replyText,
-                  disabled: sendingReply,
-                  placeholder: isZh ? `向 Chat「${ticket.chatTitle || `#${key}`}」续写消息…` : `Send follow-up to chat…`,
-                  onChange: (e) => setReplyText(e.target.value)
+                  type: "button",
+                  className: `ms-btn ${act.variant === "outline" ? "is-outline" : "is-ghost"} ms-wr-btn`,
+                  "data-testid": act.testId,
+                  disabled: act.disabled,
+                  "aria-disabled": act.disabled ? "true" : void 0,
+                  title: act.title,
+                  onClick: act.onClick,
+                  children: act.label
+                },
+                act.id
+              )),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                CardMoreMenu,
+                {
+                  items: moreItems,
+                  testId: `wr-more-${key}`,
+                  ariaLabel: copy("更多操作", "More actions")
                 }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-actions", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline ms-wr-btn",
-                    disabled: sendingReply || !replyText.trim(),
-                    onClick: async () => {
-                      setSendingReply(true);
-                      try {
-                        const ok = await onSendChat(ticket, replyText.trim(), false);
-                        if (ok) {
-                          setReplyTicketKey(null);
-                          setReplyText("");
-                        }
-                      } finally {
-                        setSendingReply(false);
+              )
+            ] }),
+            accordion?.kind === "chat-reply" && accordion.ticketKey === key && ticket.chatRef && onSendChat && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+              "div",
+              {
+                className: "ms-wr-accordion ms-chat-reply-box",
+                "data-testid": `wr-chat-reply-box-${key}`,
+                onClick: (e) => e.stopPropagation(),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                    "textarea",
+                    {
+                      className: "orca-input ms-orch-textarea",
+                      rows: 2,
+                      value: inputText,
+                      disabled: submittingInline,
+                      placeholder: copy(`向 Chat「${ticket.chatTitle || `#${key}`}」续写消息…`, "Send follow-up to chat…"),
+                      onChange: (e) => setInputText(e.target.value)
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-actions", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-outline ms-wr-btn",
+                        "data-testid": `wr-chat-reply-send-${key}`,
+                        disabled: submittingInline || !inputText.trim(),
+                        onClick: async () => {
+                          setSubmittingInline(true);
+                          try {
+                            const ok = await onSendChat(ticket, inputText.trim(), false);
+                            if (ok) {
+                              setAccordion(null);
+                              setInputText("");
+                            }
+                          } finally {
+                            setSubmittingInline(false);
+                          }
+                        },
+                        children: effectiveState === "working" ? copy("排队发送", "Queue") : copy("发送", "Send")
                       }
-                    },
-                    children: ticket.state === "working" ? isZh ? "排队发送" : "Queue" : isZh ? "发送" : "Send"
-                  }
-                ),
-                ticket.state === "working" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn ms-wr-btn",
-                    disabled: sendingReply || !replyText.trim(),
-                    onClick: async () => {
-                      setSendingReply(true);
-                      try {
-                        const ok = await onSendChat(ticket, replyText.trim(), true);
-                        if (ok) {
-                          setReplyTicketKey(null);
-                          setReplyText("");
-                        }
-                      } finally {
-                        setSendingReply(false);
+                    ),
+                    effectiveState === "working" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-ghost ms-wr-btn",
+                        "data-testid": `wr-chat-reply-steer-${key}`,
+                        disabled: submittingInline || !inputText.trim(),
+                        onClick: async () => {
+                          setSubmittingInline(true);
+                          try {
+                            const ok = await onSendChat(ticket, inputText.trim(), true);
+                            if (ok) {
+                              setAccordion(null);
+                              setInputText("");
+                            }
+                          } finally {
+                            setSubmittingInline(false);
+                          }
+                        },
+                        children: copy("立即插队", "Steer Now")
                       }
-                    },
-                    children: isZh ? "立即插队" : "Steer Now"
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-ghost ms-wr-btn",
-                    disabled: sendingReply,
-                    onClick: () => setReplyTicketKey(null),
-                    children: isZh ? "取消" : "Cancel"
-                  }
-                )
-              ] })
-            ] })
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-ghost ms-wr-btn",
+                        disabled: submittingInline,
+                        onClick: () => setAccordion(null),
+                        children: copy("取消", "Cancel")
+                      }
+                    )
+                  ] })
+                ]
+              }
+            ),
+            mergedWorker && renderWorkerReadInline(mergedWorker.dispatchId),
+            mergedWorker && mergedRun && renderWorkerGuideInline(mergedRun.runId, mergedWorker.dispatchId),
+            mergedWorker && renderConfirmStopInline(mergedWorker.dispatchId)
           ]
         },
-        key
+        item.id
       );
     };
+    const renderRunStrip = (item) => {
+      const { run, isPendingCoordinator } = item;
+      const isBusy = busyActionId === run.runId || submittingInline;
+      const isSteerOpen = accordion?.kind === "gate-steer" && !accordion.gateId && accordion.runId === run.runId;
+      const totalTasks = run.counts?.totalTasks ?? 0;
+      const completedTasks = run.counts?.completedTasks ?? 0;
+      const failedTasks = run.counts?.failedTasks ?? 0;
+      const activeWorkers = run.counts?.activeWorkers ?? 0;
+      const pendingGates = run.counts?.pendingGates ?? 0;
+      const metaText = isPendingCoordinator ? copy(
+        `编排领队已启动，等待创建任务${totalTasks > 0 ? ` · 计划 ${totalTasks} 张工单` : ""}`,
+        `Coordinator starting, waiting for run creation${totalTasks > 0 ? ` · ${totalTasks} planned` : ""}`
+      ) : [
+        copy("编排运行", "Orchestration"),
+        copy(`${activeWorkers} 活跃`, `${activeWorkers} active`),
+        pendingGates > 0 ? copy(`${pendingGates} 待裁决`, `${pendingGates} gates`) : "",
+        failedTasks > 0 ? copy(`${failedTasks} 失败`, `${failedTasks} failed`) : ""
+      ].filter(Boolean).join(" · ");
+      const inlineActions = [];
+      const moreItems = [];
+      if (run.coordinatorWorkspaceId && onOpenCoordinatorWorkspace) {
+        inlineActions.push({
+          id: "open-coord",
+          label: copy("领队工作区", "Coordinator"),
+          testId: `orch-run-open-coord-${run.runId}`,
+          variant: "outline",
+          disabled: isBusy,
+          onClick: () => onOpenCoordinatorWorkspace(run.coordinatorWorkspaceId, run)
+        });
+      }
+      if (run.coordinatorChatRef && onSteerOrchestration) {
+        inlineActions.push({
+          id: "steer-coord",
+          label: copy("给领队留言", "Message Coord"),
+          testId: `orch-run-steer-${run.runId}`,
+          variant: inlineActions.length === 0 ? "outline" : "ghost",
+          disabled: isBusy,
+          onClick: () => {
+            if (isSteerOpen) setAccordion(null);
+            else openAccordion({ kind: "gate-steer", runId: run.runId, label: run.objective });
+          }
+        });
+      }
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+        "article",
+        {
+          className: "ms-wr-row ms-wr-run-strip",
+          "data-testid": `orch-run-${run.runId}`,
+          "data-tier": "3",
+          "data-pending-coordinator": isPendingCoordinator ? "true" : void 0,
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-top", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-heading", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-title", title: run.objective, children: run.objective }) }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-badges", children: [
+                !isPendingCoordinator && totalTasks > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-pill is-meta ms-pixel-num", children: [
+                  completedTasks,
+                  "/",
+                  totalTasks
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                  "span",
+                  {
+                    className: "ms-wr-pill is-working",
+                    "data-testid": isPendingCoordinator ? `orch-pending-${run.runId}` : `orch-run-state-${run.runId}`,
+                    children: isPendingCoordinator ? copy("领队启动中", "Launching") : copy("编排中", "Running")
+                  }
+                )
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-meta", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+              "span",
+              {
+                className: "ms-wr-meta-text",
+                "data-testid": isPendingCoordinator ? `orch-pending-hint-${run.runId}` : void 0,
+                title: metaText,
+                children: metaText
+              }
+            ) }),
+            (inlineActions.length > 0 || moreItems.length > 0) && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-actions", children: [
+              inlineActions.map((act) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: `ms-btn ${act.variant === "outline" ? "is-outline" : "is-ghost"} ms-wr-btn`,
+                  "data-testid": act.testId,
+                  disabled: act.disabled,
+                  onClick: act.onClick,
+                  children: act.label
+                },
+                act.id
+              )),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                CardMoreMenu,
+                {
+                  items: moreItems,
+                  testId: `orch-run-more-${run.runId}`,
+                  ariaLabel: copy("更多编排操作", "More run actions")
+                }
+              )
+            ] }),
+            isSteerOpen && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+              "div",
+              {
+                className: "ms-wr-accordion ms-orch-steer-box",
+                "data-testid": "orch-steer-box",
+                "data-accordion-kind": "coordinator-note",
+                onClick: (e) => e.stopPropagation(),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-accordion-hd", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-accordion-title", children: copy(`发消息给领队：${run.objective}`, `Message coordinator: ${run.objective}`) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("button", { type: "button", className: "ms-btn is-ghost ms-wr-btn", onClick: () => setAccordion(null), children: copy("取消", "Cancel") })
+                  ] }),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                    "textarea",
+                    {
+                      className: "orca-input ms-orch-textarea",
+                      rows: 2,
+                      value: inputText,
+                      disabled: isBusy,
+                      placeholder: copy("输入要转达给编排领队的指示…", "Enter instructions for the coordinator…"),
+                      onChange: (e) => setInputText(e.target.value)
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-actions", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      className: "ms-btn is-outline ms-wr-btn",
+                      "data-testid": `orch-run-steer-send-${run.runId}`,
+                      disabled: isBusy || !inputText.trim(),
+                      onClick: () => void handleSubmitSteer({
+                        runId: run.runId,
+                        kind: "coordinator_note",
+                        text: inputText
+                      }),
+                      children: t("orch.sendToCoordinator", "发送给领队", "Send to Coordinator")
+                    }
+                  ) })
+                ]
+              }
+            )
+          ]
+        },
+        item.id
+      );
+    };
+    const renderWorkerCard = (item) => {
+      const { worker, run, effectiveState } = item;
+      const isBusy = busyActionId === worker.dispatchId || submittingInline;
+      const live = isWorkerLive(worker);
+      const releasable = canReleaseWorker(worker);
+      const isFocused = Boolean(normalizedFocusKey && item.normalizedTicketKey === normalizedFocusKey);
+      const metaText = formatWorkerMetaLine(worker, run, isZh);
+      const inlineActions = [];
+      const moreItems = [];
+      if (onWorkerRead) {
+        inlineActions.push({
+          id: "read",
+          label: copy("查看输出", "Output"),
+          testId: `orch-read-${worker.dispatchId}`,
+          variant: "outline",
+          disabled: isBusy,
+          onClick: () => void handleOpenWorkerRead(worker.dispatchId)
+        });
+      }
+      if (releasable && onWorkerRelease) {
+        inlineActions.push({
+          id: "release",
+          label: copy("释放", "Release"),
+          testId: `orch-release-${worker.dispatchId}`,
+          variant: inlineActions.length === 0 ? "outline" : "ghost",
+          disabled: isBusy,
+          onClick: () => void onWorkerRelease(worker.dispatchId)
+        });
+      } else if (live && run.coordinatorChatRef && onSteerOrchestration) {
+        inlineActions.push({
+          id: "guide",
+          label: copy("引导", "Guide"),
+          testId: `orch-guide-${worker.dispatchId}`,
+          variant: "ghost",
+          disabled: isBusy,
+          onClick: () => {
+            if (accordion?.kind === "worker-guide" && accordion.dispatchId === worker.dispatchId) {
+              setAccordion(null);
+            } else {
+              openAccordion({
+                kind: "worker-guide",
+                runId: run.runId,
+                dispatchId: worker.dispatchId,
+                label: worker.taskTitle || worker.dispatchId
+              });
+            }
+          }
+        });
+      }
+      if (run.coordinatorChatRef && onSteerOrchestration && !inlineActions.some((a) => a.id === "guide")) {
+        moreItems.push({
+          id: "guide",
+          label: copy("引导 Worker", "Guide Worker"),
+          testId: `orch-guide-${worker.dispatchId}`,
+          disabled: isBusy,
+          onClick: () => openAccordion({
+            kind: "worker-guide",
+            runId: run.runId,
+            dispatchId: worker.dispatchId,
+            label: worker.taskTitle || worker.dispatchId
+          })
+        });
+      }
+      if (live && onWorkerStop) {
+        moreItems.push({
+          id: "stop",
+          label: copy("停机", "Stop"),
+          testId: `orch-stop-${worker.dispatchId}`,
+          disabled: isBusy,
+          onClick: () => openAccordion({ kind: "confirm-stop", dispatchId: worker.dispatchId })
+        });
+      }
+      if (run.coordinatorWorkspaceId && onOpenCoordinatorWorkspace) {
+        moreItems.push({
+          id: "open-coord",
+          label: copy("打开领队工作区", "Open Coordinator Workspace"),
+          testId: `orch-worker-open-coord-${worker.dispatchId}`,
+          disabled: isBusy,
+          onClick: () => onOpenCoordinatorWorkspace(run.coordinatorWorkspaceId, run)
+        });
+      }
+      if (worker.ticketKey && onViewTicketKey) {
+        moreItems.push({
+          id: "view-ticket",
+          label: copy("查看工单", "View Ticket"),
+          testId: `orch-worker-view-ticket-${worker.dispatchId}`,
+          disabled: isBusy,
+          onClick: () => onViewTicketKey(worker.ticketKey)
+        });
+      }
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+        "article",
+        {
+          className: `ms-wr-row ms-wr-worker-card${isFocused ? " is-focused" : ""}`,
+          "data-testid": `orch-worker-${worker.dispatchId}`,
+          "data-state": effectiveState,
+          "data-tier": String(item.tier),
+          "data-focused": isFocused ? "true" : void 0,
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-top", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-heading", children: [
+                worker.ticketKey && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-key ms-pixel-num", children: [
+                  "#",
+                  worker.ticketKey
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-title", title: worker.taskTitle || worker.dispatchId, children: worker.taskTitle || worker.dispatchId })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-badges", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-pill is-meta", children: worker.isChatWorker ? "Chat" : "CLI" }),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: `ms-wr-pill ${stateToneClass(effectiveState)}`, children: stateLabel(effectiveState, isZh) })
+              ] })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-meta", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-meta-text", title: metaText, children: metaText }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-actions", children: [
+              inlineActions.map((act) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: `ms-btn ${act.variant === "outline" ? "is-outline" : "is-ghost"} ms-wr-btn`,
+                  "data-testid": act.testId,
+                  disabled: act.disabled,
+                  onClick: act.onClick,
+                  children: act.label
+                },
+                act.id
+              )),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                CardMoreMenu,
+                {
+                  items: moreItems,
+                  testId: `orch-worker-more-${worker.dispatchId}`,
+                  ariaLabel: copy("更多 Worker 操作", "More worker actions")
+                }
+              )
+            ] }),
+            renderWorkerReadInline(worker.dispatchId),
+            renderWorkerGuideInline(run.runId, worker.dispatchId),
+            renderConfirmStopInline(worker.dispatchId)
+          ]
+        },
+        item.id
+      );
+    };
+    const renderHistoryRunCard = (item) => {
+      const { run } = item;
+      const totalTasks = run.counts?.totalTasks ?? 0;
+      const completedTasks = run.counts?.completedTasks ?? 0;
+      const failedTasks = run.counts?.failedTasks ?? 0;
+      const metaText = [
+        copy("已完结编排", "Completed run"),
+        totalTasks > 0 ? `${completedTasks}/${totalTasks}` : "",
+        failedTasks > 0 ? copy(`${failedTasks} 失败`, `${failedTasks} failed`) : ""
+      ].filter(Boolean).join(" · ");
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+        "article",
+        {
+          className: "ms-wr-row ms-wr-history-run",
+          "data-testid": `orch-run-${run.runId}`,
+          "data-tier": "4",
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-top", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-heading", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-title", title: run.objective, children: run.objective }) }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-badges", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: `ms-wr-pill ${failedTasks > 0 ? "is-danger" : "is-muted"}`, children: failedTasks > 0 ? copy("含失败", "Has failures") : copy("已完结", "Settled") }) })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-meta", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-wr-meta-text", title: metaText, children: metaText }) })
+          ]
+        },
+        item.id
+      );
+    };
+    const renderActiveItem = (item) => {
+      switch (item.kind) {
+        case "gate":
+          return renderGateCard(item);
+        case "ticket":
+          return renderTicketCard(item);
+        case "run":
+          return renderRunStrip(item);
+        case "worker":
+          return renderWorkerCard(item);
+      }
+    };
+    const renderHistoryItem = (item) => {
+      if (item.kind === "ticket") return renderTicketCard(item);
+      return renderHistoryRunCard(item);
+    };
+    const isRefreshing = loading || orchLoading;
+    const showInitialSkeleton = !snapshot && !orchestration && isRefreshing && !loadError && !orchLoadError;
+    const showOrchUnavailable = Boolean(
+      orchestration && orchestration.available === false && (activeFilter === "orchestration" || stream.hasOrchestrationIntent)
+    );
+    const handleSmartBoardCta = () => {
+      if (boardOpenCount > 0) {
+        if (onGoBoardDispatch) onGoBoardDispatch();
+        else onGoDispatch?.();
+      } else if (onStartNewDemand) {
+        onStartNewDemand();
+      } else {
+        onGoDispatch?.();
+      }
+    };
+    const hasVisibleActive = stream.primaryItems.length > 0 || stream.doneItems.length > 0;
+    const hasVisibleHistory = stream.historyItems.length > 0;
+    const isCompletelyEmpty = !hasVisibleActive && !hasVisibleHistory;
+    const smartDispatchCtaLabel = boardOpenCount > 0 ? t("wr.goBoardDispatch", "去看板派发", "Go to Board") : t("wr.startNewDemand", "发起新需求", "Start New Demand");
+    const hasSmartBoardAction = Boolean(onGoBoardDispatch || onStartNewDemand || onGoDispatch);
     return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("section", { className: "ms-wr-root", "data-feature-tab": "workroute", "data-testid": "workroute-root", children: [
-      headerSlot,
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-summary", "data-testid": "workroute-summary", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-counts", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-pill is-danger", children: [
-            isZh ? "阻塞" : "Blocked",
-            " ",
-            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-pixel-num", children: counts.blocked })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-pill is-warning", children: [
-            isZh ? "待输入" : "Waiting",
-            " ",
-            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-pixel-num", children: counts.waiting })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-pill is-working", children: [
-            isZh ? "运行中" : "Working",
-            " ",
-            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-pixel-num", children: counts.working })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-pill is-success", children: [
-            isZh ? "已完成" : "Done",
-            " ",
-            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-pixel-num", children: counts.done })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "ms-wr-pill is-muted", children: [
-            isZh ? "陈旧" : "Stale",
-            " ",
-            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-pixel-num", children: counts.stale })
-          ] })
-        ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-toolbar", "data-testid": "workroute-toolbar", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+          "div",
+          {
+            className: "ms-segmented-group ms-wr-filter-bar",
+            role: "tablist",
+            "aria-label": copy("运行态过滤", "WorkRoute filter"),
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  role: "tab",
+                  "aria-selected": activeFilter === "all",
+                  className: `ms-seg-btn${activeFilter === "all" ? " is-active" : ""}`,
+                  "data-testid": "workroute-filter-all",
+                  onClick: () => setFilter("all"),
+                  children: t("wr.filter.all", "全部", "All")
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  role: "tab",
+                  "aria-selected": activeFilter === "attention",
+                  className: `ms-seg-btn${activeFilter === "attention" ? " is-active" : ""}`,
+                  "data-testid": "workroute-filter-attention",
+                  onClick: () => setFilter("attention"),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: t("wr.filter.attention", "需处理", "Attention") }),
+                    stream.urgency.totalAttention > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-tab-count", "data-testid": "workroute-filter-attention-count", children: stream.urgency.totalAttention > 99 ? "99+" : stream.urgency.totalAttention })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                "button",
+                {
+                  type: "button",
+                  role: "tab",
+                  "aria-selected": activeFilter === "orchestration",
+                  className: `ms-seg-btn${activeFilter === "orchestration" ? " is-active" : ""}`,
+                  "data-testid": "workroute-filter-orchestration",
+                  onClick: () => setFilter("orchestration"),
+                  children: t("wr.filter.orchestration", "编排", "Runs")
+                }
+              )
+            ]
+          }
+        ),
         onRefresh && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
           "button",
           {
             type: "button",
-            className: "ms-btn is-icon ms-wr-btn",
+            className: "ms-btn is-icon ms-wr-refresh-btn",
             "data-testid": "workroute-refresh-btn",
             "aria-label": t("wr.refresh", "刷新", "Refresh"),
             title: t("wr.refresh", "刷新", "Refresh"),
-            "aria-busy": loading,
-            disabled: loading,
+            "aria-busy": isRefreshing,
+            disabled: isRefreshing,
             onClick: onRefresh,
-            children: loading ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-spinner", "aria-hidden": "true" }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Icon, { name: "refresh-cw", size: 16 })
+            children: isRefreshing ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-spinner", "aria-hidden": "true" }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Icon, { name: "refresh-cw", size: 16 })
           }
         )
       ] }),
@@ -24721,88 +26052,171 @@ ${renderPrompt2("mapExecute")}`,
           testId: "workroute-error",
           action: {
             label: t("wr.retry", "重试", "Retry"),
-            onAction: () => onRefresh?.(),
+            onAction: () => (onRetryWorkRoute ?? onRefresh)?.(),
             testId: "workroute-retry-btn"
           },
           children: loadError
         }
       ),
-      snapshot && snapshot.liveStatusAvailable === false && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-        "div",
+      orchLoadError && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+        Callout,
         {
-          className: "ms-wr-banner-host",
-          title: isZh ? "agents.list 未就绪或离线" : "agents.list offline or failed",
-          children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-            Callout,
-            {
-              tone: "warning",
-              variant: "bar",
-              testId: "workroute-live-unavailable",
-              title: t("wr.liveUnavailableTitle", "实时会话状态暂不可用", "Live session status unavailable"),
-              children: t(
-                "wr.liveUnavailableDesc",
-                "当前仅展示账本与 Worktree 记录，不代表无人运行。",
-                "Showing ledger and worktree records only; this does not mean nothing is running."
-              )
-            }
-          )
+          tone: "danger",
+          title: copy("读取编排运行失败", "Failed to load orchestration runs"),
+          testId: "orch-error",
+          action: {
+            label: t("wr.retry", "重试", "Retry"),
+            onAction: () => (onRetryOrchestration ?? onRefresh)?.(),
+            testId: "orch-retry-btn"
+          },
+          children: orchLoadError
         }
       ),
-      !snapshot && loading ? (
-        // 3-22j：三条骨架行（外形同 .ms-skeleton），不再显示虚线文字框；刷新钮内同步转圈
-        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-          "div",
+      snapshot && snapshot.liveStatusAvailable === false && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-banner-host", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+        Callout,
+        {
+          tone: "warning",
+          variant: "bar",
+          testId: "workroute-live-unavailable",
+          title: t("wr.liveUnavailableTitle", "实时会话状态暂不可用", "Live session status unavailable"),
+          children: t(
+            "wr.liveUnavailableDesc",
+            "当前仅展示账本与 Worktree 记录，不代表无人运行。",
+            "Showing ledger and worktree records only; this does not mean nothing is running."
+          )
+        }
+      ) }),
+      showOrchUnavailable && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-banner-host", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+        Callout,
+        {
+          tone: "warning",
+          variant: "bar",
+          testId: "orch-unavailable",
+          title: copy("编排状态暂不可用", "Orchestration status unavailable"),
+          children: copy(
+            "当前环境暂无法读取编排运行，请确认本机编排环境就绪后重试。",
+            "Unable to read orchestration runs in this environment. Check your local setup and retry."
+          )
+        }
+      ) }),
+      showInitialSkeleton ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+        "div",
+        {
+          className: "ms-wr-list",
+          role: "status",
+          "aria-label": t("wr.loading", "正在读取 WorkRoute 实时状态…", "Loading live WorkRoute status…"),
+          "data-testid": "workroute-loading",
+          children: [0, 1, 2].map((i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-skeleton ms-wr-skeleton-row", "aria-hidden": "true", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-skeleton-line is-w25" }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-skeleton-line is-title is-w50" }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-skeleton-line is-w75" })
+          ] }, i))
+        }
+      ) : loadError && !snapshot && !orchestration ? null : isCompletelyEmpty ? activeFilter === "orchestration" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-empty", "data-testid": "orch-empty", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-wr-empty-title", children: t("orch.emptyTitle", "还没有编排运行", "No orchestration runs yet") }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "ms-muted-text ms-wr-empty-text", children: t(
+          "orch.emptyDesc",
+          "可在「地图」页点击「编排此图」拉起领队 Chat 并行推进多张工单。",
+          'Use "Orchestrate Map" in Map to launch a Coordinator Chat.'
+        ) }),
+        onGoMap && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+          "button",
           {
-            className: "ms-wr-list",
-            role: "status",
-            "aria-label": t("wr.loading", "正在读取 WorkRoute 实时状态…", "Loading live WorkRoute status…"),
-            "data-testid": "workroute-loading",
-            children: [0, 1, 2].map((i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-skeleton ms-wr-skeleton-row", "aria-hidden": "true", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-skeleton-line is-title is-w50" }),
-              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-skeleton-line is-w75" })
-            ] }, i))
+            type: "button",
+            className: "ms-btn is-primary",
+            "data-testid": "orch-go-map-btn",
+            onClick: onGoMap,
+            children: t("orch.goMap", "去地图编排", "Go to Map")
           }
-        )
-      ) : loadError && !snapshot ? null : tickets.length === 0 ? (
-        // 3-22h：空态 = 14/600 标题 + 12 说明 + 主按钮「去派发」（接 Quick Dispatch）；文案不再出现 deck_issue_report
-        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-empty", "data-testid": "workroute-empty", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-wr-empty-title", children: t("wr.emptyTitle", "还没有在办的工单", "No WorkRoute tickets yet") }),
-          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "ms-muted-text ms-wr-empty-text", children: t(
-            "wr.emptyDesc",
-            "派发工单后，会话、Worktree 与检查状态会在这里实时显示。",
-            "Dispatch a ticket and its session, worktree and checks appear here in real time."
-          ) }),
-          onGoDispatch && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-primary",
-              "data-testid": "workroute-go-dispatch-btn",
-              onClick: onGoDispatch,
-              children: t("wr.goDispatch", "去派发", "Go to Dispatch")
-            }
-          ) })
-        ] })
-      ) : /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
-        activeTickets.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-list", "data-testid": "workroute-list", children: activeTickets.map(renderRow) }),
-        staleTickets.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-stale-section", "data-testid": "workroute-stale-section", children: [
+        ) })
+      ] }) : activeFilter === "attention" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-empty", "data-testid": "workroute-empty-attention", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-wr-empty-title", children: copy("当前无需人工处理", "Nothing needs your attention") }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "ms-muted-text ms-wr-empty-text", children: copy(
+          "暂无待裁决 Gate、阻塞或等待输入的会话。",
+          "No pending decision gates, blocked, or waiting sessions right now."
+        ) }),
+        stream.totalUnfilteredItems > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "ms-btn is-outline",
+            "data-testid": "workroute-view-all-btn",
+            onClick: () => setFilter("all"),
+            children: copy("查看全部", "View all")
+          }
+        ) })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-empty", "data-testid": "workroute-empty", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("strong", { className: "ms-wr-empty-title", children: t("wr.emptyTitle", "还没有在办的工单", "No WorkRoute tickets yet") }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "ms-muted-text ms-wr-empty-text", children: t(
+          "wr.emptyDesc",
+          "派发工单后，会话、Worktree 与检查状态会在这里实时显示。",
+          "Dispatch a ticket and its session, worktree and checks appear here in real time."
+        ) }),
+        hasSmartBoardAction && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "ms-btn is-primary",
+            "data-testid": "workroute-go-dispatch-btn",
+            "data-empty-branch": boardOpenCount > 0 ? "board-dispatch" : "new-demand",
+            onClick: handleSmartBoardCta,
+            children: smartDispatchCtaLabel
+          }
+        ) })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+        stream.primaryItems.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-list", "data-testid": "workroute-list", children: [
+          stream.primaryItems.map(renderActiveItem),
+          !stream.collapseDone && stream.doneItems.map(renderActiveItem)
+        ] }),
+        stream.primaryItems.length === 0 && stream.doneItems.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-list", "data-testid": "workroute-list", children: stream.doneItems.map(renderActiveItem) }),
+        stream.collapseDone && stream.doneItems.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("section", { className: "ms-wr-collapsible-section", "data-testid": "workroute-done-section", children: [
           /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
             "button",
             {
               type: "button",
-              className: "ms-btn ms-wr-btn ms-wr-stale-toggle",
-              "data-testid": "workroute-stale-toggle",
-              "aria-expanded": staleExpanded,
-              onClick: () => setStaleExpanded((prev) => !prev),
+              className: "ms-btn is-ghost ms-wr-btn ms-wr-section-toggle",
+              "data-testid": "workroute-done-toggle",
+              "aria-expanded": doneExpanded,
+              onClick: () => setDoneExpanded((prev) => !prev),
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Icon, { name: staleExpanded ? "chevron-down" : "chevron-right", size: 16 }),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: staleExpanded ? t("wr.staleHide", "收起陈旧", "Hide stale") : t("wr.staleShow", "展开陈旧", "Show stale") }),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-tab-count", children: staleTickets.length })
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Icon, { name: doneExpanded ? "chevron-down" : "chevron-right", size: 16 }),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: copy("已完成", "Done") }),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-tab-count", children: stream.doneItems.length })
               ]
             }
           ),
-          staleExpanded && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-list ms-wr-stale-list", "data-testid": "workroute-stale-list", children: staleTickets.map(renderRow) })
+          doneExpanded && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-list", "data-testid": "workroute-done-list", children: stream.doneItems.map(renderActiveItem) })
+        ] }),
+        !hasVisibleActive && hasVisibleHistory && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "ms-wr-empty is-compact", "data-testid": activeFilter === "orchestration" ? "orch-no-active" : "workroute-no-active", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "ms-muted-text ms-wr-empty-text", children: activeFilter === "orchestration" ? copy("当前没有进行中的编排运行。", "No active orchestration runs right now.") : copy("当前没有进行中的工单会话。", "No active sessions right now.") }),
+          activeFilter === "orchestration" && onGoMap && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-btn is-outline",
+              "data-testid": "orch-go-map-btn",
+              onClick: onGoMap,
+              children: t("orch.goMap", "去地图编排", "Go to Map")
+            }
+          ) })
+        ] }),
+        hasVisibleHistory && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("section", { className: "ms-wr-collapsible-section", "data-testid": "workroute-history-section", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
+            "button",
+            {
+              type: "button",
+              className: "ms-btn is-ghost ms-wr-btn ms-wr-section-toggle",
+              "data-testid": "workroute-history-toggle",
+              "aria-expanded": historyExpanded,
+              onClick: () => setHistoryExpanded((prev) => !prev),
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Icon, { name: historyExpanded ? "chevron-down" : "chevron-right", size: 16 }),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: t("wr.historySection", "历史与陈旧", "History & Stale") }),
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "ms-tab-count", children: stream.historyItems.length })
+              ]
+            }
+          ),
+          historyExpanded && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "ms-wr-list ms-wr-history-list", "data-testid": "workroute-history-list", children: stream.historyItems.map(renderHistoryItem) })
         ] })
       ] })
     ] });
@@ -24810,10 +26224,6 @@ ${renderPrompt2("mapExecute")}`,
 
   // packages/mattpocock-deck/src/panel/features/workroute/index.tsx
   var import_jsx_runtime23 = __toESM(require_jsx_runtime());
-  function normalizeKey(raw) {
-    const trimmed = raw.trim().replace(/^#/, "");
-    return /^\d+$/.test(trimmed) ? String(Number(trimmed)) : trimmed.toLowerCase();
-  }
   function WorkRouteFeature({
     store,
     rpc,
@@ -24827,29 +26237,29 @@ ${renderPrompt2("mapExecute")}`,
   }) {
     const isZh = locale !== "en";
     const snapshot = useClientStore(store, (s) => s.view.workRoute);
+    const orchSnapshot = useClientStore(store, (s) => s.view.orchestration);
+    const workRouteFilter = useClientStore(store, (s) => s.view.workRouteFilter);
+    const focusTicketKey = useClientStore(store, (s) => s.view.workRouteFocusTicketKey);
     const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd));
     const [loading, setLoading] = React20.useState(false);
+    const [orchLoading, setOrchLoading] = React20.useState(false);
     const [loadError, setLoadError] = React20.useState(null);
+    const [orchLoadError, setOrchLoadError] = React20.useState(null);
     const [busyTicketKey, setBusyTicketKey] = React20.useState(null);
+    const [busyActionId, setBusyActionId] = React20.useState(null);
     const [preemptedTicketKey, setPreemptedTicketKey] = React20.useState(null);
     const [failedResume, setFailedResume] = React20.useState(null);
-    const [subTab, setSubTab] = React20.useState(() => {
-      const g = globalThis;
-      if (g.__msDeckPendingWorkRouteSubTab === "orchestration") {
-        delete g.__msDeckPendingWorkRouteSubTab;
-        return "orchestration";
-      }
-      return "tickets";
-    });
-    const [orchSnapshot, setOrchSnapshot] = React20.useState(null);
-    const [orchLoading, setOrchLoading] = React20.useState(false);
     const boardProjection = React20.useMemo(() => projectBoardItems(bucket), [bucket]);
+    const boardOpenCount = React20.useMemo(
+      () => computeQuickCounts(boardProjection.items, "open").open,
+      [boardProjection.items]
+    );
     const ticketTitles = React20.useMemo(() => {
       const map = {};
       for (const item of boardProjection.items) {
         if (item.title) {
           map[item.key] = item.title;
-          map[normalizeKey(item.key)] = item.title;
+          map[normalizeTicketKey(item.key)] = item.title;
         }
       }
       return map;
@@ -24860,7 +26270,7 @@ ${renderPrompt2("mapExecute")}`,
         if (typeof item.url === "string" && /^https?:\/\//i.test(item.url.trim())) {
           const clean = item.url.trim();
           map[item.key] = clean;
-          map[normalizeKey(item.key)] = clean;
+          map[normalizeTicketKey(item.key)] = clean;
         }
       }
       return map;
@@ -24875,48 +26285,39 @@ ${renderPrompt2("mapExecute")}`,
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         setLoadError(msg);
-        flashToast(isZh ? `读取 WorkRoute 失败：${msg}` : `Failed to load WorkRoute: ${msg}`, "danger");
+        flashToast(isZh ? `读取运行态失败：${msg}` : `Failed to load WorkRoute: ${msg}`, "danger");
       } finally {
         setLoading(false);
       }
     }, [activeCwd, flashToast, isZh, rpc, store]);
     const loadOrchestration = React20.useCallback(async () => {
+      if (!activeCwd) return;
       setOrchLoading(true);
       try {
-        const next = await rpc.invoke("deck.orchestration.snapshot", { ...activeCwd ? { cwd: activeCwd } : {} });
-        setOrchSnapshot(next);
-      } catch {
+        const next = await rpc.invoke("deck.orchestration.snapshot", { cwd: activeCwd });
+        store.setOrchestration(next);
+        setOrchLoadError(null);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setOrchLoadError(msg);
       } finally {
         setOrchLoading(false);
       }
-    }, [activeCwd, rpc]);
+    }, [activeCwd, rpc, store]);
     React20.useEffect(() => {
       setPreemptedTicketKey(null);
       setFailedResume(null);
+      setLoadError(null);
+      setOrchLoadError(null);
       void loadSnapshot();
       void loadOrchestration();
     }, [loadOrchestration, loadSnapshot]);
-    React20.useEffect(() => {
-      const onOpenOrchestration = () => {
-        const g = globalThis;
-        if (g.__msDeckPendingWorkRouteSubTab === "orchestration") {
-          delete g.__msDeckPendingWorkRouteSubTab;
-        }
-        setSubTab("orchestration");
-        void loadOrchestration();
-      };
-      globalThis.addEventListener?.("ms-deck:open-orchestration", onOpenOrchestration);
-      return () => {
-        globalThis.removeEventListener?.("ms-deck:open-orchestration", onOpenOrchestration);
-      };
-    }, [loadOrchestration]);
-    React20.useEffect(() => {
-      const timer = globalThis.setInterval(() => {
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-        if (subTab === "orchestration") void loadOrchestration();
-      }, 6e3);
-      return () => globalThis.clearInterval(timer);
-    }, [loadOrchestration, subTab]);
+    const handleFilterChange = React20.useCallback((next) => {
+      store.setWorkRouteFilter(next);
+      if (focusTicketKey) {
+        store.setWorkRouteFocusTicketKey(null);
+      }
+    }, [focusTicketKey, store]);
     const handleFocusTerminal = React20.useCallback(async (ticket) => {
       const terminalId = ticket.terminalIds[0];
       if (!terminalId) return;
@@ -24962,7 +26363,10 @@ ${renderPrompt2("mapExecute")}`,
         if (res.status === "opened") {
           setFailedResume((cur) => cur?.ticketKey === ticket.ticketKey ? null : cur);
           const chatHint = ticket.sessionKind === "chat" && ticket.chatTitle ? isZh ? `（Chat 页签：${ticket.chatTitle}）` : ` (Chat tab: ${ticket.chatTitle})` : "";
-          flashToast(isZh ? `已打开 #${ticket.ticketKey} 工作区${chatHint}` : `Opened workspace for #${ticket.ticketKey}${chatHint}`);
+          flashToast(
+            isZh ? `已打开 #${ticket.ticketKey} 工作区${chatHint}` : `Opened workspace for #${ticket.ticketKey}${chatHint}`,
+            ticket.sessionKind === "chat" ? "info" : "success"
+          );
         } else if (res.status === "worktree-deleted") {
           flashToast(isZh ? `#${ticket.ticketKey} 工作树已删除` : `Worktree for #${ticket.ticketKey} was deleted`, "warning");
         } else {
@@ -25002,16 +26406,19 @@ ${renderPrompt2("mapExecute")}`,
         setBusyTicketKey(null);
       }
     }, [activeCwd, flashToast, isZh, rpc, store, ticketTitles]);
-    const handleViewTicket = React20.useCallback((ticket) => {
-      const normalized = normalizeKey(ticket.ticketKey);
+    const handleViewTicketKey = React20.useCallback((rawKey) => {
+      const normalized = normalizeTicketKey(rawKey);
       const matched = boardProjection.items.find(
-        (item) => item.key === ticket.ticketKey || item.id === ticket.ticketKey || normalizeKey(item.key) === normalized
+        (item) => item.key === rawKey || item.id === rawKey || normalizeTicketKey(item.key) === normalized
       );
       if (activeCwd) {
-        store.updateWorkspaceDraft(activeCwd, { selectedTicketKey: matched ? matched.id : ticket.ticketKey });
+        store.updateWorkspaceDraft(activeCwd, { selectedTicketKey: matched ? matched.id : rawKey });
       }
       navigateTab("board");
     }, [activeCwd, boardProjection.items, navigateTab, store]);
+    const handleViewTicket = React20.useCallback((ticket) => {
+      handleViewTicketKey(ticket.ticketKey);
+    }, [handleViewTicketKey]);
     const handleRelease = React20.useCallback(async (ticket) => {
       setBusyTicketKey(ticket.ticketKey);
       try {
@@ -25056,7 +26463,7 @@ ${renderPrompt2("mapExecute")}`,
     }, [activeCwd, flashToast, isZh, rpc, store]);
     const handleRebuildWorktree = React20.useCallback(async (ticket) => {
       const title = ticket.title || ticketTitles[ticket.ticketKey];
-      const rawIssueUrl = (ticket.linkedIssue?.url && /^https?:\/\//i.test(ticket.linkedIssue.url.trim()) ? ticket.linkedIssue.url.trim() : "") || ticketRemoteUrls[ticket.ticketKey] || ticketRemoteUrls[normalizeKey(ticket.ticketKey)] || "";
+      const rawIssueUrl = (ticket.linkedIssue?.url && /^https?:\/\//i.test(ticket.linkedIssue.url.trim()) ? ticket.linkedIssue.url.trim() : "") || ticketRemoteUrls[ticket.ticketKey] || ticketRemoteUrls[normalizeTicketKey(ticket.ticketKey)] || "";
       const heading = title ? `#${ticket.ticketKey} (${title})` : `#${ticket.ticketKey}`;
       const prompt = [
         `继续处理工单 ${heading}。`,
@@ -25144,109 +26551,164 @@ ${renderPrompt2("mapExecute")}`,
           cwd: activeCwd,
           ...ticket.workspaceIds[0] ? { workspaceId: ticket.workspaceIds[0] } : {}
         });
-        flashToast(res.message || (res.ok ? isZh ? "已切换 Orca PR Checks 面板" : "Toggled Orca PR Checks" : isZh ? "打开 PR Checks 失败" : "Failed to open PR Checks"), res.ok ? "success" : "danger");
+        flashToast(
+          res.message || (res.ok ? isZh ? "已打开 Orca Checks 面板" : "Opened Orca Checks" : isZh ? "打开 Orca Checks 失败" : "Failed to open Orca Checks"),
+          res.ok ? "success" : "danger"
+        );
       } catch (err) {
         flashToast(err instanceof Error ? err.message : String(err), "danger");
       } finally {
         setBusyTicketKey(null);
       }
     }, [activeCwd, flashToast, isZh, rpc]);
+    const handleOpenCoordinatorWorkspace = React20.useCallback(async (workspaceId, run) => {
+      setBusyActionId(run.runId);
+      try {
+        const res = await rpc.invoke("deck.worktree.open", { workspaceId });
+        if (res.ok) {
+          const hint = run.coordinatorTitle ? isZh ? `（Chat 页签：${run.coordinatorTitle}）` : ` (Chat tab: ${run.coordinatorTitle})` : "";
+          flashToast(
+            isZh ? `已打开领队工作区${hint}` : `Opened coordinator workspace${hint}`,
+            "info"
+          );
+        } else {
+          flashToast(res.message || (isZh ? "打开领队工作区失败" : "Failed to open coordinator workspace"), "danger");
+        }
+      } catch (err) {
+        flashToast(err instanceof Error ? err.message : String(err), "danger");
+      } finally {
+        setBusyActionId(null);
+      }
+    }, [flashToast, isZh, rpc]);
+    const handleSteerOrchestration = React20.useCallback(async (req) => {
+      setBusyActionId(req.gateId || req.dispatchId || req.runId);
+      try {
+        const res = await rpc.invoke("deck.orchestration.steer", req);
+        if (res.ok) {
+          flashToast(res.message || (isZh ? "已发送给编排领队 Chat" : "Sent to coordinator chat"));
+          void loadOrchestration();
+          return true;
+        }
+        flashToast(res.message || (isZh ? "发送失败" : "Failed to send"), "danger");
+        return false;
+      } catch (err) {
+        flashToast(err instanceof Error ? err.message : String(err), "danger");
+        return false;
+      } finally {
+        setBusyActionId(null);
+      }
+    }, [flashToast, isZh, loadOrchestration, rpc]);
+    const handleWorkerRead = React20.useCallback(async (dispatchId, opts) => {
+      setBusyActionId(dispatchId);
+      try {
+        const res = await rpc.invoke("deck.orchestration.workerRead", {
+          dispatchId,
+          limit: opts?.limit ?? WORKER_READ_PAGE_SIZE,
+          ...opts?.cursor ? { cursor: opts.cursor } : {}
+        });
+        if (!res.ok) {
+          flashToast(res.message || (isZh ? "读取 Worker 输出失败" : "Failed to read worker output"), "danger");
+        }
+        return res;
+      } catch (err) {
+        flashToast(err instanceof Error ? err.message : String(err), "danger");
+        return null;
+      } finally {
+        setBusyActionId(null);
+      }
+    }, [flashToast, isZh, rpc]);
+    const handleWorkerStop = React20.useCallback(async (dispatchId) => {
+      setBusyActionId(dispatchId);
+      try {
+        const res = await rpc.invoke("deck.orchestration.workerStop", { dispatchId });
+        flashToast(
+          res.message || (res.ok ? isZh ? "已停机" : "Stopped" : isZh ? "停机失败" : "Stop failed"),
+          res.ok ? "success" : "danger"
+        );
+        void loadOrchestration();
+        return res.ok;
+      } catch (err) {
+        flashToast(err instanceof Error ? err.message : String(err), "danger");
+        return false;
+      } finally {
+        setBusyActionId(null);
+      }
+    }, [flashToast, isZh, loadOrchestration, rpc]);
+    const handleWorkerRelease = React20.useCallback(async (dispatchId) => {
+      setBusyActionId(dispatchId);
+      try {
+        const res = await rpc.invoke("deck.orchestration.workerRelease", { dispatchId });
+        flashToast(
+          res.message || (res.ok ? isZh ? "已释放" : "Released" : isZh ? "释放失败" : "Release failed"),
+          res.ok ? "success" : "danger"
+        );
+        void loadOrchestration();
+        return res.ok;
+      } catch (err) {
+        flashToast(err instanceof Error ? err.message : String(err), "danger");
+        return false;
+      } finally {
+        setBusyActionId(null);
+      }
+    }, [flashToast, isZh, loadOrchestration, rpc]);
     const effectiveConcurrentWorktrees = Math.max(
       snapshot?.concurrentWorktrees ?? 0,
       worktreeMeta?.concurrentWorktrees ?? 0
     );
-    const orchRunsCount = countActiveOrchestrationRuns(orchSnapshot);
-    const orchAlertCount = (orchSnapshot?.totalPendingGates ?? 0) + (orchSnapshot?.totalActiveWorkers ?? 0);
-    const subTabsBar = (
-      // 3-22a：子页签改分段控件（2-11c 的 .ms-segmented-group / .ms-seg-btn），激活项是灰底里的白块；
-      // 计数走 .ms-tab-count（16 px 中性徽章，WorkRoute 页签是 C2 之后唯一保留计数的例外），不再带括号
-      /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)("div", { className: "ms-wr-subtabs ms-segmented-group", role: "tablist", "aria-label": isZh ? "WorkRoute 分区" : "WorkRoute sections", "data-testid": "workroute-subtabs", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
-          "button",
-          {
-            type: "button",
-            role: "tab",
-            "aria-selected": subTab === "tickets",
-            className: `ms-seg-btn${subTab === "tickets" ? " is-active" : ""}`,
-            "data-testid": "workroute-tab-tickets",
-            onClick: () => setSubTab("tickets"),
-            children: isZh ? "工单会话" : "Tickets"
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(
-          "button",
-          {
-            type: "button",
-            role: "tab",
-            "aria-selected": subTab === "orchestration",
-            className: `ms-seg-btn${subTab === "orchestration" ? " is-active" : ""}`,
-            "data-testid": "workroute-tab-orchestration",
-            onClick: () => {
-              setSubTab("orchestration");
-              void loadOrchestration();
-            },
-            children: [
-              isZh ? "编排运行" : "Orchestration",
-              orchRunsCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime23.jsx)("span", { className: "ms-tab-count", children: orchRunsCount }),
-              orchAlertCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime23.jsx)("span", { className: "ms-wr-dot", "aria-hidden": "true" })
-            ]
-          }
-        )
-      ] })
-    );
-    if (subTab === "orchestration") {
-      return /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)("section", { className: "ms-wr-root", "data-feature-tab": "workroute", "data-testid": "workroute-root", children: [
-        subTabsBar,
-        /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
-          OrchestrationConsole,
-          {
-            rpc,
-            snapshot: orchSnapshot,
-            loading: orchLoading,
-            locale,
-            onRefresh: () => void loadOrchestration(),
-            flashToast,
-            onGoMap: () => navigateTab("map-v2"),
-            tr: tr2
-          }
-        )
-      ] });
-    }
     return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
       WorkRouteView,
       {
         snapshot,
+        orchestration: orchSnapshot,
         loading,
+        orchLoading,
         loadError,
+        orchLoadError,
         locale,
         tr: tr2,
+        filter: workRouteFilter,
+        onFilterChange: handleFilterChange,
+        focusTicketKey,
+        boardOpenCount,
         ticketTitles,
         busyTicketKey,
+        busyActionId,
         preemptedTicketKey,
         failedResumeTicketKey: failedResume?.ticketKey ?? null,
         failedResumeMessage: failedResume?.message ?? null,
         concurrentWorktrees: effectiveConcurrentWorktrees,
         isGitProject: worktreeMeta ? worktreeMeta.isGitProject : true,
-        headerSlot: subTabsBar,
         onRefresh: () => {
           setFailedResume(null);
-          void loadSnapshot();
-          void loadOrchestration();
+          void Promise.all([loadSnapshot(), loadOrchestration()]);
         },
-        onGoDispatch: () => {
+        onRetryWorkRoute: () => void loadSnapshot(),
+        onRetryOrchestration: () => void loadOrchestration(),
+        onGoBoardDispatch: () => {
+          store.setNewDemandOpen(false);
+          navigateTab("board");
+        },
+        onStartNewDemand: () => {
           store.setNewDemandOpen(true);
           navigateTab("board");
         },
+        onGoMap: () => navigateTab("map-v2"),
         onFocusTerminal: (ticket) => void handleFocusTerminal(ticket),
         onOpenWorkspace: (ticket) => void handleOpenWorkspace(ticket),
         onNewSession: (ticket) => void handleNewSession(ticket),
         onRebuildWorktree: (ticket) => void handleRebuildWorktree(ticket),
         onViewTicket: handleViewTicket,
+        onViewTicketKey: handleViewTicketKey,
         onRelease: (ticket) => void handleRelease(ticket),
         onDismiss: (ticket) => void handleDismiss(ticket),
         onSendChat: handleSendChat,
         onResumeSession: (ticket) => void handleResumeSession(ticket),
-        onOpenChecks: (ticket) => void handleOpenChecks(ticket)
+        onOpenChecks: (ticket) => void handleOpenChecks(ticket),
+        onOpenCoordinatorWorkspace: (wsId, run) => void handleOpenCoordinatorWorkspace(wsId, run),
+        onSteerOrchestration: handleSteerOrchestration,
+        onWorkerRead: handleWorkerRead,
+        onWorkerStop: handleWorkerStop,
+        onWorkerRelease: handleWorkerRelease
       }
     );
   }
@@ -25463,7 +26925,7 @@ ${renderPrompt2("mapExecute")}`,
   var SEND_TIMEOUT_MS = 6e4;
   var WORKTREE_TIMEOUT_MS = 12e4;
   var PLACEHOLDER_PATTERN = /【[^【】\n]*】|\[在此填写[^\]\n]*\]?/g;
-  var MIN_EDITOR_HEIGHT_PX = 132;
+  var MIN_EDITOR_HEIGHT_PX = 120;
   function countPlaceholders(text2) {
     return (text2.match(PLACEHOLDER_PATTERN) ?? []).length;
   }
@@ -25479,20 +26941,31 @@ ${renderPrompt2("mapExecute")}`,
     if (last < text2.length) nodes.push(text2.slice(last));
     return nodes;
   }
+  function formatHeaderTitle(request, isZh) {
+    const prefix = isZh ? "确认派发" : "Confirm Dispatch";
+    const rawTitle = request.title?.trim() ?? "";
+    const rawKey = request.ticketKey?.trim().replace(/^#/, "") ?? "";
+    if (!rawTitle && !rawKey) return prefix;
+    if (!rawTitle) return `${prefix} · #${rawKey}`;
+    if (rawKey && !rawTitle.includes(`#${rawKey}`)) {
+      return `${prefix} · #${rawKey} ${rawTitle}`;
+    }
+    return `${prefix} · ${rawTitle}`;
+  }
   function reasonBannerText(reason, isZh, relayDetail) {
     switch (reason) {
       case "needs_input":
         return isZh ? "提示词包含待填占位符或待补全项，已为你定位首个待填区间，补全后即可派发。" : "This prompt has placeholder(s) to fill in. The first placeholder is selected for you.";
       case "relay_failed": {
-        const base = isZh ? "向已有终端续写失败（绝不降级为不安全的多行裸写）。可新开终端发送、复制提示词或重试：" : "Failed to relay prompt to the existing terminal (never falls back to unsafe multiline sendText). Send in a new terminal, copy prompt, or retry:";
+        const base = isZh ? "向已有会话续写失败（绝不降级为不安全的多行裸写）。可新开会话发送、复制提示词或重试：" : "Failed to relay prompt to the existing session (never falls back to unsafe multiline sendText). Send in a new session, copy prompt, or retry:";
         return relayDetail && relayDetail.trim() ? `${base} ${relayDetail.trim()}` : base.replace(/[：:]$/, "。");
       }
       case "multiline_relay_unavailable":
-        return isZh ? "向已有终端发送多行或跨工作区提示词暂需确认：建议「新终端」派发，或先跳转原终端。" : "Multi-line or cross-workspace relay into an existing terminal requires confirmation: launch a new terminal or focus the existing one.";
+        return isZh ? "向已有终端发送多行或跨工作区提示词暂需确认：建议通过「新会话」派发，或先跳转原会话。" : "Multi-line or cross-workspace relay into an existing terminal requires confirmation: launch a new session or focus the existing one.";
       case "remote_over_cap":
         return isZh ? "远端工作区提示词超过 4,096 字符上限（绝不静默截断），请精简后再派发。" : "Prompt exceeds the 4,096-char cap for remote workspaces (never silently truncated). Please shorten it before dispatching.";
       case "busy_terminal":
-        return isZh ? "该工单已有运行中终端；建议先跳转查看，或改选「新终端」另开会话派发。" : "This ticket already has a busy terminal; launch a new terminal or review before sending.";
+        return isZh ? "该工单已有运行中会话；建议先跳转查看，或改选「新会话」另开会话派发。" : "This ticket already has a busy session; launch a new session or review before sending.";
       default:
         return null;
     }
@@ -25519,11 +26992,21 @@ ${renderPrompt2("mapExecute")}`,
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [draftWorkspaceKey, draftActionKey]
     );
-    const [text2, setText] = React21.useState(() => restoredDraft?.text ?? request.text);
-    const [hasRestoredDraft, setHasRestoredDraft] = React21.useState(() => Boolean(restoredDraft && restoredDraft.text !== request.text));
+    const initialText = restoredDraft?.text ?? request.text;
+    const initialHasRestoredDraft = Boolean(restoredDraft && restoredDraft.text !== request.text);
+    const initialClassification = classifyPrompt(initialText);
+    const [text2, setText] = React21.useState(() => initialText);
+    const [hasRestoredDraft, setHasRestoredDraft] = React21.useState(() => initialHasRestoredDraft);
+    const [promptExpanded, setPromptExpanded] = React21.useState(() => initialClassification.needsInput || request.confirmReason === "needs_input" || request.confirmReason === "remote_over_cap" || initialHasRestoredDraft);
     const [targets, setTargets] = React21.useState(null);
     const [targetsError, setTargetsError] = React21.useState(null);
-    const [mode, setMode] = React21.useState(() => restoredDraft?.mode ?? (request.initialWorktreeMode ? "ticket-worktree" : pickInitialMode(null, request.preferredMode)));
+    const [mode, setMode] = React21.useState(() => {
+      const candidate = restoredDraft?.mode ?? (request.initialWorktreeMode ? "ticket-worktree" : pickInitialMode(null, request.preferredMode));
+      if (candidate === "type" && !initialClassification.safeForSendText) {
+        return "launch";
+      }
+      return candidate;
+    });
     const [agent, setAgent] = React21.useState(() => request.initialAgent ?? restoredDraft?.agent ?? workspaceOverride?.agent ?? "");
     const [launchSurface, setLaunchSurface] = React21.useState(() => workspaceOverride?.launchSurface ?? "auto");
     const [agentCatalog, setAgentCatalog] = React21.useState(null);
@@ -25539,14 +27022,21 @@ ${renderPrompt2("mapExecute")}`,
     const [copiedPrompt, setCopiedPrompt] = React21.useState(false);
     const backRef = React21.useRef(null);
     const editorRef = React21.useRef(null);
+    const setupDialogRef = React21.useRef(null);
     const onDoneRef = React21.useRef(onDone);
     onDoneRef.current = onDone;
     const lastErrorRef = React21.useRef(null);
     const didMountSelectRef = React21.useRef(false);
+    const focusEditorOnExpandRef = React21.useRef(false);
     const cleanText = text2.trim();
     const classification = React21.useMemo(() => classifyPrompt(text2), [text2]);
     const placeholderCount = countPlaceholders(text2);
     const canSendTextSafely = classification.safeForSendText;
+    React21.useEffect(() => {
+      if (mode === "type" && !canSendTextSafely) {
+        setMode("launch");
+      }
+    }, [canSendTextSafely, mode]);
     React21.useEffect(() => {
       if (didMountSelectRef.current) return;
       didMountSelectRef.current = true;
@@ -25570,6 +27060,17 @@ ${renderPrompt2("mapExecute")}`,
       }
       backRef.current?.focus();
     }, []);
+    React21.useEffect(() => {
+      if (!setupDecision) return;
+      const el = setupDialogRef.current;
+      if (!el) return;
+      if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      if (typeof el.focus === "function") {
+        el.focus();
+      }
+    }, [setupDecision]);
     const baseBranchCheck = React21.useMemo(() => validateBaseBranch(baseBranch), [baseBranch]);
     React21.useEffect(() => {
       if (!draftWorkspaceKey) return;
@@ -25630,11 +27131,23 @@ ${renderPrompt2("mapExecute")}`,
       };
     }, [rpc, request.cwd]);
     React21.useLayoutEffect(() => {
+      if (!promptExpanded) return;
       const el = editorRef.current;
       if (!el) return;
       el.style.height = "auto";
       el.style.height = `${Math.max(MIN_EDITOR_HEIGHT_PX, el.scrollHeight)}px`;
-    }, [text2]);
+      if (focusEditorOnExpandRef.current) {
+        focusEditorOnExpandRef.current = false;
+        el.focus();
+        const range = findFirstPlaceholderRange(text2);
+        if (range) {
+          try {
+            el.setSelectionRange(range.start, range.end);
+          } catch {
+          }
+        }
+      }
+    }, [promptExpanded, text2]);
     React21.useEffect(() => {
       const handleKeyDown = (event) => {
         if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
@@ -25661,6 +27174,12 @@ ${renderPrompt2("mapExecute")}`,
       if (draftWorkspaceKey) draftStore.delete(draftWorkspaceKey, draftActionKey);
       setText(request.text);
       setHasRestoredDraft(false);
+    };
+    const handleTextChange = (nextText) => {
+      setText(nextText);
+      if (mode === "type" && !classifyPrompt(nextText).safeForSendText) {
+        setMode("launch");
+      }
     };
     const sendWithPayload = async (targetMode, payload) => {
       if (sending || !cleanText) return;
@@ -25711,7 +27230,7 @@ ${renderPrompt2("mapExecute")}`,
       setSetupDecision(null);
       let outcome = null;
       try {
-        const remoteIssueUrl = typeof request.issueUrl === "string" && /^https?:\/\//i.test(request.issueUrl.trim()) ? request.issueUrl.trim() : void 0;
+        const remoteIssueUrl = remoteIssueUrlOf(request.issueUrl);
         const res = await rpc.invoke(
           "deck.worktree.create",
           {
@@ -25776,10 +27295,14 @@ ${renderPrompt2("mapExecute")}`,
       }
     };
     const send = async (overrideMode) => {
-      const targetMode = overrideMode ?? mode;
+      let targetMode = overrideMode ?? mode;
       if (targetMode === "ticket-worktree") {
         await sendWorktree();
         return;
+      }
+      if (targetMode === "type" && !canSendTextSafely) {
+        setMode("launch");
+        targetMode = "launch";
       }
       const payload = buildDeliverSendRequest({
         mode: targetMode,
@@ -25801,7 +27324,7 @@ ${renderPrompt2("mapExecute")}`,
     };
     const retryRelay = async () => {
       const targetTerminalId = terminalId || request.suggestedTerminalId || "";
-      if (targetTerminalId) {
+      if (targetTerminalId && canSendTextSafely) {
         const payload2 = buildDeliverSendRequest({
           mode: "type",
           strategy: "confirm",
@@ -25832,7 +27355,7 @@ ${renderPrompt2("mapExecute")}`,
         ticketKey: request.ticketKey,
         confirmBypass: true
       });
-      await sendWithPayload("launch", payload);
+      await sendWithPayload("launch", { ...payload, surface: launchSurface });
     };
     const copyPrompt = async () => {
       if (!cleanText) return;
@@ -25863,15 +27386,16 @@ ${renderPrompt2("mapExecute")}`,
     const isRelayFailed = relayErrorDetail !== null;
     const effectiveReason = isRelayFailed ? "relay_failed" : request.confirmReason;
     const banner = reasonBannerText(effectiveReason, isZh, relayErrorDetail);
+    const showMultilineTypeNote = !canSendTextSafely && (terminals.length > 0 || effectiveReason === "multiline_relay_unavailable");
     return /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
       "section",
       {
-        className: "orca-subview",
+        className: "orca-subview orca-delivery-subview",
         "data-testid": "orca-delivery-modal",
         "data-orca-step": "confirm",
         "aria-labelledby": "orca-delivery-title",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("header", { className: "orca-subview-header", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("header", { className: "orca-subview-header orca-delivery-header", children: [
             /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
               "button",
               {
@@ -25886,7 +27410,7 @@ ${renderPrompt2("mapExecute")}`,
                 children: /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Icon, { name: "arrow-left" })
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("h2", { id: "orca-delivery-title", className: "orca-subview-title", children: request.title ? `${t("确认派发", "Confirm Dispatch")} · ${request.title}` : t("确认派发提示词", "Confirm Dispatch") }),
+            /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("h2", { id: "orca-delivery-title", className: "orca-subview-title orca-delivery-title", children: formatHeaderTitle(request, isZh) }),
             hasRestoredDraft && /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
               "button",
               {
@@ -25899,7 +27423,7 @@ ${renderPrompt2("mapExecute")}`,
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-subview-body", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-subview-body orca-delivery-body", children: [
             banner && /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Callout, { tone: "info", compact: true, testId: "orca-delivery-reason", children: banner }),
             isRelayFailed && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
               "div",
@@ -25917,7 +27441,7 @@ ${renderPrompt2("mapExecute")}`,
                       "data-testid": "orca-delivery-relay-new-terminal",
                       disabled: sending || cleanText === "" || !canLaunch,
                       onClick: () => void send("launch"),
-                      children: t("新开终端发送", "Send in new terminal")
+                      children: t("新开会话发送", "Send in new session")
                     }
                   ),
                   /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
@@ -25945,32 +27469,7 @@ ${renderPrompt2("mapExecute")}`,
                 ]
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field-row", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-text", children: t("提示词（可直接编辑，【…】为待填位置）", "Prompt (editable; 【…】 marks a slot to fill in)") }),
-                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-field-hint", "data-testid": "orca-delivery-placeholder-count", children: placeholderCount > 0 ? t(`共 ${placeholderCount} 处【待填】`, `${placeholderCount} slot(s) to fill in`) : `${text2.length} ${t("字", "chars")}` })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-highlight-editor", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("pre", { className: "orca-highlight-layer", "aria-hidden": "true", children: [
-                  renderHighlighted(text2),
-                  "\n"
-                ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                  "textarea",
-                  {
-                    ref: editorRef,
-                    id: "orca-delivery-text",
-                    className: "orca-highlight-input",
-                    "data-testid": "orca-delivery-text",
-                    rows: 6,
-                    value: text2,
-                    onChange: (event) => setText(event.target.value),
-                    spellCheck: false
-                  }
-                )
-              ] })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field orca-decision-section", "data-testid": "orca-delivery-decision", children: [
               /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-field-label", children: t("派发目标", "Dispatch Target") }),
               targetsError && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Callout, { tone: "danger", compact: true, testId: "orca-delivery-targets-error", children: [
                 t("无法读取可用目标：", "Could not load targets: "),
@@ -25995,92 +27494,11 @@ ${renderPrompt2("mapExecute")}`,
                           onChange: () => setMode("launch")
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-title", children: t("新终端 (T1)", "New terminal (T1)") }),
-                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-desc", children: canLaunch ? t("在当前工作区新开一个 agent 会话并自动提交提示词（多行安全）。", "Opens a new agent session in this workspace and submits the prompt (multi-line safe).") : t("不可用：当前工作区无法启动 agent。", "Unavailable: this workspace cannot launch an agent.") })
+                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-title", children: t("新会话", "New session") }),
+                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-desc", children: canLaunch ? t("在当前工作区新开智能体会话并自动提交提示词（多行安全）。", "Opens a new agent session in this workspace and submits the prompt (multi-line safe).") : t("不可用：当前工作区无法启动智能体。", "Unavailable: this workspace cannot launch an agent.") })
                     ]
                   }
                 ),
-                mode === "launch" && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-choice-detail", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-agent", children: t("Agent", "Agent") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                    AgentSelector,
-                    {
-                      id: "orca-delivery-agent",
-                      testId: "orca-delivery-agent",
-                      value: agent,
-                      agents: agentCatalog?.agents ?? [],
-                      available: Boolean(agentCatalog?.available),
-                      locale,
-                      disabled: sending,
-                      fallbackHint: agentCatalog?.detail,
-                      onChange: setAgent
-                    }
-                  ),
-                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-surface", children: t("打开形态", "Launch Surface") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
-                    "select",
-                    {
-                      id: "orca-delivery-surface",
-                      className: "orca-input",
-                      "data-testid": "orca-delivery-surface",
-                      value: launchSurface,
-                      onChange: (event) => setLaunchSurface(event.target.value),
-                      children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("option", { value: "auto", children: t("跟随 Orca 设置（自动）", "Auto (Orca setting)") }),
-                        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("option", { value: "chat", children: t("Chat 聊天界面", "Chat interface") }),
-                        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("option", { value: "terminal", children: t("Terminal 终端", "Terminal CLI") })
-                      ]
-                    }
-                  )
-                ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
-                  "label",
-                  {
-                    className: `orca-choice${mode === "type" ? " is-selected" : ""}`,
-                    "data-testid": "orca-delivery-mode-type",
-                    "data-available": canType ? "true" : "false",
-                    children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                        "input",
-                        {
-                          type: "radio",
-                          name: "orca-delivery-mode",
-                          checked: mode === "type",
-                          disabled: !canType || sending,
-                          onChange: () => setMode("type")
-                        }
-                      ),
-                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-title", children: t("已有终端 (T3a · 单行)", "Existing terminal (T3a · single-line)") }),
-                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-desc", children: !canSendTextSafely ? t("当前提示词为多行、超 2,048 字或含占位符/控制字符，请选择「新终端」发送。", "Prompt is multi-line, >2,048 chars, or has placeholders/control chars; use New terminal.") : terminals.length > 0 && availableModes.includes("type") ? t("向已打开的空闲终端发送单行命令。", "Sends a single-line prompt to an open terminal.") : t("不可用：当前工作区没有打开的终端。", "Unavailable: this workspace has no open terminal.") })
-                    ]
-                  }
-                ),
-                mode === "type" && canType && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-choice-detail", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-terminal", children: t("终端", "Terminal") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                    "select",
-                    {
-                      id: "orca-delivery-terminal",
-                      className: "orca-input",
-                      "data-testid": "orca-delivery-terminal",
-                      value: terminalId,
-                      onChange: (event) => setTerminalId(event.target.value),
-                      children: terminals.map((terminal) => /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("option", { value: terminal.id, children: terminal.title ? `${terminal.id} · ${terminal.title}` : terminal.id }, terminal.id))
-                    }
-                  ),
-                  /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("label", { className: "orca-check", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                      "input",
-                      {
-                        type: "checkbox",
-                        "data-testid": "orca-delivery-auto-enter",
-                        checked: autoEnter,
-                        onChange: (event) => setAutoEnter(event.target.checked)
-                      }
-                    ),
-                    t("输入后自动回车提交", "Press Enter after typing")
-                  ] })
-                ] }),
                 /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
                   "label",
                   {
@@ -26102,26 +27520,54 @@ ${renderPrompt2("mapExecute")}`,
                           }
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-title", children: t("Ticket Worktree (T2)", "Ticket Worktree (T2)") }),
-                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-desc", children: !isGitProject ? t("仅 Git 仓库支持 Ticket Worktree", "Ticket Worktree requires a Git repository") : canWorktree ? t("为该工单创建或跳转独立 Git worktree 与智能体会话并行推进。", "Creates or jumps to an isolated Git worktree and agent session for this ticket.") : t("不可用：当前工作区未就绪。", "Unavailable: workspace is not ready.") })
+                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-title", children: "Ticket Worktree" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-desc", children: !isGitProject ? t("仅 Git 仓库支持 Ticket Worktree", "Ticket Worktree requires a Git repository") : canWorktree ? t("为该工单创建或跳转独立 Git worktree 与会话并行推进。", "Creates or jumps to an isolated Git worktree and session for this ticket.") : t("不可用：当前工作区未就绪。", "Unavailable: workspace is not ready.") })
                     ]
                   }
                 ),
-                mode === "ticket-worktree" && canWorktree && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-choice-detail", children: [
-                  concurrencyWarning && /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                    Callout,
-                    {
-                      tone: concurrencyLevel === "high" ? "danger" : "warning",
-                      compact: true,
-                      testId: "orca-delivery-concurrency-warning",
-                      children: concurrencyWarning
-                    }
-                  ),
-                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-wt-agent", children: t("Agent", "Agent") }),
+                canSendTextSafely && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
+                  "label",
+                  {
+                    className: `orca-choice${mode === "type" ? " is-selected" : ""}`,
+                    "data-testid": "orca-delivery-mode-type",
+                    "data-available": canType ? "true" : "false",
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
+                        "input",
+                        {
+                          type: "radio",
+                          name: "orca-delivery-mode",
+                          checked: mode === "type",
+                          disabled: !canType || sending,
+                          onChange: () => setMode("type")
+                        }
+                      ),
+                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-title", children: t("已有终端（单行）", "Existing terminal (single-line)") }),
+                      /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-choice-desc", children: terminals.length > 0 && availableModes.includes("type") ? t("向已打开的空闲终端发送单行命令。", "Sends a single-line prompt to an open idle terminal.") : t("不可用：当前工作区没有打开的终端。", "Unavailable: this workspace has no open terminal.") })
+                    ]
+                  }
+                )
+              ] }),
+              showMultilineTypeNote && /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("p", { className: "orca-field-hint orca-multiline-note", "data-testid": "orca-delivery-multiline-note", children: t(
+                "当前提示词为多行或含待填项，已隐藏单行终端选项，请通过新会话或 Ticket Worktree 发送。",
+                "Single-line existing terminal is hidden for multi-line or placeholder prompts; use New session or Ticket Worktree."
+              ) }),
+              (mode === "launch" || mode === "ticket-worktree") && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-decision-grid", "data-testid": "orca-delivery-params-grid", children: [
+                mode === "ticket-worktree" && concurrencyWarning && /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("div", { className: "orca-decision-span-full", children: /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
+                  Callout,
+                  {
+                    tone: concurrencyLevel === "high" ? "danger" : "warning",
+                    compact: true,
+                    testId: "orca-delivery-concurrency-warning",
+                    children: concurrencyWarning
+                  }
+                ) }),
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-agent", children: t("Agent", "Agent") }),
                   /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
                     AgentSelector,
                     {
-                      id: "orca-delivery-wt-agent",
+                      id: "orca-delivery-agent",
                       testId: "orca-delivery-agent",
                       value: agent,
                       agents: agentCatalog?.agents ?? [],
@@ -26131,7 +27577,28 @@ ${renderPrompt2("mapExecute")}`,
                       fallbackHint: agentCatalog?.detail,
                       onChange: setAgent
                     }
-                  ),
+                  )
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-surface", children: t("会话形态", "Surface") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
+                    "select",
+                    {
+                      id: "orca-delivery-surface",
+                      className: "orca-input",
+                      "data-testid": "orca-delivery-surface",
+                      value: launchSurface,
+                      disabled: sending,
+                      onChange: (event) => setLaunchSurface(event.target.value),
+                      children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("option", { value: "auto", children: t("跟随 Orca 设置（自动）", "Follow Orca (Auto)") }),
+                        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("option", { value: "chat", children: t("Chat 会话", "Chat session") }),
+                        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("option", { value: "terminal", children: t("终端会话", "Terminal session") })
+                      ]
+                    }
+                  )
+                ] }),
+                mode === "ticket-worktree" && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field orca-decision-span-full", children: [
                   /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-base-branch", children: t("基线分支（留空默认项目主分支）", "Base branch (leave blank for project default)") }),
                   /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
                     "input",
@@ -26142,61 +27609,86 @@ ${renderPrompt2("mapExecute")}`,
                       value: baseBranch,
                       placeholder: t("默认分支（留空省略）", "Project default branch"),
                       onChange: (event) => setBaseBranch(event.target.value),
-                      spellCheck: false
+                      spellCheck: false,
+                      disabled: sending
                     }
                   ),
                   !baseBranchCheck.ok && /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Callout, { tone: "danger", compact: true, testId: "orca-delivery-base-branch-error", children: baseBranchCheck.reason })
                 ] })
-              ] })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("label", { className: "orca-check", children: [
+              ] }),
+              mode === "type" && canType && /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("div", { className: "orca-decision-grid", "data-testid": "orca-delivery-params-grid", children: /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field orca-decision-span-full", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: "orca-delivery-terminal", children: t("终端", "Terminal") }),
                 /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                  "input",
+                  "select",
                   {
-                    type: "checkbox",
-                    "data-testid": "orca-delivery-auto-focus",
-                    checked: autoFocus,
-                    onChange: (event) => setAutoFocus(event.target.checked)
+                    id: "orca-delivery-terminal",
+                    className: "orca-input",
+                    "data-testid": "orca-delivery-terminal",
+                    value: terminalId,
+                    onChange: (event) => setTerminalId(event.target.value),
+                    children: terminals.map((terminal) => /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("option", { value: terminal.id, children: terminal.title ? `${terminal.id} · ${terminal.title}` : terminal.id }, terminal.id))
                   }
                 ),
-                t("派发后自动切焦到目标终端", "Auto-focus target terminal after dispatch")
-              ] }),
-              onSaveWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("label", { className: "orca-check", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                  "input",
-                  {
-                    type: "checkbox",
-                    "data-testid": "orca-delivery-save-override",
-                    checked: saveAsWorkspaceDefault,
-                    onChange: (event) => setSaveAsWorkspaceDefault(event.target.checked)
-                  }
-                ),
-                t("将当前模式 / Agent / 自动切焦设为本工作区默认", "Save mode / agent / auto-focus as workspace default")
-              ] }),
-              workspaceOverride && onResetWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field-row", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-field-hint", children: t("当前已启用单工作区覆写", "Workspace dispatch override active") }),
-                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-ghost is-sm",
-                    "data-testid": "orca-delivery-reset-override",
-                    onClick: () => void onResetWorkspaceOverride(),
-                    children: t("恢复跟随全局默认", "Reset to global default")
-                  }
-                )
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("label", { className: "orca-check", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
+                    "input",
+                    {
+                      type: "checkbox",
+                      "data-testid": "orca-delivery-auto-enter",
+                      checked: autoEnter,
+                      onChange: (event) => setAutoEnter(event.target.checked)
+                    }
+                  ),
+                  t("输入后自动回车提交", "Press Enter after typing")
+                ] })
+              ] }) }),
+              /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-decision-toggles", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("label", { className: "orca-check", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
+                    "input",
+                    {
+                      type: "checkbox",
+                      "data-testid": "orca-delivery-auto-focus",
+                      checked: autoFocus,
+                      onChange: (event) => setAutoFocus(event.target.checked)
+                    }
+                  ),
+                  t("派发后自动切焦到目标会话", "Auto-focus target session after dispatch")
+                ] }),
+                onSaveWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("label", { className: "orca-check", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
+                    "input",
+                    {
+                      type: "checkbox",
+                      "data-testid": "orca-delivery-save-override",
+                      checked: saveAsWorkspaceDefault,
+                      onChange: (event) => setSaveAsWorkspaceDefault(event.target.checked)
+                    }
+                  ),
+                  t("将本次目标 / Agent / 会话形态保存为工作区预设", "Save target / Agent / Surface as workspace preset")
+                ] }),
+                workspaceOverride && onResetWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field-row", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-field-hint", children: t("当前工作区已启用派发预设", "Workspace dispatch preset active") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      className: "ms-btn is-ghost is-sm",
+                      "data-testid": "orca-delivery-reset-override",
+                      onClick: () => void onResetWorkspaceOverride(),
+                      children: t("恢复跟随全局", "Reset to global")
+                    }
+                  )
+                ] })
               ] })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("p", { className: "orca-field-hint", children: [
-              t("工作区：", "Workspace: "),
-              /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("code", { className: "orca-path", children: targets?.cwd || request.cwd || t("（未选择）", "(none)") })
             ] }),
             setupDecision && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
               "div",
               {
+                ref: setupDialogRef,
                 className: "orca-confirm-strip",
                 role: "alertdialog",
+                tabIndex: -1,
                 "aria-labelledby": "orca-wt-setup-title",
                 "data-testid": "worktree-setup-alertdialog",
                 children: [
@@ -26235,22 +27727,83 @@ ${renderPrompt2("mapExecute")}`,
                 ]
               }
             ),
+            /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field orca-prompt-section", "data-testid": "orca-delivery-prompt-section", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-field-row orca-prompt-header", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("label", { className: "orca-field-label", htmlFor: promptExpanded ? "orca-delivery-text" : void 0, children: t("提示词", "Prompt") }),
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-prompt-header-meta", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-field-hint", "data-testid": "orca-delivery-placeholder-count", children: placeholderCount > 0 ? t(`共 ${placeholderCount} 处【待填】`, `${placeholderCount} slot(s) to fill in`) : `${text2.length} ${t("字", "chars")}` }),
+                  /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(
+                    "button",
+                    {
+                      type: "button",
+                      className: "ms-btn is-ghost is-sm orca-prompt-toggle-btn",
+                      "data-testid": "orca-delivery-prompt-toggle",
+                      "aria-expanded": promptExpanded,
+                      onClick: () => {
+                        if (!promptExpanded) focusEditorOnExpandRef.current = true;
+                        setPromptExpanded((prev) => !prev);
+                      },
+                      children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { children: promptExpanded ? t("收起", "Collapse") : t("展开编辑", "Edit") }),
+                        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Icon, { name: promptExpanded ? "chevron-up" : "chevron-down", size: 14 })
+                      ]
+                    }
+                  )
+                ] })
+              ] }),
+              promptExpanded ? /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-highlight-editor orca-delivery-editor", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("pre", { className: "orca-highlight-layer", "aria-hidden": "true", children: [
+                  renderHighlighted(text2),
+                  "\n"
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
+                  "textarea",
+                  {
+                    ref: editorRef,
+                    id: "orca-delivery-text",
+                    className: "orca-highlight-input orca-delivery-textarea",
+                    "data-testid": "orca-delivery-text",
+                    rows: 5,
+                    value: text2,
+                    onChange: (event) => handleTextChange(event.target.value),
+                    spellCheck: false
+                  }
+                )
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "orca-prompt-preview-box",
+                  "data-testid": "orca-delivery-prompt-preview",
+                  title: t("点击展开编辑完整提示词", "Click to expand and edit prompt"),
+                  onClick: () => {
+                    focusEditorOnExpandRef.current = true;
+                    setPromptExpanded(true);
+                  },
+                  children: /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { className: "orca-prompt-preview-text", children: cleanText ? renderHighlighted(text2) : t("（提示词为空，点击输入）", "(Empty prompt — click to enter)") })
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("p", { className: "orca-field-hint orca-delivery-ws-line", children: [
+                t("工作区：", "Workspace: "),
+                /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("code", { className: "orca-path", children: targets?.cwd || request.cwd || t("（未选择）", "(none)") })
+              ] })
+            ] }),
             sendError && /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Callout, { tone: "danger", compact: true, testId: "orca-delivery-error", children: [
               t("未送达：", "Not delivered: "),
               sendError
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-subview-actions", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("button", { type: "button", className: "ms-btn", "data-testid": "orca-delivery-cancel", onClick: cancel, disabled: sending, children: t("取消", "Cancel") }),
+            /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)("div", { className: "orca-subview-actions orca-delivery-actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("button", { type: "button", className: "ms-btn orca-delivery-cancel-btn", "data-testid": "orca-delivery-cancel", onClick: cancel, disabled: sending, children: t("取消", "Cancel") }),
               /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
                 "button",
                 {
                   type: "button",
-                  className: "ms-btn is-primary",
+                  className: "ms-btn is-primary orca-delivery-send-btn",
                   "data-testid": "orca-delivery-send",
                   disabled: sending || cleanText === "" || (mode === "launch" ? !canLaunch : mode === "ticket-worktree" ? !canWorktree || !baseBranchCheck.ok : !canType),
                   onClick: () => void send(),
                   children: sending ? t("派发中…", "Dispatching…") : /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(import_jsx_runtime24.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Icon, { name: "play" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Icon, { name: "play", size: 16 }),
                     /* @__PURE__ */ (0, import_jsx_runtime24.jsx)("span", { children: t("确认派发", "Confirm Dispatch") })
                   ] })
                 }
@@ -26263,7 +27816,265 @@ ${renderPrompt2("mapExecute")}`,
   }
 
   // packages/mattpocock-deck/src/panel/shell/EnvSettingsView.tsx
-  var React38 = __toESM(require_react());
+  var React32 = __toESM(require_react());
+
+  // packages/mattpocock-deck/src/shared/matt-skills.ts
+  var SKILLS_DATA = [
+    { name: "ask-matt", importance: "core" },
+    // 入口：不知道该用哪个技能时先问它
+    { name: "setup-matt-pocock-skills", importance: "core" },
+    // 前置：仓库初始化，不跑后面的流程接不上
+    { name: "wayfinder", importance: "core" },
+    // 主干：多议题项目的决策地图与拆票
+    { name: "grill-me", importance: "core" },
+    // 主干：拍板前的追问
+    { name: "grill-with-docs", importance: "core" },
+    // 主干：对照仓库文档的追问
+    { name: "to-spec", importance: "core" },
+    // 主干：讨论固化成规格
+    { name: "to-tickets", importance: "core" },
+    // 主干：规格拆成票
+    { name: "implement", importance: "core" },
+    // 主干：按规格逐项实现
+    { name: "handoff", importance: "core" },
+    // 主干收尾：压缩成交接文档
+    { name: "research", importance: "common" },
+    // 支撑：后台调研写文档
+    { name: "prototype", importance: "common" },
+    // 支撑：一次性原型
+    { name: "triage", importance: "core" },
+    // 主干：issue 分流，工作里有票就先用它
+    { name: "wizard", importance: "rare" },
+    // 专项：人工步骤向导
+    { name: "code-review", importance: "common" },
+    // 支撑：改动审查
+    { name: "diagnosing-bugs", importance: "common" },
+    // 支撑：硬 bug 定位
+    { name: "retro", importance: "rare" },
+    // 专项：会话复盘
+    { name: "grilling", importance: "core" },
+    // 主干：拍板前的追问（通用版）
+    { name: "domain-modeling", importance: "common" },
+    // 支撑：统一术语
+    { name: "to-questionnaire", importance: "rare" },
+    // 专项：整理成问卷
+    { name: "implement-spec", importance: "core" },
+    // 主干：整份规格一次跑完
+    { name: "tdd", importance: "common" },
+    // 支撑：先写失败测试
+    { name: "codebase-design", importance: "rare" },
+    // 专项：模块边界与接口设计
+    { name: "improve-codebase-architecture", importance: "rare" },
+    // 专项：深化机会扫描
+    { name: "pr", importance: "common" },
+    // 支撑：写 PR 正文
+    { name: "teach", importance: "rare" },
+    // 专项：跨 session 教学
+    { name: "wait-what", importance: "rare" },
+    // 专项：用大白话重讲
+    { name: "writing-for-agents", importance: "rare" }
+    // 专项：写给 agent 的文档写法
+  ];
+  var MATT_SKILL_PROBE_NAMES = SKILLS_DATA.map((s) => s.name);
+  var SKILLS = SKILLS_DATA;
+
+  // packages/mattpocock-deck/src/panel/features/checks/AgentReadinessCard.tsx
+  var import_jsx_runtime25 = __toESM(require_jsx_runtime());
+  var ALL_BUNDLED_SKILL_NAMES = SKILLS.map((s) => s.name);
+  function AgentReadinessCard({
+    locale,
+    agentCatalog,
+    readiness,
+    loading,
+    syncing,
+    error,
+    workspaceOverride = null,
+    onOpenSettings,
+    onResetWorkspaceOverride,
+    onRefresh,
+    onSyncSkills,
+    onCopySnippet
+  }) {
+    const isZh = locale !== "en";
+    const t = (zh, en) => isZh ? zh : en;
+    const globalDefault = agentCatalog?.defaultAgent ?? readiness?.defaultAgent ?? "claude";
+    const effectiveAgent = readiness?.effectiveAgent ?? agentCatalog?.effectiveAgent ?? workspaceOverride?.agent ?? globalDefault;
+    const effectiveSource = readiness?.effectiveSource ?? agentCatalog?.effectiveSource ?? (workspaceOverride?.agent ? "workspace-override" : "global-default");
+    const isOverride = effectiveSource === "workspace-override" || Boolean(workspaceOverride?.agent);
+    const totalCount = readiness?.totalCount ?? ALL_BUNDLED_SKILL_NAMES.length;
+    const readyCount = readiness?.readyCount ?? 0;
+    const status = readiness?.status ?? null;
+    const hermesConfigState = readiness?.hermesConfigState;
+    const badgeTone = status === "ready" ? "is-ready" : status === "needs-sync" || status === "shadowed" ? "is-warning" : status === "dir-missing" || status === "manual-config" ? "is-info" : "";
+    const badgeText = loading && !readiness ? t("检测中…", "Checking…") : status === "ready" ? isZh ? `${readyCount}/${totalCount} 就绪` : `${readyCount}/${totalCount} Ready` : status === "dir-missing" ? t("目录未创建", "Dir missing") : status === "manual-config" ? t("需手动配置", "Manual config") : status === "shadowed" ? t("存在遮蔽提醒", "Shadowed") : status === "needs-sync" ? isZh ? `${readyCount}/${totalCount} 待同步` : `${readyCount}/${totalCount} Needs sync` : t("未检测", "Unknown");
+    const missingOrUnmigrated = (readiness?.missingCount ?? 0) + (readiness?.unmigratedCount ?? 0) + (readiness?.outdatedCount ?? 0);
+    const syncPrimaryLabel = (() => {
+      if (syncing) return t("正在同步…", "Syncing…");
+      if (status === "dir-missing") {
+        return isZh ? `创建目录并同步 ${totalCount} 个技能` : `Create dir & sync ${totalCount} skills`;
+      }
+      if (readiness && readiness.strategy === "manual-config" && hermesConfigState === "configured") {
+        return isZh ? `写入共享目录（${totalCount}）` : `Sync shared root (${totalCount})`;
+      }
+      if (readiness && readiness.strategy === "symlink" && readiness.canonicalReadyCount >= totalCount && missingOrUnmigrated > 0) {
+        return isZh ? `一键补齐 ${readiness.agent} 软链（${missingOrUnmigrated}）` : `Sync ${readiness.agent} symlinks (${missingOrUnmigrated})`;
+      }
+      return isZh ? `一键安装并同步（${totalCount}）` : `Install & sync (${totalCount})`;
+    })();
+    return /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)(
+      "section",
+      {
+        className: "ms-pixel-card ms-agent-readiness-card",
+        "data-testid": "checks-agent-readiness-card",
+        "data-readiness-status": status ?? "loading",
+        "data-hermes-config-state": hermesConfigState ?? void 0,
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-readiness-hd", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-checks-card-title", children: t("当前 Agent 与技能就绪", "Current Agent & Skill Readiness") }),
+            /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-checks-hd-group", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("span", { className: `ms-status-pill ${badgeTone}`, "data-testid": "checks-agent-readiness-badge", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-status-dot", "aria-hidden": "true" }),
+                /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { children: badgeText })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost is-icon ms-onb-sm",
+                  "data-testid": "checks-agent-refresh-btn",
+                  "aria-label": t("刷新 Agent 与技能就绪状态", "Refresh Agent & skill readiness"),
+                  title: t("刷新 Agent 与技能就绪状态", "Refresh Agent & skill readiness"),
+                  disabled: loading || syncing,
+                  onClick: onRefresh,
+                  children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(RefreshSvg, {})
+                }
+              )
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-summary-row", "data-testid": "checks-agent-readiness-meta", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-summary-main", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-agent-summary-effective", children: isZh ? `当前生效：${effectiveAgent}（${isOverride ? `工作区覆写 · 全局 ${globalDefault}` : "全局默认"}）` : `Effective: ${effectiveAgent} (${isOverride ? `Workspace override · global ${globalDefault}` : "Global default"})` }),
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-summary-links", children: [
+                onOpenSettings && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn is-ghost ms-onb-sm",
+                    "data-testid": "skills-open-settings-agent-link",
+                    onClick: onOpenSettings,
+                    children: t("更改默认 Agent →", "Change default →")
+                  }
+                ),
+                isOverride && workspaceOverride?.agent && onResetWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn is-ghost ms-onb-sm",
+                    "data-testid": "checks-agent-override-reset",
+                    onClick: () => void onResetWorkspaceOverride(),
+                    children: t("恢复全局", "Follow global")
+                  }
+                )
+              ] })
+            ] }),
+            readiness && /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("span", { className: "ms-agent-readiness-path", children: [
+              t("扫描目录：", "Scan dir: "),
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("code", { className: "ms-path-code", "data-testid": "checks-agent-target-path", children: renderPathWithWbr(readiness.targetDir) })
+            ] })
+          ] }),
+          error && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("p", { className: "ms-checks-error-text", role: "alert", "data-testid": "checks-agent-readiness-error", children: error }),
+          readiness && /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)(import_jsx_runtime25.Fragment, { children: [
+            status === "ready" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-success", role: "status", "data-testid": "checks-agent-state-ready", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("span", { className: "ms-callout-text", children: [
+                readiness.strategy === "manual-config" && hermesConfigState === "configured" ? isZh ? `Hermes 已配置 external_dirs 指向共享目录，全部 ${readiness.readyCount}/${readiness.totalCount} 个技能已就绪。` : `Hermes external_dirs is configured to the shared root; all ${readiness.readyCount}/${readiness.totalCount} skills are ready.` : readiness.strategy === "reads-canonical" ? isZh ? `${readiness.agent} 原生直读共享目录，全部 ${readiness.readyCount}/${readiness.totalCount} 个技能已就绪。` : `${readiness.agent} reads the shared root natively; all ${readiness.readyCount}/${readiness.totalCount} skills are ready.` : isZh ? `${readiness.agent} 已就绪（${readiness.readyCount}/${readiness.totalCount}），共享真源位于 ` : `${readiness.agent} is ready (${readiness.readyCount}/${readiness.totalCount}); shared root at `,
+                readiness.strategy !== "reads-canonical" && readiness.strategy !== "manual-config" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(readiness.canonicalDir) })
+              ] }),
+              readiness.unmigratedCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout-actions", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn ms-onb-sm",
+                  "data-testid": "checks-agent-migrate-btn",
+                  disabled: syncing,
+                  onClick: () => void onSyncSkills(ALL_BUNDLED_SKILL_NAMES),
+                  children: syncing ? t("迁移中…", "Migrating…") : isZh ? `迁移 ${readiness.unmigratedCount} 个旧实文件到共享目录` : `Migrate ${readiness.unmigratedCount} legacy copies to shared root`
+                }
+              ) })
+            ] }) }),
+            status === "needs-sync" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-warning", role: "status", "data-testid": "checks-agent-state-needs-sync", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-callout-text", children: readiness.strategy === "manual-config" && hermesConfigState === "configured" ? isZh ? `Hermes 已配置 external_dirs，但共享真源仅就绪 ${readiness.readyCount}/${readiness.totalCount}（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}）。` : `Hermes external_dirs is configured, but shared root has ${readiness.readyCount}/${readiness.totalCount} ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated).` : isZh ? `${readiness.agent} 当前仅就绪 ${readiness.readyCount}/${readiness.totalCount} 个技能（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}${readiness.conflictCount > 0 ? `、冲突 ${readiness.conflictCount}` : ""}${readiness.symlinkBlockedCount > 0 ? `、软链受阻 ${readiness.symlinkBlockedCount}` : ""}）。` : `${readiness.agent} has ${readiness.readyCount}/${readiness.totalCount} skills ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated${readiness.conflictCount > 0 ? `, ${readiness.conflictCount} conflict` : ""}${readiness.symlinkBlockedCount > 0 ? `, ${readiness.symlinkBlockedCount} symlink-blocked` : ""}).` }),
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout-actions", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-primary ms-onb-sm",
+                  "data-testid": "checks-agent-sync-btn",
+                  disabled: syncing,
+                  onClick: () => void onSyncSkills(ALL_BUNDLED_SKILL_NAMES),
+                  children: syncPrimaryLabel
+                }
+              ) })
+            ] }) }),
+            status === "dir-missing" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-info", role: "status", "data-testid": "checks-agent-state-dir-missing", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-callout-text", children: isZh ? `${readiness.agent} 的全局技能目录尚未创建，一键即可建立目录并从共享真源同步全部 ${readiness.totalCount} 个技能。` : `Global skills directory for ${readiness.agent} has not been created yet. Create it and sync all ${readiness.totalCount} skills in one click.` }),
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout-actions", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-primary ms-onb-sm",
+                  "data-testid": "checks-agent-create-sync-btn",
+                  disabled: syncing,
+                  onClick: () => void onSyncSkills(ALL_BUNDLED_SKILL_NAMES),
+                  children: syncPrimaryLabel
+                }
+              ) })
+            ] }) }),
+            status === "manual-config" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-info", role: "status", "data-testid": "checks-agent-state-manual-config", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("span", { className: "ms-callout-text", children: [
+                hermesConfigState === "unreadable" ? isZh ? "未能读取 " : "Could not read " : isZh ? "Hermes 自管技能仓库，插件不会改写其目录。请在 " : "Hermes self-manages its skills repo and is not auto-linked. Add ",
+                /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(readiness.configHint || "~/.hermes/config.yaml") }),
+                isZh ? ` 中启用 external_dirs 指向共享真源（真源已就绪 ${readiness.canonicalReadyCount}/${readiness.totalCount}）：` : ` external_dirs pointing to the shared root (${readiness.canonicalReadyCount}/${readiness.totalCount} ready in shared root):`
+              ] }),
+              readiness.configSnippet && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("pre", { className: "ms-snippet-pre", "data-testid": "checks-agent-hermes-snippet", children: readiness.configSnippet }),
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-actions", children: [
+                readiness.configSnippet && /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn ms-onb-sm",
+                    "data-testid": "checks-agent-copy-snippet-btn",
+                    onClick: () => void onCopySnippet(readiness.configSnippet),
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(CopySvg, { className: "ms-icon-12" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { children: t("复制配置片段", "Copy config snippet") })
+                    ]
+                  }
+                ),
+                readiness.canonicalReadyCount < readiness.totalCount && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn is-primary ms-onb-sm",
+                    "data-testid": "checks-agent-sync-canonical-btn",
+                    disabled: syncing,
+                    onClick: () => void onSyncSkills(ALL_BUNDLED_SKILL_NAMES),
+                    children: syncing ? t("安装中…", "Installing…") : isZh ? `写入共享目录（${readiness.totalCount}）` : `Install to shared root (${readiness.totalCount})`
+                  }
+                )
+              ] })
+            ] }) }),
+            status === "shadowed" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-warning", role: "status", "data-testid": "checks-agent-state-shadowed", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-callout-text", children: isZh ? `DSH 直读共享目录（${readiness.readyCount}/${readiness.totalCount} 就绪），但检测到旧副本可能遮蔽共享目录技能（仅诊断提醒，不改动 ~/.dsh）：` : `DSH reads the shared root natively (${readiness.readyCount}/${readiness.totalCount} ready), but legacy copies may shadow it (diagnostic only; ~/.dsh is never modified):` }),
+              readiness.shadowedPaths && readiness.shadowedPaths.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-readiness-meta", "data-testid": "checks-agent-shadowed-paths", children: [
+                readiness.shadowedPaths.slice(0, 5).map((p) => /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(p) }, p)),
+                readiness.shadowedPaths.length > 5 && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { children: isZh ? `等共 ${readiness.shadowedPaths.length} 处` : `and ${readiness.shadowedPaths.length - 5} more` })
+              ] })
+            ] }) })
+          ] })
+        ]
+      }
+    );
+  }
 
   // packages/mattpocock-deck/src/panel/features/checks/index.tsx
   var React23 = __toESM(require_react());
@@ -26463,316 +28274,8 @@ ${renderPrompt2("mapExecute")}`,
     }
   ]);
 
-  // packages/mattpocock-deck/src/panel/features/checks/AgentReadinessCard.tsx
+  // packages/mattpocock-deck/src/panel/features/checks/BackendSelectorSection.tsx
   var React22 = __toESM(require_react());
-
-  // packages/mattpocock-deck/src/shared/matt-skills.ts
-  var SKILLS_DATA = [
-    { name: "ask-matt", importance: "core" },
-    // 入口：不知道该用哪个技能时先问它
-    { name: "setup-matt-pocock-skills", importance: "core" },
-    // 前置：仓库初始化，不跑后面的流程接不上
-    { name: "wayfinder", importance: "core" },
-    // 主干：多议题项目的决策地图与拆票
-    { name: "grill-me", importance: "core" },
-    // 主干：拍板前的追问
-    { name: "grill-with-docs", importance: "core" },
-    // 主干：对照仓库文档的追问
-    { name: "to-spec", importance: "core" },
-    // 主干：讨论固化成规格
-    { name: "to-tickets", importance: "core" },
-    // 主干：规格拆成票
-    { name: "implement", importance: "core" },
-    // 主干：按规格逐项实现
-    { name: "handoff", importance: "core" },
-    // 主干收尾：压缩成交接文档
-    { name: "research", importance: "common" },
-    // 支撑：后台调研写文档
-    { name: "prototype", importance: "common" },
-    // 支撑：一次性原型
-    { name: "triage", importance: "core" },
-    // 主干：issue 分流，工作里有票就先用它
-    { name: "wizard", importance: "rare" },
-    // 专项：人工步骤向导
-    { name: "code-review", importance: "common" },
-    // 支撑：改动审查
-    { name: "diagnosing-bugs", importance: "common" },
-    // 支撑：硬 bug 定位
-    { name: "retro", importance: "rare" },
-    // 专项：会话复盘
-    { name: "grilling", importance: "core" },
-    // 主干：拍板前的追问（通用版）
-    { name: "domain-modeling", importance: "common" },
-    // 支撑：统一术语
-    { name: "to-questionnaire", importance: "rare" },
-    // 专项：整理成问卷
-    { name: "implement-spec", importance: "core" },
-    // 主干：整份规格一次跑完
-    { name: "tdd", importance: "common" },
-    // 支撑：先写失败测试
-    { name: "codebase-design", importance: "rare" },
-    // 专项：模块边界与接口设计
-    { name: "improve-codebase-architecture", importance: "rare" },
-    // 专项：深化机会扫描
-    { name: "pr", importance: "common" },
-    // 支撑：写 PR 正文
-    { name: "teach", importance: "rare" },
-    // 专项：跨 session 教学
-    { name: "wait-what", importance: "rare" },
-    // 专项：用大白话重讲
-    { name: "writing-for-agents", importance: "rare" }
-    // 专项：写给 agent 的文档写法
-  ];
-  var MATT_SKILL_PROBE_NAMES = SKILLS_DATA.map((s) => s.name);
-  var SKILLS = SKILLS_DATA;
-
-  // packages/mattpocock-deck/src/panel/features/checks/AgentReadinessCard.tsx
-  var import_jsx_runtime25 = __toESM(require_jsx_runtime());
-  var ALL_BUNDLED_SKILL_NAMES = SKILLS.map((s) => s.name);
-  function AgentReadinessCard({
-    locale,
-    agentCatalog,
-    readiness,
-    loading,
-    syncing,
-    error,
-    workspaceOverride = null,
-    onChangeDefaultAgent,
-    onResetWorkspaceOverride,
-    onRefresh,
-    onSyncSkills,
-    onCopySnippet
-  }) {
-    const isZh = locale !== "en";
-    const t = (zh, en) => isZh ? zh : en;
-    const globalDefault = agentCatalog?.defaultAgent ?? readiness?.defaultAgent ?? "claude";
-    const effectiveAgent = readiness?.effectiveAgent ?? agentCatalog?.effectiveAgent ?? workspaceOverride?.agent ?? globalDefault;
-    const effectiveSource = readiness?.effectiveSource ?? agentCatalog?.effectiveSource ?? (workspaceOverride?.agent ? "workspace-override" : "global-default");
-    const isOverride = effectiveSource === "workspace-override" || Boolean(workspaceOverride?.agent);
-    const [draftAgent, setDraftAgent] = React22.useState(globalDefault);
-    const [savingAgent, setSavingAgent] = React22.useState(false);
-    React22.useEffect(() => {
-      setDraftAgent(globalDefault);
-    }, [globalDefault]);
-    const handleSelectAgent = async (next) => {
-      setDraftAgent(next);
-      const trimmed = next.trim();
-      if (!trimmed || !onChangeDefaultAgent) return;
-      if (agentCatalog?.available) {
-        setSavingAgent(true);
-        try {
-          await onChangeDefaultAgent(trimmed);
-        } finally {
-          setSavingAgent(false);
-        }
-      }
-    };
-    const handleSaveManualAgent = async () => {
-      const trimmed = draftAgent.trim();
-      if (!trimmed || !onChangeDefaultAgent) return;
-      setSavingAgent(true);
-      try {
-        await onChangeDefaultAgent(trimmed);
-      } finally {
-        setSavingAgent(false);
-      }
-    };
-    const totalCount = readiness?.totalCount ?? ALL_BUNDLED_SKILL_NAMES.length;
-    const readyCount = readiness?.readyCount ?? 0;
-    const status = readiness?.status ?? null;
-    const badgeTone = status === "ready" ? "is-ready" : status === "needs-sync" || status === "shadowed" ? "is-warning" : status === "dir-missing" || status === "manual-config" ? "is-info" : "";
-    const badgeText = loading && !readiness ? t("检测中…", "Checking…") : status === "ready" ? isZh ? `${readyCount}/${totalCount} 就绪` : `${readyCount}/${totalCount} Ready` : status === "dir-missing" ? t("目录未创建", "Dir missing") : status === "manual-config" ? t("需手动配置", "Manual config") : status === "shadowed" ? t("存在遮蔽提醒", "Shadowed") : status === "needs-sync" ? isZh ? `${readyCount}/${totalCount} 待同步` : `${readyCount}/${totalCount} Needs sync` : t("未检测", "Unknown");
-    const missingOrUnmigrated = (readiness?.missingCount ?? 0) + (readiness?.unmigratedCount ?? 0) + (readiness?.outdatedCount ?? 0);
-    const syncPrimaryLabel = (() => {
-      if (syncing) return t("正在同步…", "Syncing…");
-      if (status === "dir-missing") {
-        return isZh ? `创建目录并同步 ${totalCount} 个技能` : `Create dir & sync ${totalCount} skills`;
-      }
-      if (readiness && readiness.strategy === "symlink" && readiness.canonicalReadyCount >= totalCount && missingOrUnmigrated > 0) {
-        return isZh ? `一键补齐 ${readiness.agent} 软链（${missingOrUnmigrated}）` : `Sync ${readiness.agent} symlinks (${missingOrUnmigrated})`;
-      }
-      return isZh ? `一键安装并同步（${totalCount}）` : `Install & sync (${totalCount})`;
-    })();
-    return /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)(
-      "section",
-      {
-        className: "ms-pixel-card ms-agent-readiness-card",
-        "data-testid": "checks-agent-readiness-card",
-        "data-readiness-status": status ?? "loading",
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-readiness-hd", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-pixel-card-title", children: t("当前 Agent 与技能就绪", "Current Agent & Skill Readiness") }),
-            /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("span", { className: `ms-status-pill ${badgeTone}`, "data-testid": "checks-agent-readiness-badge", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-status-dot", "aria-hidden": "true" }),
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { children: badgeText })
-            ] })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-readiness-controls", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-              AgentSelector,
-              {
-                id: "ms-checks-default-agent",
-                testId: "checks-agent-selector",
-                ariaLabel: t("默认启动 Agent", "Default Launch Agent"),
-                value: draftAgent,
-                agents: agentCatalog?.agents ?? [],
-                available: Boolean(agentCatalog?.available),
-                locale,
-                disabled: savingAgent || syncing || !onChangeDefaultAgent,
-                fallbackHint: agentCatalog?.detail,
-                onChange: (next) => {
-                  void handleSelectAgent(next);
-                }
-              }
-            ),
-            !agentCatalog?.available && onChangeDefaultAgent && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn ms-onb-sm",
-                "data-testid": "checks-agent-save-btn",
-                disabled: savingAgent || !draftAgent.trim() || draftAgent.trim() === globalDefault,
-                onClick: () => {
-                  void handleSaveManualAgent();
-                },
-                children: t("保存", "Save")
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn ms-icon-btn-32",
-                "data-testid": "checks-agent-refresh-btn",
-                "aria-label": t("刷新 Agent 与技能就绪状态", "Refresh Agent & skill readiness"),
-                title: t("刷新 Agent 与技能就绪状态", "Refresh Agent & skill readiness"),
-                disabled: loading || syncing,
-                onClick: onRefresh,
-                children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(RefreshSvg, {})
-              }
-            )
-          ] }),
-          isOverride && workspaceOverride?.agent && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-            "div",
-            {
-              className: "ms-callout is-warning",
-              role: "status",
-              "data-testid": "checks-agent-override-callout",
-              children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-callout-text", children: isZh ? `当前工作区覆写为 ${workspaceOverride.agent}（优先于全局默认 ${globalDefault}）` : `Workspace overrides Agent to ${workspaceOverride.agent} (takes precedence over global default ${globalDefault})` }),
-                onResetWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn ms-onb-sm",
-                    "data-testid": "checks-agent-override-reset",
-                    onClick: () => void onResetWorkspaceOverride(),
-                    children: t("恢复跟随全局", "Follow global")
-                  }
-                )
-              ] })
-            }
-          ),
-          error && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("p", { className: "ms-checks-error-text", role: "alert", "data-testid": "checks-agent-readiness-error", children: error }),
-          readiness && /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)(import_jsx_runtime25.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-readiness-meta", "data-testid": "checks-agent-readiness-meta", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { children: isZh ? `当前生效：${effectiveAgent}（${isOverride ? "工作区覆写" : "全局默认"}）` : `Effective: ${effectiveAgent} (${isOverride ? "Workspace override" : "Global default"})` }),
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("span", { children: [
-                t("扫描目录：", "Scan dir: "),
-                /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("code", { className: "ms-path-code", "data-testid": "checks-agent-target-path", children: renderPathWithWbr(readiness.targetDir) })
-              ] })
-            ] }),
-            status === "ready" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-success", role: "status", "data-testid": "checks-agent-state-ready", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("span", { className: "ms-callout-text", children: [
-                readiness.strategy === "reads-canonical" ? isZh ? `${readiness.agent} 原生直读共享目录，全部 ${readiness.readyCount}/${readiness.totalCount} 个技能已就绪。` : `${readiness.agent} reads the shared root natively; all ${readiness.readyCount}/${readiness.totalCount} skills are ready.` : isZh ? `${readiness.agent} 已就绪（${readiness.readyCount}/${readiness.totalCount}），共享真源位于 ` : `${readiness.agent} is ready (${readiness.readyCount}/${readiness.totalCount}); shared root at `,
-                readiness.strategy !== "reads-canonical" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(readiness.canonicalDir) })
-              ] }),
-              readiness.unmigratedCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout-actions", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn ms-onb-sm",
-                  "data-testid": "checks-agent-migrate-btn",
-                  disabled: syncing,
-                  onClick: () => void onSyncSkills(ALL_BUNDLED_SKILL_NAMES),
-                  children: syncing ? t("迁移中…", "Migrating…") : isZh ? `迁移 ${readiness.unmigratedCount} 个旧实文件到共享目录` : `Migrate ${readiness.unmigratedCount} legacy copies to shared root`
-                }
-              ) })
-            ] }) }),
-            status === "needs-sync" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-warning", role: "status", "data-testid": "checks-agent-state-needs-sync", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-callout-text", children: isZh ? `${readiness.agent} 当前仅就绪 ${readiness.readyCount}/${readiness.totalCount} 个技能（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}${readiness.conflictCount > 0 ? `、冲突 ${readiness.conflictCount}` : ""}${readiness.symlinkBlockedCount > 0 ? `、软链受阻 ${readiness.symlinkBlockedCount}` : ""}）。` : `${readiness.agent} has ${readiness.readyCount}/${readiness.totalCount} skills ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated${readiness.conflictCount > 0 ? `, ${readiness.conflictCount} conflict` : ""}${readiness.symlinkBlockedCount > 0 ? `, ${readiness.symlinkBlockedCount} symlink-blocked` : ""}).` }),
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout-actions", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn is-primary ms-onb-sm",
-                  "data-testid": "checks-agent-sync-btn",
-                  disabled: syncing,
-                  onClick: () => void onSyncSkills(ALL_BUNDLED_SKILL_NAMES),
-                  children: syncPrimaryLabel
-                }
-              ) })
-            ] }) }),
-            status === "dir-missing" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-info", role: "status", "data-testid": "checks-agent-state-dir-missing", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-callout-text", children: isZh ? `${readiness.agent} 的全局技能目录尚未创建，一键即可建立目录并从共享真源同步全部 ${readiness.totalCount} 个技能。` : `Global skills directory for ${readiness.agent} has not been created yet. Create it and sync all ${readiness.totalCount} skills in one click.` }),
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout-actions", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn is-primary ms-onb-sm",
-                  "data-testid": "checks-agent-create-sync-btn",
-                  disabled: syncing,
-                  onClick: () => void onSyncSkills(ALL_BUNDLED_SKILL_NAMES),
-                  children: syncPrimaryLabel
-                }
-              ) })
-            ] }) }),
-            status === "manual-config" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-info", role: "status", "data-testid": "checks-agent-state-manual-config", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("span", { className: "ms-callout-text", children: [
-                isZh ? `Hermes 自管技能仓库，插件不会改写其目录。请在 ` : `Hermes self-manages its skills repo and is not auto-linked. Add `,
-                /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(readiness.configHint || "~/.hermes/config.yaml") }),
-                isZh ? ` 中启用 external_dirs 指向共享真源（真源已就绪 ${readiness.canonicalReadyCount}/${readiness.totalCount}）：` : ` external_dirs pointing to the shared root (${readiness.canonicalReadyCount}/${readiness.totalCount} ready in shared root):`
-              ] }),
-              readiness.configSnippet && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("pre", { className: "ms-snippet-pre", "data-testid": "checks-agent-hermes-snippet", children: readiness.configSnippet }),
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-actions", children: [
-                readiness.configSnippet && /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn ms-onb-sm",
-                    "data-testid": "checks-agent-copy-snippet-btn",
-                    onClick: () => void onCopySnippet(readiness.configSnippet),
-                    children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(CopySvg, { className: "ms-icon-12" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { children: t("复制配置片段", "Copy config snippet") })
-                    ]
-                  }
-                ),
-                readiness.canonicalReadyCount < readiness.totalCount && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-primary ms-onb-sm",
-                    "data-testid": "checks-agent-sync-canonical-btn",
-                    disabled: syncing,
-                    onClick: () => void onSyncSkills(ALL_BUNDLED_SKILL_NAMES),
-                    children: syncing ? t("安装中…", "Installing…") : isZh ? `写入共享目录（${readiness.totalCount}）` : `Install to shared root (${readiness.totalCount})`
-                  }
-                )
-              ] })
-            ] }) }),
-            status === "shadowed" && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("div", { className: "ms-callout is-warning", role: "status", "data-testid": "checks-agent-state-shadowed", children: /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-callout-body", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { className: "ms-callout-text", children: isZh ? `DSH 直读共享目录（${readiness.readyCount}/${readiness.totalCount} 就绪），但检测到旧副本可能遮蔽共享目录技能（仅诊断提醒，不改动 ~/.dsh）：` : `DSH reads the shared root natively (${readiness.readyCount}/${readiness.totalCount} ready), but legacy copies may shadow it (diagnostic only; ~/.dsh is never modified):` }),
-              readiness.shadowedPaths && readiness.shadowedPaths.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime25.jsxs)("div", { className: "ms-agent-readiness-meta", "data-testid": "checks-agent-shadowed-paths", children: [
-                readiness.shadowedPaths.slice(0, 5).map((p) => /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(p) }, p)),
-                readiness.shadowedPaths.length > 5 && /* @__PURE__ */ (0, import_jsx_runtime25.jsx)("span", { children: isZh ? `等共 ${readiness.shadowedPaths.length} 处` : `and ${readiness.shadowedPaths.length - 5} more` })
-              ] })
-            ] }) })
-          ] })
-        ]
-      }
-    );
-  }
 
   // packages/mattpocock-deck/src/panel/features/checks/checks-model.ts
   function isStaleOrAborted(res) {
@@ -27010,19 +28513,23 @@ ${renderPrompt2("mapExecute")}`,
     switchingBackendId,
     detectError,
     lastResultAt = null,
+    defaultExpanded = false,
     onRedetect,
     onSelectBackend
   }) {
+    const [expanded, setExpanded] = React22.useState(defaultExpanded);
+    const isZh = locale !== "en";
     const activeLabel = activeBackendId ? formatBackendLabel(activeBackendId, locale) : trSafe(tr2, locale, "switch.unboundTitle", "未绑定后端", "No backend bound");
     const sourceLabel = detectSource ? formatDetectSource(detectSource, tr2, locale) : "";
     return /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)(
       "section",
       {
-        className: "ms-pixel-card",
+        className: "ms-pixel-card ms-backend-compact-card",
         "data-testid": "backend-selector-section",
+        "data-expanded": expanded ? "true" : "false",
         "aria-label": trSafe(tr2, locale, "switch.chooseBackend", "选择后端", "Choose backend"),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("div", { className: "ms-pixel-card-hd", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("div", { className: "ms-pixel-card-hd ms-backend-compact-row", children: [
             /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("div", { className: "ms-checks-hd-group", children: [
               /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-checks-card-title", "data-testid": "backend-title", children: trSafe(tr2, locale, "checks.backendTitle", "后端", "Backend") }),
               /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(
@@ -27037,63 +28544,83 @@ ${renderPrompt2("mapExecute")}`,
               sourceLabel && /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-pixel-badge ms-checks-source-badge", "data-testid": "detect-source-badge", children: sourceLabel }),
               lastResultAt !== null && /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-muted-text ms-checks-stale-label", "data-testid": "backend-last-result-label", children: trSafe(tr2, locale, "checks.lastResultAt", "上次结果 · {time}", "Last result · {time}", { time: formatClock(lastResultAt, locale) }) })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)(
               "button",
               {
                 type: "button",
-                className: "ms-btn",
+                className: "ms-btn is-ghost ms-backend-switch-toggle",
+                "data-testid": "backend-switch-toggle",
+                "aria-expanded": expanded,
+                disabled: switchingBackendId !== null,
+                onClick: () => setExpanded((prev) => !prev),
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { children: expanded ? isZh ? "收起" : "Close" : isZh ? "切换" : "Switch" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(Icon, { name: expanded ? "chevron-up" : "chevron-down", size: 14 })
+                ]
+              }
+            )
+          ] }),
+          detectError && /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("div", { className: "ms-error-card", role: "alert", "data-testid": "detect-error-banner", children: /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-muted-text ms-checks-error-text", children: detectError }) }),
+          expanded && /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("div", { className: "ms-backend-expanded-body", "data-testid": "backend-expanded-body", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("div", { className: "ms-backend-list", "data-testid": "backend-candidates-list", children: candidates.map((cand) => {
+              const isSwitchingThis = switchingBackendId === cand.id;
+              const isBusy = switchingBackendId !== null;
+              const isExplicitActive = cand.active && detectSource === "explicit";
+              const disabled = !cand.available || isBusy || isExplicitActive;
+              return /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: `ms-btn ms-backend-card ${cand.active ? "is-active" : ""}`,
+                  "data-testid": `backend-card-${cand.id}`,
+                  "data-backend-id": cand.id,
+                  "data-available": cand.available ? "true" : "false",
+                  "data-active": cand.active ? "true" : "false",
+                  "aria-pressed": cand.active,
+                  disabled,
+                  onClick: () => {
+                    onSelectBackend(cand.id);
+                    setExpanded(false);
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("div", { className: "ms-backend-card-head", children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("span", { className: "ms-backend-card-name", children: [
+                        cand.label,
+                        " ",
+                        /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("span", { className: "ms-pixel-num", children: [
+                          "(",
+                          cand.id,
+                          ")"
+                        ] })
+                      ] }),
+                      isSwitchingThis ? /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-backend-state is-switching", children: trSafe(tr2, locale, "switch.confirming", "切换中…", "Switching…") }) : cand.active ? /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-backend-state is-active", children: trSafe(tr2, locale, "env.backendActive", "当前已选", "Active") }) : cand.available ? null : /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-backend-state is-missing", children: trSafe(tr2, locale, "env.missing", "不可用", "Unavailable") })
+                    ] }),
+                    !cand.available && cand.reason && /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(
+                      "span",
+                      {
+                        className: "ms-muted-text ms-backend-reason",
+                        "data-testid": `backend-reason-${cand.id}`,
+                        title: cand.reason,
+                        children: cand.reason
+                      }
+                    )
+                  ]
+                },
+                cand.id
+              );
+            }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("div", { className: "ms-backend-expanded-footer", children: /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-ghost",
                 "data-testid": "detect-refresh-btn",
                 disabled: detecting || switchingBackendId !== null,
                 onClick: onRedetect,
                 children: detecting ? trSafe(tr2, locale, "env.detecting", "检测中…", "Detecting…") : trSafe(tr2, locale, "switch.retryProbe", "重试探测", "Retry detection")
               }
-            )
-          ] }),
-          detectError && /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("div", { className: "ms-error-card", role: "alert", "data-testid": "detect-error-banner", children: /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-muted-text ms-checks-error-text", children: detectError }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("div", { className: "ms-backend-list", "data-testid": "backend-candidates-list", children: candidates.map((cand) => {
-            const isSwitchingThis = switchingBackendId === cand.id;
-            const isBusy = switchingBackendId !== null;
-            const isExplicitActive = cand.active && detectSource === "explicit";
-            const disabled = !cand.available || isBusy || isExplicitActive;
-            return /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)(
-              "button",
-              {
-                type: "button",
-                className: `ms-btn ms-backend-card ${cand.active ? "is-active" : ""}`,
-                "data-testid": `backend-card-${cand.id}`,
-                "data-backend-id": cand.id,
-                "data-available": cand.available ? "true" : "false",
-                "data-active": cand.active ? "true" : "false",
-                "aria-pressed": cand.active,
-                disabled,
-                onClick: () => onSelectBackend(cand.id),
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("div", { className: "ms-backend-card-head", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("span", { className: "ms-backend-card-name", children: [
-                      cand.label,
-                      " ",
-                      /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)("span", { className: "ms-pixel-num", children: [
-                        "(",
-                        cand.id,
-                        ")"
-                      ] })
-                    ] }),
-                    isSwitchingThis ? /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-backend-state is-switching", children: trSafe(tr2, locale, "switch.confirming", "切换中…", "Switching…") }) : cand.active ? /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-backend-state is-active", children: trSafe(tr2, locale, "env.backendActive", "当前已选", "Active") }) : cand.available ? null : /* @__PURE__ */ (0, import_jsx_runtime26.jsx)("span", { className: "ms-backend-state is-missing", children: trSafe(tr2, locale, "env.missing", "不可用", "Unavailable") })
-                  ] }),
-                  !cand.available && cand.reason && /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(
-                    "span",
-                    {
-                      className: "ms-muted-text ms-backend-reason",
-                      "data-testid": `backend-reason-${cand.id}`,
-                      title: cand.reason,
-                      children: cand.reason
-                    }
-                  )
-                ]
-              },
-              cand.id
-            );
-          }) })
+            ) })
+          ] })
         ]
       }
     );
@@ -27324,16 +28851,12 @@ ${renderPrompt2("mapExecute")}`,
     activeCwd,
     flashToast,
     deliverPrompt,
-    navigateTab,
     onboardingState,
-    onReopenOnboarding,
-    workspaceOverride,
-    onResetWorkspaceOverride,
-    agentCatalog,
-    onSetDefaultAgent,
-    onRefreshAgentCatalog
+    onReopenOnboarding
   }) {
     const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd));
+    const skillLangPref = useClientStore(store, (s) => parseSkillLangPref(s.view.prefsEntries[PREF_KEY_SKILL_LANG]));
+    const isZh = locale !== "en";
     const [detectState, setDetectState] = React23.useState({
       cwd: activeCwd,
       data: null
@@ -27349,11 +28872,6 @@ ${renderPrompt2("mapExecute")}`,
     const [vmDoctorRunning, setVmDoctorRunning] = React23.useState(false);
     const [vmDoctorSummary, setVmDoctorSummary] = React23.useState(null);
     const [vmDoctorChecks, setVmDoctorChecks] = React23.useState([]);
-    const [agentReadiness, setAgentReadiness] = React23.useState(null);
-    const [agentReadinessLoading, setAgentReadinessLoading] = React23.useState(false);
-    const [agentReadinessError, setAgentReadinessError] = React23.useState(null);
-    const [agentSyncing, setAgentSyncing] = React23.useState(false);
-    const readinessSeqRef = React23.useRef(0);
     const activeCwdRef = React23.useRef(activeCwd);
     activeCwdRef.current = activeCwd;
     const detectSeqRef = React23.useRef(0);
@@ -27398,7 +28916,7 @@ ${renderPrompt2("mapExecute")}`,
       setChecksError(null);
       const res = await api.call(
         "deck.checks.list",
-        { cwd: reqCwd, lang: locale },
+        { cwd: reqCwd, lang: locale, ...skillLangPref ? { skillLang: skillLangPref } : {} },
         { epoch, workspaceScoped: true, domain: "checks-tab-list", abortPreviousInDomain: true }
       );
       if (!mountedRef.current || reqCwd !== activeCwdRef.current || seq !== checksSeqRef.current) return;
@@ -27410,90 +28928,16 @@ ${renderPrompt2("mapExecute")}`,
       }
       store.applyChecks(reqCwd, res.data);
       setChecksOkAt(Date.now());
-    }, [activeCwd, api, locale, store]);
-    const loadAgentReadiness = React23.useCallback(async () => {
-      const reqCwd = activeCwdRef.current;
-      const seq = ++readinessSeqRef.current;
-      setAgentReadinessLoading(true);
-      setAgentReadinessError(null);
-      try {
-        const data = await rpc.invoke("deck.skills.agentReadiness", reqCwd ? { cwd: reqCwd } : {});
-        if (!mountedRef.current || seq !== readinessSeqRef.current) return;
-        setAgentReadiness(data);
-      } catch (err) {
-        if (!mountedRef.current || seq !== readinessSeqRef.current) return;
-        setAgentReadinessError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (mountedRef.current && seq === readinessSeqRef.current) {
-          setAgentReadinessLoading(false);
-        }
-      }
-    }, [rpc]);
+    }, [activeCwd, api, locale, skillLangPref, store]);
     React23.useEffect(() => {
       setDetectState({ cwd: activeCwd, data: null });
       setDetectError(null);
       setChecksError(null);
       setSwitchingBackendId(null);
-      void loadAgentReadiness();
       if (!activeCwd) return;
       void loadDetect(false);
       void loadChecksList();
-    }, [activeCwd, loadAgentReadiness, loadChecksList, loadDetect]);
-    React23.useEffect(() => {
-      void loadAgentReadiness();
-    }, [agentCatalog?.effectiveAgent, agentCatalog?.defaultAgent, workspaceOverride?.agent, loadAgentReadiness]);
-    const handleSyncAgentSkills = React23.useCallback(async (skills) => {
-      if (agentSyncing || skills.length === 0) return;
-      setAgentSyncing(true);
-      setAgentReadinessError(null);
-      try {
-        const res = await rpc.invoke("deck.skills.install", {
-          skills: [...skills],
-          targetId: "global-shared",
-          ...activeCwdRef.current ? { cwd: activeCwdRef.current } : {},
-          overwrite: false,
-          updateOutdated: true
-        }, { timeoutMs: 6e4 });
-        if (!mountedRef.current) return;
-        await loadAgentReadiness();
-        const syncedCount = (res.syncedAgents ?? []).reduce(
-          (acc, a) => acc + a.linkedSkills.length + a.migratedSkills.length,
-          0
-        );
-        if (res.ok) {
-          flashToast(
-            locale === "zh" ? `已同步共享技能（写入 ${res.copiedSkills.length + res.updatedSkills.length}、建链/迁移 ${syncedCount}）` : `Synced shared skills (written ${res.copiedSkills.length + res.updatedSkills.length}, linked/migrated ${syncedCount})`
-          );
-        } else {
-          flashToast(
-            locale === "zh" ? `技能同步完成，含 ${res.failed.length} 项失败` : `Skill sync finished with ${res.failed.length} error(s)`
-          );
-        }
-      } catch (err) {
-        if (!mountedRef.current) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        setAgentReadinessError(msg);
-        flashToast(msg);
-      } finally {
-        if (mountedRef.current) setAgentSyncing(false);
-      }
-    }, [agentSyncing, flashToast, loadAgentReadiness, locale, rpc]);
-    const handleCopyReadinessSnippet = React23.useCallback(async (snippet) => {
-      let copied = false;
-      if (host.copyText) {
-        copied = await host.copyText(snippet);
-      } else if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-        try {
-          await navigator.clipboard.writeText(snippet);
-          copied = true;
-        } catch {
-          copied = false;
-        }
-      }
-      flashToast(
-        copied ? locale === "zh" ? "已复制 Hermes 配置片段" : "Copied Hermes config snippet" : locale === "zh" ? "复制失败，请手动选中复制" : "Copy failed — please copy manually"
-      );
-    }, [flashToast, host, locale]);
+    }, [activeCwd, loadChecksList, loadDetect]);
     const handleSelectBackend = React23.useCallback(
       async (backendId) => {
         if (!activeCwd || switchingBackendId !== null) return;
@@ -27540,7 +28984,8 @@ ${renderPrompt2("mapExecute")}`,
             "已切换到 {label}（旧数据已保留）",
             "Switched to {label} (previous data kept)",
             { label: formatBackendLabel(backendId, locale) }
-          )
+          ),
+          "success"
         );
       },
       [activeCwd, api, flashToast, loadChecksList, loadDetect, locale, switchingBackendId, sync, tr2]
@@ -27554,7 +28999,7 @@ ${renderPrompt2("mapExecute")}`,
       setChecksError(null);
       const res = await api.call(
         "deck.checks.run",
-        { cwd: reqCwd, lang: locale, force: true },
+        { cwd: reqCwd, lang: locale, force: true, ...skillLangPref ? { skillLang: skillLangPref } : {} },
         { epoch, workspaceScoped: true, domain: "checks-run", abortPreviousInDomain: true }
       );
       if (!mountedRef.current || reqCwd !== activeCwdRef.current || seq !== checksSeqRef.current) return;
@@ -27571,12 +29016,13 @@ ${renderPrompt2("mapExecute")}`,
         return;
       }
       store.applyChecks(reqCwd, res.data);
+      setChecksOkAt(Date.now());
       if (res.data.total > 0 && res.data.passed >= res.data.total) {
-        flashToast(trSafe(tr2, locale, "env.chainDone", "✓ 链条已全部通过", "✓ All checks passed"));
+        flashToast(trSafe(tr2, locale, "env.chainDone", "✓ 链条已全部通过", "✓ All checks passed"), "success");
       } else {
         flashToast(trSafe(tr2, locale, "env.partial", "部分就绪", "Partial"), "warning");
       }
-    }, [activeCwd, api, checksRunning, flashToast, locale, store, tr2]);
+    }, [activeCwd, api, checksRunning, flashToast, locale, skillLangPref, store, tr2]);
     const detectData = detectState.cwd === activeCwd ? detectState.data : null;
     const activeBackendId = detectData?.backendId ?? bucket?.backendId ?? null;
     const candidates = React23.useMemo(
@@ -27662,63 +29108,55 @@ ${renderPrompt2("mapExecute")}`,
       [activeBackendId, activeCwd, assisting, deliverPrompt, locale, renderPrompt2, tr2]
     );
     const passedStagesCount = onboardingState?.passedCount ?? 0;
-    return /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("section", { className: "ms-checks-tab", "data-feature-tab": "checks", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("div", { className: "ms-pixel-card ms-onb-reentry-card", "data-testid": "checks-onboarding-reentry", children: /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("div", { className: "ms-onb-reentry-row", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("span", { className: "ms-onb-reentry-label", children: [
-          locale === "zh" ? "新手引导" : "Onboarding",
+    const onboardingRegressed = onboardingState?.regressed === true;
+    const onboardingReentry = onboardingRegressed ? /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
+      Callout,
+      {
+        tone: "warning",
+        testId: "env-onboarding-reentry",
+        className: "ms-env-onb-regressed",
+        title: /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("span", { className: "ms-onb-reentry-label", children: [
+          isZh ? "新手引导出现退步" : "Onboarding regressed",
           /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("span", { className: "ms-tab-count", children: `${passedStagesCount}/${ONBOARDING_STEPS.length}` })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("div", { className: "ms-onb-reentry-actions", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn ms-onb-sm",
-              "data-testid": "checks-reopen-onboarding-btn",
-              onClick: () => void onReopenOnboarding?.(),
-              children: locale === "zh" ? "重新打开新手引导" : "Reopen Onboarding Guide"
-            }
-          ),
+        actions: /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "ms-btn is-outline ms-onb-sm",
+            "data-testid": "env-reopen-onboarding-btn",
+            onClick: () => void onReopenOnboarding?.(),
+            children: isZh ? "重新打开新手引导" : "Reopen Onboarding Guide"
+          }
+        ),
+        children: isZh ? "检测到部分环境前提不再满足，可重新打开引导卡逐步排查。" : "Some prerequisites are no longer met. Reopen the guide to resolve them."
+      }
+    ) : /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)(
+      "div",
+      {
+        className: "ms-env-onboarding-row",
+        "data-testid": "env-onboarding-reentry",
+        "data-regressed": "false",
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("span", { className: "ms-onb-reentry-label", children: [
+            isZh ? "新手引导" : "Onboarding",
+            /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("span", { className: "ms-tab-count", children: `${passedStagesCount}/${ONBOARDING_STEPS.length}` })
+          ] }),
           /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
             "button",
             {
               type: "button",
               className: "ms-btn is-ghost ms-onb-sm",
-              "data-testid": "checks-manage-skills-btn",
-              onClick: () => navigateTab("skills"),
-              children: locale === "zh" ? "管理本地技能" : "Manage skills"
+              "data-testid": "env-reopen-onboarding-btn",
+              onClick: () => void onReopenOnboarding?.(),
+              children: isZh ? "重新打开新手引导" : "Reopen Onboarding Guide"
             }
           )
-        ] })
-      ] }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
-        AgentReadinessCard,
-        {
-          locale,
-          agentCatalog: agentCatalog ?? null,
-          readiness: agentReadiness,
-          loading: agentReadinessLoading,
-          syncing: agentSyncing,
-          error: agentReadinessError,
-          workspaceOverride,
-          onChangeDefaultAgent: onSetDefaultAgent ? async (nextAgent) => {
-            const ok = await onSetDefaultAgent(nextAgent);
-            if (ok) await loadAgentReadiness();
-            return ok;
-          } : void 0,
-          onResetWorkspaceOverride: onResetWorkspaceOverride ? async () => {
-            await onResetWorkspaceOverride();
-            await onRefreshAgentCatalog?.();
-            await loadAgentReadiness();
-          } : void 0,
-          onRefresh: () => {
-            void onRefreshAgentCatalog?.();
-            void loadAgentReadiness();
-          },
-          onSyncSkills: handleSyncAgentSkills,
-          onCopySnippet: handleCopyReadinessSnippet
-        }
-      ),
+        ]
+      }
+    );
+    return /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("section", { className: "ms-checks-tab", "data-feature-tab": "checks", "data-skill-lang": skillLangPref ?? void 0, children: [
+      onboardingRegressed && onboardingReentry,
       /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
         BackendSelectorSection,
         {
@@ -27757,61 +29195,42 @@ ${renderPrompt2("mapExecute")}`,
       /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("div", { className: "ms-pixel-card ms-orca-checks-card", "data-testid": "checks-orca-linkage", children: [
         /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("div", { className: "ms-onb-reentry-row", children: [
           /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("span", { className: "ms-checks-card-heading", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("span", { className: "ms-checks-card-title", children: locale === "zh" ? "Orca 宿主联动" : "Orca host linkage" }),
-            /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("span", { className: "ms-muted-text ms-checks-card-desc", children: locale === "zh" ? "PR Checks & 环境体检" : "PR Checks & environment doctor" })
+            /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("span", { className: "ms-checks-card-title", children: isZh ? "Orca 环境体检" : "Orca Env Doctor" }),
+            /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("span", { className: "ms-muted-text ms-checks-card-desc", children: isZh ? "检查宿主运行时与当前工作区环境健康度" : "Check host runtime & workspace environment health" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("div", { className: "ms-onb-reentry-actions", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn ms-onb-sm",
-                "data-testid": "checks-open-orca-pr-checks-btn",
-                title: locale === "zh" ? "切换 Orca 右侧栏 PR Checks 面板" : "Toggle Orca right sidebar PR Checks panel",
-                onClick: async () => {
-                  try {
-                    const res = await rpc.invoke("deck.desktop.openChecks", { cwd: activeCwd });
-                    flashToast(res.message || (res.ok ? locale === "zh" ? "已切换 Orca PR Checks 面板" : "Toggled Orca PR Checks" : locale === "zh" ? "无法打开 Orca PR Checks" : "Could not open Orca PR Checks"), res.ok ? "success" : "danger");
-                  } catch (err) {
-                    flashToast(err instanceof Error ? err.message : String(err), "danger");
-                  }
-                },
-                children: locale === "zh" ? "切换 Orca PR Checks" : "Toggle Orca PR Checks"
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost ms-onb-sm",
-                "data-testid": "checks-run-vm-doctor-btn",
-                disabled: vmDoctorRunning,
-                onClick: async () => {
-                  setVmDoctorRunning(true);
-                  try {
-                    const res = await rpc.invoke("deck.checks.vmDoctor", { cwd: activeCwd });
-                    const rawChecks = Array.isArray(res.checks) ? res.checks : Array.isArray(res.raw?.checks) ? res.raw.checks : [];
-                    const parsedChecks = rawChecks.filter(
-                      (c) => Boolean(c && typeof c === "object" && typeof c.id === "string")
-                    );
-                    const warnOrFail = parsedChecks.filter((c) => c.status !== "pass" && c.status !== "ok");
-                    const summary = parsedChecks.length > 0 && res.summary === "Orca 运行环境检查通过" && warnOrFail.length > 0 ? locale === "zh" ? `Orca 运行环境检查通过，含 ${warnOrFail.length} 项提醒（${parsedChecks.length - warnOrFail.length}/${parsedChecks.length} 通过）` : `Orca env doctor passed with ${warnOrFail.length} warning(s)` : res.summary;
-                    setVmDoctorSummary(summary);
-                    setVmDoctorChecks(parsedChecks);
-                    flashToast(summary, /失败|fail/i.test(summary) ? "danger" : void 0);
-                  } catch (err) {
-                    const msg = err instanceof Error ? err.message : String(err);
-                    setVmDoctorSummary(msg);
-                    setVmDoctorChecks([]);
-                    flashToast(msg, "danger");
-                  } finally {
-                    setVmDoctorRunning(false);
-                  }
-                },
-                children: vmDoctorRunning ? locale === "zh" ? "体检中…" : "Running…" : locale === "zh" ? "运行 Orca 环境体检" : "Run Orca Env Doctor"
-              }
-            )
-          ] })
+          /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("div", { className: "ms-onb-reentry-actions", children: /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-btn is-outline ms-onb-sm",
+              "data-testid": "checks-run-vm-doctor-btn",
+              disabled: vmDoctorRunning,
+              onClick: async () => {
+                setVmDoctorRunning(true);
+                try {
+                  const res = await rpc.invoke("deck.checks.vmDoctor", { cwd: activeCwd });
+                  const rawChecks = Array.isArray(res.checks) ? res.checks : Array.isArray(res.raw?.checks) ? res.raw.checks : [];
+                  const parsedChecks = rawChecks.filter(
+                    (c) => Boolean(c && typeof c === "object" && typeof c.id === "string")
+                  );
+                  const warnOrFail = parsedChecks.filter((c) => c.status !== "pass" && c.status !== "ok");
+                  const hasFail = parsedChecks.some((c) => c.status === "fail" || c.status === "error") || /失败|fail/i.test(res.summary);
+                  const summary = parsedChecks.length > 0 && res.summary === "Orca 运行环境检查通过" && warnOrFail.length > 0 ? isZh ? `Orca 运行环境检查通过，含 ${warnOrFail.length} 项提醒（${parsedChecks.length - warnOrFail.length}/${parsedChecks.length} 通过）` : `Orca env doctor passed with ${warnOrFail.length} warning(s)` : res.summary;
+                  setVmDoctorSummary(summary);
+                  setVmDoctorChecks(parsedChecks);
+                  flashToast(summary, hasFail ? "danger" : warnOrFail.length > 0 ? "warning" : "success");
+                } catch (err) {
+                  const msg = err instanceof Error ? err.message : String(err);
+                  setVmDoctorSummary(msg);
+                  setVmDoctorChecks([]);
+                  flashToast(msg, "danger");
+                } finally {
+                  setVmDoctorRunning(false);
+                }
+              },
+              children: vmDoctorRunning ? isZh ? "体检中…" : "Running…" : isZh ? "运行 Orca 环境体检" : "Run Orca Env Doctor"
+            }
+          ) })
         ] }),
         vmDoctorSummary && /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("p", { className: "ms-muted-text ms-orca-checks-summary", "data-testid": "checks-vm-doctor-summary", children: vmDoctorSummary }),
         vmDoctorChecks.some((c) => c.status !== "pass" && c.status !== "ok") && /* @__PURE__ */ (0, import_jsx_runtime28.jsx)("ul", { className: "ms-muted-text ms-orca-checks-details", "data-testid": "checks-vm-doctor-details", children: vmDoctorChecks.filter((c) => c.status !== "pass" && c.status !== "ok").map((item) => /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)("li", { children: [
@@ -27825,15 +29244,13 @@ ${renderPrompt2("mapExecute")}`,
           item.message,
           item.remediation ? ` — ${item.remediation}` : ""
         ] }, item.id)) })
-      ] })
+      ] }),
+      !onboardingRegressed && onboardingReentry
     ] });
   }
   var checks_default = ChecksFeature;
 
-  // packages/mattpocock-deck/src/panel/features/settings/index.tsx
-  var React30 = __toESM(require_react());
-
-  // packages/mattpocock-deck/src/panel/features/settings/LocalSettingsCard.tsx
+  // packages/mattpocock-deck/src/panel/features/settings/LogsSection.tsx
   var React24 = __toESM(require_react());
 
   // packages/mattpocock-deck/src/panel/generated/prompt-data.ts
@@ -28198,6 +29615,124 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   });
 
   // packages/mattpocock-deck/src/panel/features/settings/settings-utils.ts
+  var LOGS_SAVE_BUFFER_TTL_MS = 6e4;
+  var DEFAULT_HOST_PLUGIN_SETTINGS = Object.freeze({
+    defaultAgent: "claude",
+    launchSurface: "auto",
+    defaultDeliveryMode: "auto",
+    dispatchAutoFocus: true,
+    notificationsEnabled: true,
+    dataDir: "",
+    defaultModel: "",
+    defaultEffort: "",
+    deliveryAutoEnter: true
+  });
+  function parseHostPluginSettings(raw) {
+    if (!raw || typeof raw !== "object") return DEFAULT_HOST_PLUGIN_SETTINGS;
+    const str = (v, fallback = "") => typeof v === "string" ? v.trim() : fallback;
+    const rawSurface = str(raw.launchSurface, "auto");
+    const launchSurface = rawSurface === "chat" || rawSurface === "terminal" || rawSurface === "auto" ? rawSurface : "auto";
+    const rawMode = str(raw.defaultDeliveryMode, "auto");
+    const defaultDeliveryMode = rawMode === "new-terminal" || rawMode === "ticket-worktree" || rawMode === "auto" ? rawMode : rawMode === "launch" ? "new-terminal" : "auto";
+    return {
+      defaultAgent: str(raw.defaultAgent, "claude") || "claude",
+      launchSurface,
+      defaultDeliveryMode,
+      dispatchAutoFocus: typeof raw.dispatchAutoFocus === "boolean" ? raw.dispatchAutoFocus : true,
+      notificationsEnabled: typeof raw.notificationsEnabled === "boolean" ? raw.notificationsEnabled : true,
+      dataDir: str(raw.dataDir, ""),
+      defaultModel: str(raw.defaultModel, ""),
+      defaultEffort: str(raw.defaultEffort, ""),
+      deliveryAutoEnter: typeof raw.deliveryAutoEnter === "boolean" ? raw.deliveryAutoEnter : true
+    };
+  }
+  var SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
+  function safeSuggestedLogName(raw) {
+    const clean = typeof raw === "string" ? raw.trim() : "";
+    if (clean && SAFE_FILENAME_RE.test(clean) && !clean.includes("..")) return clean;
+    return "mattpocock-deck-diagnostics.log";
+  }
+  function isGestureExpiredError(err) {
+    if (!err || typeof err !== "object") return false;
+    const rec = err;
+    if (rec.code === "not_permitted") return true;
+    const msg = typeof rec.message === "string" ? rec.message : "";
+    return /not_permitted|user activation|gesture/i.test(msg);
+  }
+  async function executeLogsSaveAsExport(opts) {
+    const { data, filesBridge } = opts;
+    const nowFn = opts.now ?? (() => Date.now());
+    const ttlMs = opts.ttlMs ?? LOGS_SAVE_BUFFER_TTL_MS;
+    if (data.contentOmitted === true) {
+      return { kind: "fallback", data, reason: "content-omitted" };
+    }
+    if (!filesBridge || typeof filesBridge.saveAs !== "function" || typeof data.content !== "string" || data.content.length === 0) {
+      return { kind: "fallback", data, reason: "no-bridge" };
+    }
+    const suggestedName = safeSuggestedLogName(data.suggestedName);
+    const makePending = () => ({
+      content: data.content,
+      suggestedName,
+      sizeBytes: data.sizeBytes,
+      exportPath: data.exportPath,
+      expiresAt: nowFn() + ttlMs
+    });
+    if (opts.hasUserActivation === false) {
+      return { kind: "gesture-expired", pending: makePending() };
+    }
+    try {
+      const res = await filesBridge.saveAs({
+        suggestedName,
+        mimeType: "text/plain;charset=utf-8",
+        data: data.content
+      });
+      if (res?.status === "saved") {
+        return { kind: "saved", suggestedName, sizeBytes: data.sizeBytes };
+      }
+      return { kind: "cancelled", pending: makePending() };
+    } catch (err) {
+      if (isGestureExpiredError(err)) {
+        return { kind: "gesture-expired", pending: makePending() };
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      return { kind: "fallback", data, reason: "save-failed", errorMessage: msg };
+    }
+  }
+  function triggerPendingLogSaveSync(opts) {
+    const { pending, filesBridge } = opts;
+    const nowFn = opts.now ?? (() => Date.now());
+    const fallbackData = {
+      exportPath: pending.exportPath,
+      sizeBytes: pending.sizeBytes,
+      suggestedName: pending.suggestedName
+    };
+    if (!filesBridge || typeof filesBridge.saveAs !== "function" || nowFn() >= pending.expiresAt) {
+      return Promise.resolve({ kind: "fallback", data: fallbackData, reason: "no-bridge" });
+    }
+    let promise;
+    try {
+      promise = filesBridge.saveAs({
+        suggestedName: pending.suggestedName,
+        mimeType: "text/plain;charset=utf-8",
+        data: pending.content
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return Promise.resolve({ kind: "fallback", data: fallbackData, reason: "save-failed", errorMessage: msg });
+    }
+    return promise.then(
+      (res) => {
+        if (res?.status === "saved") {
+          return { kind: "saved", suggestedName: pending.suggestedName, sizeBytes: pending.sizeBytes };
+        }
+        return { kind: "cancelled", pending };
+      },
+      (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { kind: "fallback", data: fallbackData, reason: "save-failed", errorMessage: msg };
+      }
+    );
+  }
   var TEMPLATE_META_LIST = [
     { id: "tpl.diagnose", family: "actions", zhLabel: "诊断动作", enLabel: "Diagnose action" },
     { id: "tpl.fix", family: "actions", zhLabel: "修复动作", enLabel: "Fix action" },
@@ -28303,140 +29838,8 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     return { copied: false, reason: "fallback-needed" };
   }
 
-  // packages/mattpocock-deck/src/panel/features/settings/LocalSettingsCard.tsx
-  var import_jsx_runtime29 = __toESM(require_jsx_runtime());
-  function LocalSettingsCard({
-    locale,
-    tr: tr2,
-    settings,
-    loading,
-    error,
-    onRefresh
-  }) {
-    const isZh = locale === "zh";
-    const [showRaw, setShowRaw] = React24.useState(false);
-    const version = settings && typeof settings.version === "number" ? settings.version : 1;
-    const debugObj = settings && settings.debug && typeof settings.debug === "object" ? settings.debug : {};
-    const debugEnabled = debugObj.enabled === true;
-    const sampleRate = typeof debugObj.sampleRate === "number" ? debugObj.sampleRate : 1;
-    const workspacesObj = settings && settings.workspaces && typeof settings.workspaces === "object" ? settings.workspaces : {};
-    const wsEntries = Object.entries(workspacesObj);
-    const templateCount = Object.keys(extractTemplatesMap(settings)).length;
-    return /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)(
-      "section",
-      {
-        className: "ms-pixel-card",
-        "aria-label": tr2("cfg.localTitle"),
-        "data-testid": "local-settings-card",
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-pixel-card-hd", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-settings-card-title", children: tr2("cfg.localTitle") }),
-            /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-settings-hd-trailing", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("span", { className: "ms-pixel-num", children: [
-                "v",
-                version
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn",
-                  "data-testid": "settings-refresh-btn",
-                  "aria-label": loading ? tr2("cfg.wsLoading") : void 0,
-                  disabled: loading,
-                  onClick: () => void onRefresh(),
-                  children: loading ? /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-spinner", "aria-hidden": "true" }) : tr2("cfg.wsRefresh")
-                }
-              )
-            ] })
-          ] }),
-          error && /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
-            Callout,
-            {
-              tone: "danger",
-              title: tr2("cfg.loadErrorTitle"),
-              className: "ms-settings-error",
-              testId: "local-settings-error",
-              action: { label: tr2("cfg.retry"), onAction: () => void onRefresh(), testId: "local-settings-retry-btn" },
-              children: /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("details", { className: "ms-settings-error-details", "data-testid": "local-settings-error-details", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("summary", { children: tr2("cfg.errorDetails") }),
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-settings-error-text", children: error })
-              ] })
-            }
-          ),
-          loading && !settings ? /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)(
-            "div",
-            {
-              className: "ms-settings-skeleton",
-              role: "status",
-              "aria-label": tr2("cfg.wsLoading"),
-              "data-testid": "local-settings-skeleton",
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-skeleton ms-settings-skeleton-row", "aria-hidden": "true", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-skeleton-line is-w50" })
-                ] }),
-                [0, 1].map((i) => /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-skeleton ms-settings-skeleton-row", "aria-hidden": "true", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-skeleton-line is-w75" })
-                ] }, i))
-              ]
-            }
-          ) : (
-            /* 3-25e：键值改两列文字（键 12 灰、值 14），非零覆盖计数用带点的 warning Badge */
-            /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("dl", { className: "ms-settings-kv", "data-testid": "local-settings-summary", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-settings-kv-item", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("dt", { className: "ms-settings-kv-key", children: isZh ? "调试开关" : "Debug" }),
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("dd", { className: "ms-settings-kv-val", children: debugEnabled ? "ON" : "OFF" })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-settings-kv-item", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("dt", { className: "ms-settings-kv-key", children: isZh ? "采样率" : "Sample rate" }),
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("dd", { className: "ms-settings-kv-val", children: sampleRate })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-settings-kv-item", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("dt", { className: "ms-settings-kv-key", children: isZh ? "工作区记录" : "Workspaces" }),
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("dd", { className: "ms-settings-kv-val", children: wsEntries.length })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-settings-kv-item", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("dt", { className: "ms-settings-kv-key", children: isZh ? "模板覆盖" : "Overrides" }),
-                /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("dd", { className: "ms-settings-kv-val", children: templateCount > 0 ? /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("span", { className: "ms-settings-kv-badge", "data-testid": "local-overrides-badge", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-badge-dot is-pending", "aria-hidden": "true" }),
-                  templateCount
-                ] }) : String(templateCount) })
-              ] })
-            ] })
-          ),
-          wsEntries.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("div", { className: "ms-local-ws-list", children: wsEntries.slice(0, 4).map(([wsPath, wsCfg]) => /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-local-ws-item", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("div", { className: "ms-local-ws-path", children: wsPath }),
-            /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-local-ws-meta", children: [
-              "bar=",
-              String(wsCfg?.statusBar ?? "hide"),
-              " · tools=",
-              String(wsCfg?.deckTools ?? "on"),
-              " · suggest=",
-              String(wsCfg?.suggest ?? "on")
-            ] })
-          ] }, wsPath)) }),
-          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost",
-              "data-testid": "toggle-raw-settings-btn",
-              "aria-expanded": showRaw,
-              onClick: () => setShowRaw((prev) => !prev),
-              children: showRaw ? isZh ? "收起原始设置 JSON" : "Hide Raw JSON" : isZh ? "查看原始设置 JSON" : "Inspect Raw JSON"
-            }
-          ) }),
-          showRaw && /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("pre", { className: "ms-settings-pre", "data-testid": "local-settings-raw-json", children: JSON.stringify(settings ?? {}, null, 2) })
-        ]
-      }
-    );
-  }
-
   // packages/mattpocock-deck/src/panel/features/settings/LogsSection.tsx
-  var React25 = __toESM(require_react());
-  var import_jsx_runtime30 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime29 = __toESM(require_jsx_runtime());
   function LogsSection({
     locale,
     tr: tr2,
@@ -28444,250 +29847,572 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     loading,
     error,
     exportResult,
+    pendingSave = null,
     copyFallbackVisible,
     busyAction,
+    collapsible = false,
+    defaultOpen = true,
     onRefreshStatus,
     onToggleSwitch,
     onExportLogs,
+    onSavePendingLogs,
     onOpenDir,
     onClearLogs,
-    onCopyExportPath,
-    hideRefresh = false
+    onCopyExportPath
   }) {
     const isZh = locale === "zh";
-    const descText = tr2("cfg.dbgDesc");
-    const descCut = descText.search(/[。]|\.(?:\s|$)/);
-    const descLead = descCut >= 0 ? descText.slice(0, descCut + 1) : descText;
-    const descMore = descCut >= 0 ? descText.slice(descCut + 1).trim() : "";
-    const clearBtnRef = React25.useRef(null);
-    const [confirmingClear, setConfirmingClear] = React25.useState(false);
+    const clearBtnRef = React24.useRef(null);
+    const sectionRef = React24.useRef(null);
+    const [groupOpen, setGroupOpen] = React24.useState(collapsible ? defaultOpen : true);
+    const [confirmingClear, setConfirmingClear] = React24.useState(false);
     const isBusy = busyAction !== null;
     const enabled = Boolean(status?.enabled);
+    React24.useEffect(() => {
+      if (collapsible && defaultOpen) {
+        setGroupOpen(true);
+        try {
+          sectionRef.current?.scrollIntoView?.({ block: "nearest" });
+        } catch {
+        }
+      }
+    }, [collapsible, defaultOpen]);
     const handleConfirmClear = async () => {
       const ok = await onClearLogs();
       if (ok) setConfirmingClear(false);
     };
-    return /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)(
-      "section",
-      {
-        className: "ms-pixel-card",
-        "aria-label": tr2("cfg.dbgTitle"),
-        "data-testid": "logs-section",
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-pixel-card-hd", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-settings-card-title", children: tr2("cfg.dbgTitle") }),
-            !hideRefresh && /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "logs-refresh-btn",
-                disabled: loading || isBusy,
-                "aria-label": loading ? tr2("cfg.wsLoading") : void 0,
-                onClick: () => void onRefreshStatus(),
-                children: loading ? /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-spinner", "aria-hidden": "true" }) : tr2("cfg.wsRefresh")
-              }
-            )
+    const bodyContent = /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)(import_jsx_runtime29.Fragment, { children: [
+      error && /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+        Callout,
+        {
+          tone: "danger",
+          title: tr2("cfg.loadErrorTitle"),
+          className: "ms-settings-error",
+          testId: "logs-error",
+          action: { label: tr2("cfg.retry"), onAction: () => void onRefreshStatus(), testId: "logs-retry-btn" },
+          children: /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("details", { className: "ms-settings-error-details", "data-testid": "logs-error-details", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("summary", { children: tr2("cfg.errorDetails") }),
+            /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-settings-error-text", children: error })
+          ] })
+        }
+      ),
+      loading && !status ? /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-settings-skeleton", role: "status", "aria-label": tr2("cfg.wsLoading"), "data-testid": "logs-status-skeleton", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-skeleton ms-settings-skeleton-row", "aria-hidden": "true", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-skeleton-line is-w25" }),
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-skeleton-line is-w50" })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-skeleton ms-settings-skeleton-row", "aria-hidden": "true", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-skeleton-line is-w25" }),
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-skeleton-line is-w75" })
+        ] })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-logs-compact-summary", "data-testid": "logs-status-card", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-pref-switch-row", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("span", { className: "ms-pref-switch-label", children: [
+            isZh ? "详细诊断日志" : "Detailed Diagnostic Logs",
+            /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-muted-text ms-logs-inline-meta", "data-testid": "logs-file-count", children: status ? isZh ? ` · ${status.level} · ${status.fileCount} 个文件` : ` · ${status.level} · ${status.fileCount} files` : "" })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-muted-text ms-settings-desc", children: [
-            descLead,
-            descMore && /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("details", { className: "ms-settings-more", "data-testid": "logs-desc-more", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("summary", { children: tr2("cfg.more") }),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { children: descMore })
-            ] })
-          ] }),
-          error && /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-            Callout,
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+            "button",
             {
-              tone: "danger",
-              title: tr2("cfg.loadErrorTitle"),
-              className: "ms-settings-error",
-              testId: "logs-error",
-              action: { label: tr2("cfg.retry"), onAction: () => void onRefreshStatus(), testId: "logs-retry-btn" },
-              children: /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("details", { className: "ms-settings-error-details", "data-testid": "logs-error-details", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("summary", { children: tr2("cfg.errorDetails") }),
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-settings-error-text", children: error })
-              ] })
+              type: "button",
+              role: "switch",
+              "aria-checked": enabled,
+              className: `ms-btn is-sm ms-switch-pill${enabled ? " is-active" : ""}`,
+              "data-testid": "logs-switch-btn",
+              disabled: isBusy,
+              onClick: () => void onToggleSwitch(),
+              children: busyAction === "switch" ? "…" : enabled ? isZh ? "开" : "ON" : isZh ? "关" : "OFF"
+            }
+          )
+        ] }),
+        status?.logDir && /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-logs-dir-row", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-logs-dir-label", children: isZh ? "目录：" : "Dir: " }),
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-logs-path", "data-testid": "logs-dir-path", children: status.logDir })
+        ] })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-action-row ms-logs-actions", children: [
+        pendingSave && onSavePendingLogs ? /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "ms-btn is-primary",
+            "data-testid": "logs-save-pending-btn",
+            disabled: isBusy,
+            onClick: () => onSavePendingLogs(),
+            children: busyAction === "export" ? isZh ? "保存中…" : "Saving…" : isZh ? `保存到文件…（${formatBytes(pendingSave.sizeBytes)}）` : `Save to file… (${formatBytes(pendingSave.sizeBytes)})`
+          }
+        ) : /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "ms-btn is-outline",
+            "data-testid": "logs-export-btn",
+            disabled: isBusy,
+            onClick: () => void onExportLogs(),
+            children: busyAction === "export" ? isZh ? "导出中…" : "Exporting…" : isZh ? "导出诊断日志包" : "Export Diagnostic Bundle"
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "ms-btn",
+            "data-testid": "logs-open-dir-btn",
+            disabled: isBusy,
+            onClick: () => void onOpenDir(),
+            children: tr2("cfg.dbgOpen")
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+          "button",
+          {
+            ref: clearBtnRef,
+            type: "button",
+            className: "ms-btn is-danger",
+            "data-testid": "logs-clear-btn",
+            disabled: isBusy,
+            onClick: () => setConfirmingClear((prev) => !prev),
+            children: isZh ? "清理历史日志" : "Clear History Logs"
+          }
+        )
+      ] }),
+      confirmingClear && /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)(
+        "div",
+        {
+          className: "ms-logs-confirm",
+          role: "alertdialog",
+          "aria-label": isZh ? "确认清理历史诊断日志" : "Confirm clearing history logs",
+          "data-testid": "logs-clear-confirm-box",
+          onKeyDown: (e) => {
+            if (e.key === "Escape" && busyAction !== "clear") {
+              e.preventDefault();
+              e.stopPropagation();
+              setConfirmingClear(false);
+              clearBtnRef.current?.focus();
+            }
+          },
+          children: [
+            /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("div", { className: "ms-logs-confirm-title", children: isZh ? "确认清理历史诊断日志？" : "Confirm clearing history logs?" }),
+            /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("div", { className: "ms-logs-confirm-desc", children: tr2("cfg.dbgClearDesc") }),
+            /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-action-row ms-logs-confirm-actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-danger is-solid",
+                  "data-testid": "logs-clear-confirm-btn",
+                  disabled: busyAction === "clear",
+                  onClick: () => void handleConfirmClear(),
+                  children: busyAction === "clear" ? isZh ? "清理中…" : "Clearing…" : tr2("cfg.dbgConfirmClear")
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost",
+                  "data-testid": "logs-clear-cancel-btn",
+                  disabled: busyAction === "clear",
+                  onClick: () => setConfirmingClear(false),
+                  children: isZh ? "取消" : "Cancel"
+                }
+              )
+            ] })
+          ]
+        }
+      ),
+      exportResult && /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-logs-box", "data-testid": "logs-export-result", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-pixel-card-hd", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-pixel-badge is-ready", children: isZh ? "已落盘至服务端缓存目录" : "Saved to Server Cache" }),
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("span", { className: "ms-pixel-num", "data-testid": "logs-export-size", children: [
+            formatBytes(exportResult.sizeBytes),
+            " (",
+            exportResult.sizeBytes,
+            " B)"
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("div", { className: "ms-logs-path", "data-testid": "logs-export-path", children: exportResult.exportPath }),
+        /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-action-row ms-logs-export-actions", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+            "button",
+            {
+              type: "button",
+              className: "ms-btn",
+              "data-testid": "logs-export-open-dir-btn",
+              disabled: isBusy,
+              onClick: () => void onOpenDir(),
+              children: isZh ? "打开所在目录" : "Open Folder"
             }
           ),
-          loading && !status ? (
-            // 3-25i：首次读取用骨架，不再出文字卡
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-settings-skeleton", role: "status", "aria-label": tr2("cfg.wsLoading"), "data-testid": "logs-status-skeleton", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-skeleton ms-settings-skeleton-row", "aria-hidden": "true", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-skeleton-line is-w50" })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-skeleton ms-settings-skeleton-row", "aria-hidden": "true", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-skeleton-line is-w75" })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-skeleton ms-settings-skeleton-row", "aria-hidden": "true", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-skeleton-line is-w25" }),
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-skeleton-line is-w75" })
-              ] })
-            ] })
-          ) : /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-logs-box", "data-testid": "logs-status-card", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-chip-row ms-settings-chips", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: `ms-pixel-chip ${enabled ? "is-ready" : ""}`, "data-testid": "logs-switch-state", children: enabled ? tr2("cfg.dbgSwitchOn") : tr2("cfg.dbgSwitchOff") }),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("span", { className: "ms-pixel-chip", "data-testid": "logs-level", children: [
-                isZh ? "级别" : "Level",
-                ": ",
-                status?.level ?? "--"
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("span", { className: "ms-pixel-chip", "data-testid": "logs-file-count", children: [
-                isZh ? "文件数" : "Files",
-                ": ",
-                status ? status.fileCount : "--"
-              ] })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-logs-dir-row", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-logs-dir-label", children: isZh ? "日志目录：" : "Log directory: " }),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-logs-path", "data-testid": "logs-dir-path", children: status?.logDir ?? "--" })
-            ] })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-action-row ms-logs-actions", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-              "button",
-              {
-                type: "button",
-                role: "switch",
-                "aria-checked": enabled,
-                className: `ms-btn ${enabled ? "is-active" : ""}`,
-                "data-testid": "logs-switch-btn",
-                disabled: isBusy,
-                onClick: () => void onToggleSwitch(),
-                children: busyAction === "switch" ? isZh ? "切换中…" : "Switching…" : isZh ? `详细诊断日志：${enabled ? "开" : "关"}` : `Detailed Logs: ${enabled ? "ON" : "OFF"}`
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-outline",
-                "data-testid": "logs-export-btn",
-                disabled: isBusy,
-                onClick: () => void onExportLogs(),
-                children: busyAction === "export" ? isZh ? "导出中…" : "Exporting…" : isZh ? "导出诊断日志包" : "Export Diagnostic Bundle"
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "logs-open-dir-btn",
-                disabled: isBusy,
-                onClick: () => void onOpenDir(),
-                children: tr2("cfg.dbgOpen")
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-              "button",
-              {
-                ref: clearBtnRef,
-                type: "button",
-                className: "ms-btn is-danger",
-                "data-testid": "logs-clear-btn",
-                disabled: isBusy,
-                onClick: () => setConfirmingClear((prev) => !prev),
-                children: isZh ? "清理历史日志" : "Clear History Logs"
-              }
-            )
-          ] }),
-          confirmingClear && /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)(
-            "div",
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+            "button",
             {
-              className: "ms-logs-confirm",
-              role: "alertdialog",
-              "aria-label": isZh ? "确认清理历史诊断日志" : "Confirm clearing history logs",
-              "data-testid": "logs-clear-confirm-box",
-              onKeyDown: (e) => {
-                if (e.key === "Escape" && busyAction !== "clear") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setConfirmingClear(false);
-                  clearBtnRef.current?.focus();
-                }
-              },
+              type: "button",
+              className: "ms-btn is-primary",
+              "data-testid": "logs-export-copy-btn",
+              onClick: () => void onCopyExportPath(exportResult.exportPath),
+              children: tr2("cfg.dbgCopy")
+            }
+          )
+        ] }),
+        copyFallbackVisible && /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-logs-fallback", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-logs-fallback-hint", children: isZh ? "当前环境不支持直接写入剪贴板，请手动选中下方路径复制：" : "Clipboard write unavailable; please copy the path below manually:" }),
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+            "input",
+            {
+              type: "text",
+              readOnly: true,
+              className: "ms-logs-readonly-input",
+              value: exportResult.exportPath,
+              "aria-label": isZh ? "导出日志包路径" : "Exported log bundle path",
+              "data-testid": "logs-export-fallback-input",
+              onFocus: (e) => e.currentTarget.select()
+            }
+          )
+        ] })
+      ] })
+    ] });
+    return /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(
+      "section",
+      {
+        ref: sectionRef,
+        className: `ms-pixel-card ms-settings-group-card${collapsible ? " ms-settings-collapsible" : ""}`,
+        "aria-label": tr2("cfg.dbgTitle"),
+        "data-testid": "logs-section",
+        "data-open": groupOpen ? "true" : "false",
+        children: collapsible ? /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)(import_jsx_runtime29.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)(
+            "button",
+            {
+              type: "button",
+              className: "ms-settings-collapse-head",
+              "data-testid": "logs-group-toggle",
+              "aria-expanded": groupOpen,
+              onClick: () => setGroupOpen((prev) => !prev),
               children: [
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("div", { className: "ms-logs-confirm-title", children: isZh ? "确认清理历史诊断日志？" : "Confirm clearing history logs?" }),
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("div", { className: "ms-logs-confirm-desc", children: tr2("cfg.dbgClearDesc") }),
-                /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-action-row ms-logs-confirm-actions", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-                    "button",
-                    {
-                      type: "button",
-                      className: "ms-btn is-danger is-solid",
-                      "data-testid": "logs-clear-confirm-btn",
-                      disabled: busyAction === "clear",
-                      onClick: () => void handleConfirmClear(),
-                      children: busyAction === "clear" ? isZh ? "清理中…" : "Clearing…" : tr2("cfg.dbgConfirmClear")
-                    }
-                  ),
-                  /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-                    "button",
-                    {
-                      type: "button",
-                      className: "ms-btn is-ghost",
-                      "data-testid": "logs-clear-cancel-btn",
-                      disabled: busyAction === "clear",
-                      onClick: () => setConfirmingClear(false),
-                      children: isZh ? "取消" : "Cancel"
-                    }
-                  )
+                /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("span", { className: "ms-settings-collapse-left", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(Icon, { name: groupOpen ? "chevron-down" : "chevron-right", size: 16, className: "ms-settings-collapse-chevron" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-settings-card-title", children: isZh ? "诊断与日志" : "Diagnostics & Logs" })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("span", { className: "ms-pixel-badge ms-settings-group-badge", "data-testid": "logs-switch-state", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: `ms-badge-dot ${enabled ? "is-ready" : ""}`, "aria-hidden": "true" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { children: enabled ? isZh ? "详细日志开" : "Debug ON" : isZh ? "详细日志关" : "Debug OFF" })
                 ] })
               ]
             }
           ),
-          exportResult && /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-logs-box", "data-testid": "logs-export-result", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-pixel-card-hd", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-pixel-badge is-ready", children: isZh ? "已落盘至服务端缓存目录" : "Saved to Server Cache" }),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("span", { className: "ms-pixel-num", "data-testid": "logs-export-size", children: [
-                formatBytes(exportResult.sizeBytes),
-                " (",
-                exportResult.sizeBytes,
-                " B)"
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("div", { className: "ms-settings-collapse-body", hidden: !groupOpen, children: bodyContent })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)(import_jsx_runtime29.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("div", { className: "ms-pixel-card-hd", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: "ms-settings-card-title", children: isZh ? "诊断与日志" : "Diagnostics & Logs" }),
+            /* @__PURE__ */ (0, import_jsx_runtime29.jsxs)("span", { className: "ms-pixel-badge ms-settings-group-badge", "data-testid": "logs-switch-state", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { className: `ms-badge-dot ${enabled ? "is-ready" : ""}`, "aria-hidden": "true" }),
+              /* @__PURE__ */ (0, import_jsx_runtime29.jsx)("span", { children: enabled ? isZh ? "详细日志开" : "Debug ON" : isZh ? "详细日志关" : "Debug OFF" })
+            ] })
+          ] }),
+          bodyContent
+        ] })
+      }
+    );
+  }
+
+  // packages/mattpocock-deck/src/panel/features/settings/PrefsSection.tsx
+  var React26 = __toESM(require_react());
+
+  // packages/mattpocock-deck/src/panel/shell/WorkspaceDispatchPresetPopover.tsx
+  var React25 = __toESM(require_react());
+  var import_jsx_runtime30 = __toESM(require_jsx_runtime());
+  function surfaceShortLabel(surface, isZh) {
+    switch (surface) {
+      case "chat":
+        return isZh ? "Chat 会话" : "Chat session";
+      case "terminal":
+        return isZh ? "终端会话" : "Terminal session";
+      case "auto":
+      default:
+        return isZh ? "跟随 Orca 设置（自动）" : "Follow Orca (Auto)";
+    }
+  }
+  function modeHonestLabel(mode, isZh) {
+    switch (mode) {
+      case "new-terminal":
+        return isZh ? "始终新开会话" : "Always new session";
+      case "ticket-worktree":
+        return isZh ? "独立 Ticket Worktree" : "Ticket Worktree";
+      case "auto":
+      default:
+        return isZh ? "自动（按内容择路）" : "Auto (Smart route)";
+    }
+  }
+  function WorkspaceDispatchPresetPopover({
+    open,
+    locale,
+    workspaceName,
+    isGitProject,
+    override,
+    globalDefaults,
+    agentCatalog,
+    onSaveOverride,
+    onResetAll,
+    onOpenGlobalSettings,
+    onClose
+  }) {
+    const isZh = locale !== "en";
+    const hasOverride = hasManagedDispatchOverrideFields(override);
+    const hasMoreOverride = override?.autoFocus !== void 0 || Boolean(override?.baseBranch);
+    const [busy, setBusy] = React25.useState(false);
+    const [agentDraft, setAgentDraft] = React25.useState(override?.agent ?? "");
+    const [branchDraft, setBranchDraft] = React25.useState(override?.baseBranch ?? "");
+    const [branchError, setBranchError] = React25.useState(null);
+    React25.useEffect(() => {
+      setAgentDraft(override?.agent ?? "");
+      setBranchDraft(override?.baseBranch ?? "");
+      setBranchError(null);
+    }, [override?.agent, override?.baseBranch, open]);
+    if (!open) return null;
+    const installedAgents = agentCatalog?.available !== false && Array.isArray(agentCatalog?.agents) ? agentCatalog.agents : [];
+    const hasAgentList = installedAgents.length > 0;
+    const currentAgentOverride = override?.agent ?? "";
+    const unknownAgentOverride = currentAgentOverride && !installedAgents.some((a) => a.id === currentAgentOverride) ? currentAgentOverride : null;
+    const runSave = async (patch) => {
+      setBusy(true);
+      try {
+        await onSaveOverride(patch);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const handleSaveAgentInput = async () => {
+      const trimmed = agentDraft.trim();
+      await runSave({ agent: trimmed ? trimmed : null });
+    };
+    const handleSaveBranch = async () => {
+      const checked = validateBaseBranch(branchDraft);
+      if (!checked.ok) {
+        setBranchError(checked.reason || (isZh ? "基线分支名不合法" : "Invalid base branch name"));
+        return;
+      }
+      setBranchError(null);
+      const nextVal = checked.value ?? null;
+      if ((override?.baseBranch ?? null) === nextVal) return;
+      await runSave({ baseBranch: nextVal });
+    };
+    return /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)(
+      "div",
+      {
+        className: "ms-preset-popover",
+        role: "dialog",
+        "aria-label": isZh ? "工作区派发预设" : "Workspace Dispatch Preset",
+        "data-testid": "workspace-preset-popover",
+        "data-has-override": hasOverride ? "true" : "false",
+        onKeyDown: (ev) => {
+          if (ev.key === "Escape" && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            onClose();
+          }
+        },
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-preset-popover-head", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-preset-popover-title-wrap", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-preset-popover-ws", title: workspaceName, children: workspaceName || (isZh ? "当前工作区" : "Workspace") }),
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)(
+                "span",
+                {
+                  className: `ms-preset-source-pill${hasOverride ? " is-overridden" : ""}`,
+                  "data-testid": "workspace-preset-source",
+                  children: [
+                    hasOverride && /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-preset-dot", "aria-hidden": "true" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { children: hasOverride ? isZh ? "已覆写" : "Overridden" : isZh ? "跟随全局" : "Global" })
+                  ]
+                }
+              )
+            ] }),
+            hasOverride && /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-ghost is-sm ms-preset-reset-btn",
+                "data-testid": "workspace-preset-reset-all",
+                disabled: busy,
+                onClick: () => {
+                  setBusy(true);
+                  void onResetAll().finally(() => setBusy(false));
+                },
+                children: isZh ? "恢复跟随全局" : "Reset to global"
+              }
+            )
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-preset-popover-body", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("label", { className: "ms-preset-field", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-preset-label", children: isZh ? "派发 Agent" : "Dispatch Agent" }),
+              hasAgentList ? /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)(
+                "select",
+                {
+                  className: "orca-input ms-preset-select",
+                  "data-testid": "workspace-preset-agent",
+                  value: currentAgentOverride,
+                  disabled: busy,
+                  onChange: (ev) => {
+                    const val = ev.target.value;
+                    void runSave({ agent: val ? val : null });
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "", children: isZh ? `跟随全局（${globalDefaults.agent}）` : `Follow global (${globalDefaults.agent})` }),
+                    unknownAgentOverride && /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: unknownAgentOverride, children: isZh ? `${unknownAgentOverride}（未检测到）` : `${unknownAgentOverride} (not detected)` }),
+                    installedAgents.map((item) => /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: item.id, children: item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id }, item.id))
+                  ]
+                }
+              ) : /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-preset-input-row", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
+                  "input",
+                  {
+                    type: "text",
+                    className: "orca-input ms-preset-input",
+                    "data-testid": "workspace-preset-agent",
+                    placeholder: isZh ? `跟随全局（${globalDefaults.agent}）` : `Follow global (${globalDefaults.agent})`,
+                    value: agentDraft,
+                    disabled: busy,
+                    onChange: (ev) => setAgentDraft(ev.target.value),
+                    onKeyDown: (ev) => {
+                      if (ev.key === "Enter") {
+                        ev.preventDefault();
+                        void handleSaveAgentInput();
+                      }
+                    }
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn is-outline is-sm",
+                    "data-testid": "workspace-preset-agent-save",
+                    disabled: busy,
+                    onClick: () => void handleSaveAgentInput(),
+                    children: isZh ? "保存" : "Save"
+                  }
+                )
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("div", { className: "ms-logs-path", "data-testid": "logs-export-path", children: exportResult.exportPath }),
-            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-action-row ms-logs-export-actions", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-                "button",
+            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("label", { className: "ms-preset-field", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-preset-label", children: isZh ? "会话形态" : "Surface" }),
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)(
+                "select",
                 {
-                  type: "button",
-                  className: "ms-btn",
-                  "data-testid": "logs-export-open-dir-btn",
-                  disabled: isBusy,
-                  onClick: () => void onOpenDir(),
-                  children: isZh ? "打开所在目录" : "Open Folder"
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn is-primary",
-                  "data-testid": "logs-export-copy-btn",
-                  onClick: () => void onCopyExportPath(exportResult.exportPath),
-                  children: tr2("cfg.dbgCopy")
+                  className: "orca-input ms-preset-select",
+                  "data-testid": "workspace-preset-surface",
+                  value: override?.launchSurface ?? "",
+                  disabled: busy,
+                  onChange: (ev) => {
+                    const val = ev.target.value;
+                    void runSave({ launchSurface: val ? val : null });
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "", children: isZh ? `跟随全局（${surfaceShortLabel(globalDefaults.launchSurface, true)}）` : `Follow global (${surfaceShortLabel(globalDefaults.launchSurface, false)})` }),
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "auto", children: surfaceShortLabel("auto", isZh) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "chat", children: surfaceShortLabel("chat", isZh) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "terminal", children: surfaceShortLabel("terminal", isZh) })
+                  ]
                 }
               )
             ] }),
-            copyFallbackVisible && /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-logs-fallback", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-logs-fallback-hint", children: isZh ? "当前环境不支持直接写入剪贴板，请手动选中下方路径复制：" : "Clipboard write unavailable; please copy the path below manually:" }),
-              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
-                "input",
+            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("label", { className: "ms-preset-field", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-preset-label", children: isZh ? "默认派发模式" : "Default Dispatch Mode" }),
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)(
+                "select",
                 {
-                  type: "text",
-                  readOnly: true,
-                  className: "ms-logs-readonly-input",
-                  value: exportResult.exportPath,
-                  "aria-label": isZh ? "导出日志包路径" : "Exported log bundle path",
-                  "data-testid": "logs-export-fallback-input",
-                  onFocus: (e) => e.currentTarget.select()
+                  className: "orca-input ms-preset-select",
+                  "data-testid": "workspace-preset-mode",
+                  value: override?.defaultMode ?? "",
+                  disabled: busy,
+                  onChange: (ev) => {
+                    const val = ev.target.value;
+                    void runSave({ defaultMode: val ? val : null });
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "", children: isZh ? `跟随全局（${modeHonestLabel(globalDefaults.defaultMode, true)}）` : `Follow global (${modeHonestLabel(globalDefaults.defaultMode, false)})` }),
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "auto", children: modeHonestLabel("auto", isZh) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "new-terminal", children: modeHonestLabel("new-terminal", isZh) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("option", { value: "ticket-worktree", disabled: !isGitProject, children: [
+                      modeHonestLabel("ticket-worktree", isZh),
+                      !isGitProject ? isZh ? "（非 Git 仓不可用）" : " (Git repo required)" : ""
+                    ] })
+                  ]
                 }
               )
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("details", { className: "ms-preset-more", "data-testid": "workspace-preset-more", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("summary", { className: "ms-preset-more-summary", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { children: isZh ? "更多本仓选项" : "More workspace options" }),
+                hasMoreOverride && /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-preset-dot", "aria-hidden": "true" })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-preset-more-body", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("label", { className: "ms-preset-field", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-preset-label", children: isZh ? "派发后自动切焦" : "Auto-focus after dispatch" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)(
+                    "select",
+                    {
+                      className: "orca-input ms-preset-select",
+                      "data-testid": "workspace-preset-autofocus",
+                      value: override?.autoFocus === void 0 ? "" : override.autoFocus ? "true" : "false",
+                      disabled: busy,
+                      onChange: (ev) => {
+                        const raw = ev.target.value;
+                        void runSave({ autoFocus: raw === "" ? null : raw === "true" });
+                      },
+                      children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "", children: isZh ? `跟随全局（${globalDefaults.autoFocus ? "开" : "关"}）` : `Follow global (${globalDefaults.autoFocus ? "On" : "Off"})` }),
+                        /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "true", children: isZh ? "开启" : "On" }),
+                        /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("option", { value: "false", children: isZh ? "关闭" : "Off" })
+                      ]
+                    }
+                  )
+                ] }),
+                isGitProject && /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-preset-field", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("label", { className: "ms-preset-label", htmlFor: "ms-preset-basebranch-input", children: isZh ? "Ticket Worktree 基线分支" : "Ticket Worktree base branch" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("div", { className: "ms-preset-input-row", children: /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
+                    "input",
+                    {
+                      id: "ms-preset-basebranch-input",
+                      type: "text",
+                      className: "orca-input ms-preset-input",
+                      "data-testid": "workspace-preset-basebranch",
+                      placeholder: isZh ? "留空跟随项目默认分支" : "Blank = project default branch",
+                      value: branchDraft,
+                      disabled: busy,
+                      onChange: (ev) => {
+                        setBranchDraft(ev.target.value);
+                        if (branchError) setBranchError(null);
+                      },
+                      onBlur: () => void handleSaveBranch(),
+                      onKeyDown: (ev) => {
+                        if (ev.key === "Enter") {
+                          ev.preventDefault();
+                          void handleSaveBranch();
+                        }
+                      }
+                    }
+                  ) }),
+                  branchError && /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("p", { className: "ms-preset-error", role: "alert", "data-testid": "workspace-preset-basebranch-error", children: branchError })
+                ] })
+              ] })
             ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime30.jsxs)("div", { className: "ms-preset-popover-footer", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime30.jsx)("span", { className: "ms-preset-footer-hint", children: isZh ? "仅作用于本工作区新派发" : "New dispatches in this workspace only" }),
+            /* @__PURE__ */ (0, import_jsx_runtime30.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-ghost is-sm ms-preset-global-link",
+                "data-testid": "workspace-preset-open-global",
+                onClick: () => {
+                  onClose();
+                  onOpenGlobalSettings();
+                },
+                children: isZh ? "全局默认设置 →" : "Global defaults →"
+              }
+            )
           ] })
         ]
       }
@@ -28695,33 +30420,36 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   }
 
   // packages/mattpocock-deck/src/panel/features/settings/PrefsSection.tsx
-  var React26 = __toESM(require_react());
   var import_jsx_runtime31 = __toESM(require_jsx_runtime());
   function PrefsSection({
     locale,
     tr: tr2,
     prefs,
+    prefsEntries,
+    hostLocale,
     busyKey,
-    refreshing,
     error = null,
-    hideRefresh = false,
     agentCatalog = null,
     onSetDefaultAgent,
+    hostSettings = DEFAULT_HOST_PLUGIN_SETTINGS,
+    hostSettingsEditable = false,
+    busyHostSettingKey = null,
+    onSetHostSetting,
     workspaceOverride = null,
+    onOpenWorkspacePreset,
     onResetWorkspaceOverride,
-    onReopenOnboarding,
-    onManageSkills,
-    bundledSkillsVersion = "v1.3.2",
     onUpdatePref,
-    onRefreshPrefs
+    onRemovePref
   }) {
-    const isZh = locale === "zh";
+    const isZh = locale !== "en";
     const [savingAgent, setSavingAgent] = React26.useState(false);
-    const globalDefaultAgent = agentCatalog?.defaultAgent || "claude";
+    const globalDefaultAgent = agentCatalog?.defaultAgent || hostSettings.defaultAgent || "claude";
     const [draftAgent, setDraftAgent] = React26.useState(globalDefaultAgent);
     React26.useEffect(() => {
       setDraftAgent(globalDefaultAgent);
     }, [globalDefaultAgent]);
+    const hasExplicitLocale = prefsEntries === void 0 ? true : hasExplicitLocalePref(prefsEntries);
+    const activeLocaleMode = hasExplicitLocale ? prefs.locale : "follow";
     const handleAgentChange = async (nextAgent) => {
       setDraftAgent(nextAgent);
       const trimmed = nextAgent.trim();
@@ -28745,46 +30473,38 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
         setSavingAgent(false);
       }
     };
-    const renderSegment = (groupLabel, prefKey, currentVal, options) => /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("div", { className: "ms-segmented-group ms-pref-segment", role: "group", "aria-label": groupLabel, children: options.map((opt) => {
-      const active = currentVal === opt.value;
-      return /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
-        "button",
-        {
-          type: "button",
-          className: `ms-seg-btn ${active ? "is-active" : ""}`,
-          "data-testid": opt.testId,
-          "aria-pressed": active,
-          disabled: busyKey === prefKey,
-          onClick: () => void onUpdatePref(prefKey, opt.value),
-          children: opt.label
-        },
-        opt.value
-      );
-    }) });
+    const hasWsOverride = hasManagedDispatchOverrideFields(workspaceOverride);
+    const extraOverrideParts = hasWsOverride && workspaceOverride ? [
+      workspaceOverride.launchSurface ? `${isZh ? "形态" : "Surface"}: ${surfaceShortLabel(workspaceOverride.launchSurface, isZh)}` : null,
+      workspaceOverride.defaultMode ? `${isZh ? "模式" : "Mode"}: ${modeHonestLabel(workspaceOverride.defaultMode, isZh)}` : null,
+      workspaceOverride.autoFocus !== void 0 ? `${isZh ? "自动切焦" : "Auto-focus"}: ${workspaceOverride.autoFocus ? isZh ? "开" : "On" : isZh ? "关" : "Off"}` : null,
+      workspaceOverride.baseBranch ? `${isZh ? "基线分支" : "Base branch"}: ${workspaceOverride.baseBranch}` : null
+    ].filter((part) => Boolean(part)) : [];
+    const overrideSummaryText = (() => {
+      if (!hasWsOverride || !workspaceOverride) return "";
+      if (workspaceOverride.agent) {
+        const base = isZh ? `当前工作区覆写为 ${workspaceOverride.agent}（优先于全局默认 ${globalDefaultAgent}）` : `This workspace overrides Agent to ${workspaceOverride.agent} (takes precedence over global default ${globalDefaultAgent})`;
+        return extraOverrideParts.length > 0 ? `${base} · ${extraOverrideParts.join(" · ")}` : base;
+      }
+      return isZh ? `当前工作区已覆写派发预设：${extraOverrideParts.join(" · ")}` : `This workspace overrides dispatch preset: ${extraOverrideParts.join(" · ")}`;
+    })();
+    const hostDisabled = !hostSettingsEditable || !onSetHostSetting;
+    const advancedParts = [
+      `${isZh ? "数据目录" : "Data dir"} ${hostSettings.dataDir || "~/.orca/mattpocock-deck"}`,
+      `${isZh ? "模型" : "Model"} ${hostSettings.defaultModel || (isZh ? "默认" : "Default")}`,
+      `${isZh ? "强度" : "Effort"} ${hostSettings.defaultEffort || (isZh ? "默认" : "Default")}`
+    ];
     return /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)(
       "section",
       {
-        className: "ms-pixel-card",
-        "aria-label": tr2("cfg.prefsTitle"),
+        className: "ms-pixel-card ms-settings-group-card",
+        "aria-label": isZh ? "界面语言与全局派发默认" : "Interface Language & Global Defaults",
         "data-testid": "prefs-section",
         children: [
           /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pixel-card-hd", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-settings-card-title", children: tr2("cfg.tabPrefs") }),
-            error && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-pixel-badge is-unsynced", "data-testid": "prefs-unsynced-badge", children: tr2("cfg.unsynced") }),
-            !hideRefresh && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "prefs-refresh-btn",
-                "aria-label": refreshing ? tr2("cfg.prefsSyncing") : void 0,
-                disabled: refreshing || busyKey !== null,
-                onClick: () => void onRefreshPrefs(),
-                children: refreshing ? /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-spinner", "aria-hidden": "true" }) : tr2("cfg.prefsReload")
-              }
-            )
+            /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-settings-card-title", children: isZh ? "界面语言与全局派发默认" : "Interface Language & Global Defaults" }),
+            error && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-pixel-badge is-unsynced", "data-testid": "prefs-unsynced-badge", children: tr2("cfg.unsynced") })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("p", { className: "ms-muted-text ms-settings-desc", children: tr2("cfg.prefsDesc") }),
           error && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
             Callout,
             {
@@ -28792,29 +30512,65 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
               title: tr2("cfg.loadErrorTitle"),
               className: "ms-settings-error",
               testId: "prefs-error",
-              action: { label: tr2("cfg.retry"), onAction: () => void onRefreshPrefs(), testId: "prefs-retry-btn" },
-              children: /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("details", { className: "ms-settings-error-details", "data-testid": "prefs-error-details", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("summary", { children: tr2("cfg.errorDetails") }),
-                /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-settings-error-text", children: error })
-              ] })
+              children: /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-settings-error-text", children: error })
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-row", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("div", { className: "ms-pref-row-head", children: /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-pref-label", children: isZh ? "界面与模板语言" : "Interface & Prompt Language" }) }),
-            renderSegment(
-              isZh ? "语言选择" : "Language",
-              PREF_KEY_LOCALE,
-              prefs.locale,
-              [
-                { value: "zh", label: "简体中文 (ZH)", testId: "pref-locale-zh" },
-                { value: "en", label: "English (EN)", testId: "pref-locale-en" }
-              ]
+          /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-row", "data-testid": "pref-locale-row", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-row-head", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-pref-label", children: isZh ? "界面语言" : "Interface Language" }),
+              activeLocaleMode === "follow" && hostLocale && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-muted-text ms-pref-hint", children: isZh ? `当前宿主：${hostLocale === "en" ? "English" : "中文"}` : `Host: ${hostLocale === "en" ? "English" : "ZH"}` })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)(
+              "div",
+              {
+                className: "ms-segmented-group ms-pref-segment",
+                role: "group",
+                "aria-label": isZh ? "界面语言" : "Interface Language",
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      className: `ms-seg-btn ${activeLocaleMode === "follow" ? "is-active" : ""}`,
+                      "data-testid": "pref-locale-follow",
+                      "aria-pressed": activeLocaleMode === "follow",
+                      disabled: busyKey === PREF_KEY_LOCALE || !onRemovePref,
+                      onClick: () => void onRemovePref?.(PREF_KEY_LOCALE),
+                      children: isZh ? "跟随 Orca" : "Follow Orca"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      className: `ms-seg-btn ${activeLocaleMode === "zh" ? "is-active" : ""}`,
+                      "data-testid": "pref-locale-zh",
+                      "aria-pressed": activeLocaleMode === "zh",
+                      disabled: busyKey === PREF_KEY_LOCALE,
+                      onClick: () => void onUpdatePref(PREF_KEY_LOCALE, "zh"),
+                      children: "中文"
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      className: `ms-seg-btn ${activeLocaleMode === "en" ? "is-active" : ""}`,
+                      "data-testid": "pref-locale-en",
+                      "aria-pressed": activeLocaleMode === "en",
+                      disabled: busyKey === PREF_KEY_LOCALE,
+                      onClick: () => void onUpdatePref(PREF_KEY_LOCALE, "en"),
+                      children: "English"
+                    }
+                  )
+                ]
+              }
             )
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-row", "data-testid": "pref-default-agent-row", children: [
             /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-row-head", children: [
               /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("label", { className: "ms-pref-label", htmlFor: "ms-pref-default-agent", children: isZh ? "默认启动 Agent" : "Default Launch Agent" }),
-              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-muted-text", children: isZh ? "全局默认（Orca 插件设置）" : "Global default (Orca plugin setting)" })
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-muted-text ms-pref-hint", children: isZh ? "全局默认" : "Global default" })
             ] }),
             /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-agent-control", children: [
               /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
@@ -28846,75 +30602,123 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                   children: savingAgent ? isZh ? "保存中…" : "Saving…" : isZh ? "保存" : "Save"
                 }
               )
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-grid-2", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-field", "data-testid": "pref-setting-surface-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("label", { className: "ms-pref-label", htmlFor: "ms-pref-launch-surface", children: isZh ? "默认会话形态" : "Default Surface" }),
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)(
+                "select",
+                {
+                  id: "ms-pref-launch-surface",
+                  className: "orca-input ms-pref-select",
+                  "data-testid": "pref-setting-launchSurface",
+                  value: hostSettings.launchSurface,
+                  disabled: hostDisabled || busyHostSettingKey === "launchSurface",
+                  onChange: (e) => {
+                    const next = e.target.value;
+                    void onSetHostSetting?.("launchSurface", next);
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("option", { value: "auto", children: surfaceShortLabel("auto", isZh) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("option", { value: "chat", children: surfaceShortLabel("chat", isZh) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("option", { value: "terminal", children: surfaceShortLabel("terminal", isZh) })
+                  ]
+                }
+              )
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-muted-text ms-pref-hint", children: isZh ? "仅影响之后新发起的派发与会话，不打断运行中会话。" : "Applies only to new dispatches and sessions; running sessions are not interrupted." }),
-            workspaceOverride?.agent && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
-              "div",
-              {
-                className: "ms-callout is-warning",
-                role: "status",
-                "data-testid": "pref-agent-override-callout",
-                children: /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-callout-body", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-callout-text", children: isZh ? `当前工作区覆写为 ${workspaceOverride.agent}（优先于全局默认 ${globalDefaultAgent}）` : `This workspace overrides Agent to ${workspaceOverride.agent} (takes precedence over global default ${globalDefaultAgent})` }),
+            /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-field", "data-testid": "pref-setting-mode-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("label", { className: "ms-pref-label", htmlFor: "ms-pref-delivery-mode", children: isZh ? "默认派发模式" : "Default Dispatch Mode" }),
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)(
+                "select",
+                {
+                  id: "ms-pref-delivery-mode",
+                  className: "orca-input ms-pref-select",
+                  "data-testid": "pref-setting-defaultDeliveryMode",
+                  value: hostSettings.defaultDeliveryMode,
+                  disabled: hostDisabled || busyHostSettingKey === "defaultDeliveryMode",
+                  onChange: (e) => {
+                    const next = e.target.value;
+                    void onSetHostSetting?.("defaultDeliveryMode", next);
+                  },
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("option", { value: "auto", children: modeHonestLabel("auto", isZh) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("option", { value: "new-terminal", children: modeHonestLabel("new-terminal", isZh) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("option", { value: "ticket-worktree", children: modeHonestLabel("ticket-worktree", isZh) })
+                  ]
+                }
+              )
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-switches", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-switch-row", "data-testid": "pref-setting-autofocus-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-pref-switch-label", children: isZh ? "派发后自动切焦" : "Auto-focus after dispatch" }),
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
+                "button",
+                {
+                  type: "button",
+                  role: "switch",
+                  "aria-checked": hostSettings.dispatchAutoFocus,
+                  className: `ms-btn is-sm ms-switch-pill${hostSettings.dispatchAutoFocus ? " is-active" : ""}`,
+                  "data-testid": "pref-setting-dispatchAutoFocus",
+                  disabled: hostDisabled || busyHostSettingKey === "dispatchAutoFocus",
+                  onClick: () => void onSetHostSetting?.("dispatchAutoFocus", !hostSettings.dispatchAutoFocus),
+                  children: hostSettings.dispatchAutoFocus ? isZh ? "开" : "ON" : isZh ? "关" : "OFF"
+                }
+              )
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-switch-row", "data-testid": "pref-setting-notifications-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-pref-switch-label", children: isZh ? "桌面通知提醒" : "Desktop notifications" }),
+              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
+                "button",
+                {
+                  type: "button",
+                  role: "switch",
+                  "aria-checked": hostSettings.notificationsEnabled,
+                  className: `ms-btn is-sm ms-switch-pill${hostSettings.notificationsEnabled ? " is-active" : ""}`,
+                  "data-testid": "pref-setting-notificationsEnabled",
+                  disabled: hostDisabled || busyHostSettingKey === "notificationsEnabled",
+                  onClick: () => void onSetHostSetting?.("notificationsEnabled", !hostSettings.notificationsEnabled),
+                  children: hostSettings.notificationsEnabled ? isZh ? "开" : "ON" : isZh ? "关" : "OFF"
+                }
+              )
+            ] })
+          ] }),
+          !hostSettingsEditable && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("p", { className: "ms-muted-text ms-pref-hint", "data-testid": "pref-host-settings-readonly", children: isZh ? "当前运行环境不支持直写宿主设置（只读回显）。" : "Host settings bridge unavailable in this environment (read-only)." }),
+          hasWsOverride && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
+            "div",
+            {
+              className: "ms-callout is-warning",
+              role: "status",
+              "data-testid": "pref-agent-override-callout",
+              children: /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-callout-body", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-callout-text", children: overrideSummaryText }),
+                /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-callout-actions", children: [
+                  onOpenWorkspacePreset && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      className: "ms-btn ms-onb-sm",
+                      "data-testid": "pref-override-open-preset",
+                      onClick: onOpenWorkspacePreset,
+                      children: isZh ? "打开预设" : "Open preset"
+                    }
+                  ),
                   onResetWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
                     "button",
                     {
                       type: "button",
-                      className: "ms-btn ms-btn-sm",
+                      className: "ms-btn is-ghost ms-onb-sm",
                       "data-testid": "pref-agent-override-reset",
                       onClick: () => void onResetWorkspaceOverride(),
                       children: isZh ? "恢复跟随全局" : "Follow global"
                     }
                   )
                 ] })
-              }
-            )
-          ] }),
-          workspaceOverride && onResetWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-row", "data-testid": "pref-dispatch-override-row", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-row-head", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-pref-label", children: isZh ? "当前工作区派发覆写" : "Workspace Dispatch Override" }),
-              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-muted-text", children: [
-                workspaceOverride.defaultMode ? isZh ? `模式: ${workspaceOverride.defaultMode}` : `Mode: ${workspaceOverride.defaultMode}` : null,
-                workspaceOverride.agent ? `Agent: ${workspaceOverride.agent}` : null,
-                workspaceOverride.autoFocus !== void 0 ? isZh ? `自动切焦: ${workspaceOverride.autoFocus ? "开" : "关"}` : `Auto-focus: ${workspaceOverride.autoFocus ? "on" : "off"}` : null
-              ].filter(Boolean).join(" · ") })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "pref-dispatch-override-reset",
-                onClick: () => void onResetWorkspaceOverride(),
-                children: isZh ? "恢复跟随全局默认" : "Reset to global defaults"
-              }
-            )
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-pref-row", "data-testid": "pref-onboarding-reentry-row", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("div", { className: "ms-pref-row-head", children: /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("span", { className: "ms-pref-label", children: isZh ? "首次上手引导与本地技能" : "Onboarding & Local Skills" }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime31.jsxs)("div", { className: "ms-onb-reentry-actions", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn",
-                  "data-testid": "settings-reopen-onboarding-btn",
-                  onClick: () => void onReopenOnboarding?.(),
-                  children: isZh ? "重新打开新手引导" : "Reopen Onboarding Guide"
-                }
-              ),
-              onManageSkills && /* @__PURE__ */ (0, import_jsx_runtime31.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn is-ghost",
-                  "data-testid": "settings-manage-skills-btn",
-                  onClick: () => onManageSkills(),
-                  children: isZh ? `管理本地技能（27 个 · ${bundledSkillsVersion}）` : `Manage local skills (27 · ${bundledSkillsVersion})`
-                }
-              )
-            ] })
-          ] })
+              ] })
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime31.jsx)("p", { className: "ms-muted-text ms-pref-advanced-summary", "data-testid": "pref-host-advanced-summary", children: isZh ? `高级设置：${advancedParts.join(" · ")}（可在 Orca 设置 → 插件 → Orca MattPocock Deck 调整）` : `Advanced: ${advancedParts.join(" · ")} (edit in Orca Settings → Plugins → Orca MattPocock Deck)` })
         ]
       }
     );
@@ -28946,122 +30750,138 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     const entry = PROMPT_TEMPLATE_DATA[id];
     const meta = getTemplateDisplayMeta(id, locale);
     const defaultText = isZh ? entry.zh : entry.en;
-    return /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("article", { className: "ms-tpl-card", "data-testid": `tpl-item-${id}`, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-pixel-card-hd", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-title-col", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("span", { className: "ms-tpl-title", children: meta.title }),
-          /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("span", { className: "ms-tpl-meta", children: [
-            id,
-            " · v",
-            entry.version
+    const detailsVisible = isExpanded || isEditing;
+    return /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)(
+      "article",
+      {
+        className: `ms-tpl-card ms-tpl-compact-row${detailsVisible ? " is-open" : ""}`,
+        "data-testid": `tpl-item-${id}`,
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-row-head", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-row-identity", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+                "span",
+                {
+                  className: `ms-badge-dot ${overrideText ? "is-pending" : "is-ready"}`,
+                  title: overrideText ? isZh ? "已覆盖" : "Custom" : isZh ? "默认" : "Default",
+                  "aria-label": overrideText ? isZh ? "已覆盖" : "Custom" : isZh ? "默认" : "Default",
+                  "data-testid": `tpl-state-${id}`
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("span", { className: "ms-tpl-title", title: `${meta.title} (${id})`, children: meta.title }),
+              overrideText && /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("span", { className: "ms-tpl-custom-tag", children: isZh ? "已覆盖" : "Custom" })
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost",
+                  "aria-expanded": isExpanded,
+                  "data-testid": `tpl-preview-${id}`,
+                  onClick: () => {
+                    setShowDefaultOnly(false);
+                    onToggleExpand();
+                  },
+                  children: isExpanded && !isEditing ? isZh ? "收起" : "Hide" : isZh ? "查看" : "View"
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost",
+                  "data-testid": `tpl-edit-${id}`,
+                  onClick: onStartEdit,
+                  children: isZh ? "编辑" : "Edit"
+                }
+              ),
+              overrideText && /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost",
+                  "data-testid": `tpl-reset-${id}`,
+                  onClick: () => void onReset(),
+                  children: isZh ? "恢复" : "Reset"
+                }
+              )
+            ] })
+          ] }),
+          detailsVisible && /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-expanded-meta", "data-testid": `tpl-meta-${id}`, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("span", { className: "ms-tpl-meta", children: [
+              id,
+              " · v",
+              entry.version
+            ] }),
+            entry.placeholders.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("span", { className: "ms-tpl-vars", children: [
+              isZh ? "占位符：" : "Vars: ",
+              entry.placeholders.map((p) => `{${p}}`).join(", ")
+            ] })
+          ] }),
+          isExpanded && !isEditing && /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-preview-wrap", children: [
+            overrideText && /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-ghost",
+                "data-testid": `tpl-toggle-default-${id}`,
+                onClick: () => setShowDefaultOnly((prev) => !prev),
+                children: showDefaultOnly ? isZh ? "查看已保存覆盖" : "Show Saved Override" : isZh ? `查看${locale.toUpperCase()}默认文案` : `Show ${locale.toUpperCase()} Default`
+              }
+            ) }),
+            /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("pre", { className: "ms-tpl-preview", "data-testid": `tpl-preview-body-${id}`, children: overrideText && !showDefaultOnly ? overrideText : defaultText })
+          ] }),
+          isEditing && /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-editor", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+              "textarea",
+              {
+                className: "ms-textarea ms-tpl-textarea",
+                value: draftText,
+                onChange: (e) => onDraftChange(e.target.value),
+                "aria-label": isZh ? `编辑 ${id} 模板` : `Edit ${id} template`,
+                "data-testid": `tpl-textarea-${id}`
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-action-row ms-tpl-editor-actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-primary",
+                  "data-testid": `tpl-save-${id}`,
+                  disabled: isSaving,
+                  onClick: () => void onSave(),
+                  children: isSaving ? isZh ? "保存中…" : "Saving…" : isZh ? "保存覆盖" : "Save Override"
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost",
+                  "data-testid": `tpl-fill-default-${id}`,
+                  disabled: isSaving,
+                  onClick: () => onDraftChange(defaultText),
+                  children: isZh ? "填入默认文案" : "Fill Default"
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost",
+                  "data-testid": `tpl-cancel-${id}`,
+                  disabled: isSaving,
+                  onClick: onCancelEdit,
+                  children: isZh ? "取消" : "Cancel"
+                }
+              )
+            ] })
           ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-actions", children: [
-          overrideText ? /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("span", { className: "ms-pixel-badge", "data-testid": `tpl-state-${id}`, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("span", { className: "ms-badge-dot is-pending", "aria-hidden": "true" }),
-            isZh ? "已覆盖" : "Custom"
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("span", { className: "ms-badge-dot is-ready", title: isZh ? "默认" : "Default", "aria-label": isZh ? "默认" : "Default", "data-testid": `tpl-state-${id}` }),
-          /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost",
-              "aria-expanded": isExpanded,
-              "data-testid": `tpl-preview-${id}`,
-              onClick: () => {
-                setShowDefaultOnly(false);
-                onToggleExpand();
-              },
-              children: isExpanded ? isZh ? "收起预览" : "Hide" : isZh ? "查看文案" : "Preview"
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost",
-              "data-testid": `tpl-edit-${id}`,
-              onClick: onStartEdit,
-              children: isZh ? "编辑覆盖" : "Edit"
-            }
-          ),
-          overrideText && /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost",
-              "data-testid": `tpl-reset-${id}`,
-              onClick: onReset,
-              children: isZh ? "恢复默认" : "Reset"
-            }
-          )
-        ] })
-      ] }),
-      entry.placeholders.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-vars", children: [
-        isZh ? "占位符：" : "Vars: ",
-        entry.placeholders.map((p) => `{${p}}`).join(", ")
-      ] }),
-      isExpanded && !isEditing && /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-preview-wrap", children: [
-        overrideText && /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
-          "button",
-          {
-            type: "button",
-            className: "ms-btn is-ghost",
-            "data-testid": `tpl-toggle-default-${id}`,
-            onClick: () => setShowDefaultOnly((prev) => !prev),
-            children: showDefaultOnly ? isZh ? "查看已保存覆盖" : "Show Saved Override" : isZh ? `查看${locale.toUpperCase()}默认文案` : `Show ${locale.toUpperCase()} Default`
-          }
-        ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime32.jsx)("pre", { className: "ms-tpl-preview", "data-testid": `tpl-preview-body-${id}`, children: overrideText && !showDefaultOnly ? overrideText : defaultText })
-      ] }),
-      isEditing && /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-tpl-editor", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
-          "textarea",
-          {
-            className: "ms-textarea ms-tpl-textarea",
-            value: draftText,
-            onChange: (e) => onDraftChange(e.target.value),
-            "aria-label": isZh ? `编辑 ${id} 模板` : `Edit ${id} template`,
-            "data-testid": `tpl-textarea-${id}`
-          }
-        ),
-        /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)("div", { className: "ms-action-row ms-tpl-editor-actions", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-primary",
-              "data-testid": `tpl-save-${id}`,
-              disabled: isSaving,
-              onClick: () => void onSave(),
-              children: isSaving ? isZh ? "保存中…" : "Saving…" : isZh ? "保存覆盖" : "Save Override"
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost",
-              "data-testid": `tpl-fill-default-${id}`,
-              disabled: isSaving,
-              onClick: () => onDraftChange(defaultText),
-              children: isZh ? "填入默认文案" : "Fill Default"
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(
-            "button",
-            {
-              type: "button",
-              className: "ms-btn is-ghost",
-              "data-testid": `tpl-cancel-${id}`,
-              disabled: isSaving,
-              onClick: onCancelEdit,
-              children: isZh ? "取消" : "Cancel"
-            }
-          )
-        ] })
-      ] })
-    ] });
+        ]
+      }
+    );
   }
 
   // packages/mattpocock-deck/src/panel/features/settings/TemplatesSection.tsx
@@ -29071,32 +30891,53 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     tr: tr2,
     settings,
     savingId,
+    defaultOpen = false,
     onSaveTemplate,
     onResetTemplate
   }) {
     const isZh = locale === "zh";
+    const [groupOpen, setGroupOpen] = React28.useState(defaultOpen);
     const [familyFilter, setFamilyFilter] = React28.useState("actions");
     const [query, setQuery] = React28.useState("");
     const [expandedId, setExpandedId] = React28.useState(null);
     const [editingId, setEditingId] = React28.useState(null);
     const [draftText, setDraftText] = React28.useState("");
+    const sectionRef = React28.useRef(null);
+    React28.useEffect(() => {
+      if (defaultOpen) {
+        setGroupOpen(true);
+        try {
+          sectionRef.current?.scrollIntoView?.({ block: "nearest" });
+        } catch {
+        }
+      }
+    }, [defaultOpen]);
     const overrides = React28.useMemo(() => extractTemplatesMap(settings), [settings]);
     const allIds = React28.useMemo(() => getOrderedTemplateIds(), []);
+    const overrideCount = React28.useMemo(
+      () => allIds.filter((id) => resolveTemplateOverride(overrides, id) !== null).length,
+      [allIds, overrides]
+    );
     const visibleIds = React28.useMemo(() => {
       const q = query.trim().toLowerCase();
       return allIds.filter((id) => {
         const meta = getTemplateDisplayMeta(id, locale);
+        if (familyFilter === "overridden" && resolveTemplateOverride(overrides, id) === null) return false;
         if (familyFilter === "actions" && meta.family !== "actions") return false;
         if (!q) return true;
         return id.toLowerCase().includes(q) || meta.title.toLowerCase().includes(q);
       });
-    }, [allIds, familyFilter, locale, query]);
+    }, [allIds, familyFilter, locale, overrides, query]);
     const openEditor = (id) => {
       const entry = PROMPT_TEMPLATE_DATA[id];
       const currentOverride = resolveTemplateOverride(overrides, id);
       setExpandedId(id);
       setEditingId(id);
       setDraftText(currentOverride ?? (isZh ? entry.zh : entry.en));
+    };
+    const toggleExpand = (id) => {
+      setEditingId(null);
+      setExpandedId((prev) => prev === id ? null : id);
     };
     const handleSave = async (id) => {
       if (!draftText.trim()) {
@@ -29112,81 +30953,108 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
         setEditingId(null);
       }
     };
+    const headerBadge = overrideCount > 0 ? isZh ? `已覆盖 ${overrideCount}/${allIds.length}` : `${overrideCount}/${allIds.length} custom` : isZh ? `默认 ${allIds.length} 项` : `Default ${allIds.length}`;
     return /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)(
       "section",
       {
-        className: "ms-pixel-card",
+        ref: sectionRef,
+        className: "ms-pixel-card ms-settings-group-card ms-settings-collapsible",
         "aria-label": tr2("cfg.templatesTitle"),
         "data-testid": "prompt-templates-section",
+        "data-open": groupOpen ? "true" : "false",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("div", { className: "ms-pixel-card-hd", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime33.jsx)("span", { className: "ms-settings-card-title", children: tr2("cfg.templatesTitle") }),
-            /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("span", { className: "ms-pixel-num", children: [
-              visibleIds.length,
-              "/",
-              allIds.length
-            ] })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime33.jsx)("p", { className: "ms-muted-text ms-settings-desc", children: isZh ? `默认文案随语言（${locale.toUpperCase()}）即时切换，保存覆盖后持久化至本机 settings.yaml。` : `Defaults follow current locale (${locale.toUpperCase()}); saved overrides persist to local settings.yaml.` }),
-          /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("div", { className: "ms-tpl-toolbar", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("div", { className: "ms-segmented-group", role: "group", "aria-label": isZh ? "模板分组筛选" : "Template filter", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)(
+            "button",
+            {
+              type: "button",
+              className: "ms-settings-collapse-head",
+              "data-testid": "templates-group-toggle",
+              "aria-expanded": groupOpen,
+              onClick: () => setGroupOpen((prev) => !prev),
+              children: [
+                /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("span", { className: "ms-settings-collapse-left", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(Icon, { name: groupOpen ? "chevron-down" : "chevron-right", size: 16, className: "ms-settings-collapse-chevron" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime33.jsx)("span", { className: "ms-settings-card-title", children: tr2("cfg.templatesTitle") })
+                ] }),
+                /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("span", { className: "ms-pixel-badge ms-settings-group-badge", "data-testid": "templates-group-badge", children: [
+                  overrideCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime33.jsx)("span", { className: "ms-badge-dot is-pending", "aria-hidden": "true" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime33.jsx)("span", { children: headerBadge })
+                ] })
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("div", { className: "ms-settings-collapse-body", hidden: !groupOpen, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("div", { className: "ms-tpl-toolbar", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("div", { className: "ms-segmented-group ms-pref-segment", role: "group", "aria-label": isZh ? "模板分组筛选" : "Template filter", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: `ms-seg-btn ${familyFilter === "overridden" ? "is-active" : ""}`,
+                    "data-testid": "tpl-filter-overridden",
+                    "aria-pressed": familyFilter === "overridden",
+                    onClick: () => setFamilyFilter("overridden"),
+                    children: isZh ? `已覆盖(${overrideCount})` : `Custom(${overrideCount})`
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: `ms-seg-btn ${familyFilter === "actions" ? "is-active" : ""}`,
+                    "data-testid": "tpl-filter-actions",
+                    "aria-pressed": familyFilter === "actions",
+                    onClick: () => setFamilyFilter("actions"),
+                    children: isZh ? "核心动作" : "Core"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: `ms-seg-btn ${familyFilter === "all" ? "is-active" : ""}`,
+                    "data-testid": "tpl-filter-all",
+                    "aria-pressed": familyFilter === "all",
+                    onClick: () => setFamilyFilter("all"),
+                    children: isZh ? "全部" : "All"
+                  }
+                )
+              ] }),
               /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(
-                "button",
+                "input",
                 {
-                  type: "button",
-                  className: `ms-seg-btn ${familyFilter === "actions" ? "is-active" : ""}`,
-                  "data-testid": "tpl-filter-actions",
-                  "aria-pressed": familyFilter === "actions",
-                  onClick: () => setFamilyFilter("actions"),
-                  children: isZh ? "核心动作模板" : "Core Actions"
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: `ms-seg-btn ${familyFilter === "all" ? "is-active" : ""}`,
-                  "data-testid": "tpl-filter-all",
-                  "aria-pressed": familyFilter === "all",
-                  onClick: () => setFamilyFilter("all"),
-                  children: isZh ? "全部模板" : "All Templates"
+                  type: "search",
+                  className: "ms-path-input ms-tpl-search-input",
+                  value: query,
+                  onChange: (e) => setQuery(e.target.value),
+                  placeholder: isZh ? "搜索模板名称或 ID…" : "Search templates…",
+                  "aria-label": isZh ? "搜索模板" : "Search templates",
+                  "data-testid": "template-filter-input"
                 }
               )
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(
-              "input",
-              {
-                type: "search",
-                className: "ms-path-input ms-tpl-search-input",
-                value: query,
-                onChange: (e) => setQuery(e.target.value),
-                placeholder: isZh ? "搜索模板 ID 或名称（如 tpl.diagnose）…" : "Filter by template ID or name…",
-                "aria-label": isZh ? "搜索模板" : "Search templates",
-                "data-testid": "template-filter-input"
-              }
-            )
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("div", { className: "ms-tpl-list", children: [
-            visibleIds.map((id) => /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(
-              TemplateItemCard,
-              {
-                id,
-                locale,
-                overrideText: resolveTemplateOverride(overrides, id),
-                isExpanded: expandedId === id,
-                isEditing: editingId === id,
-                isSaving: savingId === id,
-                draftText,
-                onToggleExpand: () => setExpandedId((prev) => prev === id ? null : id),
-                onStartEdit: () => openEditor(id),
-                onCancelEdit: () => setEditingId(null),
-                onDraftChange: setDraftText,
-                onSave: () => handleSave(id),
-                onReset: () => handleReset(id)
-              },
-              id
-            )),
-            visibleIds.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime33.jsx)("div", { className: "ms-muted-text", "data-testid": "tpl-empty-filter", children: isZh ? "没有匹配的动作模板。" : "No matching templates." })
+            /* @__PURE__ */ (0, import_jsx_runtime33.jsxs)("div", { className: "ms-tpl-list", children: [
+              visibleIds.map((id) => /* @__PURE__ */ (0, import_jsx_runtime33.jsx)(
+                TemplateItemCard,
+                {
+                  id,
+                  locale,
+                  overrideText: resolveTemplateOverride(overrides, id),
+                  isExpanded: expandedId === id,
+                  isEditing: editingId === id,
+                  isSaving: savingId === id,
+                  draftText,
+                  onToggleExpand: () => toggleExpand(id),
+                  onStartEdit: () => openEditor(id),
+                  onCancelEdit: () => setEditingId(null),
+                  onDraftChange: setDraftText,
+                  onSave: () => handleSave(id),
+                  onReset: () => handleReset(id)
+                },
+                id
+              )),
+              visibleIds.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime33.jsx)("div", { className: "ms-muted-text", "data-testid": "tpl-empty-filter", children: familyFilter === "overridden" && !query.trim() ? isZh ? "当前尚未自定义任何提示词模板。" : "No custom template overrides yet." : isZh ? "没有匹配的动作模板。" : "No matching templates." })
+            ] })
           ] })
         ]
       }
@@ -29195,9 +31063,30 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
 
   // packages/mattpocock-deck/src/panel/features/settings/useSettingsController.ts
   var React29 = __toESM(require_react());
+  function resolveSettingsBridge(host) {
+    const fromHost = host?.settings;
+    if (fromHost && typeof fromHost.get === "function") return fromHost;
+    const fromWin = typeof window !== "undefined" ? window.orca?.settings : void 0;
+    if (fromWin && typeof fromWin.get === "function") return fromWin;
+    return null;
+  }
+  function resolveFilesBridge(host) {
+    const fromHost = host?.files;
+    if (fromHost && typeof fromHost.saveAs === "function") return fromHost;
+    const fromWin = typeof window !== "undefined" ? window.orca?.files : void 0;
+    if (fromWin && typeof fromWin.saveAs === "function") return fromWin;
+    return null;
+  }
+  function readUserActivationActive() {
+    if (typeof navigator === "undefined") return true;
+    const ua = navigator.userActivation;
+    if (!ua || typeof ua.isActive !== "boolean") return true;
+    return ua.isActive;
+  }
   function useSettingsController({
     store,
     api,
+    host,
     sync,
     locale,
     tr: tr2,
@@ -29206,8 +31095,12 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   }) {
     const isZh = locale === "zh";
     const [busyPrefKey, setBusyPrefKey] = React29.useState(null);
-    const [refreshingPrefs, setRefreshingPrefs] = React29.useState(false);
     const [prefsError, setPrefsError] = React29.useState(null);
+    const settingsBridge = resolveSettingsBridge(host);
+    const filesBridge = resolveFilesBridge(host);
+    const hostSettingsEditable = Boolean(settingsBridge && typeof settingsBridge.set === "function");
+    const [hostSettings, setHostSettings] = React29.useState(DEFAULT_HOST_PLUGIN_SETTINGS);
+    const [busyHostSettingKey, setBusyHostSettingKey] = React29.useState(null);
     const [settings, setSettings] = React29.useState(null);
     const [settingsLoading, setSettingsLoading] = React29.useState(true);
     const [settingsError, setSettingsError] = React29.useState(null);
@@ -29217,14 +31110,73 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     const [logsError, setLogsError] = React29.useState(null);
     const [logsBusyAction, setLogsBusyAction] = React29.useState(null);
     const [exportResult, setExportResult] = React29.useState(null);
+    const [pendingSave, setPendingSave] = React29.useState(null);
     const [copyFallbackVisible, setCopyFallbackVisible] = React29.useState(false);
     const mountedRef = React29.useRef(true);
+    const pendingSaveRef = React29.useRef(null);
+    pendingSaveRef.current = pendingSave;
+    const pendingTimerRef = React29.useRef(null);
+    const clearPendingSaveBuffer = React29.useCallback(() => {
+      if (pendingTimerRef.current !== null) {
+        globalThis.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      pendingSaveRef.current = null;
+      setPendingSave(null);
+    }, []);
+    const stagePendingSaveBuffer = React29.useCallback((buf) => {
+      if (pendingTimerRef.current !== null) {
+        globalThis.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      pendingSaveRef.current = buf;
+      setPendingSave(buf);
+      const delay = Math.max(1e3, buf.expiresAt - Date.now());
+      pendingTimerRef.current = globalThis.setTimeout(() => {
+        pendingTimerRef.current = null;
+        if (!mountedRef.current) return;
+        pendingSaveRef.current = null;
+        setPendingSave(null);
+      }, Math.min(delay, LOGS_SAVE_BUFFER_TTL_MS));
+    }, []);
     React29.useEffect(() => {
       mountedRef.current = true;
       return () => {
         mountedRef.current = false;
+        if (pendingTimerRef.current !== null) {
+          globalThis.clearTimeout(pendingTimerRef.current);
+          pendingTimerRef.current = null;
+        }
       };
     }, []);
+    const loadHostSettings = React29.useCallback(async () => {
+      const bridge = resolveSettingsBridge(host);
+      if (!bridge) return;
+      try {
+        const raw = await bridge.get();
+        if (!mountedRef.current) return;
+        setHostSettings(parseHostPluginSettings(raw));
+      } catch {
+      }
+    }, [host]);
+    React29.useEffect(() => {
+      void loadHostSettings();
+      const bridge = resolveSettingsBridge(host);
+      if (!bridge || typeof bridge.onDidChange !== "function") return;
+      let sub = null;
+      try {
+        sub = bridge.onDidChange(() => {
+          void loadHostSettings();
+        });
+      } catch {
+      }
+      return () => {
+        try {
+          sub?.dispose();
+        } catch {
+        }
+      };
+    }, [host, loadHostSettings]);
     const loadSettings = React29.useCallback(async () => {
       setSettingsLoading(true);
       setSettingsError(null);
@@ -29257,28 +31209,54 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     }, [loadSettings, loadLogsStatus]);
     const handleUpdatePref = async (key, value) => {
       setBusyPrefKey(key);
+      setPrefsError(null);
       const ok = await sync.updatePref(key, value);
       if (!mountedRef.current) return;
       setBusyPrefKey(null);
       if (ok) {
         const nextZh = key === PREF_KEY_LOCALE ? value === "zh" : isZh;
-        flashToast(nextZh ? "共享偏好已保存" : "Preference saved");
+        flashToast(nextZh ? "界面语言已更新" : "Interface language updated", "success");
       } else {
+        setPrefsError(isZh ? "偏好保存失败" : "Failed to save preference");
         flashToast(isZh ? "偏好保存失败，请重试" : "Failed to save preference", "danger");
       }
     };
-    const handleRefreshPrefs = async () => {
-      setRefreshingPrefs(true);
-      const res = await api.call("deck.prefs.get", void 0, { workspaceScoped: false, domain: "prefs" });
+    const handleRemovePref = async (key) => {
+      setBusyPrefKey(key);
+      setPrefsError(null);
+      const ok = await sync.removePref(key);
       if (!mountedRef.current) return;
-      setRefreshingPrefs(false);
-      if (res.ok) {
-        store.applyPrefsEntries(res.data.prefs);
-        setPrefsError(null);
-        flashToast(isZh ? "已刷新共享偏好" : "Preferences reloaded");
+      setBusyPrefKey(null);
+      if (ok) {
+        const nextZh = store.getState().view.hostLocale !== "en";
+        flashToast(nextZh ? "已恢复跟随 Orca 语言" : "Following Orca language", "success");
       } else {
-        setPrefsError(res.error.message);
-        flashToast(res.error.message, "danger");
+        setPrefsError(isZh ? "偏好重置失败" : "Failed to reset preference");
+        flashToast(isZh ? "恢复跟随失败，请重试" : "Failed to reset preference", "danger");
+      }
+    };
+    const handleSetHostSetting = async (key, value) => {
+      const bridge = resolveSettingsBridge(host);
+      if (!bridge || typeof bridge.set !== "function") return false;
+      const prev = hostSettings;
+      setBusyHostSettingKey(key);
+      setHostSettings((cur) => ({ ...cur, [key]: value }));
+      try {
+        await bridge.set(key, value);
+        if (!mountedRef.current) return true;
+        flashToast(isZh ? "全局默认设置已保存" : "Global default setting saved", "success");
+        return true;
+      } catch (err) {
+        if (!mountedRef.current) return false;
+        setHostSettings(prev);
+        const msg = err instanceof Error ? err.message : String(err);
+        flashToast(
+          isZh ? `保存设置失败：${msg}` : `Failed to save setting: ${msg}`,
+          "danger"
+        );
+        return false;
+      } finally {
+        if (mountedRef.current) setBusyHostSettingKey(null);
       }
     };
     const handleSaveTemplate = async (id, nextText) => {
@@ -29293,7 +31271,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       setSavingTplId(null);
       if (res.ok) {
         setSettings(res.data.settings);
-        flashToast(isZh ? `模板 ${id} 覆盖已保存` : `Saved override for ${id}`);
+        flashToast(isZh ? `模板 ${id} 覆盖已保存` : `Saved override for ${id}`, "success");
         return true;
       }
       setSettingsError(res.error.message);
@@ -29313,7 +31291,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       setSavingTplId(null);
       if (res.ok) {
         setSettings(res.data.settings);
-        flashToast(isZh ? `模板 ${id} 已恢复默认` : `Reset ${id} to default`);
+        flashToast(isZh ? `模板 ${id} 已恢复默认` : `Reset ${id} to default`, "success");
         return true;
       }
       setSettingsError(res.error.message);
@@ -29330,7 +31308,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       if (res.ok) {
         const effective = res.data.enabled;
         setLogsStatus((prev) => prev ? { ...prev, enabled: effective, level: effective ? "debug" : "info" } : { enabled: effective, level: effective ? "debug" : "info", logDir: "", fileCount: 0 });
-        flashToast(effective ? tr2("cfg.dbgSwitchOnToast") : tr2("cfg.dbgSwitchOffToast"));
+        flashToast(effective ? tr2("cfg.dbgSwitchOnToast") : tr2("cfg.dbgSwitchOffToast"), "success");
         void loadLogsStatus();
         void loadSettings();
       } else {
@@ -29338,21 +31316,86 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
         flashToast(tr2("cfg.dbgSwitchFail"), "danger");
       }
     };
+    const applySaveAsOutcome = React29.useCallback((outcome) => {
+      if (outcome.kind === "saved") {
+        clearPendingSaveBuffer();
+        setExportResult(null);
+        flashToast(
+          isZh ? "诊断日志包已保存" : "Diagnostic log bundle saved",
+          "success"
+        );
+        return;
+      }
+      if (outcome.kind === "cancelled") {
+        setExportResult(null);
+        stagePendingSaveBuffer(outcome.pending);
+        flashToast(
+          isZh ? "已取消保存，60 秒内可点击「保存到文件…」重试" : 'Save cancelled — click "Save to file…" within 60s to retry',
+          "info"
+        );
+        return;
+      }
+      if (outcome.kind === "gesture-expired") {
+        setExportResult(null);
+        stagePendingSaveBuffer(outcome.pending);
+        flashToast(
+          isZh ? "日志包已就绪，请点击「保存到文件…」完成保存" : 'Log bundle ready — click "Save to file…" to save',
+          "warning"
+        );
+        return;
+      }
+      clearPendingSaveBuffer();
+      setExportResult(outcome.data);
+      if (outcome.reason === "content-omitted") {
+        flashToast(
+          isZh ? "日志包超过 8 MiB，已回落至本地导出路径" : "Log bundle exceeds 8 MiB; saved to local export path",
+          "info"
+        );
+      } else if (outcome.reason === "save-failed") {
+        flashToast(
+          isZh ? "保存框暂不可用，已回落至本地导出路径" : "Save dialog unavailable; fell back to local export path",
+          "warning"
+        );
+      } else {
+        flashToast(tr2("cfg.dbgExportOk", { file: outcome.data.exportPath }), "success");
+      }
+    }, [clearPendingSaveBuffer, flashToast, isZh, stagePendingSaveBuffer, tr2]);
     const handleExportLogs = async () => {
       setLogsBusyAction("export");
       setLogsError(null);
       setCopyFallbackVisible(false);
-      const res = await api.call("deck.logs.export", activeCwd ? { cwd: activeCwd } : {}, { workspaceScoped: false, domain: "logs-export" });
+      const exportReq = activeCwd ? { cwd: activeCwd, includeContent: true } : { includeContent: true };
+      const res = typeof api.exportLogs === "function" ? await api.exportLogs(exportReq) : await api.call("deck.logs.export", exportReq, { workspaceScoped: false, domain: "logs-export" });
       if (!mountedRef.current) return;
-      setLogsBusyAction(null);
-      if (res.ok) {
-        setExportResult(res.data);
-        flashToast(tr2("cfg.dbgExportOk", { file: res.data.exportPath }));
-        void loadLogsStatus();
-      } else {
+      if (!res.ok) {
+        setLogsBusyAction(null);
         setLogsError(res.error.message);
         flashToast(tr2("cfg.dbgExportFail"), "danger");
+        return;
       }
+      void loadLogsStatus();
+      const outcome = await executeLogsSaveAsExport({
+        data: res.data,
+        filesBridge: resolveFilesBridge(host),
+        hasUserActivation: readUserActivationActive()
+      });
+      if (!mountedRef.current) return;
+      setLogsBusyAction(null);
+      applySaveAsOutcome(outcome);
+    };
+    const handleSavePendingLogs = () => {
+      const current = pendingSaveRef.current;
+      if (!current) return;
+      setLogsBusyAction("export");
+      setLogsError(null);
+      void triggerPendingLogSaveSync({
+        pending: current,
+        filesBridge: resolveFilesBridge(host)
+      }).then((outcome) => {
+        if (!mountedRef.current) return;
+        setLogsBusyAction(null);
+        applySaveAsOutcome(outcome);
+      });
     };
     const handleOpenLogsDir = async () => {
       setLogsBusyAction("openDir");
@@ -29361,7 +31404,10 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       if (!mountedRef.current) return;
       setLogsBusyAction(null);
       if (res.ok) {
-        flashToast(res.data.opened ? tr2("cfg.dbgOpenedDir") : isZh ? `目录路径：${res.data.dirPath}` : `Directory: ${res.data.dirPath}`);
+        flashToast(
+          res.data.opened ? tr2("cfg.dbgOpenedDir") : isZh ? `目录路径：${res.data.dirPath}` : `Directory: ${res.data.dirPath}`,
+          res.data.opened ? "success" : "info"
+        );
       } else {
         setLogsError(res.error.message);
         flashToast(tr2("cfg.dbgOpenDirFail"), "danger");
@@ -29374,10 +31420,12 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       if (!mountedRef.current) return false;
       setLogsBusyAction(null);
       if (res.ok) {
+        clearPendingSaveBuffer();
         setExportResult(null);
         setCopyFallbackVisible(false);
         flashToast(
-          res.data.removed > 0 ? isZh ? `已清理 ${res.data.removed} 个历史日志文件` : `Cleared ${res.data.removed} log files` : tr2("cfg.dbgClearEmpty")
+          res.data.removed > 0 ? isZh ? `已清理 ${res.data.removed} 个历史日志文件` : `Cleared ${res.data.removed} log files` : tr2("cfg.dbgClearEmpty"),
+          res.data.removed > 0 ? "success" : "info"
         );
         void loadLogsStatus();
         return true;
@@ -29387,11 +31435,17 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       return false;
     };
     const handleCopyExportPath = async (targetPath) => {
-      const res = await copyTextSafely(targetPath);
+      let copied = false;
+      if (host.copyText) {
+        copied = await host.copyText(targetPath);
+      } else {
+        const res = await copyTextSafely(targetPath);
+        copied = res.copied;
+      }
       if (!mountedRef.current) return;
-      if (res.copied) {
+      if (copied) {
         setCopyFallbackVisible(false);
-        flashToast(tr2("cfg.dbgCopied"));
+        flashToast(tr2("cfg.dbgCopied"), "success");
       } else {
         setCopyFallbackVisible(true);
         flashToast(isZh ? "请手动从下方输入框复制路径" : "Copy path from the input field below", "warning");
@@ -29399,8 +31453,11 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     };
     return {
       busyPrefKey,
-      refreshingPrefs,
       prefsError,
+      hostSettings,
+      hostSettingsEditable,
+      busyHostSettingKey,
+      hasFilesSaveAs: Boolean(filesBridge),
       settings,
       settingsLoading,
       settingsError,
@@ -29410,15 +31467,18 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       logsError,
       logsBusyAction,
       exportResult,
+      pendingSave,
       copyFallbackVisible,
       loadSettings,
       loadLogsStatus,
       handleUpdatePref,
-      handleRefreshPrefs,
+      handleRemovePref,
+      handleSetHostSetting,
       handleSaveTemplate,
       handleResetTemplate,
       handleToggleLogsSwitch,
       handleExportLogs,
+      handleSavePendingLogs,
       handleOpenLogsDir,
       handleClearLogs,
       handleCopyExportPath
@@ -29430,17 +31490,10 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   function SettingsFeature(props) {
     const { store, locale, tr: tr2 } = props;
     const prefs = useClientStore(store, (s) => s.view.prefs);
-    const [section, setSection] = React30.useState("prefs");
+    const prefsEntries = useClientStore(store, (s) => s.view.prefsEntries);
+    const hostLocale = useClientStore(store, (s) => s.view.hostLocale);
+    const anchor = useClientStore(store, (s) => s.view.envSettingsAnchor);
     const ctrl = useSettingsController(props);
-    const filterTabs = [
-      { id: "prefs", label: tr2("cfg.tabPrefs") },
-      { id: "local", label: tr2("cfg.tabLocal") },
-      { id: "logs", label: tr2("cfg.tabLogs") },
-      { id: "all", label: tr2("cfg.tabAll") }
-    ];
-    const showPrefs = section === "all" || section === "prefs";
-    const showLocal = section === "all" || section === "local";
-    const showLogs = section === "all" || section === "logs";
     return /* @__PURE__ */ (0, import_jsx_runtime34.jsxs)(
       "section",
       {
@@ -29449,140 +31502,61 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
         "aria-label": tr2("cfg.status"),
         children: [
           /* @__PURE__ */ (0, import_jsx_runtime34.jsx)(
-            "nav",
+            PrefsSection,
             {
-              className: "ms-subtab-bar ms-segmented-group",
-              role: "tablist",
-              "aria-label": tr2("cfg.tabNavLabel"),
-              "data-testid": "settings-subtab-bar",
-              onKeyDown: (e) => {
-                if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
-                const buttons = Array.from(e.currentTarget.querySelectorAll('[role="tab"]'));
-                const idx = buttons.indexOf(document.activeElement);
-                if (idx < 0 || buttons.length === 0) return;
-                e.preventDefault();
-                let nextIdx = idx;
-                if (e.key === "ArrowRight") nextIdx = (idx + 1) % buttons.length;
-                else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + buttons.length) % buttons.length;
-                else if (e.key === "Home") nextIdx = 0;
-                else if (e.key === "End") nextIdx = buttons.length - 1;
-                const nextTab = filterTabs[nextIdx];
-                if (nextTab) {
-                  setSection(nextTab.id);
-                  buttons[nextIdx]?.focus();
-                }
-              },
-              children: filterTabs.map((item) => {
-                const selected = section === item.id;
-                return /* @__PURE__ */ (0, import_jsx_runtime34.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    role: "tab",
-                    "aria-selected": selected,
-                    className: `ms-subtab ms-seg-btn ${selected ? "is-active" : ""}`,
-                    "data-testid": `settings-section-${item.id}`,
-                    onClick: () => setSection(item.id),
-                    children: item.label
-                  },
-                  item.id
-                );
-              })
+              locale,
+              tr: tr2,
+              prefs,
+              prefsEntries,
+              hostLocale,
+              busyKey: ctrl.busyPrefKey,
+              error: ctrl.prefsError,
+              agentCatalog: props.agentCatalog,
+              onSetDefaultAgent: props.onSetDefaultAgent,
+              hostSettings: ctrl.hostSettings,
+              hostSettingsEditable: ctrl.hostSettingsEditable,
+              busyHostSettingKey: ctrl.busyHostSettingKey,
+              onSetHostSetting: ctrl.handleSetHostSetting,
+              workspaceOverride: props.workspaceOverride,
+              onOpenWorkspacePreset: props.onOpenWorkspacePreset,
+              onResetWorkspaceOverride: props.onResetWorkspaceOverride,
+              onUpdatePref: ctrl.handleUpdatePref,
+              onRemovePref: ctrl.handleRemovePref
             }
           ),
           /* @__PURE__ */ (0, import_jsx_runtime34.jsx)(
-            "div",
+            TemplatesSection,
             {
-              className: "ms-settings-pane",
-              role: "tabpanel",
-              "data-settings-pane": "prefs",
-              "data-testid": "settings-pane-prefs",
-              hidden: !showPrefs,
-              children: /* @__PURE__ */ (0, import_jsx_runtime34.jsx)(
-                PrefsSection,
-                {
-                  locale,
-                  tr: tr2,
-                  hideRefresh: section === "all",
-                  prefs,
-                  busyKey: ctrl.busyPrefKey,
-                  refreshing: ctrl.refreshingPrefs,
-                  error: ctrl.prefsError,
-                  agentCatalog: props.agentCatalog,
-                  onSetDefaultAgent: props.onSetDefaultAgent,
-                  workspaceOverride: props.workspaceOverride,
-                  onResetWorkspaceOverride: props.onResetWorkspaceOverride,
-                  onReopenOnboarding: props.onReopenOnboarding,
-                  onManageSkills: () => props.navigateTab("skills"),
-                  bundledSkillsVersion: props.onboardingState?.skills.bundledVersion,
-                  onUpdatePref: ctrl.handleUpdatePref,
-                  onRefreshPrefs: ctrl.handleRefreshPrefs
-                }
-              )
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime34.jsxs)(
-            "div",
-            {
-              className: "ms-settings-pane",
-              role: "tabpanel",
-              "data-settings-pane": "local",
-              "data-testid": "settings-pane-local",
-              hidden: !showLocal,
-              children: [
-                /* @__PURE__ */ (0, import_jsx_runtime34.jsx)(
-                  LocalSettingsCard,
-                  {
-                    locale,
-                    tr: tr2,
-                    settings: ctrl.settings,
-                    loading: ctrl.settingsLoading,
-                    error: ctrl.settingsError,
-                    onRefresh: ctrl.loadSettings
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime34.jsx)(
-                  TemplatesSection,
-                  {
-                    locale,
-                    tr: tr2,
-                    settings: ctrl.settings,
-                    savingId: ctrl.savingTplId,
-                    onSaveTemplate: ctrl.handleSaveTemplate,
-                    onResetTemplate: ctrl.handleResetTemplate
-                  }
-                )
-              ]
+              locale,
+              tr: tr2,
+              settings: ctrl.settings,
+              savingId: ctrl.savingTplId,
+              defaultOpen: anchor === "templates",
+              onSaveTemplate: ctrl.handleSaveTemplate,
+              onResetTemplate: ctrl.handleResetTemplate
             }
           ),
           /* @__PURE__ */ (0, import_jsx_runtime34.jsx)(
-            "div",
+            LogsSection,
             {
-              className: "ms-settings-pane",
-              role: "tabpanel",
-              "data-settings-pane": "logs",
-              "data-testid": "settings-pane-logs",
-              hidden: !showLogs,
-              children: /* @__PURE__ */ (0, import_jsx_runtime34.jsx)(
-                LogsSection,
-                {
-                  locale,
-                  tr: tr2,
-                  hideRefresh: section === "all",
-                  status: ctrl.logsStatus,
-                  loading: ctrl.logsLoading,
-                  error: ctrl.logsError,
-                  exportResult: ctrl.exportResult,
-                  copyFallbackVisible: ctrl.copyFallbackVisible,
-                  busyAction: ctrl.logsBusyAction,
-                  onRefreshStatus: ctrl.loadLogsStatus,
-                  onToggleSwitch: ctrl.handleToggleLogsSwitch,
-                  onExportLogs: ctrl.handleExportLogs,
-                  onOpenDir: ctrl.handleOpenLogsDir,
-                  onClearLogs: ctrl.handleClearLogs,
-                  onCopyExportPath: ctrl.handleCopyExportPath
-                }
-              )
+              locale,
+              tr: tr2,
+              status: ctrl.logsStatus,
+              loading: ctrl.logsLoading,
+              error: ctrl.logsError,
+              exportResult: ctrl.exportResult,
+              pendingSave: ctrl.pendingSave,
+              copyFallbackVisible: ctrl.copyFallbackVisible,
+              busyAction: ctrl.logsBusyAction,
+              collapsible: true,
+              defaultOpen: anchor === "logs",
+              onRefreshStatus: ctrl.loadLogsStatus,
+              onToggleSwitch: ctrl.handleToggleLogsSwitch,
+              onExportLogs: ctrl.handleExportLogs,
+              onSavePendingLogs: ctrl.handleSavePendingLogs,
+              onOpenDir: ctrl.handleOpenLogsDir,
+              onClearLogs: ctrl.handleClearLogs,
+              onCopyExportPath: ctrl.handleCopyExportPath
             }
           )
         ]
@@ -29591,83 +31565,11 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   }
   var settings_default = SettingsFeature;
 
-  // packages/mattpocock-deck/src/panel/features/skills/index.tsx
-  var React35 = __toESM(require_react());
-
-  // packages/mattpocock-deck/src/panel/features/skills/SkillDetailReader.tsx
-  var React32 = __toESM(require_react());
-
-  // packages/mattpocock-deck/src/panel/features/skills/skills-markdown.ts
-  var React31 = __toESM(require_react());
-  function extractMarkdownHeadings2(md) {
-    return extractMarkdownHeadings(md, "ms-skill-h");
-  }
-  function renderSkillMarkdown({
-    md,
-    lang,
-    skillNames,
-    onOpenSkill,
-    onOpenExternalUrl
-  }) {
-    const h = React31.createElement;
-    const resolveKnownSkill = (rawToken) => {
-      if (typeof onOpenSkill !== "function") return null;
-      const trimmed = String(rawToken || "").trim();
-      const name = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
-      if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) return null;
-      return skillNames.has(name) ? name : null;
-    };
-    const renderSkillRefButton = (skillName, label, asCode, nextKey) => h(
-      "button",
-      {
-        key: nextKey(),
-        type: "button",
-        className: "ms-skills-ref-btn",
-        "data-skill-ref": skillName,
-        "aria-label": `/${skillName}`,
-        onClick: () => onOpenSkill?.(skillName)
-      },
-      asCode ? h("code", null, label) : label
-    );
-    const inlineHooks = {
-      resolveCodeAtom(code, inLink, nextKey) {
-        if (inLink) return null;
-        const ref = resolveKnownSkill(code);
-        return ref ? renderSkillRefButton(ref, code, true, nextKey) : null;
-      },
-      transformAfterLinks(rest, mark, nextKey) {
-        let next = rest.replace(/(?<!\\)"([^"\n]{1,64})"/g, (all, inner) => {
-          const ref = resolveKnownSkill(inner);
-          if (!ref) return all;
-          return `"${mark(renderSkillRefButton(ref, inner, false, nextKey))}"`;
-        });
-        next = next.replace(/\/([A-Za-z0-9][A-Za-z0-9_-]*)/g, (all, _name, offset, whole) => {
-          const before = offset > 0 ? whole.charAt(offset - 1) : "";
-          const end = offset + all.length;
-          const after = end < whole.length ? whole.charAt(end) : "";
-          if (before && /[A-Za-z0-9_./]/.test(before) || after && /[A-Za-z0-9_/-]/.test(after) || after === "." && /[A-Za-z]/.test(whole.charAt(end + 1) || "")) {
-            return all;
-          }
-          const ref = resolveKnownSkill(all);
-          return ref ? mark(renderSkillRefButton(ref, all, false, nextKey)) : all;
-        });
-        return next;
-      }
-    };
-    return renderSafeMarkdown({
-      md,
-      className: "ms-skills-md",
-      testId: "skill-detail-markdown",
-      dataLang: lang,
-      headingIdPrefix: "ms-skill-h",
-      onOpenExternalUrl,
-      inlineHooks
-    });
-  }
+  // packages/mattpocock-deck/src/panel/features/skills/skill-install.tsx
+  var React30 = __toESM(require_react());
 
   // packages/mattpocock-deck/src/panel/features/skills/skills-model.ts
   var SKILL_STACK_MAX = 3;
-  var RECOMMENDED_SKILL_NAME = "ask-matt";
   var KNOWN_SKILL_NAME_SET = new Set(SKILLS.map((item) => item.name));
   var SKILL_INSTALL_STATUSES = /* @__PURE__ */ new Set(["missing", "ready", "outdated", "conflict", "symlink-blocked"]);
   function readSkillState(raw) {
@@ -29692,26 +31594,6 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     if (!res || res.ok) return false;
     const detail = res.error?.detail;
     return Boolean(detail && (detail.stale === true || detail.aborted === true));
-  }
-  function mergeSkillCatalog(apiSkills) {
-    const byName = /* @__PURE__ */ new Map();
-    if (Array.isArray(apiSkills)) {
-      for (const raw of apiSkills) {
-        if (!raw || typeof raw !== "object") continue;
-        const name = typeof raw.name === "string" ? raw.name.trim() : "";
-        if (!name || byName.has(name)) continue;
-        byName.set(name, readSkillState(raw));
-      }
-    }
-    return SKILLS.map((entry) => {
-      const meta = byName.get(entry.name) ?? readSkillState(null);
-      return {
-        name: entry.name,
-        importance: entry.importance,
-        recommended: entry.name === RECOMMENDED_SKILL_NAME,
-        ...meta
-      };
-    });
   }
   function pushSkillLayer(stack, layer, maxDepth = SKILL_STACK_MAX) {
     const limit = Math.max(1, maxDepth);
@@ -29760,884 +31642,19 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     return { copied: false, reason: "fallback-needed" };
   }
 
-  // packages/mattpocock-deck/src/panel/features/skills/SkillDetailReader.tsx
-  var import_jsx_runtime35 = __toESM(require_jsx_runtime());
-  function SkillDetailReader({
-    layer,
-    stackDepth,
-    locale,
-    tr: tr2,
-    onClose,
-    onRetry,
-    onToggleLang,
-    onCopyPath,
-    onOpenInEditor,
-    onTrigger,
-    onOpenSkill,
-    onOpenExternalUrl,
-    inFloat = false,
-    onCloseFloat
-  }) {
-    const bodyRef = React32.useRef(null);
-    const activeLang = layer.bodyLang === "zh" && layer.zh ? "zh" : layer.en ? "en" : "zh";
-    const activeMarkdown = activeLang === "zh" ? layer.zh ?? "" : layer.en ?? "";
-    const canToggleLang = Boolean(layer.phase === "ready" && layer.zh && layer.en);
-    const copyPath = resolveActiveCopyPath(layer);
-    const headings = React32.useMemo(
-      () => layer.phase === "ready" ? extractMarkdownHeadings2(activeMarkdown) : [],
-      [activeMarkdown, layer.phase]
-    );
-    const renderedMarkdown = React32.useMemo(
-      () => layer.phase === "ready" ? renderSkillMarkdown({
-        md: activeMarkdown,
-        lang: activeLang,
-        skillNames: KNOWN_SKILL_NAME_SET,
-        onOpenSkill,
-        onOpenExternalUrl
-      }) : null,
-      [activeLang, activeMarkdown, layer.phase, onOpenExternalUrl, onOpenSkill]
-    );
-    React32.useEffect(() => {
-      if (bodyRef.current) {
-        bodyRef.current.scrollTop = 0;
-      }
-    }, [layer.layerId, activeLang]);
-    const handleScrollToTop = () => {
-      if (bodyRef.current) {
-        bodyRef.current.scrollTop = 0;
-      }
-    };
-    const handleJumpToHeading = (headingIndex) => {
-      const container = bodyRef.current;
-      if (!container) return;
-      const target = container.querySelector(`[data-heading-idx="${headingIndex}"]`);
-      if (!target) return;
-      if (typeof target.scrollIntoView === "function") {
-        target.scrollIntoView({ block: "start" });
-      } else if (typeof target.offsetTop === "number") {
-        container.scrollTop = Math.max(0, target.offsetTop - 8);
-      }
-    };
-    const backLabel = stackDepth > 1 ? locale === "zh" ? "返回上一层" : "Back" : inFloat ? locale === "zh" ? "列表" : "List" : tr2("sd.close");
-    const triggerLabel = inFloat ? locale === "zh" ? `派发 /${layer.skillName}` : `Dispatch /${layer.skillName}` : tr2("sd.injectChat");
-    return /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(
-      "section",
-      {
-        className: inFloat ? "ms-skills-reader is-in-float" : "ms-skills-reader ms-pixel-card",
-        "data-testid": "skill-detail-reader",
-        "data-skill-name": layer.skillName,
-        "data-phase": layer.phase,
-        "data-in-float": inFloat ? "true" : void 0,
-        "aria-label": `/${layer.skillName}`,
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("header", { className: "ms-skills-reader-top", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost is-sm",
-                "data-testid": "skill-detail-back",
-                onClick: onClose,
-                children: [
-                  (inFloat || stackDepth > 1) && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(Icon, { name: "arrow-left", size: 14 }),
-                  /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { children: backLabel })
-                ]
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("strong", { className: "ms-skills-reader-title", "data-testid": "skill-detail-title", children: [
-              "/",
-              layer.skillName
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-              "span",
-              {
-                className: "ms-pixel-badge ms-skills-stack-badge",
-                "data-testid": "skill-stack-depth",
-                "data-stack-depth": String(stackDepth),
-                "data-stack-max": String(SKILL_STACK_MAX),
-                children: tr2("sd.stack", { n: String(stackDepth), m: String(SKILL_STACK_MAX) })
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "ms-skills-spacer" }),
-            canToggleLang && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-              "button",
-              {
-                type: "button",
-                className: `ms-btn is-sm ${activeLang === "zh" ? "is-active" : ""}`,
-                "data-testid": "skill-lang-toggle",
-                "data-body-lang": activeLang,
-                "aria-pressed": activeLang === "zh",
-                onClick: onToggleLang,
-                children: activeLang === "en" ? tr2("sd.toZh") : tr2("sd.toEn")
-              }
-            ),
-            inFloat && onCloseFloat && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost is-icon is-sm",
-                "data-testid": "quick-skill-close-btn",
-                "aria-label": locale === "zh" ? "关闭" : "Close",
-                title: locale === "zh" ? "关闭" : "Close",
-                onClick: onCloseFloat,
-                children: /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(Icon, { name: "x" })
-              }
-            )
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(
-            "div",
-            {
-              ref: bodyRef,
-              className: "ms-skills-reader-body",
-              "data-testid": "skill-detail-body",
-              children: [
-                layer.phase === "loading" && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("div", { className: "ms-loading", "data-testid": "skill-detail-loading", children: tr2("sd.fetch") }),
-                layer.phase === "error" && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "ms-error-card", role: "alert", "data-testid": "skill-detail-error", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "ms-muted-text ms-skills-error-desc", children: layer.errorMessage || tr2("sd.fail") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "ms-action-row", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-                      "button",
-                      {
-                        type: "button",
-                        className: "ms-btn is-primary",
-                        "data-testid": "skill-detail-retry",
-                        onClick: onRetry,
-                        children: tr2("sd.retry")
-                      }
-                    ),
-                    /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-                      "button",
-                      {
-                        type: "button",
-                        className: "ms-btn",
-                        "data-testid": "skill-detail-error-close",
-                        onClick: onClose,
-                        children: tr2("sd.dismiss")
-                      }
-                    )
-                  ] })
-                ] }),
-                layer.phase === "ready" && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(import_jsx_runtime35.Fragment, { children: [
-                  headings.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(
-                    "details",
-                    {
-                      className: "ms-skills-toc",
-                      "data-testid": "skill-detail-toc",
-                      children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-                          "summary",
-                          {
-                            className: "ms-skills-toc-summary",
-                            "data-testid": "skill-detail-toc-summary",
-                            children: tr2("sd.tocCount", { n: headings.length })
-                          }
-                        ),
-                        /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("nav", { className: "ms-skills-toc-list", "aria-label": tr2("sd.toc"), children: headings.map((heading) => /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(
-                          "button",
-                          {
-                            type: "button",
-                            className: "ms-skills-toc-item",
-                            "data-testid": `skill-toc-item-${heading.index}`,
-                            "data-heading-level": String(heading.level),
-                            onClick: () => handleJumpToHeading(heading.index),
-                            children: [
-                              /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("span", { className: "ms-pixel-num ms-skills-toc-num", children: [
-                                heading.index + 1,
-                                "."
-                              ] }),
-                              /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { children: heading.text })
-                            ]
-                          },
-                          heading.id
-                        )) })
-                      ]
-                    }
-                  ),
-                  renderedMarkdown
-                ] })
-              ]
-            }
-          ),
-          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("footer", { className: "ms-skills-reader-bot", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "skill-copy-path",
-                disabled: !copyPath,
-                title: copyPath ?? void 0,
-                onClick: () => void onCopyPath(),
-                children: layer.copied ? tr2("sd.copied") : tr2("sd.copyPath")
-              }
-            ),
-            onOpenInEditor && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "skill-open-in-editor",
-                onClick: onOpenInEditor,
-                children: tr2("sd.openInEditor")
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost",
-                "data-testid": "skill-scroll-top",
-                onClick: handleScrollToTop,
-                children: tr2("sd.top")
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "ms-skills-spacer" }),
-            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-primary",
-                "data-testid": "skill-detail-trigger",
-                onClick: () => onTrigger(layer.skillName),
-                children: triggerLabel
-              }
-            )
-          ] })
-        ]
-      }
-    );
-  }
-
-  // packages/mattpocock-deck/src/panel/features/skills/SkillsList.tsx
-  var React33 = __toESM(require_react());
-  var import_jsx_runtime36 = __toESM(require_jsx_runtime());
-  var STATE_BADGE_KEY = {
-    outdated: "sd.state.outdated",
-    conflict: "sd.state.conflict",
-    "symlink-blocked": "sd.state.symlinkBlocked"
-  };
-  var FILTER_OPTIONS = [
-    { key: "all", labelKey: "sd.imp.all" },
-    { key: "core", labelKey: "sd.imp.core", tipKey: "sd.imp.coreTip" },
-    { key: "common", labelKey: "sd.imp.common", tipKey: "sd.imp.commonTip" },
-    { key: "rare", labelKey: "sd.imp.rare", tipKey: "sd.imp.rareTip" }
-  ];
-  function SkillsList({
-    items,
-    locale,
-    tr: tr2,
-    loading,
-    error,
-    onReload,
-    onOpenDetail,
-    onTrigger
-  }) {
-    const [searchQuery, setSearchQuery] = React33.useState("");
-    const [importanceFilter, setImportanceFilter] = React33.useState("all");
-    const filteredItems = React33.useMemo(() => {
-      const q = searchQuery.trim().toLowerCase();
-      return items.filter((item) => {
-        if (importanceFilter !== "all" && item.importance !== importanceFilter) return false;
-        if (!q) return true;
-        const desc = tr2(`skilldesc.${item.name}`).toLowerCase();
-        return item.name.toLowerCase().includes(q) || `/${item.name.toLowerCase()}`.includes(q) || desc.includes(q);
-      });
-    }, [importanceFilter, items, searchQuery, tr2]);
-    const resetFilters = () => {
-      setSearchQuery("");
-      setImportanceFilter("all");
-    };
-    return /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)(
-      "div",
-      {
-        className: "ms-skills-list-wrap",
-        "data-testid": "skills-list-view",
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "ms-skills-list-header", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("span", { className: "ms-skills-list-title", children: [
-              tr2("sd.listTitle"),
-              error && /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-pixel-badge ms-skills-stale-badge", "data-testid": "skills-stale-badge", children: tr2("skills.staleResult") })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)(
-              "div",
-              {
-                className: "ms-skills-legend",
-                "aria-label": locale === "zh" ? "重要程度图例" : "Importance legend",
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("span", { className: "ms-skills-legend-item", title: tr2("sd.imp.coreTip"), children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skills-dot", "data-importance": "core", "aria-hidden": "true" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { children: tr2("sd.imp.core") })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("span", { className: "ms-skills-legend-item", title: tr2("sd.imp.commonTip"), children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skills-dot", "data-importance": "common", "aria-hidden": "true" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { children: tr2("sd.imp.common") })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("span", { className: "ms-skills-legend-item", title: tr2("sd.imp.rareTip"), children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skills-dot", "data-importance": "rare", "aria-hidden": "true" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { children: tr2("sd.imp.rare") })
-                  ] }),
-                  /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("span", { className: "ms-skills-legend-item", title: tr2("sd.imp.starTip"), children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skills-star", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(Icon, { name: "star", size: 12 }) }),
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { children: tr2("sd.imp.star") })
-                  ] })
-                ]
-              }
-            )
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "ms-skills-toolbar", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-              "input",
-              {
-                type: "text",
-                className: "ms-path-input ms-skills-search-input",
-                "data-testid": "skills-search-input",
-                "aria-label": tr2("sd.searchAria"),
-                value: searchQuery,
-                onChange: (e) => setSearchQuery(e.target.value),
-                placeholder: tr2("sd.searchPlaceholder")
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-              "div",
-              {
-                className: "ms-segmented-group ms-skills-imp-filter",
-                role: "group",
-                "aria-label": locale === "zh" ? "按重要程度筛选技能" : "Filter skills by importance",
-                children: FILTER_OPTIONS.map((opt) => {
-                  const active = importanceFilter === opt.key;
-                  return /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-                    "button",
-                    {
-                      type: "button",
-                      className: `ms-seg-btn ${active ? "is-active" : ""}`,
-                      "data-testid": `skills-imp-filter-${opt.key}`,
-                      "aria-pressed": active,
-                      title: opt.tipKey ? tr2(opt.tipKey) : void 0,
-                      onClick: () => setImportanceFilter(opt.key),
-                      children: tr2(opt.labelKey)
-                    },
-                    opt.key
-                  );
-                })
-              }
-            )
-          ] }),
-          error && /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-            Callout,
-            {
-              tone: "danger",
-              title: tr2("skills.loadErrorTitle"),
-              className: "ms-skills-list-error",
-              testId: "skills-list-error",
-              action: { label: tr2("sd.retry"), onAction: onReload, testId: "skills-list-retry" },
-              children: /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("details", { className: "ms-skills-error-details", "data-testid": "skills-error-details", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("summary", { children: tr2("skills.errorDetails") }),
-                /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skills-error-text", children: error })
-              ] })
-            }
-          ),
-          filteredItems.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "ms-empty-state ms-skills-empty-filter", "data-testid": "skills-empty-filter", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skills-empty-icon", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(Icon, { name: "search-x", size: 16 }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("strong", { className: "ms-skills-empty-title", children: tr2("skills.emptyFilterTitle") }),
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("p", { className: "ms-muted-text ms-skills-empty-text", children: tr2("skills.emptyFilterDesc") }),
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-primary",
-                "data-testid": "skills-reset-filter-btn",
-                onClick: resetFilters,
-                children: tr2("sd.resetFilter")
-              }
-            )
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-            "div",
-            {
-              className: "ms-skills-rows",
-              role: "list",
-              "data-testid": "skills-list-rows",
-              children: filteredItems.map((item) => /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)(
-                "div",
-                {
-                  role: "listitem",
-                  className: `ms-skills-row${item.recommended ? " is-recommended" : ""}`,
-                  "data-testid": `skill-row-${item.name}`,
-                  "data-skill-name": item.name,
-                  "data-importance": item.importance,
-                  "data-installed": item.installed ? "true" : "false",
-                  "data-status": item.status,
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "ms-skills-row-main", children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-                        "span",
-                        {
-                          className: "ms-skills-dot ms-skills-row-dot",
-                          "data-importance": item.importance,
-                          "aria-hidden": "true"
-                        }
-                      ),
-                      /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "ms-skills-row-text", children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "ms-skills-row-name", children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("span", { children: [
-                            "/",
-                            item.name
-                          ] }),
-                          item.recommended && /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skills-star", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(Icon, { name: "star", size: 12 }) }),
-                          item.status === "missing" && /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-                            "span",
-                            {
-                              className: "ms-pixel-badge ms-skills-uninstalled-badge",
-                              "data-testid": `skill-uninstalled-badge-${item.name}`,
-                              children: tr2("sd.uninstalled")
-                            }
-                          ),
-                          item.status !== "missing" && item.status !== "ready" && /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)(
-                            "span",
-                            {
-                              className: `ms-pixel-badge ms-skills-state-badge is-${item.status}`,
-                              "data-testid": `skill-state-badge-${item.name}`,
-                              title: item.status === "conflict" && item.diffFiles.length > 0 ? item.diffFiles.join(", ") : void 0,
-                              children: [
-                                /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: `ms-badge-dot is-${item.status}`, "aria-hidden": "true" }),
-                                tr2(STATE_BADGE_KEY[item.status])
-                              ]
-                            }
-                          )
-                        ] }),
-                        /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("div", { className: "ms-skills-row-desc ms-muted-text", children: tr2(`skilldesc.${item.name}`) })
-                      ] })
-                    ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "ms-skills-row-actions", children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-                        "button",
-                        {
-                          type: "button",
-                          className: "ms-btn is-ghost",
-                          "data-testid": `skill-detail-btn-${item.name}`,
-                          onClick: () => onOpenDetail(item.name),
-                          children: tr2("sd.detailBtn")
-                        }
-                      ),
-                      /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)(
-                        "button",
-                        {
-                          type: "button",
-                          className: "ms-btn is-outline ms-skill-trigger-btn",
-                          "data-testid": `skill-trigger-btn-${item.name}`,
-                          title: locale === "zh" ? `运行 /${item.name}` : `Run /${item.name}`,
-                          disabled: Boolean(error),
-                          onClick: () => onTrigger(item.name),
-                          children: [
-                            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(Icon, { name: "play", size: 16 }),
-                            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skill-short", children: locale === "zh" ? "运行" : "Run" }),
-                            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { className: "ms-skill-long", children: `/${item.name}` })
-                          ]
-                        }
-                      )
-                    ] })
-                  ]
-                },
-                item.name
-              ))
-            }
-          )
-        ]
-      }
-    );
-  }
-
-  // packages/mattpocock-deck/src/panel/features/skills/useSkillsController.ts
-  var React34 = __toESM(require_react());
-  function useSkillsController({
-    api,
-    store,
-    locale,
-    tr: tr2,
-    activeCwd,
-    flashToast,
-    deliverPrompt
-  }) {
-    const skillLangPref = useClientStore(store, (state) => state.view.prefsEntries[PREF_KEY_SKILL_LANG]);
-    const skillLang = parseSkillLangPref(skillLangPref);
-    const [catalog, setCatalog] = React34.useState(() => mergeSkillCatalog(null));
-    const [listLoading, setListLoading] = React34.useState(false);
-    const [listError, setListError] = React34.useState(null);
-    const [stack, setStack] = React34.useState([]);
-    const mountedRef = React34.useRef(true);
-    const activeCwdRef = React34.useRef(activeCwd);
-    activeCwdRef.current = activeCwd;
-    const stackRef = React34.useRef(stack);
-    stackRef.current = stack;
-    const listSeqRef = React34.useRef(0);
-    const docSeqRef = React34.useRef(0);
-    const layerSeqRef = React34.useRef(0);
-    const docCacheRef = React34.useRef(/* @__PURE__ */ new Map());
-    const copyTimerRef = React34.useRef(null);
-    const prevCwdRef = React34.useRef(activeCwd);
-    const clearCopyTimer = React34.useCallback(() => {
-      if (copyTimerRef.current !== null) {
-        globalThis.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    }, []);
-    React34.useEffect(() => {
-      mountedRef.current = true;
-      return () => {
-        mountedRef.current = false;
-        clearCopyTimer();
-        api.abortDomain("skills-list");
-        api.abortDomain("skills-read-doc");
-      };
-    }, [api, clearCopyTimer]);
-    const reloadList = React34.useCallback(async () => {
-      const reqCwd = activeCwdRef.current;
-      const seq = ++listSeqRef.current;
-      const epoch = api.getSwitchEpoch();
-      setListLoading(true);
-      setListError(null);
-      const res = await api.call(
-        "deck.skills.list",
-        // The skill language is a preference of its own (spec §5.6): switching the interface locale never changes it.
-        // Unset → omit `lang`, the worker infers it from what is installed.
-        { ...reqCwd ? { cwd: reqCwd } : {}, ...skillLang ? { lang: skillLang } : {} },
-        {
-          epoch,
-          workspaceScoped: Boolean(reqCwd),
-          domain: "skills-list",
-          abortPreviousInDomain: true
-        }
-      );
-      if (!mountedRef.current || reqCwd !== activeCwdRef.current || seq !== listSeqRef.current) return;
-      setListLoading(false);
-      if (isStaleOrAborted2(res)) return;
-      if (!res.ok) {
-        setListError(res.error.message);
-        return;
-      }
-      setCatalog(mergeSkillCatalog(res.data.skills));
-    }, [api, skillLang]);
-    React34.useEffect(() => {
-      if (prevCwdRef.current !== activeCwd) {
-        prevCwdRef.current = activeCwd;
-        docSeqRef.current += 1;
-        api.abortDomain("skills-read-doc");
-        clearCopyTimer();
-        setStack([]);
-      }
-      void reloadList();
-    }, [activeCwd, api, clearCopyTimer, reloadList]);
-    const fetchSkillDoc = React34.useCallback(
-      async (layerId, skillName, reqCwd) => {
-        const seq = ++docSeqRef.current;
-        const epoch = api.getSwitchEpoch();
-        const res = await api.call(
-          "deck.skills.readDoc",
-          {
-            skillName,
-            ...reqCwd ? { cwd: reqCwd } : {},
-            lang: "both"
-          },
-          {
-            epoch,
-            workspaceScoped: Boolean(reqCwd),
-            domain: "skills-read-doc",
-            abortPreviousInDomain: true
-          }
-        );
-        if (!mountedRef.current || reqCwd !== activeCwdRef.current || seq !== docSeqRef.current) return;
-        if (isStaleOrAborted2(res)) return;
-        if (!res.ok) {
-          setStack(
-            (prev) => updateSkillLayerById(prev, layerId, (cur) => ({
-              ...cur,
-              phase: "error",
-              errorMessage: res.error.message
-            }))
-          );
-          return;
-        }
-        const en = typeof res.data.en === "string" && res.data.en.trim() ? res.data.en : null;
-        const zh = typeof res.data.zh === "string" && res.data.zh.trim() ? res.data.zh : null;
-        const docPath = typeof res.data.path === "string" && res.data.path.trim() ? res.data.path.trim() : null;
-        const pathZh = typeof res.data.pathZh === "string" && res.data.pathZh.trim() ? res.data.pathZh.trim() : null;
-        if (!en && !zh) {
-          setStack(
-            (prev) => updateSkillLayerById(prev, layerId, (cur) => ({
-              ...cur,
-              phase: "error",
-              errorMessage: tr2("sd.fail")
-            }))
-          );
-          return;
-        }
-        const payload = {
-          skillName,
-          en,
-          zh,
-          path: docPath,
-          pathZh
-        };
-        docCacheRef.current.set(`${reqCwd}::${skillName}`, payload);
-        setStack(
-          (prev) => updateSkillLayerById(prev, layerId, (cur) => ({
-            ...cur,
-            phase: "ready",
-            bodyLang: en ? "en" : "zh",
-            en,
-            zh,
-            path: docPath,
-            pathZh,
-            errorMessage: null
-          }))
-        );
-      },
-      [api, tr2]
-    );
-    const openSkill = React34.useCallback(
-      (skillName) => {
-        const cleanName = String(skillName || "").trim();
-        if (!cleanName) return;
-        const currentStack = stackRef.current;
-        const top = currentStack[currentStack.length - 1];
-        if (top && top.skillName === cleanName && top.phase !== "error") {
-          return;
-        }
-        const reqCwd = activeCwdRef.current;
-        const layerId = ++layerSeqRef.current;
-        const cached = docCacheRef.current.get(`${reqCwd}::${cleanName}`);
-        if (cached) {
-          const readyLayer = {
-            layerId,
-            skillName: cleanName,
-            phase: "ready",
-            bodyLang: cached.en ? "en" : "zh",
-            en: cached.en,
-            zh: cached.zh,
-            path: cached.path,
-            pathZh: cached.pathZh,
-            errorMessage: null,
-            copied: false
-          };
-          setStack((prev) => pushSkillLayer(prev, readyLayer, SKILL_STACK_MAX));
-          return;
-        }
-        const loadingLayer = {
-          layerId,
-          skillName: cleanName,
-          phase: "loading",
-          bodyLang: "en",
-          en: null,
-          zh: null,
-          path: null,
-          pathZh: null,
-          errorMessage: null,
-          copied: false
-        };
-        setStack((prev) => pushSkillLayer(prev, loadingLayer, SKILL_STACK_MAX));
-        void fetchSkillDoc(layerId, cleanName, reqCwd);
-      },
-      [fetchSkillDoc]
-    );
-    const closeTopLayer = React34.useCallback(() => {
-      clearCopyTimer();
-      docSeqRef.current += 1;
-      api.abortDomain("skills-read-doc");
-      setStack((prev) => popSkillLayer(prev));
-    }, [api, clearCopyTimer]);
-    const retryActiveLayer = React34.useCallback(() => {
-      const currentStack = stackRef.current;
-      const top = currentStack[currentStack.length - 1];
-      if (!top) return;
-      const reqCwd = activeCwdRef.current;
-      docCacheRef.current.delete(`${reqCwd}::${top.skillName}`);
-      setStack(
-        (prev) => updateSkillLayerById(prev, top.layerId, (cur) => ({
-          ...cur,
-          phase: "loading",
-          errorMessage: null,
-          copied: false
-        }))
-      );
-      void fetchSkillDoc(top.layerId, top.skillName, reqCwd);
-    }, [fetchSkillDoc]);
-    const toggleBodyLang = React34.useCallback(() => {
-      const currentStack = stackRef.current;
-      const top = currentStack[currentStack.length - 1];
-      if (!top || top.phase !== "ready" || !top.zh || !top.en) return;
-      clearCopyTimer();
-      setStack(
-        (prev) => updateSkillLayerById(prev, top.layerId, (cur) => ({
-          ...cur,
-          bodyLang: cur.bodyLang === "en" ? "zh" : "en",
-          copied: false
-        }))
-      );
-    }, [clearCopyTimer]);
-    const copyActivePath = React34.useCallback(async () => {
-      const currentStack = stackRef.current;
-      const top = currentStack[currentStack.length - 1];
-      const targetPath = resolveActiveCopyPath(top ?? null);
-      if (!top || !targetPath) return;
-      const outcome = await copyTextSafely2(targetPath);
-      if (!mountedRef.current) return;
-      clearCopyTimer();
-      setStack(
-        (prev) => updateSkillLayerById(prev, top.layerId, (cur) => ({
-          ...cur,
-          copied: true
-        }))
-      );
-      copyTimerRef.current = globalThis.setTimeout(() => {
-        copyTimerRef.current = null;
-        if (!mountedRef.current) return;
-        setStack(
-          (prev) => updateSkillLayerById(prev, top.layerId, (cur) => ({
-            ...cur,
-            copied: false
-          }))
-        );
-      }, SKILL_DETAIL_COPIED_FLASH_MS);
-      if (outcome.copied) {
-        flashToast(tr2("sd.copied"));
-      } else {
-        flashToast(locale === "zh" ? `路径：${targetPath}` : `Path: ${targetPath}`, "warning");
-      }
-    }, [clearCopyTimer, flashToast, locale, tr2]);
-    const triggerSkill = React34.useCallback(
-      async (skillName) => {
-        const cmd = `/${String(skillName || "").trim()}`;
-        if (cmd === "/") return;
-        await deliverPrompt(cmd, { label: cmd });
-      },
-      [deliverPrompt]
-    );
-    const activeLayer = stack.length > 0 ? stack[stack.length - 1] : null;
-    return {
-      catalog,
-      listLoading,
-      listError,
-      stack,
-      activeLayer,
-      reloadList,
-      openSkill,
-      closeTopLayer,
-      retryActiveLayer,
-      toggleBodyLang,
-      copyActivePath,
-      triggerSkill
-    };
-  }
-
-  // packages/mattpocock-deck/src/panel/features/skills/index.tsx
-  var import_jsx_runtime37 = __toESM(require_jsx_runtime());
-  function SkillsFeature({
-    store,
-    api,
-    host,
-    locale,
-    tr: tr2,
-    activeCwd,
-    flashToast,
-    deliverPrompt
-  }) {
-    const ctrl = useSkillsController({
-      api,
-      store,
-      locale,
-      tr: tr2,
-      activeCwd,
-      flashToast,
-      deliverPrompt
-    });
-    const detailOpen = ctrl.activeLayer !== null;
-    const handleOpenExternalUrl = React35.useCallback((url) => {
-      host.openExternal(url);
-    }, [host]);
-    const activeDocPath = ctrl.activeLayer && ctrl.activeLayer.phase === "ready" ? ctrl.activeLayer.path : null;
-    const openInEditorDoc = activeDocPath && workspaceSkillDocRelativePath(activeCwd, activeDocPath) ? activeDocPath : null;
-    const handleOpenInEditor = React35.useCallback(() => {
-      if (openInEditorDoc) host.openFile(openInEditorDoc);
-    }, [host, openInEditorDoc]);
-    return /* @__PURE__ */ (0, import_jsx_runtime37.jsxs)(
-      "section",
-      {
-        className: `ms-skills-root${detailOpen ? " is-detail-open" : ""}`,
-        "data-feature-tab": "skills",
-        "aria-label": tr2("panel.tabSkills"),
-        children: [
-          !detailOpen && /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
-            Callout,
-            {
-              tone: "info",
-              icon: null,
-              compact: true,
-              className: "ms-skills-rec-callout",
-              testId: "skills-recommended-bar",
-              actions: /* @__PURE__ */ (0, import_jsx_runtime37.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn is-ghost ms-skills-rec-link",
-                  "data-testid": "skill-rec-ask-matt",
-                  onClick: () => ctrl.openSkill(RECOMMENDED_SKILL_NAME),
-                  children: [
-                    "/",
-                    RECOMMENDED_SKILL_NAME
-                  ]
-                }
-              ),
-              children: /* @__PURE__ */ (0, import_jsx_runtime37.jsx)("span", { "data-testid": "skills-recommended-title", children: tr2("skill.generic") })
-            }
-          ),
-          ctrl.activeLayer ? /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
-            SkillDetailReader,
-            {
-              layer: ctrl.activeLayer,
-              stackDepth: ctrl.stack.length,
-              locale,
-              tr: tr2,
-              onClose: ctrl.closeTopLayer,
-              onRetry: ctrl.retryActiveLayer,
-              onToggleLang: ctrl.toggleBodyLang,
-              onCopyPath: ctrl.copyActivePath,
-              onOpenInEditor: openInEditorDoc ? handleOpenInEditor : void 0,
-              onTrigger: ctrl.triggerSkill,
-              onOpenSkill: ctrl.openSkill,
-              onOpenExternalUrl: handleOpenExternalUrl
-            }
-          ) : /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
-            SkillsList,
-            {
-              items: ctrl.catalog,
-              locale,
-              tr: tr2,
-              loading: ctrl.listLoading,
-              error: ctrl.listError,
-              onReload: () => void ctrl.reloadList(),
-              onOpenDetail: ctrl.openSkill,
-              onTrigger: (name) => void ctrl.triggerSkill(name)
-            }
-          )
-        ]
-      }
-    );
-  }
-  var skills_default = SkillsFeature;
-
   // packages/mattpocock-deck/src/panel/features/skills/skill-install.tsx
-  var React36 = __toESM(require_react());
-  var import_jsx_runtime38 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime35 = __toESM(require_jsx_runtime());
   var INSTALL_TIMEOUT_MS = 6e4;
   var MAX_NAMES_SHOWN = 3;
   var SKILL_COPY_FLASH_MS = 2e3;
   function usePrefSkillLang(store) {
-    const subscribe = React36.useCallback((onChange) => store ? store.subscribe(onChange) : () => {
+    const subscribe = React30.useCallback((onChange) => store ? store.subscribe(onChange) : () => {
     }, [store]);
-    const getSnapshot = React36.useCallback(
+    const getSnapshot = React30.useCallback(
       () => store ? parseSkillLangPref(store.getState().view.prefsEntries[PREF_KEY_SKILL_LANG]) : null,
       [store]
     );
-    return React36.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+    return React30.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   }
   function readSkillItems(raw) {
     const source = raw?.skills;
@@ -30662,6 +31679,16 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   }
   function formatAgentStatusBadge(agent, isZh) {
     if (agent.strategy === "manual-config") {
+      if (agent.hermesConfigState === "configured") {
+        if (agent.readyCount >= agent.totalCount && agent.missingCount === 0) {
+          return { text: `${agent.agentId} · ${agent.readyCount}/${agent.totalCount}`, tone: "is-ready" };
+        }
+        const pending = Math.max(agent.missingCount, agent.totalCount - agent.readyCount);
+        return {
+          text: `${agent.agentId} · ${isZh ? `待同步 ${pending}` : `${pending} to sync`}`,
+          tone: "is-pending"
+        };
+      }
       return { text: `${agent.agentId} · ${isZh ? "需手动配置" : "Manual config"}`, tone: "is-info" };
     }
     if (agent.strategy === "reads-canonical") {
@@ -30747,49 +31774,52 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       0
     );
   }
-  function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onInstalled, store }) {
+  function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onInstalled, store, defaultOpen = false }) {
     const isZh = locale !== "en";
     const t = (zh, en) => isZh ? zh : en;
-    const [open, setOpen] = React36.useState(false);
-    const [items, setItems] = React36.useState([]);
+    const [open, setOpen] = React30.useState(defaultOpen);
+    React30.useEffect(() => {
+      if (defaultOpen) setOpen(true);
+    }, [defaultOpen]);
+    const [items, setItems] = React30.useState([]);
     const prefLang = usePrefSkillLang(store);
-    const [inferredLang, setInferredLang] = React36.useState(null);
+    const [inferredLang, setInferredLang] = React30.useState(null);
     const skillLang = prefLang ?? inferredLang;
-    const [targets, setTargets] = React36.useState(null);
-    const [loadError, setLoadError] = React36.useState(null);
-    const [selected, setSelected] = React36.useState(() => /* @__PURE__ */ new Set());
-    const [targetId, setTargetId] = React36.useState(null);
-    const [phase, setPhase] = React36.useState("pick");
-    const [report, setReport] = React36.useState(null);
-    const [installError, setInstallError] = React36.useState(null);
-    const [confirmFor, setConfirmFor] = React36.useState(null);
-    const [kept, setKept] = React36.useState(() => /* @__PURE__ */ new Set());
-    const [copyNotice, setCopyNotice] = React36.useState(null);
-    const [launchingSession, setLaunchingSession] = React36.useState(false);
-    const listSeqRef = React36.useRef(0);
-    const targetsSeqRef = React36.useRef(0);
-    const skillLangRef = React36.useRef(skillLang);
+    const [targets, setTargets] = React30.useState(null);
+    const [loadError, setLoadError] = React30.useState(null);
+    const [selected, setSelected] = React30.useState(() => /* @__PURE__ */ new Set());
+    const [targetId, setTargetId] = React30.useState(null);
+    const [phase, setPhase] = React30.useState("pick");
+    const [report, setReport] = React30.useState(null);
+    const [installError, setInstallError] = React30.useState(null);
+    const [confirmFor, setConfirmFor] = React30.useState(null);
+    const [kept, setKept] = React30.useState(() => /* @__PURE__ */ new Set());
+    const [copyNotice, setCopyNotice] = React30.useState(null);
+    const [launchingSession, setLaunchingSession] = React30.useState(false);
+    const listSeqRef = React30.useRef(0);
+    const targetsSeqRef = React30.useRef(0);
+    const skillLangRef = React30.useRef(skillLang);
     skillLangRef.current = skillLang;
-    const cancelConfirmRef = React36.useRef(null);
-    const returnFocusRef = React36.useRef(null);
-    const onInstalledRef = React36.useRef(onInstalled);
+    const cancelConfirmRef = React30.useRef(null);
+    const returnFocusRef = React30.useRef(null);
+    const onInstalledRef = React30.useRef(onInstalled);
     onInstalledRef.current = onInstalled;
-    const byName = React36.useMemo(() => new Map(items.map((item) => [item.name, item])), [items]);
-    const pending = React36.useMemo(
+    const byName = React30.useMemo(() => new Map(items.map((item) => [item.name, item])), [items]);
+    const pending = React30.useMemo(
       () => items.filter((item) => item.status === "missing" || item.status === "outdated" || targetId === "global-shared" && item.needsSync === true).map((item) => item.name),
       [items, targetId]
     );
     const missingCount = items.filter((item) => item.status === "missing").length;
     const outdatedCount = items.filter((item) => item.status === "outdated").length;
     const needsSyncCount = targetId === "global-shared" ? items.filter((item) => item.status === "ready" && item.needsSync === true).length : 0;
-    const conflicts = React36.useMemo(() => items.filter((item) => item.status === "conflict" && !kept.has(item.name)), [items, kept]);
-    const blocked = React36.useMemo(() => items.filter((item) => item.status === "symlink-blocked"), [items]);
-    const selectedNames = React36.useMemo(() => pending.filter((name) => selected.has(name)), [pending, selected]);
+    const conflicts = React30.useMemo(() => items.filter((item) => item.status === "conflict" && !kept.has(item.name)), [items, kept]);
+    const blocked = React30.useMemo(() => items.filter((item) => item.status === "symlink-blocked"), [items]);
+    const selectedNames = React30.useMemo(() => pending.filter((name) => selected.has(name)), [pending, selected]);
     const target = targets?.targets.find((entry) => entry.id === targetId) ?? null;
     const confirmItem = confirmFor ? byName.get(confirmFor) ?? null : null;
-    const activeTargetIdRef = React36.useRef(targetId);
+    const activeTargetIdRef = React30.useRef(targetId);
     activeTargetIdRef.current = targetId;
-    const reloadList = React36.useCallback((overrideTargetId) => {
+    const reloadList = React30.useCallback((overrideTargetId) => {
       const seq = ++listSeqRef.current;
       const lang = skillLangRef.current;
       const effectiveTarget = overrideTargetId !== void 0 ? overrideTargetId : activeTargetIdRef.current;
@@ -30823,17 +31853,17 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
         if (seq === listSeqRef.current) setItems([]);
       });
     }, [activeCwd, api, open]);
-    React36.useEffect(() => {
+    React30.useEffect(() => {
       reloadList(open ? targetId : null);
     }, [open, targetId, reloadList]);
-    React36.useEffect(() => {
+    React30.useEffect(() => {
       setSelected(/* @__PURE__ */ new Set());
       setPhase("pick");
       setReport(null);
       setInstallError(null);
       setKept(/* @__PURE__ */ new Set());
     }, [activeCwd]);
-    const loadTargets = React36.useCallback(() => {
+    const loadTargets = React30.useCallback(() => {
       const seq = ++targetsSeqRef.current;
       setLoadError(null);
       rpc.invoke("deck.skills.targets", activeCwd ? { cwd: activeCwd } : {}).then(
@@ -30850,11 +31880,11 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
         }
       );
     }, [activeCwd, rpc]);
-    React36.useEffect(() => {
+    React30.useEffect(() => {
       if (!open) return;
       loadTargets();
     }, [open, loadTargets]);
-    React36.useEffect(() => {
+    React30.useEffect(() => {
       if (phase === "confirm") cancelConfirmRef.current?.focus();
       else if (phase !== "installing" && returnFocusRef.current) {
         const pending2 = returnFocusRef.current;
@@ -30863,7 +31893,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
         node?.focus();
       }
     }, [phase]);
-    React36.useEffect(() => {
+    React30.useEffect(() => {
       if (phase !== "confirm") return;
       const handleKeyDown = (event) => {
         if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
@@ -31001,14 +32031,14 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       }
       return isZh ? `安装或更新 ${selectedNames.length} 个技能` : `Install or update ${selectedNames.length} skill(s)`;
     })();
-    const decisions = /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(import_jsx_runtime38.Fragment, { children: [
-      conflicts.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-field", "data-testid": "orca-skill-install-conflicts", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-field-label", children: isZh ? `${conflicts.length} 个技能与随包版本不同，默认保留本地：` : `${conflicts.length} skill(s) differ from the bundled copy and are kept as they are:` }),
-        /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("ul", { className: "orca-decision-list", children: conflicts.map((item) => /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("li", { className: "orca-decision", "data-testid": `orca-skill-install-conflict-${item.name}`, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("code", { className: "orca-path", children: item.path ?? `${target?.path ?? ""}/${item.name}` }),
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("span", { className: "orca-decision-actions", children: [
-            report && report.conflictSkills.includes(item.name) && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("button", { type: "button", className: "ms-btn", "data-testid": `orca-skill-install-conflict-keep-${item.name}`, onClick: () => keepLocal(item.name), children: t("保留本地", "Keep local") }),
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+    const decisions = /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(import_jsx_runtime35.Fragment, { children: [
+      conflicts.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-field", "data-testid": "orca-skill-install-conflicts", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-field-label", children: isZh ? `${conflicts.length} 个技能与随包版本不同，默认保留本地：` : `${conflicts.length} skill(s) differ from the bundled copy and are kept as they are:` }),
+        /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("ul", { className: "orca-decision-list", children: conflicts.map((item) => /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("li", { className: "orca-decision", "data-testid": `orca-skill-install-conflict-${item.name}`, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("code", { className: "orca-path", children: item.path ?? `${target?.path ?? ""}/${item.name}` }),
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("span", { className: "orca-decision-actions", children: [
+            report && report.conflictSkills.includes(item.name) && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("button", { type: "button", className: "ms-btn", "data-testid": `orca-skill-install-conflict-keep-${item.name}`, onClick: () => keepLocal(item.name), children: t("保留本地", "Keep local") }),
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
               "button",
               {
                 type: "button",
@@ -31022,23 +32052,23 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
           ] })
         ] }, item.name)) })
       ] }),
-      blocked.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-field", "data-testid": "orca-skill-install-blocked", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-field-label", children: t("检测到符号链接，安全起见已跳过：", "A symbolic link was found and the skill was skipped for safety:") }),
-        /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("ul", { className: "orca-decision-list", children: blocked.map((item) => /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("li", { className: "orca-decision", "data-testid": `orca-skill-install-blocked-${item.name}`, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("code", { className: "orca-path", children: `${target?.path ?? ""}/${item.name}` }),
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-decision-actions", children: /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("button", { type: "button", className: "ms-btn", "data-testid": `orca-skill-install-blocked-copy-${item.name}`, onClick: () => void copyBlockedPath(item.name), children: t("复制目录路径", "Copy folder path") }) })
+      blocked.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-field", "data-testid": "orca-skill-install-blocked", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-field-label", children: t("检测到符号链接，安全起见已跳过：", "A symbolic link was found and the skill was skipped for safety:") }),
+        /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("ul", { className: "orca-decision-list", children: blocked.map((item) => /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("li", { className: "orca-decision", "data-testid": `orca-skill-install-blocked-${item.name}`, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("code", { className: "orca-path", children: `${target?.path ?? ""}/${item.name}` }),
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-decision-actions", children: /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("button", { type: "button", className: "ms-btn", "data-testid": `orca-skill-install-blocked-copy-${item.name}`, onClick: () => void copyBlockedPath(item.name), children: t("复制目录路径", "Copy folder path") }) })
         ] }, item.name)) }),
-        copyNotice && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-field-hint", role: "status", children: copyNotice })
+        copyNotice && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-field-hint", role: "status", children: copyNotice })
       ] })
     ] });
-    return /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-skill-install", "data-testid": "orca-skill-install", "data-open": open ? "true" : "false", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-skill-install", "data-testid": "orca-skill-install", "data-open": open ? "true" : "false", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
         Callout,
         {
           tone: "info",
           compact: true,
           className: "orca-skill-install-callout",
-          actions: /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+          actions: /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
             "button",
             {
               type: "button",
@@ -31052,21 +32082,21 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
           children: installText
         }
       ),
-      open && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-skill-install-panel", "data-testid": "orca-skill-install-panel", children: [
-        phase === "pick" && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(import_jsx_runtime38.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("p", { className: "orca-field-hint", children: t("把随插件提供的技能文件夹复制到下面的目录；缺失和待更新的技能一键安装，本地改过的技能会先问你。", "Copies the bundled skill folders into one of the directories below; missing and outdated skills install in one click, a locally modified skill asks first.") }),
-          loadError && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("p", { className: "orca-inline-error", role: "alert", "data-testid": "orca-skill-install-error", children: [
+      open && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-skill-install-panel", "data-testid": "orca-skill-install-panel", children: [
+        phase === "pick" && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(import_jsx_runtime35.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "orca-field-hint", children: t("把随插件提供的技能文件夹复制到下面的目录；缺失和待更新的技能一键安装，本地改过的技能会先问你。", "Copies the bundled skill folders into one of the directories below; missing and outdated skills install in one click, a locally modified skill asks first.") }),
+          loadError && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("p", { className: "orca-inline-error", role: "alert", "data-testid": "orca-skill-install-error", children: [
             t("无法读取候选目录：", "Could not load target directories: "),
             loadError
           ] }),
-          installError && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("p", { className: "orca-inline-error", role: "alert", "data-testid": "orca-skill-install-error", children: [
+          installError && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("p", { className: "orca-inline-error", role: "alert", "data-testid": "orca-skill-install-error", children: [
             t("安装失败：", "Install failed: "),
             installError
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-field", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-field-label", id: "orca-skill-install-lang-label", children: t("技能语言", "Skill language") }),
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "orca-choice-list orca-skill-install-lang", role: "radiogroup", "aria-labelledby": "orca-skill-install-lang-label", "data-testid": "orca-skill-install-lang", children: ["en", "zh"].map((lang) => /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("label", { className: `orca-choice${skillLang === lang ? " is-selected" : ""}`, "data-testid": `orca-skill-install-lang-${lang}`, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-field", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-field-label", id: "orca-skill-install-lang-label", children: t("技能语言", "Skill language") }),
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("div", { className: "orca-choice-list orca-skill-install-lang", role: "radiogroup", "aria-labelledby": "orca-skill-install-lang-label", "data-testid": "orca-skill-install-lang", children: ["en", "zh"].map((lang) => /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("label", { className: `orca-choice${skillLang === lang ? " is-selected" : ""}`, "data-testid": `orca-skill-install-lang-${lang}`, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
                 "input",
                 {
                   type: "radio",
@@ -31075,22 +32105,22 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                   onChange: () => changeSkillLang(lang)
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-choice-title", children: lang === "en" ? "English" : "中文" })
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-choice-title", children: lang === "en" ? "English" : "中文" })
             ] }, lang)) }),
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("p", { className: "orca-field-hint", children: t("与界面语言无关。切换后，已安装的技能会标记为待更新，再用“安装或更新”替换。", 'Independent of the interface language. After switching, installed skills are marked outdated; use "Install or update" to replace them.') })
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "orca-field-hint", children: t("与界面语言无关。切换后，已安装的技能会标记为待更新，再用“安装或更新”替换。", 'Independent of the interface language. After switching, installed skills are marked outdated; use "Install or update" to replace them.') })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-field", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-field-label", children: t("安装到", "Install into") }),
-            (targets?.targets ?? []).length === 0 && !loadError ? /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-field-hint", children: t("正在读取候选目录…", "Loading target directories…") }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "orca-choice-list", role: "radiogroup", "aria-label": t("安装目录", "Install directory"), children: (targets?.targets ?? []).map((entry) => {
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-field", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-field-label", children: t("安装到", "Install into") }),
+            (targets?.targets ?? []).length === 0 && !loadError ? /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-field-hint", children: t("正在读取候选目录…", "Loading target directories…") }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("div", { className: "orca-choice-list", role: "radiogroup", "aria-label": t("安装目录", "Install directory"), children: (targets?.targets ?? []).map((entry) => {
               const displayLabel = entry.id === "global-shared" ? t("共享目录 + 同步已安装 Agent", "Shared root + sync installed agents") : entry.label;
-              return /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
+              return /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(
                 "label",
                 {
                   className: `orca-choice${targetId === entry.id ? " is-selected" : ""}`,
                   "data-testid": `orca-skill-install-target-${entry.id}`,
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
                       "input",
                       {
                         type: "radio",
@@ -31099,18 +32129,18 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                         onChange: () => setTargetId(entry.id)
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("span", { className: "orca-choice-title", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("span", { className: "orca-choice-title", children: [
                       displayLabel,
-                      /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-choice-tag", children: entry.scope === "workspace" ? t("工作区 · 不建软链", "workspace · no symlinks") : t("全局默认", "global default") })
+                      /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-choice-tag", children: entry.scope === "workspace" ? t("工作区 · 不建软链", "workspace · no symlinks") : t("全局默认", "global default") })
                     ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("span", { className: "orca-choice-desc", children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(entry.path) }),
+                    /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("span", { className: "orca-choice-desc", children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(entry.path) }),
                       entry.installedCount > 0 ? isZh ? `（已安装 ${entry.installedCount} 个）` : ` (${entry.installedCount} installed)` : "",
                       entry.hasManifest ? t(" · 已托管", " · managed") : ""
                     ] }),
-                    entry.id === "global-shared" && entry.agentStatuses && entry.agentStatuses.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-skill-agent-badges", "data-testid": "orca-skill-install-agent-badges", children: entry.agentStatuses.map((ag) => {
+                    entry.id === "global-shared" && entry.agentStatuses && entry.agentStatuses.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("div", { className: "ms-skill-agent-badges", "data-testid": "orca-skill-install-agent-badges", children: entry.agentStatuses.map((ag) => {
                       const badge = formatAgentStatusBadge(ag, isZh);
-                      return /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                      return /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
                         "span",
                         {
                           className: `ms-skill-agent-badge ${badge.tone}`,
@@ -31125,17 +32155,17 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                 entry.id
               );
             }) }),
-            hasLegacyUnmigrated && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("p", { className: "orca-field-hint", "data-testid": "orca-skill-install-migration-hint", children: t(
+            hasLegacyUnmigrated && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "orca-field-hint", "data-testid": "orca-skill-install-migration-hint", children: t(
               "检测到旧版未修改实文件：同步时将先原子备份至 ~/.agents/.matt-deck-backups/<时间戳>/，再替换为相对软链（本地改过的文件保持冲突待确认）。",
               "Legacy unmodified copies detected: syncing backs them up atomically to ~/.agents/.matt-deck-backups/<timestamp>/ before creating relative symlinks."
             ) }),
-            workspaceHint && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("p", { className: "orca-field-hint", children: workspaceHint })
+            workspaceHint && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "orca-field-hint", children: workspaceHint })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-field", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-field-label", children: t("技能", "Skills") }),
-            pending.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-field-hint", children: t("所有技能都已安装且是最新。", "Every skill is installed and up to date.") }) : /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(import_jsx_runtime38.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("label", { className: "orca-check", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-field", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-field-label", children: t("技能", "Skills") }),
+            pending.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-field-hint", children: t("所有技能都已安装且是最新。", "Every skill is installed and up to date.") }) : /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(import_jsx_runtime35.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("label", { className: "orca-check", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
                   "input",
                   {
                     type: "checkbox",
@@ -31146,21 +32176,21 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                 ),
                 isZh ? `全部待安装、待更新或待同步技能（${pending.length}）` : `All missing, outdated, or unsynced skills (${pending.length})`
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "orca-chip-grid", "data-testid": "orca-skill-install-skills", children: pending.map((name) => {
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("div", { className: "orca-chip-grid", "data-testid": "orca-skill-install-skills", children: pending.map((name) => {
                 const row = byName.get(name);
-                return /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("label", { className: `orca-chip${selected.has(name) ? " is-selected" : ""}`, "data-status": row?.status, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("input", { type: "checkbox", checked: selected.has(name), onChange: () => toggleSkill(name) }),
+                return /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("label", { className: `orca-chip${selected.has(name) ? " is-selected" : ""}`, "data-status": row?.status, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("input", { type: "checkbox", checked: selected.has(name), onChange: () => toggleSkill(name) }),
                   name,
-                  row?.status === "outdated" && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-chip-tag", children: t("待更新", "update") }),
-                  row?.status === "ready" && row?.needsSync && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-chip-tag", children: t("补软链", "link") })
+                  row?.status === "outdated" && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-chip-tag", children: t("待更新", "update") }),
+                  row?.status === "ready" && row?.needsSync && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-chip-tag", children: t("补软链", "link") })
                 ] }, name);
               }) })
             ] })
           ] }),
           decisions,
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-subview-actions", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("button", { type: "button", className: "ms-btn", "data-testid": "orca-skill-install-cancel", onClick: () => close(false), children: t("收起", "Close") }),
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-subview-actions", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("button", { type: "button", className: "ms-btn", "data-testid": "orca-skill-install-cancel", onClick: () => close(false), children: t("收起", "Close") }),
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
               "button",
               {
                 type: "button",
@@ -31173,7 +32203,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
             )
           ] })
         ] }),
-        phase === "confirm" && confirmItem && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
+        phase === "confirm" && confirmItem && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(
           "div",
           {
             className: "orca-confirm-strip",
@@ -31183,15 +32213,15 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
             "data-testid": "orca-skill-install-confirm",
             "data-skill": confirmItem.name,
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-confirm-title", id: "orca-skill-install-confirm-title", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-confirm-title", id: "orca-skill-install-confirm-title", children: [
                 isZh ? `覆盖技能「${confirmItem.name}」？` : `Overwrite skill "${confirmItem.name}"?`,
-                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("code", { className: "orca-path", children: confirmItem.path ?? `${target?.path ?? ""}/${confirmItem.name}` })
+                /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("code", { className: "orca-path", children: confirmItem.path ?? `${target?.path ?? ""}/${confirmItem.name}` })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("p", { className: "orca-confirm-desc", id: "orca-skill-install-confirm-desc", children: isZh ? `目标目录里的这一份与随包版本不同，有 ${confirmItem.diffCount} 处差异${confirmItem.diffCount > confirmItem.diffFiles.length ? `（最多显示 ${confirmItem.diffFiles.length} 处）` : ""}：` : `The copy in the target differs from the bundled one in ${confirmItem.diffCount} place(s)${confirmItem.diffCount > confirmItem.diffFiles.length ? ` (at most ${confirmItem.diffFiles.length} shown)` : ""}:` }),
-              confirmItem.diffFiles.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("ul", { className: "orca-confirm-diff", "data-testid": "orca-skill-install-confirm-diff", children: confirmItem.diffFiles.map((rel) => /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("li", { children: /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("code", { className: "orca-path", children: rel }) }, rel)) }),
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("p", { className: "orca-confirm-desc orca-confirm-warn", children: t("覆盖后本地修改会丢失，且无法撤销。", "Overwriting discards the local changes; this cannot be undone.") }),
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-subview-actions", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "orca-confirm-desc", id: "orca-skill-install-confirm-desc", children: isZh ? `目标目录里的这一份与随包版本不同，有 ${confirmItem.diffCount} 处差异${confirmItem.diffCount > confirmItem.diffFiles.length ? `（最多显示 ${confirmItem.diffFiles.length} 处）` : ""}：` : `The copy in the target differs from the bundled one in ${confirmItem.diffCount} place(s)${confirmItem.diffCount > confirmItem.diffFiles.length ? ` (at most ${confirmItem.diffFiles.length} shown)` : ""}:` }),
+              confirmItem.diffFiles.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("ul", { className: "orca-confirm-diff", "data-testid": "orca-skill-install-confirm-diff", children: confirmItem.diffFiles.map((rel) => /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("li", { children: /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("code", { className: "orca-path", children: rel }) }, rel)) }),
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "orca-confirm-desc orca-confirm-warn", children: t("覆盖后本地修改会丢失，且无法撤销。", "Overwriting discards the local changes; this cannot be undone.") }),
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-subview-actions", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
                   "button",
                   {
                     ref: cancelConfirmRef,
@@ -31205,7 +32235,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                     children: t("取消", "Cancel")
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
                   "button",
                   {
                     type: "button",
@@ -31219,61 +32249,61 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
             ]
           }
         ),
-        phase === "installing" && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("p", { className: "orca-field-hint", role: "status", "data-testid": "orca-skill-install-busy", children: t("正在复制技能文件…", "Copying skill files…") }),
-        phase === "report" && report && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report", role: "status", "data-testid": "orca-skill-install-report", children: [
-          report.copiedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-report-copied", children: [
+        phase === "installing" && /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "orca-field-hint", role: "status", "data-testid": "orca-skill-install-busy", children: t("正在复制技能文件…", "Copying skill files…") }),
+        phase === "report" && report && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report", role: "status", "data-testid": "orca-skill-install-report", children: [
+          report.copiedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-report-copied", children: [
             isZh ? `已复制 ${report.copiedSkills.length} 个技能（${report.copiedFiles} 个文件）` : `Copied ${report.copiedSkills.length} skill(s) (${report.copiedFiles} files)`,
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-report-names", children: joinNames(report.copiedSkills, isZh, false) })
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-report-names", children: joinNames(report.copiedSkills, isZh, false) })
           ] }),
-          report.updatedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-report-updated", children: [
+          report.updatedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-report-updated", children: [
             isZh ? `已更新 ${report.updatedSkills.length} 个技能` : `Updated ${report.updatedSkills.length} skill(s)`,
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-report-names", children: joinNames(report.updatedSkills, isZh, false) })
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-report-names", children: joinNames(report.updatedSkills, isZh, false) })
           ] }),
-          report.overwrittenSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-report-overwritten", children: [
+          report.overwrittenSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-report-overwritten", children: [
             isZh ? `已覆盖 ${report.overwrittenSkills.length} 个技能` : `Overwrote ${report.overwrittenSkills.length} skill(s)`,
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-report-names", children: joinNames(report.overwrittenSkills, isZh, false) })
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-report-names", children: joinNames(report.overwrittenSkills, isZh, false) })
           ] }),
-          report.skippedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-skip", "data-testid": "orca-skill-install-report-skipped", children: [
+          report.skippedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-skip", "data-testid": "orca-skill-install-report-skipped", children: [
             isZh ? `跳过 ${report.skippedSkills.length} 个（已是最新）：` : `Skipped ${report.skippedSkills.length} (already current): `,
             joinNames(report.skippedSkills, isZh, false)
           ] }),
-          report.symlinkBlockedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-skip", "data-testid": "orca-skill-install-report-blocked", children: [
+          report.symlinkBlockedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-skip", "data-testid": "orca-skill-install-report-blocked", children: [
             isZh ? `检测到符号链接，安全起见已跳过 ${report.symlinkBlockedSkills.length} 个：` : `Skipped ${report.symlinkBlockedSkills.length} for safety (symbolic link): `,
             joinNames(report.symlinkBlockedSkills, isZh, false)
           ] }),
-          report.conflictSkills.filter((name) => !kept.has(name)).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-skip", "data-testid": "orca-skill-install-report-conflicts", children: [
+          report.conflictSkills.filter((name) => !kept.has(name)).length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-skip", "data-testid": "orca-skill-install-report-conflicts", children: [
             isZh ? `${report.conflictSkills.length} 个本地已修改，已保留本地（见下方处理）：` : `${report.conflictSkills.length} locally modified, kept as they are (decide below): `,
             joinNames(report.conflictSkills, isZh, false)
           ] }),
-          report.failed.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-fail", "data-testid": "orca-skill-install-report-failed", children: [
+          report.failed.map((entry) => /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-fail", "data-testid": "orca-skill-install-report-failed", children: [
             isZh ? `失败：${entry.skill} — ` : `Failed: ${entry.skill} — `,
             entry.reason
           ] }, entry.skill)),
-          /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line", children: [
             t("真源目录：", "Canonical dir: "),
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(report.targetDir) })
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(report.targetDir) })
           ] }),
-          report.syncedAgents && report.syncedAgents.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-report-synced", children: [
+          report.syncedAgents && report.syncedAgents.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-report-synced", children: [
             t("已同步 Agent：", "Synced agents: "),
-            report.syncedAgents.map((ag) => /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "orca-report-names", children: ag.strategy === "symlink" ? isZh ? `${ag.agentId}（新建链 ${ag.linkedSkills.length} / 迁移 ${ag.migratedSkills.length} / 跳过 ${ag.skippedSkills.length}${ag.conflictSkills.length > 0 ? ` / 冲突 ${ag.conflictSkills.length}` : ""}）` : `${ag.agentId} (linked ${ag.linkedSkills.length}, migrated ${ag.migratedSkills.length}, skipped ${ag.skippedSkills.length}${ag.conflictSkills.length > 0 ? `, conflict ${ag.conflictSkills.length}` : ""})` : ag.strategy === "reads-canonical" ? `${ag.agentId} (${t("直读共享目录", "reads shared")})` : `${ag.agentId} (${t("需手动配置", "manual config")})` }, ag.agentId))
+            report.syncedAgents.map((ag) => /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { className: "orca-report-names", children: ag.strategy === "symlink" ? isZh ? `${ag.agentId}（新建链 ${ag.linkedSkills.length} / 迁移 ${ag.migratedSkills.length} / 跳过 ${ag.skippedSkills.length}${ag.conflictSkills.length > 0 ? ` / 冲突 ${ag.conflictSkills.length}` : ""}）` : `${ag.agentId} (linked ${ag.linkedSkills.length}, migrated ${ag.migratedSkills.length}, skipped ${ag.skippedSkills.length}${ag.conflictSkills.length > 0 ? `, conflict ${ag.conflictSkills.length}` : ""})` : ag.strategy === "reads-canonical" ? `${ag.agentId} (${t("直读共享目录", "reads shared")})` : `${ag.agentId} (${t("需手动配置", "manual config")})` }, ag.agentId))
           ] }),
-          report.backupDir && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line", "data-testid": "orca-skill-install-report-backup", children: [
+          report.backupDir && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line", "data-testid": "orca-skill-install-report-backup", children: [
             t("迁移备份：", "Migration backup: "),
-            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(report.backupDir) })
+            /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(report.backupDir) })
           ] }),
           (() => {
             const syncedActions = countReportSyncedActions(report);
             const written = report.copiedSkills.length + report.updatedSkills.length + report.overwrittenSkills.length;
             const touched = written + syncedActions;
             const remainingConflicts = report.conflictSkills.filter((name) => !kept.has(name)).length;
-            return /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(import_jsx_runtime38.Fragment, { children: [
-              touched > 0 ? /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-post-guidance", children: [
+            return /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(import_jsx_runtime35.Fragment, { children: [
+              touched > 0 ? /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-post-guidance", children: [
                 report.copiedSkills.length > 0 ? isZh ? `已安装 ${report.copiedSkills.length} 个技能${report.updatedSkills.length > 0 ? `（更新 ${report.updatedSkills.length} 个）` : ""}${syncedActions > 0 ? `，并同步 ${syncedActions} 项 Agent 软链/迁移` : ""}。请新开对话或重启当前智能体会话以加载新技能。` : `Installed ${report.copiedSkills.length} skill(s)${report.updatedSkills.length > 0 ? ` (updated ${report.updatedSkills.length})` : ""}${syncedActions > 0 ? ` and synced ${syncedActions} agent link(s)` : ""}. Start a new conversation or restart your agent session to load them.` : isZh ? `已同步 ${syncedActions > 0 ? `${syncedActions} 项 Agent 软链/迁移` : `${written} 个技能`}。请新开对话或重启当前智能体会话以加载新技能。` : `Synced ${syncedActions > 0 ? `${syncedActions} agent link(s)` : `${written} skill(s)`}. Start a new conversation or restart your agent session to load them.`,
                 remainingConflicts > 0 ? isZh ? ` 另有 ${remainingConflicts} 个本地修改技能已保留，点击下方可逐个处理。` : ` ${remainingConflicts} locally modified skill(s) kept; resolve below.` : ""
-              ] }) : /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("p", { className: "orca-field-hint", children: t("新技能通常要新开会话才生效。", "New skills usually need a new session to take effect.") }),
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("p", { className: "orca-field-hint", children: t("新技能通常要新开会话才生效。", "New skills usually need a new session to take effect.") }),
               decisions,
-              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "orca-subview-actions", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)("div", { className: "orca-subview-actions", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
                   "button",
                   {
                     type: "button",
@@ -31283,7 +32313,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                     children: t("返回", "Back")
                   }
                 ),
-                touched > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
+                touched > 0 && /* @__PURE__ */ (0, import_jsx_runtime35.jsxs)(
                   "button",
                   {
                     type: "button",
@@ -31292,12 +32322,12 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                     disabled: launchingSession,
                     onClick: () => void launchNewAgentSession(),
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(PlaySvg, { className: "ms-icon-12" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { children: launchingSession ? t("启动中…", "Starting…") : t("新开智能体会话", "New Agent Session") })
+                      /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(PlaySvg, { className: "ms-icon-12" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime35.jsx)("span", { children: launchingSession ? t("启动中…", "Starting…") : t("新开智能体会话", "New Agent Session") })
                     ]
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime35.jsx)(
                   "button",
                   {
                     type: "button",
@@ -31322,9 +32352,9 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   }
 
   // packages/mattpocock-deck/src/panel/shell/shell-parts.tsx
-  var React37 = __toESM(require_react());
-  var import_jsx_runtime39 = __toESM(require_jsx_runtime());
-  var TabErrorBoundary = class extends React37.Component {
+  var React31 = __toESM(require_react());
+  var import_jsx_runtime36 = __toESM(require_jsx_runtime());
+  var TabErrorBoundary = class extends React31.Component {
     constructor(props) {
       super(props);
       this.state = { error: null };
@@ -31339,10 +32369,10 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     }
     render() {
       if (this.state.error) {
-        return /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)("div", { className: "ms-error-card", role: "alert", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("strong", { children: this.props.title }),
-          /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("p", { className: "ms-muted-text", children: this.state.error.message }),
-          /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("button", { type: "button", className: "ms-btn", onClick: () => this.setState({ error: null }), children: this.props.retryLabel })
+        return /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "ms-error-card", role: "alert", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("strong", { children: this.props.title }),
+          /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("p", { className: "ms-muted-text", children: this.state.error.message }),
+          /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("button", { type: "button", className: "ms-btn", onClick: () => this.setState({ error: null }), children: this.props.retryLabel })
         ] });
       }
       return this.props.children;
@@ -31363,7 +32393,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   }
 
   // packages/mattpocock-deck/src/panel/shell/EnvSettingsView.tsx
-  var import_jsx_runtime40 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime37 = __toESM(require_jsx_runtime());
   var SECTIONS = [
     { id: "env", zh: "环境", en: "Checks" },
     { id: "skills", zh: "技能同步", en: "Skills" },
@@ -31379,10 +32409,118 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
     onRefreshAll,
     onSkillsInstalled
   }) {
-    const { locale, rpc, api, store, activeCwd, flashToast } = featureProps;
+    const {
+      locale,
+      rpc,
+      api,
+      host,
+      store,
+      activeCwd,
+      flashToast,
+      agentCatalog,
+      agentSkillReadiness,
+      onRefreshAgentSkillReadiness,
+      onRefreshAgentCatalog,
+      workspaceOverride,
+      onResetWorkspaceOverride
+    } = featureProps;
     const isZh = locale !== "en";
-    const rootRef = React38.useRef(null);
-    React38.useEffect(() => {
+    const rootRef = React32.useRef(null);
+    const mountedRef = React32.useRef(true);
+    const activeCwdRef = React32.useRef(activeCwd);
+    activeCwdRef.current = activeCwd;
+    const skillLangPref = useClientStore(store, (s) => parseSkillLangPref(s.view.prefsEntries[PREF_KEY_SKILL_LANG]));
+    const [localReadiness, setLocalReadiness] = React32.useState(null);
+    const [readinessLoading, setReadinessLoading] = React32.useState(false);
+    const [readinessError, setReadinessError] = React32.useState(null);
+    const [agentSyncing, setAgentSyncing] = React32.useState(false);
+    const readinessSeqRef = React32.useRef(0);
+    React32.useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
+    const effectiveReadiness = agentSkillReadiness ?? localReadiness;
+    const refreshReadiness = React32.useCallback(async () => {
+      const seq = ++readinessSeqRef.current;
+      setReadinessLoading(true);
+      setReadinessError(null);
+      try {
+        const next = onRefreshAgentSkillReadiness ? await onRefreshAgentSkillReadiness() : await rpc.invoke("deck.skills.agentReadiness", activeCwdRef.current ? { cwd: activeCwdRef.current } : {});
+        if (!mountedRef.current || seq !== readinessSeqRef.current) return;
+        if (next) setLocalReadiness(next);
+      } catch (err) {
+        if (!mountedRef.current || seq !== readinessSeqRef.current) return;
+        setReadinessError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (mountedRef.current && seq === readinessSeqRef.current) {
+          setReadinessLoading(false);
+        }
+      }
+    }, [onRefreshAgentSkillReadiness, rpc]);
+    React32.useEffect(() => {
+      if (section !== "skills") return;
+      void refreshReadiness();
+    }, [section, activeCwd, skillLangPref, skillsListEpoch, refreshReadiness]);
+    const handleSyncAgentSkills = React32.useCallback(async (skills) => {
+      if (agentSyncing || skills.length === 0) return;
+      setAgentSyncing(true);
+      setReadinessError(null);
+      try {
+        const res = await rpc.invoke("deck.skills.install", {
+          skills: [...skills],
+          targetId: "global-shared",
+          ...activeCwdRef.current ? { cwd: activeCwdRef.current } : {},
+          ...skillLangPref ? { lang: skillLangPref } : {},
+          overwrite: false,
+          updateOutdated: true
+        }, { timeoutMs: 6e4 });
+        if (!mountedRef.current) return;
+        await refreshReadiness();
+        onSkillsInstalled();
+        const syncedCount = (res.syncedAgents ?? []).reduce(
+          (acc, a) => acc + a.linkedSkills.length + a.migratedSkills.length,
+          0
+        );
+        if (res.ok && res.failed.length === 0) {
+          flashToast(
+            isZh ? `已同步共享技能（写入 ${res.copiedSkills.length + res.updatedSkills.length}、建链/迁移 ${syncedCount}）` : `Synced shared skills (written ${res.copiedSkills.length + res.updatedSkills.length}, linked/migrated ${syncedCount})`,
+            "success"
+          );
+        } else {
+          flashToast(
+            isZh ? `技能同步完成，含 ${res.failed.length} 项失败` : `Skill sync finished with ${res.failed.length} error(s)`,
+            "warning"
+          );
+        }
+      } catch (err) {
+        if (!mountedRef.current) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setReadinessError(msg);
+        flashToast(msg, "danger");
+      } finally {
+        if (mountedRef.current) setAgentSyncing(false);
+      }
+    }, [agentSyncing, flashToast, isZh, onSkillsInstalled, refreshReadiness, rpc, skillLangPref]);
+    const handleCopySnippet = React32.useCallback(async (snippet) => {
+      let copied = false;
+      if (host.copyText) {
+        copied = await host.copyText(snippet);
+      } else if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(snippet);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      flashToast(
+        copied ? isZh ? "已复制 Hermes 配置片段" : "Copied Hermes config snippet" : isZh ? "复制失败，请手动选中复制" : "Copy failed — please copy manually",
+        copied ? "success" : "warning"
+      );
+    }, [flashToast, host, isZh]);
+    React32.useEffect(() => {
       if (typeof document === "undefined") return;
       const handleKeyDown = (ev) => {
         if (ev.key !== "Escape" || ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) return;
@@ -31394,7 +32532,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
       document.addEventListener("keydown", handleKeyDown);
       return () => document.removeEventListener("keydown", handleKeyDown);
     }, [onBack]);
-    return /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime37.jsxs)(
       "section",
       {
         ref: rootRef,
@@ -31404,8 +32542,8 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
         "data-anchor": anchor || void 0,
         "aria-label": isZh ? "环境与设置" : "Environment & Settings",
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)("div", { className: "ms-env-settings-header", "data-testid": "env-settings-header", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime37.jsxs)("div", { className: "ms-env-settings-header", "data-testid": "env-settings-header", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime37.jsxs)(
               "button",
               {
                 type: "button",
@@ -31413,13 +32551,13 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                 "data-testid": "env-settings-back-btn",
                 onClick: onBack,
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(Icon, { name: "arrow-left", size: 16 }),
-                  /* @__PURE__ */ (0, import_jsx_runtime40.jsx)("span", { children: isZh ? "返回" : "Back" })
+                  /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(Icon, { name: "arrow-left", size: 16 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime37.jsx)("span", { children: isZh ? "返回" : "Back" })
                 ]
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)("h1", { className: "ms-env-settings-title", children: isZh ? "环境与设置" : "Environment & Settings" }),
-            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime37.jsx)("h1", { className: "ms-env-settings-title", children: isZh ? "环境与设置" : "Environment & Settings" }),
+            /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
               "button",
               {
                 type: "button",
@@ -31427,12 +32565,15 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                 "data-testid": "env-settings-refresh-btn",
                 "aria-label": isZh ? "刷新环境与设置" : "Refresh environment & settings",
                 title: isZh ? "刷新环境与设置" : "Refresh environment & settings",
-                onClick: onRefreshAll,
-                children: /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(Icon, { name: "refresh-cw", size: 16 })
+                onClick: () => {
+                  onRefreshAll();
+                  void refreshReadiness();
+                },
+                children: /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(Icon, { name: "refresh-cw", size: 16 })
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
             "div",
             {
               className: "ms-segmented-group ms-env-settings-tabs",
@@ -31441,7 +32582,7 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
               "data-testid": "env-settings-tabs",
               children: SECTIONS.map((item) => {
                 const active = section === item.id;
-                return /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
+                return /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
                   "button",
                   {
                     type: "button",
@@ -31458,24 +32599,48 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
               })
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)("div", { className: "ms-env-settings-body", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime37.jsxs)("div", { className: "ms-env-settings-body", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
               "div",
               {
                 className: "ms-env-settings-pane",
                 "data-testid": "env-settings-pane-env",
                 hidden: section !== "env",
-                children: /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(checks_default, { ...featureProps })
+                children: /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(checks_default, { ...featureProps })
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
               "div",
               {
                 className: "ms-env-settings-pane",
                 "data-testid": "env-settings-pane-skills",
                 hidden: section !== "skills",
-                children: /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)("div", { className: "orca-skills-wrap", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
+                children: /* @__PURE__ */ (0, import_jsx_runtime37.jsxs)("div", { className: "orca-skills-wrap ms-env-skills-pane", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
+                    AgentReadinessCard,
+                    {
+                      locale,
+                      agentCatalog: agentCatalog ?? null,
+                      readiness: effectiveReadiness,
+                      loading: readinessLoading,
+                      syncing: agentSyncing,
+                      error: readinessError,
+                      workspaceOverride,
+                      onOpenSettings: () => onSelectSection("settings"),
+                      onResetWorkspaceOverride: onResetWorkspaceOverride ? async () => {
+                        await onResetWorkspaceOverride();
+                        await onRefreshAgentCatalog?.();
+                        await refreshReadiness();
+                      } : void 0,
+                      onRefresh: () => {
+                        void onRefreshAgentCatalog?.();
+                        void refreshReadiness();
+                      },
+                      onSyncSkills: handleSyncAgentSkills,
+                      onCopySnippet: handleCopySnippet
+                    }
+                  ),
+                  /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
                     SkillInstallBar,
                     {
                       rpc,
@@ -31484,20 +32649,24 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                       activeCwd,
                       locale,
                       flashToast,
-                      onInstalled: onSkillsInstalled
-                    }
-                  ),
-                  /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(skills_default, { ...featureProps }, skillsListEpoch)
+                      defaultOpen: true,
+                      onInstalled: () => {
+                        void refreshReadiness();
+                        onSkillsInstalled();
+                      }
+                    },
+                    skillsListEpoch
+                  )
                 ] })
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(
               "div",
               {
                 className: "ms-env-settings-pane",
                 "data-testid": "env-settings-pane-settings",
                 hidden: section !== "settings",
-                children: /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(settings_default, { ...featureProps })
+                children: /* @__PURE__ */ (0, import_jsx_runtime37.jsx)(settings_default, { ...featureProps })
               }
             )
           ] })
@@ -33258,7 +34427,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       "sd.injectChat": "注入对话",
       "sd.layout": "正在排版…",
       "sd.layoutSlow": "正在排版…（超过 2 秒）",
-      "sd.listTitle": "■ 技能",
+      "sd.listTitle": "技能",
       "sd.miss": "这篇没有随包原文",
       "sd.missBody": "包里没有这一篇，不编内容。下面保留短描述：",
       "sd.noBody": "正文没拿到，原因见上面横幅，点重试再拉一次。",
@@ -33278,7 +34447,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       "sd.state.symlinkBlocked": "符号链接",
       "sd.toEn": "EN",
       "sd.toZh": "中文",
-      "sd.toc": "■ 本篇目录",
+      "sd.toc": "本篇目录",
       "sd.tocCount": "本篇目录（{n} 节）",
       "sd.top": "顶部 ↑",
       "sd.uninstalled": "未安装"
@@ -33309,7 +34478,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       "sd.injectChat": "Insert into chat",
       "sd.layout": "Laying out…",
       "sd.layoutSlow": "Laying out… (over 2s)",
-      "sd.listTitle": "■ Skills",
+      "sd.listTitle": "Skills",
       "sd.miss": "No bundled copy for this one",
       "sd.missBody": "There is no bundled copy for this one, so nothing is made up. Short description kept:",
       "sd.noBody": "Body not loaded, see the banner above. Retry to fetch again.",
@@ -33329,7 +34498,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       "sd.state.symlinkBlocked": "symlink",
       "sd.toEn": "EN",
       "sd.toZh": "中文",
-      "sd.toc": "■ Contents",
+      "sd.toc": "Contents",
       "sd.tocCount": "Contents ({n} sections)",
       "sd.top": "Top ↑",
       "sd.uninstalled": "Not installed"
@@ -34001,19 +35170,29 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
   }
 
   // packages/mattpocock-deck/src/panel/shell/OnboardingCard.tsx
-  var React39 = __toESM(require_react());
-  var import_jsx_runtime41 = __toESM(require_jsx_runtime());
+  var React33 = __toESM(require_react());
+  var import_jsx_runtime38 = __toESM(require_jsx_runtime());
   var INSTALL_TIMEOUT_MS2 = 6e4;
+  var INIT_FAST_PROBE_MS = 3e3;
+  var INIT_SLOW_PROBE_MS = 1e4;
+  var INIT_FAST_WINDOW_MS = 6e4;
+  var INIT_HARD_STOP_MS = 10 * 6e4;
+  var FOCUS_DEBOUNCE_MS = 300;
+  var STAGE3_CLI_THROTTLE_MS = 3e3;
+  var HERMES_MANUAL_CONFIG_ACCEPT_TOKEN = "__hermes_manual_config__";
+  var HERMES_CONFIG_SNIPPET = `skills:
+  external_dirs:
+    - ~/.agents/skills`;
   function stageShortTitle(id, isZh) {
     switch (id) {
       case "skills:installed":
         return isZh ? "安装本地技能" : "Install Skills";
       case "selection:backendSelected":
         return isZh ? "选择工单后端" : "Choose Backend";
-      case "tracker:initialized":
-        return isZh ? "初始化工作区" : "Init Workspace";
       case "checks:coreReady":
         return isZh ? "核心自检" : "Core Checks";
+      case "tracker:initialized":
+        return isZh ? "初始化工作区" : "Init Workspace";
     }
   }
   function backendLabel(id, isZh) {
@@ -34034,6 +35213,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     switch (cliStatus) {
       case "ready":
         return { label: isZh ? "已就绪" : "Ready", tone: "is-success" };
+      case "installed":
+        return { label: isZh ? "已安装" : "Installed", tone: "is-muted" };
       case "needs-login":
         return { label: isZh ? "需登录" : "Needs login", tone: "is-warning" };
       case "not-installed":
@@ -34053,7 +35234,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     if (item.fixKind === "cli-login") return isZh ? `去登录 ${bin}` : `Log in ${bin}`;
     if (item.fixKind === "cli-install") return isZh ? `安装 ${bin}` : `Install ${bin}`;
     if (item.fixKind === "remote-fix") return isZh ? "修复远端" : "Fix remote";
-    return isZh ? "重启检查" : "Re-check";
+    return isZh ? "重新检测" : "Re-check";
   }
   function buildCoreCheckFixPrompt(item, backendId, cwd, isZh) {
     const bin = cliBinaryForCheck(item.id);
@@ -34073,6 +35254,18 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     }
     return String(err);
   }
+  function useSharedSkillLangPref(store) {
+    const subscribe = React33.useCallback(
+      (onChange) => store ? store.subscribe(onChange) : () => {
+      },
+      [store]
+    );
+    const getSnapshot = React33.useCallback(
+      () => store ? parseSkillLangPref(store.getState().view.prefsEntries[PREF_KEY_SKILL_LANG]) : null,
+      [store]
+    );
+    return React33.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  }
   function OnboardingCard({
     state,
     loading,
@@ -34085,7 +35278,9 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     api,
     host,
     sync,
+    store,
     flashToast,
+    onPushToast,
     deliverPrompt,
     onRefresh,
     onDismiss,
@@ -34093,27 +35288,43 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     onSkillsInstalled
   }) {
     const isZh = locale !== "en";
-    const [optsOpen, setOptsOpen] = React39.useState(false);
-    const [conflictOpen, setConflictOpen] = React39.useState(false);
-    const [targetsData, setTargetsData] = React39.useState(null);
-    const [targetId, setTargetId] = React39.useState(null);
-    const [skillLang, setSkillLang] = React39.useState(null);
-    const [busy, setBusy] = React39.useState(false);
-    const [postInstall, setPostInstall] = React39.useState(null);
-    const [pickedBackend, setPickedBackend] = React39.useState(null);
-    const [initDispatched, setInitDispatched] = React39.useState(false);
-    const [actionError, setActionError] = React39.useState(null);
-    const conflictToggleRef = React39.useRef(null);
-    React39.useEffect(() => {
+    const storeSkillLang = useSharedSkillLangPref(store);
+    const [fetchedSkillLang, setFetchedSkillLang] = React33.useState(null);
+    const [optsOpen, setOptsOpen] = React33.useState(false);
+    const [conflictOpen, setConflictOpen] = React33.useState(false);
+    const [targetsData, setTargetsData] = React33.useState(null);
+    const [targetId, setTargetId] = React33.useState(null);
+    const [busy, setBusy] = React33.useState(false);
+    const [pickedBackend, setPickedBackend] = React33.useState(null);
+    const [backendGridOpen, setBackendGridOpen] = React33.useState(false);
+    const [initDispatched, setInitDispatched] = React33.useState(false);
+    const [initDispatchedAt, setInitDispatchedAt] = React33.useState(null);
+    const [actionError, setActionError] = React33.useState(null);
+    const conflictToggleRef = React33.useRef(null);
+    const lastStage3RefreshRef = React33.useRef(0);
+    const onRefreshRef = React33.useRef(onRefresh);
+    onRefreshRef.current = onRefresh;
+    React33.useEffect(() => {
       setOptsOpen(false);
       setConflictOpen(false);
-      setPostInstall(null);
       setPickedBackend(null);
+      setBackendGridOpen(false);
       setInitDispatched(false);
+      setInitDispatchedAt(null);
       setActionError(null);
     }, [activeCwd]);
-    const isStage1 = Boolean(state && !state.dismissed && !state.allPassed && state.currentStage === "skills:installed");
-    React39.useEffect(() => {
+    const isActiveCard = Boolean(state && !state.dismissed && !state.allPassed && !state.probeError);
+    const stageStatusById = React33.useMemo(
+      () => new Map((state?.stages ?? []).map((s) => [s.id, s.status])),
+      [state?.stages]
+    );
+    const activeStep = React33.useMemo(
+      () => ONBOARDING_STEPS.find((step) => stageStatusById.get(step.id) !== "passed") ?? ONBOARDING_STEPS[0],
+      [stageStatusById]
+    );
+    const activeStageId = activeStep.id;
+    const isStage1 = isActiveCard && activeStageId === "skills:installed";
+    React33.useEffect(() => {
       if (!isStage1 || !activeCwd) return;
       let cancelled = false;
       rpc.invoke("deck.skills.targets", { cwd: activeCwd }).then(
@@ -34128,39 +35339,102 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         () => {
         }
       );
+      if (!store) {
+        void api.call("deck.prefs.get", void 0, { workspaceScoped: false, domain: "onb-prefs-get" }).then((res) => {
+          if (cancelled || !res.ok) return;
+          const parsed = parseSkillLangPref(res.data.prefs[PREF_KEY_SKILL_LANG]);
+          setFetchedSkillLang(parsed);
+        }, () => {
+        });
+      }
       return () => {
         cancelled = true;
       };
-    }, [activeCwd, isStage1, rpc]);
-    React39.useEffect(() => {
-      if (state?.skills.installedLang && skillLang === null) {
-        setSkillLang(state.skills.installedLang);
-      }
-    }, [skillLang, state?.skills.installedLang]);
+    }, [activeCwd, api, isStage1, rpc, store]);
+    const shouldBackoffProbe = isActiveCard && activeStageId === "tracker:initialized" && initDispatched && initDispatchedAt !== null;
+    React33.useEffect(() => {
+      if (!shouldBackoffProbe || initDispatchedAt === null) return;
+      let cancelled = false;
+      let timer = null;
+      const scheduleNext = () => {
+        if (cancelled) return;
+        const elapsed = Date.now() - initDispatchedAt;
+        if (elapsed >= INIT_HARD_STOP_MS) return;
+        const delay = elapsed < INIT_FAST_WINDOW_MS ? INIT_FAST_PROBE_MS : INIT_SLOW_PROBE_MS;
+        timer = globalThis.setTimeout(() => {
+          timer = null;
+          if (cancelled) return;
+          const isHidden = typeof document !== "undefined" && document.hidden === true;
+          if (!isHidden) {
+            void onRefreshRef.current(false).finally(() => {
+              if (!cancelled) scheduleNext();
+            });
+          } else {
+            scheduleNext();
+          }
+        }, delay);
+      };
+      scheduleNext();
+      return () => {
+        cancelled = true;
+        if (timer !== null) globalThis.clearTimeout(timer);
+      };
+    }, [initDispatchedAt, shouldBackoffProbe]);
+    const shouldWatchFocus = isActiveCard && (activeStageId === "checks:coreReady" || activeStageId === "tracker:initialized");
+    React33.useEffect(() => {
+      if (!shouldWatchFocus || typeof window === "undefined" || typeof document === "undefined") return;
+      let debounceTimer = null;
+      const triggerRefresh = () => {
+        if (document.hidden) return;
+        if (debounceTimer !== null) globalThis.clearTimeout(debounceTimer);
+        debounceTimer = globalThis.setTimeout(() => {
+          debounceTimer = null;
+          if (document.hidden) return;
+          if (activeStageId === "checks:coreReady") {
+            const now = Date.now();
+            if (now - lastStage3RefreshRef.current < STAGE3_CLI_THROTTLE_MS) return;
+            lastStage3RefreshRef.current = now;
+            void onRefreshRef.current(true);
+          } else {
+            void onRefreshRef.current(false);
+          }
+        }, FOCUS_DEBOUNCE_MS);
+      };
+      const onVisChange = () => {
+        if (!document.hidden) triggerRefresh();
+      };
+      document.addEventListener("visibilitychange", onVisChange);
+      window.addEventListener("focus", triggerRefresh);
+      return () => {
+        if (debounceTimer !== null) globalThis.clearTimeout(debounceTimer);
+        document.removeEventListener("visibilitychange", onVisChange);
+        window.removeEventListener("focus", triggerRefresh);
+      };
+    }, [activeStageId, shouldWatchFocus]);
     if (loading && !state) {
-      return /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+      return /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
         "section",
         {
           className: "ms-onboarding is-neutral",
           role: "status",
           "aria-live": "polite",
           "data-testid": "onboarding-probing",
-          children: /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("div", { className: "ms-onb-neutral-row", children: /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-neutral-text", children: isZh ? "正在检测工作区环境…" : "Checking workspace environment…" }) })
+          children: /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-onb-neutral-row", children: /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-neutral-text", children: isZh ? "正在检测工作区环境…" : "Checking workspace environment…" }) })
         }
       );
     }
     const probeErrText = error || state?.probeError || null;
     if (probeErrText && (!state || state.probeError)) {
-      return /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+      return /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
         "section",
         {
           className: "ms-onboarding is-neutral",
           role: "status",
           "aria-live": "polite",
           "data-testid": "onboarding-probe-error",
-          children: /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-neutral-row", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-neutral-text", children: isZh ? "环境探测暂不可读" : "Environment probe unavailable" }),
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+          children: /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-neutral-row", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-neutral-text", children: isZh ? "环境探测暂不可读" : "Environment probe unavailable" }),
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
               "button",
               {
                 type: "button",
@@ -34175,15 +35449,46 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         }
       );
     }
-    if (!state || state.dismissed || state.allPassed && !postInstall) {
+    if (!state || state.dismissed || state.allPassed) {
       return null;
     }
-    const stageStatusById = new Map(state.stages.map((s) => [s.id, s.status]));
-    const activeStep = ONBOARDING_STEPS.find((step) => stageStatusById.get(step.id) !== "passed") ?? ONBOARDING_STEPS[0];
-    const activeStageId = activeStep.id;
     const activeOrder = onboardingStageOrder(activeStageId);
     const selectedTarget = targetsData?.targets.find((t) => t.id === targetId) ?? targetsData?.targets[0] ?? null;
-    const effectiveLang = skillLang ?? state.skills.installedLang ?? "en";
+    const effectiveLang = storeSkillLang ?? fetchedSkillLang ?? state.skills.installedLang ?? "en";
+    const isHermesUnconfigured = state.skills.strategy === "manual-config" && state.skills.hermesConfigState !== "configured";
+    const pushToastWithActions = (message, tone, actions) => {
+      if (onPushToast) {
+        onPushToast({ tone, message, ...actions && actions.length > 0 ? { actions } : {} });
+        return;
+      }
+      flashToast(message, tone, actions);
+    };
+    const handleLaunchNewSession = async () => {
+      try {
+        await rpc.invoke("deck.deliver.send", {
+          text: "",
+          emptySession: true,
+          ...activeCwd ? { cwd: activeCwd } : {}
+        });
+        flashToast(isZh ? "已新开智能体会话并切焦" : "Started a new agent session", "success");
+      } catch (err) {
+        flashToast(failureText3(err), "danger");
+      }
+    };
+    const handleSelectSkillLang = async (nextLang) => {
+      if (nextLang === effectiveLang || busy) return;
+      setFetchedSkillLang(nextLang);
+      if (typeof sync.updatePref === "function") {
+        await sync.updatePref(PREF_KEY_SKILL_LANG, nextLang);
+      } else {
+        if (store) {
+          store.applyPrefsEntries({ ...store.getState().view.prefsEntries, [PREF_KEY_SKILL_LANG]: nextLang });
+        }
+        await api.call("deck.prefs.set", { key: PREF_KEY_SKILL_LANG, value: nextLang }, { workspaceScoped: false, domain: "prefs-set" });
+      }
+      onSkillsInstalled?.();
+      await onRefresh(false);
+    };
     const handleInstallAll = async () => {
       if (busy) return;
       const toInstall = [...state.skills.missingNames, ...state.skills.outdatedNames];
@@ -34214,15 +35519,31 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
           { timeoutMs: INSTALL_TIMEOUT_MS2 }
         );
         const written = res.copiedSkills.length + res.updatedSkills.length + res.overwrittenSkills.length;
-        if (written > 0) {
-          setPostInstall(res);
-          onSkillsInstalled?.();
-          flashToast(
-            isZh ? `已安装 ${res.copiedSkills.length} 个技能${res.updatedSkills.length > 0 ? `（更新 ${res.updatedSkills.length} 个）` : ""}` : `Installed ${res.copiedSkills.length} skills${res.updatedSkills.length > 0 ? ` (${res.updatedSkills.length} updated)` : ""}`
+        const hasFailed = res.failed.length > 0;
+        const hasConflicts = res.conflictSkills.length > 0;
+        const hasBlocked = res.symlinkBlockedSkills.length > 0;
+        if (hasFailed) {
+          setActionError(
+            isZh ? `部分技能安装失败（${res.failed.length} 项）：${res.failed[0]?.reason ?? ""}` : `Some skills failed to install (${res.failed.length}): ${res.failed[0]?.reason ?? ""}`
           );
-        } else {
-          await onRefresh(false);
         }
+        if (hasConflicts) {
+          setConflictOpen(true);
+        }
+        if (written > 0 && !hasFailed) {
+          const toastMsg = isZh ? `已安装 ${res.copiedSkills.length} 个技能${res.updatedSkills.length > 0 ? `（更新 ${res.updatedSkills.length} 个）` : ""}` : `Installed ${res.copiedSkills.length} skills${res.updatedSkills.length > 0 ? ` (${res.updatedSkills.length} updated)` : ""}`;
+          const newSessionAction = {
+            id: "onb-new-session",
+            label: isZh ? "新开智能体会话" : "New agent session",
+            testId: "onb-toast-new-session-btn",
+            onClick: () => {
+              void handleLaunchNewSession();
+            }
+          };
+          pushToastWithActions(toastMsg, hasConflicts || hasBlocked ? "warning" : "success", [newSessionAction]);
+          onSkillsInstalled?.();
+        }
+        await onRefresh(false);
       } catch (err) {
         setActionError(failureText3(err));
       } finally {
@@ -34249,7 +35570,22 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
           { timeoutMs: INSTALL_TIMEOUT_MS2 }
         );
         setConflictOpen(false);
-        setPostInstall(res);
+        if (res.failed.length === 0) {
+          pushToastWithActions(
+            isZh ? `已覆盖 ${res.overwrittenSkills.length} 个本地技能` : `Overwrote ${res.overwrittenSkills.length} local skills`,
+            "success",
+            [{
+              id: "onb-new-session",
+              label: isZh ? "新开智能体会话" : "New agent session",
+              testId: "onb-toast-new-session-btn",
+              onClick: () => {
+                void handleLaunchNewSession();
+              }
+            }]
+          );
+        } else {
+          setActionError(res.failed[0]?.reason || (isZh ? "覆盖冲突失败" : "Failed to overwrite conflicts"));
+        }
         onSkillsInstalled?.();
         await onRefresh(false);
       } catch (err) {
@@ -34258,38 +35594,41 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         setBusy(false);
       }
     };
-    const handleLaunchNewSession = async () => {
-      if (busy) return;
-      setBusy(true);
-      try {
-        await rpc.invoke("deck.deliver.send", {
-          text: "",
-          emptySession: true,
-          ...activeCwd ? { cwd: activeCwd } : {}
-        });
-        flashToast(isZh ? "已新开智能体会话并切焦" : "Started a new agent session");
-      } catch (err) {
-        setActionError(failureText3(err));
-      } finally {
-        setBusy(false);
+    const handleCopyHermesSnippet = async () => {
+      let copied = false;
+      if (host.copyText) {
+        copied = await host.copyText(HERMES_CONFIG_SNIPPET);
+      } else if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(HERMES_CONFIG_SNIPPET);
+          copied = true;
+        } catch {
+          copied = false;
+        }
       }
+      flashToast(
+        copied ? isZh ? "已复制 Hermes 配置片段" : "Copied Hermes config snippet" : isZh ? "复制失败，请手动复制 external_dirs 片段" : "Copy failed — please copy external_dirs snippet manually",
+        copied ? "success" : "warning"
+      );
     };
-    const handleConfirmBackend = async () => {
-      if (busy || !pickedBackend || !activeCwd) return;
+    const handleConfirmBackend = async (targetBackendId) => {
+      if (busy || !targetBackendId || !activeCwd) return;
       setBusy(true);
       setActionError(null);
       try {
         const res = await api.call(
           "deck.workspace.selectBackend",
-          { cwd: activeCwd, backendId: pickedBackend },
+          { cwd: activeCwd, backendId: targetBackendId },
           { workspaceScoped: true, domain: "onboarding-select-backend", abortPreviousInDomain: true }
         );
         if (!res.ok) {
           setActionError(res.error.message);
           return;
         }
+        setBackendGridOpen(false);
         flashToast(
-          isZh ? `已选择后端：${backendLabel(pickedBackend, true)}` : `Selected backend: ${backendLabel(pickedBackend, false)}`
+          isZh ? `已选择后端：${backendLabel(targetBackendId, true)}` : `Selected backend: ${backendLabel(targetBackendId, false)}`,
+          "success"
         );
         await sync.refreshCurrent(true).catch(() => {
         });
@@ -34297,6 +35636,19 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       } finally {
         setBusy(false);
       }
+    };
+    const handleCoreCheckFix = async (item) => {
+      if (busy) return;
+      if (item.fixKind === "recheck") {
+        await onRefresh(true);
+        return;
+      }
+      const prompt = buildCoreCheckFixPrompt(item, state.backend.selectedBackendId, activeCwd, isZh);
+      await deliverPrompt(prompt, {
+        cwd: activeCwd,
+        label: item.title,
+        actionKey: `onboarding:fix:${item.id}`
+      });
     };
     const handleDispatchInit = async () => {
       if (busy || !activeCwd) return;
@@ -34325,23 +35677,11 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         });
         if (outcome.ok) {
           setInitDispatched(true);
+          setInitDispatchedAt(Date.now());
         }
       } finally {
         setBusy(false);
       }
-    };
-    const handleCoreCheckFix = async (item) => {
-      if (busy) return;
-      if (item.fixKind === "recheck") {
-        await onRefresh(true);
-        return;
-      }
-      const prompt = buildCoreCheckFixPrompt(item, state.backend.selectedBackendId, activeCwd, isZh);
-      await deliverPrompt(prompt, {
-        cwd: activeCwd,
-        label: item.title,
-        actionKey: `onboarding:fix:${item.id}`
-      });
     };
     const skillSummaryParts = [];
     if (state.skills.missingCount > 0) {
@@ -34356,10 +35696,17 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     if (state.skills.symlinkBlockedCount > 0) {
       skillSummaryParts.push(isZh ? `${state.skills.symlinkBlockedCount} 个符号链接已跳过` : `${state.skills.symlinkBlockedCount} symlink-blocked`);
     }
-    const skillSummary = skillSummaryParts.length > 0 ? skillSummaryParts.join(isZh ? " · " : " · ") : isZh ? `内置 ${state.skills.total} 个技能 (${state.skills.bundledVersion})` : `${state.skills.total} bundled skills (${state.skills.bundledVersion})`;
+    const skillSummary = skillSummaryParts.length > 0 ? skillSummaryParts.join(" · ") : isHermesUnconfigured ? isZh ? "Hermes 需手动配置 external_dirs 指向共享目录" : "Hermes needs manual external_dirs config" : isZh ? `内置 ${state.skills.total} 个技能 (${state.skills.bundledVersion})` : `${state.skills.total} bundled skills (${state.skills.bundledVersion})`;
     const actionableSkillCount = state.skills.missingCount + state.skills.outdatedCount;
     const primarySkillBtnLabel = actionableSkillCount > 0 ? state.skills.missingCount > 0 ? isZh ? `一键安装 ${actionableSkillCount} 个技能` : `Install ${actionableSkillCount} skills` : isZh ? `一键更新 ${state.skills.outdatedCount} 个技能` : `Update ${state.skills.outdatedCount} skills` : isZh ? "查看本地修改" : "Review modified";
-    return /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)(
+    const recommendedBackendId = state.backend.recommendedBackendId ?? null;
+    const recommendedCand = recommendedBackendId ? state.backend.candidates.find((c) => c.id === recommendedBackendId) ?? null : null;
+    const showRecommendedBar = Boolean(recommendedBackendId && !backendGridOpen);
+    const effectivePickedBackend = pickedBackend ?? recommendedBackendId;
+    const isRemoteSelected = Boolean(
+      state.backend.selectedBackendId && state.backend.selectedBackendId !== "markdown"
+    );
+    return /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
       "section",
       {
         className: "ms-onboarding",
@@ -34368,9 +35715,9 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         "data-stage": String(activeOrder),
         "data-stage-id": activeStageId,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-head", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("h2", { className: "ms-onb-title", "data-testid": "onb-title", children: isZh ? `新手引导 · 第 ${activeOrder}/${ONBOARDING_STEPS.length} 步 · ${stageShortTitle(activeStageId, true)}` : `Guide · Step ${activeOrder}/${ONBOARDING_STEPS.length} · ${stageShortTitle(activeStageId, false)}` }),
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-head", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("h2", { className: "ms-onb-title", "data-testid": "onb-title", children: isZh ? `新手引导 · 第 ${activeOrder}/${ONBOARDING_STEPS.length} 步 · ${stageShortTitle(activeStageId, true)}` : `Guide · Step ${activeOrder}/${ONBOARDING_STEPS.length} · ${stageShortTitle(activeStageId, false)}` }),
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
               "button",
               {
                 type: "button",
@@ -34382,7 +35729,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
             "div",
             {
               className: "ms-onb-progress",
@@ -34394,7 +35741,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               children: ONBOARDING_STEPS.map((step) => {
                 const st = stageStatusById.get(step.id) ?? "pending";
                 const cls = st === "passed" ? "is-done" : step.id === activeStageId ? "is-current" : "";
-                return /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+                return /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                   "span",
                   {
                     className: `ms-onb-seg ${cls}`,
@@ -34407,44 +35754,11 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               })
             }
           ),
-          actionError && /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("div", { className: "ms-onb-err", role: "alert", "data-testid": "onb-action-error", children: actionError }),
-          postInstall ? /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-callout-success", role: "status", "data-testid": "onb-post-install", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("div", { className: "ms-onb-desc", children: isZh ? `已安装 ${postInstall.copiedSkills.length} 个技能${postInstall.updatedSkills.length > 0 ? `（更新 ${postInstall.updatedSkills.length} 个）` : ""}。请新开对话或重启当前智能体会话以加载新技能。` : `Installed ${postInstall.copiedSkills.length} skills${postInstall.updatedSkills.length > 0 ? ` (${postInstall.updatedSkills.length} updated)` : ""}. Start a new session to load them.` }),
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-actions", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn is-primary ms-onb-sm",
-                  "data-testid": "onb-new-session-btn",
-                  disabled: busy,
-                  onClick: () => void handleLaunchNewSession(),
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(Icon, { name: "play" }),
-                    isZh ? "新开智能体会话" : "New agent session"
-                  ]
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn ms-onb-sm",
-                  "data-testid": "onb-continue-btn",
-                  disabled: busy,
-                  onClick: () => {
-                    setPostInstall(null);
-                    void onRefresh(false);
-                  },
-                  children: isZh ? "继续下一步" : "Continue"
-                }
-              )
-            ] })
-          ] }) : null,
-          !postInstall && activeStageId === "skills:installed" && /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-body", "data-testid": "onb-stage-1", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-meta-row", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-desc", "data-testid": "onb-skills-summary", children: skillSummary }),
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)(
+          actionError && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-onb-err", role: "alert", "data-testid": "onb-action-error", children: actionError }),
+          activeStageId === "skills:installed" && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-body", "data-testid": "onb-stage-1", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-meta-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-desc", "data-testid": "onb-skills-summary", children: skillSummary }),
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
                 "button",
                 {
                   type: "button",
@@ -34454,13 +35768,13 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   onClick: () => setOptsOpen((prev) => !prev),
                   children: [
                     isZh ? "位置与语言" : "Target & lang",
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(Icon, { name: optsOpen ? "chevron-up" : "chevron-down", size: 12, className: "ms-onb-caret" })
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(Icon, { name: optsOpen ? "chevron-up" : "chevron-down", size: 12, className: "ms-onb-caret" })
                   ]
                 }
               )
             ] }),
-            optsOpen && /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-opts", "data-testid": "onb-skills-opts", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+            optsOpen && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-opts", "data-testid": "onb-skills-opts", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                 "select",
                 {
                   className: "ms-onb-select",
@@ -34472,36 +35786,82 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                     { id: "global-shared", label: isZh ? "共享目录 + 同步已安装 Agent" : "Shared root + sync installed agents" },
                     { id: "workspace-agents", label: "<cwd>/.agents/skills" },
                     { id: "workspace-claude", label: "<cwd>/.claude/skills" }
-                  ]).map((t) => /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("option", { value: t.id, children: t.label }, t.id))
+                  ]).map((t) => /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("option", { value: t.id, children: t.label }, t.id))
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-lang-seg", role: "group", "aria-label": isZh ? "技能语言" : "Skill language", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-lang-seg", role: "group", "aria-label": isZh ? "技能语言" : "Skill language", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                   "button",
                   {
                     type: "button",
                     className: `ms-onb-lang-btn ${effectiveLang === "zh" ? "is-active" : ""}`,
                     "data-testid": "onb-skill-lang-zh",
                     "aria-pressed": effectiveLang === "zh",
-                    onClick: () => setSkillLang("zh"),
+                    onClick: () => void handleSelectSkillLang("zh"),
                     children: "中文"
                   }
                 ),
-                /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                   "button",
                   {
                     type: "button",
                     className: `ms-onb-lang-btn ${effectiveLang === "en" ? "is-active" : ""}`,
                     "data-testid": "onb-skill-lang-en",
                     "aria-pressed": effectiveLang === "en",
-                    onClick: () => setSkillLang("en"),
+                    onClick: () => void handleSelectSkillLang("en"),
                     children: "EN"
                   }
                 )
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-actions", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+            isHermesUnconfigured && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
+              "div",
+              {
+                className: "ms-onb-hermes-guide",
+                role: "status",
+                "data-testid": "onb-hermes-guide",
+                "data-hermes-config-state": state.skills.hermesConfigState ?? "not-configured",
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-onb-desc", children: isZh ? "Hermes 需在 ~/.hermes/config.yaml 配置 external_dirs 指向 ~/.agents/skills。" : "Add ~/.agents/skills to skills.external_dirs in ~/.hermes/config.yaml." }),
+                  /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-actions", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-outline ms-onb-sm",
+                        "data-testid": "onb-hermes-copy-btn",
+                        onClick: () => void handleCopyHermesSnippet(),
+                        children: isZh ? "复制片段" : "Copy snippet"
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-ghost ms-onb-sm",
+                        "data-testid": "onb-hermes-recheck-btn",
+                        disabled: busy || loading,
+                        onClick: () => void onRefresh(true),
+                        children: isZh ? "重新检测" : "Re-check"
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-ghost ms-onb-sm",
+                        "data-testid": "onb-hermes-escape-btn",
+                        disabled: busy,
+                        onClick: () => onAcceptConflict([HERMES_MANUAL_CONFIG_ACCEPT_TOKEN]),
+                        children: isZh ? "已自行配置" : "Already configured"
+                      }
+                    )
+                  ] })
+                ]
+              }
+            ),
+            (actionableSkillCount > 0 || state.skills.conflictCount > 0 || state.skills.symlinkBlockedCount > 0) && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-actions", children: [
+              (actionableSkillCount > 0 || state.skills.conflictCount > 0) && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                 "button",
                 {
                   type: "button",
@@ -34512,7 +35872,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   children: busy ? isZh ? "安装中…" : "Installing…" : primarySkillBtnLabel
                 }
               ),
-              state.skills.conflictCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+              state.skills.conflictCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                 "button",
                 {
                   ref: conflictToggleRef,
@@ -34523,7 +35883,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   children: isZh ? conflictOpen ? "收起冲突" : `查看 ${state.skills.conflictCount} 项冲突` : conflictOpen ? "Hide conflicts" : `Conflicts (${state.skills.conflictCount})`
                 }
               ),
-              state.skills.symlinkBlockedCount > 0 && selectedTarget?.path && /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+              state.skills.symlinkBlockedCount > 0 && selectedTarget?.path && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                 "button",
                 {
                   type: "button",
@@ -34531,13 +35891,13 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   "data-testid": "onb-copy-dir-btn",
                   onClick: () => {
                     void host.copyText?.(selectedTarget.path);
-                    flashToast(isZh ? "已复制技能目录路径" : "Copied skills directory path");
+                    flashToast(isZh ? "已复制技能目录路径" : "Copied skills directory path", "success");
                   },
                   children: isZh ? "复制目录路径" : "Copy dir path"
                 }
               )
             ] }),
-            conflictOpen && state.skills.conflictItems.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)(
+            conflictOpen && state.skills.conflictItems.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
               "div",
               {
                 className: "orca-confirm-strip ms-onb-conflict",
@@ -34553,13 +35913,13 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   }
                 },
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("div", { className: "ms-onb-desc", children: isZh ? `检测到 ${state.skills.conflictItems.length} 个本地修改技能（覆盖不可撤销）：` : `${state.skills.conflictItems.length} locally modified skills (overwrite cannot be undone):` }),
-                  /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("ul", { className: "ms-onb-diff-list", children: state.skills.conflictItems.slice(0, 5).map((item) => /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("li", { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-onb-desc", children: isZh ? `检测到 ${state.skills.conflictItems.length} 个本地修改技能（覆盖不可撤销）：` : `${state.skills.conflictItems.length} locally modified skills (overwrite cannot be undone):` }),
+                  /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("ul", { className: "ms-onb-diff-list", children: state.skills.conflictItems.slice(0, 5).map((item) => /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("li", { children: [
                     item.name,
                     item.diffFiles.length > 0 ? ` (${item.diffFiles.slice(0, 2).join(", ")})` : ""
                   ] }, item.name)) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-actions", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-actions", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                       "button",
                       {
                         type: "button",
@@ -34572,7 +35932,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                         children: isZh ? "保留本地" : "Keep local"
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                       "button",
                       {
                         type: "button",
@@ -34588,8 +35948,50 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               }
             )
           ] }),
-          !postInstall && activeStageId === "selection:backendSelected" && /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-body", "data-testid": "onb-stage-2", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+          activeStageId === "selection:backendSelected" && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-onb-body", "data-testid": "onb-stage-2", children: showRecommendedBar && recommendedBackendId ? /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-rec-bar", "data-testid": "onb-backend-recommended", "data-recommended-id": recommendedBackendId, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-rec-info", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("span", { className: "ms-onb-rec-label", children: [
+                isZh ? `推荐后端：${backendLabel(recommendedBackendId, true)}` : `Recommended: ${backendLabel(recommendedBackendId, false)}`,
+                state.backend.remoteHostHint ? ` (${state.backend.remoteHostHint})` : ""
+              ] }),
+              recommendedCand && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                "span",
+                {
+                  className: `ms-onb-badge ${cliBadgeInfo(recommendedCand.cliStatus, isZh).tone}`,
+                  "data-testid": `onb-rec-badge-${recommendedBackendId}`,
+                  children: cliBadgeInfo(recommendedCand.cliStatus, isZh).label
+                }
+              )
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-primary ms-onb-sm",
+                  "data-testid": "onb-confirm-recommended-btn",
+                  disabled: busy,
+                  onClick: () => void handleConfirmBackend(recommendedBackendId),
+                  children: busy ? isZh ? "确认中…" : "Confirming…" : isZh ? `使用 ${backendLabel(recommendedBackendId, true)}` : `Use ${backendLabel(recommendedBackendId, false)}`
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-ghost ms-onb-sm",
+                  "data-testid": "onb-change-backend-btn",
+                  disabled: busy,
+                  onClick: () => {
+                    setPickedBackend(recommendedBackendId);
+                    setBackendGridOpen(true);
+                  },
+                  children: isZh ? "更换后端" : "Change backend"
+                }
+              )
+            ] })
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(import_jsx_runtime38.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
               "div",
               {
                 className: "ms-backend-grid",
@@ -34611,8 +36013,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 },
                 children: state.backend.candidates.map((cand) => {
                   const badge = cliBadgeInfo(cand.cliStatus, isZh);
-                  const selected = pickedBackend === cand.id;
-                  return /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)(
+                  const selected = effectivePickedBackend === cand.id;
+                  return /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
                     "button",
                     {
                       type: "button",
@@ -34623,8 +36025,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                       title: cand.id === "markdown" ? isZh ? "工单存于 .scratch/<feature>/，无需远程账号" : "Tickets live in .scratch/<feature>/, no remote account needed" : void 0,
                       onClick: () => setPickedBackend(cand.id),
                       children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-backend-name", children: backendLabel(cand.id, isZh) }),
-                        /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: `ms-onb-badge ${badge.tone}`, children: badge.label })
+                        /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-backend-name", children: backendLabel(cand.id, isZh) }),
+                        /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: `ms-onb-badge ${badge.tone}`, children: badge.label })
                       ]
                     },
                     cand.id
@@ -34632,64 +36034,30 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 })
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-meta-row", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-hint", children: isZh ? "点击确认后写入 workspace.yaml" : "Writes workspace.yaml on confirm" }),
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-meta-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-hint", children: isZh ? "点击确认后写入 workspace.yaml" : "Writes workspace.yaml on confirm" }),
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                 "button",
                 {
                   type: "button",
                   className: "ms-btn is-primary ms-onb-sm",
                   "data-testid": "onb-confirm-backend-btn",
-                  disabled: !pickedBackend || busy,
-                  onClick: () => void handleConfirmBackend(),
-                  children: pickedBackend ? isZh ? `使用 ${backendLabel(pickedBackend, true)}` : `Use ${backendLabel(pickedBackend, false)}` : isZh ? "请选择后端" : "Pick backend"
+                  disabled: !effectivePickedBackend || busy,
+                  onClick: () => void handleConfirmBackend(effectivePickedBackend),
+                  children: effectivePickedBackend ? isZh ? `使用 ${backendLabel(effectivePickedBackend, true)}` : `Use ${backendLabel(effectivePickedBackend, false)}` : isZh ? "请选择后端" : "Pick backend"
                 }
               )
             ] })
-          ] }),
-          !postInstall && activeStageId === "tracker:initialized" && /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-body", "data-testid": "onb-stage-3", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("div", { className: "ms-onb-desc", "data-testid": initDispatched ? "onb-init-waiting" : "onb-init-desc", children: initDispatched ? isZh ? "等待生成 docs/agents/issue-tracker.md…" : "Waiting for docs/agents/issue-tracker.md…" : state.tracker.partial ? isZh ? "检测到部分配置，可一键补齐缺失文档（不覆盖已有修改）。" : "Partial setup detected; fill missing docs without overwriting edits." : isZh ? "派发 /setup-matt-pocock-skills 生成 docs/agents/issue-tracker.md。Deck 绝不写 AGENTS.md。" : "Dispatch /setup-matt-pocock-skills to create docs/agents/issue-tracker.md. Deck never writes AGENTS.md." }),
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-actions", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn is-primary ms-onb-sm",
-                  "data-testid": "onb-init-btn",
-                  disabled: busy,
-                  onClick: () => void handleDispatchInit(),
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(Icon, { name: "play" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-long-cta", children: state.tracker.partial ? isZh ? "补齐工作区配置" : "Complete workspace config" : isZh ? "一键初始化工作区" : "Initialize workspace" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-short-cta", children: state.tracker.partial ? isZh ? "补齐配置" : "Complete" : isZh ? "一键初始化" : "Init" })
-                  ]
-                }
-              ),
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)(
-                "button",
-                {
-                  type: "button",
-                  className: "ms-btn ms-onb-sm",
-                  "data-testid": "onb-recheck-init-btn",
-                  disabled: busy || loading,
-                  onClick: () => void onRefresh(true),
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-long-cta", children: isZh ? "我已完成，重新检测" : "Done, re-check" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-short-cta", children: isZh ? "重新检测" : "Re-check" })
-                  ]
-                }
-              )
-            ] })
-          ] }),
-          !postInstall && activeStageId === "checks:coreReady" && /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-body", "data-testid": "onb-stage-4", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("div", { className: "ms-onb-check-list", children: state.checks.failingItems.slice(0, 3).map((item) => /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+          ] }) }),
+          activeStageId === "checks:coreReady" && /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-body", "data-testid": "onb-stage-3", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-onb-check-list", children: state.checks.failingItems.slice(0, 3).map((item) => /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
               Callout,
               {
                 tone: "danger",
                 className: "ms-onb-check-row",
                 testId: `onb-check-${item.id}`,
-                title: /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-check-title", title: item.detail || item.title, children: item.title }),
-                actions: /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+                title: /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-check-title", title: item.detail || item.title, children: item.title }),
+                actions: /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
                   "button",
                   {
                     type: "button",
@@ -34703,20 +36071,402 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               },
               item.id
             )) }),
-            /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-onb-meta-row", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-onb-hint", children: isZh ? `仅展示 ${Math.min(3, state.checks.failingItems.length)} 项失败核心项` : `Showing ${Math.min(3, state.checks.failingItems.length)} failing core checks` }),
-              /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-meta-row", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-hint", children: isZh ? `仅展示 ${Math.min(3, state.checks.failingItems.length)} 项失败核心项` : `Showing ${Math.min(3, state.checks.failingItems.length)} failing core checks` }),
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-actions", children: [
+                isRemoteSelected && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn is-ghost ms-onb-sm",
+                    "data-testid": "onb-switch-markdown-btn",
+                    disabled: busy,
+                    onClick: () => void handleConfirmBackend("markdown"),
+                    children: isZh ? "改用本地 Markdown" : "Use Local Markdown"
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn ms-onb-sm",
+                    "data-testid": "onb-recheck-core-btn",
+                    disabled: busy || loading,
+                    onClick: () => void onRefresh(true),
+                    children: isZh ? "重新检测" : "Re-check"
+                  }
+                )
+              ] })
+            ] })
+          ] }),
+          activeStageId === "tracker:initialized" && /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-onb-body", "data-testid": "onb-stage-4", children: initDispatched ? /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-meta-row", "data-testid": "onb-init-waiting", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-desc", children: isZh ? "等待生成 docs/agents/issue-tracker.md…" : "Waiting for docs/agents/issue-tracker.md…" }),
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-ghost ms-onb-sm",
+                "data-testid": "onb-recheck-init-btn",
+                disabled: busy || loading,
+                onClick: () => void onRefresh(true),
+                children: isZh ? "立即检测" : "Check now"
+              }
+            )
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(import_jsx_runtime38.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("div", { className: "ms-onb-desc", "data-testid": "onb-init-desc", children: state.tracker.partial ? isZh ? "检测到部分配置，可一键补齐缺失文档（不覆盖已有修改）。" : "Partial setup detected; fill missing docs without overwriting edits." : isZh ? "派发 /setup-matt-pocock-skills 生成 docs/agents/issue-tracker.md。Deck 绝不写 AGENTS.md。" : "Dispatch /setup-matt-pocock-skills to create docs/agents/issue-tracker.md. Deck never writes AGENTS.md." }),
+            /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)("div", { className: "ms-onb-actions", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
+                "button",
+                {
+                  type: "button",
+                  className: "ms-btn is-primary ms-onb-sm",
+                  "data-testid": "onb-init-btn",
+                  disabled: busy,
+                  onClick: () => void handleDispatchInit(),
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)(Icon, { name: "play" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-long-cta", children: state.tracker.partial ? isZh ? "补齐工作区配置" : "Complete workspace config" : isZh ? "一键初始化工作区" : "Initialize workspace" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-short-cta", children: state.tracker.partial ? isZh ? "补齐配置" : "Complete" : isZh ? "一键初始化" : "Init" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ (0, import_jsx_runtime38.jsxs)(
                 "button",
                 {
                   type: "button",
                   className: "ms-btn ms-onb-sm",
-                  "data-testid": "onb-recheck-core-btn",
+                  "data-testid": "onb-recheck-init-btn",
                   disabled: busy || loading,
                   onClick: () => void onRefresh(true),
-                  children: isZh ? "重新检测" : "Re-check"
+                  children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-long-cta", children: isZh ? "我已完成，重新检测" : "Done, re-check" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("span", { className: "ms-onb-short-cta", children: isZh ? "重新检测" : "Re-check" })
+                  ]
                 }
               )
             ] })
+          ] }) })
+        ]
+      }
+    );
+  }
+
+  // packages/mattpocock-deck/src/panel/shell/QuickSkillFloat.tsx
+  var React36 = __toESM(require_react());
+
+  // packages/mattpocock-deck/src/panel/features/skills/SkillDetailReader.tsx
+  var React35 = __toESM(require_react());
+
+  // packages/mattpocock-deck/src/panel/features/skills/skills-markdown.ts
+  var React34 = __toESM(require_react());
+  function extractMarkdownHeadings2(md) {
+    return extractMarkdownHeadings(md, "ms-skill-h");
+  }
+  function renderSkillMarkdown({
+    md,
+    lang,
+    skillNames,
+    onOpenSkill,
+    onOpenExternalUrl
+  }) {
+    const h = React34.createElement;
+    const resolveKnownSkill = (rawToken) => {
+      if (typeof onOpenSkill !== "function") return null;
+      const trimmed = String(rawToken || "").trim();
+      const name = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) return null;
+      return skillNames.has(name) ? name : null;
+    };
+    const renderSkillRefButton = (skillName, label, asCode, nextKey) => h(
+      "button",
+      {
+        key: nextKey(),
+        type: "button",
+        className: "ms-skills-ref-btn",
+        "data-skill-ref": skillName,
+        "aria-label": `/${skillName}`,
+        onClick: () => onOpenSkill?.(skillName)
+      },
+      asCode ? h("code", null, label) : label
+    );
+    const inlineHooks = {
+      resolveCodeAtom(code, inLink, nextKey) {
+        if (inLink) return null;
+        const ref = resolveKnownSkill(code);
+        return ref ? renderSkillRefButton(ref, code, true, nextKey) : null;
+      },
+      transformAfterLinks(rest, mark, nextKey) {
+        let next = rest.replace(/(?<!\\)"([^"\n]{1,64})"/g, (all, inner) => {
+          const ref = resolveKnownSkill(inner);
+          if (!ref) return all;
+          return `"${mark(renderSkillRefButton(ref, inner, false, nextKey))}"`;
+        });
+        next = next.replace(/\/([A-Za-z0-9][A-Za-z0-9_-]*)/g, (all, _name, offset, whole) => {
+          const before = offset > 0 ? whole.charAt(offset - 1) : "";
+          const end = offset + all.length;
+          const after = end < whole.length ? whole.charAt(end) : "";
+          if (before && /[A-Za-z0-9_./]/.test(before) || after && /[A-Za-z0-9_/-]/.test(after) || after === "." && /[A-Za-z]/.test(whole.charAt(end + 1) || "")) {
+            return all;
+          }
+          const ref = resolveKnownSkill(all);
+          return ref ? mark(renderSkillRefButton(ref, all, false, nextKey)) : all;
+        });
+        return next;
+      }
+    };
+    return renderSafeMarkdown({
+      md,
+      className: "ms-skills-md",
+      testId: "skill-detail-markdown",
+      dataLang: lang,
+      headingIdPrefix: "ms-skill-h",
+      onOpenExternalUrl,
+      inlineHooks
+    });
+  }
+
+  // packages/mattpocock-deck/src/panel/features/skills/SkillDetailReader.tsx
+  var import_jsx_runtime39 = __toESM(require_jsx_runtime());
+  function SkillDetailReader({
+    layer,
+    stackDepth,
+    locale,
+    tr: tr2,
+    onClose,
+    onRetry,
+    onToggleLang,
+    onCopyPath,
+    onOpenInEditor,
+    onTrigger,
+    onOpenSkill,
+    onOpenExternalUrl,
+    inFloat = false,
+    onCloseFloat
+  }) {
+    const bodyRef = React35.useRef(null);
+    const activeLang = layer.bodyLang === "zh" && layer.zh ? "zh" : layer.en ? "en" : "zh";
+    const activeMarkdown = activeLang === "zh" ? layer.zh ?? "" : layer.en ?? "";
+    const canToggleLang = Boolean(layer.phase === "ready" && layer.zh && layer.en);
+    const copyPath = resolveActiveCopyPath(layer);
+    const headings = React35.useMemo(
+      () => layer.phase === "ready" ? extractMarkdownHeadings2(activeMarkdown) : [],
+      [activeMarkdown, layer.phase]
+    );
+    const renderedMarkdown = React35.useMemo(
+      () => layer.phase === "ready" ? renderSkillMarkdown({
+        md: activeMarkdown,
+        lang: activeLang,
+        skillNames: KNOWN_SKILL_NAME_SET,
+        onOpenSkill,
+        onOpenExternalUrl
+      }) : null,
+      [activeLang, activeMarkdown, layer.phase, onOpenExternalUrl, onOpenSkill]
+    );
+    React35.useEffect(() => {
+      if (bodyRef.current) {
+        bodyRef.current.scrollTop = 0;
+      }
+    }, [layer.layerId, activeLang]);
+    const handleScrollToTop = () => {
+      if (bodyRef.current) {
+        bodyRef.current.scrollTop = 0;
+      }
+    };
+    const handleJumpToHeading = (headingIndex) => {
+      const container = bodyRef.current;
+      if (!container) return;
+      const target = container.querySelector(`[data-heading-idx="${headingIndex}"]`);
+      if (!target) return;
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "start" });
+      } else if (typeof target.offsetTop === "number") {
+        container.scrollTop = Math.max(0, target.offsetTop - 8);
+      }
+    };
+    const backLabel = stackDepth > 1 ? locale === "zh" ? "返回上一层" : "Back" : inFloat ? locale === "zh" ? "列表" : "List" : tr2("sd.close");
+    const triggerLabel = inFloat ? locale === "zh" ? `派发 /${layer.skillName}` : `Dispatch /${layer.skillName}` : tr2("sd.injectChat");
+    return /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)(
+      "section",
+      {
+        className: inFloat ? "ms-skills-reader is-in-float" : "ms-skills-reader ms-pixel-card",
+        "data-testid": "skill-detail-reader",
+        "data-skill-name": layer.skillName,
+        "data-phase": layer.phase,
+        "data-in-float": inFloat ? "true" : void 0,
+        "aria-label": `/${layer.skillName}`,
+        children: [
+          /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)("header", { className: "ms-skills-reader-top", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-ghost is-sm",
+                "data-testid": "skill-detail-back",
+                onClick: onClose,
+                children: [
+                  (inFloat || stackDepth > 1) && /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(Icon, { name: "arrow-left", size: 14 }),
+                  /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("span", { children: backLabel })
+                ]
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)("strong", { className: "ms-skills-reader-title", "data-testid": "skill-detail-title", children: [
+              "/",
+              layer.skillName
+            ] }),
+            /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+              "span",
+              {
+                className: "ms-pixel-badge ms-skills-stack-badge",
+                "data-testid": "skill-stack-depth",
+                "data-stack-depth": String(stackDepth),
+                "data-stack-max": String(SKILL_STACK_MAX),
+                children: tr2("sd.stack", { n: String(stackDepth), m: String(SKILL_STACK_MAX) })
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("span", { className: "ms-skills-spacer" }),
+            canToggleLang && /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+              "button",
+              {
+                type: "button",
+                className: `ms-btn is-sm ${activeLang === "zh" ? "is-active" : ""}`,
+                "data-testid": "skill-lang-toggle",
+                "data-body-lang": activeLang,
+                "aria-pressed": activeLang === "zh",
+                onClick: onToggleLang,
+                children: activeLang === "en" ? tr2("sd.toZh") : tr2("sd.toEn")
+              }
+            ),
+            inFloat && onCloseFloat && /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-ghost is-icon is-sm",
+                "data-testid": "quick-skill-close-btn",
+                "aria-label": locale === "zh" ? "关闭" : "Close",
+                title: locale === "zh" ? "关闭" : "Close",
+                onClick: onCloseFloat,
+                children: /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(Icon, { name: "x" })
+              }
+            )
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)(
+            "div",
+            {
+              ref: bodyRef,
+              className: "ms-skills-reader-body",
+              "data-testid": "skill-detail-body",
+              children: [
+                layer.phase === "loading" && /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("div", { className: "ms-loading", "data-testid": "skill-detail-loading", children: tr2("sd.fetch") }),
+                layer.phase === "error" && /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)("div", { className: "ms-error-card", role: "alert", "data-testid": "skill-detail-error", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("p", { className: "ms-muted-text ms-skills-error-desc", children: layer.errorMessage || tr2("sd.fail") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)("div", { className: "ms-action-row", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn is-primary",
+                        "data-testid": "skill-detail-retry",
+                        onClick: onRetry,
+                        children: tr2("sd.retry")
+                      }
+                    ),
+                    /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+                      "button",
+                      {
+                        type: "button",
+                        className: "ms-btn",
+                        "data-testid": "skill-detail-error-close",
+                        onClick: onClose,
+                        children: tr2("sd.dismiss")
+                      }
+                    )
+                  ] })
+                ] }),
+                layer.phase === "ready" && /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)(import_jsx_runtime39.Fragment, { children: [
+                  headings.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)(
+                    "details",
+                    {
+                      className: "ms-skills-toc",
+                      "data-testid": "skill-detail-toc",
+                      children: [
+                        /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+                          "summary",
+                          {
+                            className: "ms-skills-toc-summary",
+                            "data-testid": "skill-detail-toc-summary",
+                            children: tr2("sd.tocCount", { n: headings.length })
+                          }
+                        ),
+                        /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("nav", { className: "ms-skills-toc-list", "aria-label": tr2("sd.toc"), children: headings.map((heading) => /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)(
+                          "button",
+                          {
+                            type: "button",
+                            className: "ms-skills-toc-item",
+                            "data-testid": `skill-toc-item-${heading.index}`,
+                            "data-heading-level": String(heading.level),
+                            onClick: () => handleJumpToHeading(heading.index),
+                            children: [
+                              /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)("span", { className: "ms-pixel-num ms-skills-toc-num", children: [
+                                heading.index + 1,
+                                "."
+                              ] }),
+                              /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("span", { children: heading.text })
+                            ]
+                          },
+                          heading.id
+                        )) })
+                      ]
+                    }
+                  ),
+                  renderedMarkdown
+                ] })
+              ]
+            }
+          ),
+          /* @__PURE__ */ (0, import_jsx_runtime39.jsxs)("footer", { className: "ms-skills-reader-bot", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn",
+                "data-testid": "skill-copy-path",
+                disabled: !copyPath,
+                title: copyPath ?? void 0,
+                onClick: () => void onCopyPath(),
+                children: layer.copied ? tr2("sd.copied") : tr2("sd.copyPath")
+              }
+            ),
+            onOpenInEditor && /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn",
+                "data-testid": "skill-open-in-editor",
+                onClick: onOpenInEditor,
+                children: tr2("sd.openInEditor")
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-ghost",
+                "data-testid": "skill-scroll-top",
+                onClick: handleScrollToTop,
+                children: tr2("sd.top")
+              }
+            ),
+            /* @__PURE__ */ (0, import_jsx_runtime39.jsx)("span", { className: "ms-skills-spacer" }),
+            /* @__PURE__ */ (0, import_jsx_runtime39.jsx)(
+              "button",
+              {
+                type: "button",
+                className: "ms-btn is-primary",
+                "data-testid": "skill-detail-trigger",
+                onClick: () => onTrigger(layer.skillName),
+                children: triggerLabel
+              }
+            )
           ] })
         ]
       }
@@ -34724,8 +36474,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
   }
 
   // packages/mattpocock-deck/src/panel/shell/QuickSkillFloat.tsx
-  var React40 = __toESM(require_react());
-  var import_jsx_runtime42 = __toESM(require_jsx_runtime());
+  var import_jsx_runtime40 = __toESM(require_jsx_runtime());
   function filterQuickSkills(query, tr2) {
     const q = String(query || "").trim().toLowerCase();
     const out = [];
@@ -34759,31 +36508,31 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
   }) {
     const isZh = locale !== "en";
     const tk = (key, zh, en) => tr2 ? tr2(key) : isZh ? zh : en;
-    const [query, setQuery] = React40.useState(initialQuery);
-    const [activeIndex, setActiveIndex] = React40.useState(0);
-    const [stack, setStack] = React40.useState([]);
-    const inputRef = React40.useRef(null);
-    const listRef = React40.useRef(null);
-    const savedScrollTopRef = React40.useRef(0);
-    const mountedRef = React40.useRef(true);
-    const stackRef = React40.useRef(stack);
+    const [query, setQuery] = React36.useState(initialQuery);
+    const [activeIndex, setActiveIndex] = React36.useState(0);
+    const [stack, setStack] = React36.useState([]);
+    const inputRef = React36.useRef(null);
+    const listRef = React36.useRef(null);
+    const savedScrollTopRef = React36.useRef(0);
+    const mountedRef = React36.useRef(true);
+    const stackRef = React36.useRef(stack);
     stackRef.current = stack;
-    const docSeqRef = React40.useRef(0);
-    const layerSeqRef = React40.useRef(0);
-    const docCacheRef = React40.useRef(/* @__PURE__ */ new Map());
-    const copyTimerRef = React40.useRef(null);
-    const activeCwdRef = React40.useRef(activeCwd);
+    const docSeqRef = React36.useRef(0);
+    const layerSeqRef = React36.useRef(0);
+    const docCacheRef = React36.useRef(/* @__PURE__ */ new Map());
+    const copyTimerRef = React36.useRef(null);
+    const activeCwdRef = React36.useRef(activeCwd);
     activeCwdRef.current = activeCwd;
-    const filtered = React40.useMemo(() => filterQuickSkills(query, tr2), [query, tr2]);
+    const filtered = React36.useMemo(() => filterQuickSkills(query, tr2), [query, tr2]);
     const activeLayer = stack.length > 0 ? stack[stack.length - 1] : null;
     const isReading = activeLayer !== null;
-    const clearCopyTimer = React40.useCallback(() => {
+    const clearCopyTimer = React36.useCallback(() => {
       if (copyTimerRef.current !== null) {
         globalThis.clearTimeout(copyTimerRef.current);
         copyTimerRef.current = null;
       }
     }, []);
-    React40.useEffect(() => {
+    React36.useEffect(() => {
       mountedRef.current = true;
       return () => {
         mountedRef.current = false;
@@ -34791,13 +36540,13 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         api?.abortDomain("quick-skill-read-doc");
       };
     }, [api, clearCopyTimer]);
-    React40.useEffect(() => {
+    React36.useEffect(() => {
       setQuery(initialQuery);
     }, [initialQuery]);
-    React40.useEffect(() => {
+    React36.useEffect(() => {
       setActiveIndex(0);
     }, [query]);
-    React40.useEffect(() => {
+    React36.useEffect(() => {
       if (!isReading) {
         if (listRef.current && savedScrollTopRef.current > 0) {
           listRef.current.scrollTop = savedScrollTopRef.current;
@@ -34805,7 +36554,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         inputRef.current?.focus();
       }
     }, [isReading]);
-    const fetchSkillDoc = React40.useCallback(
+    const fetchSkillDoc = React36.useCallback(
       async (layerId, skillName, reqCwd) => {
         if (!api) {
           setStack(
@@ -34876,7 +36625,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       },
       [api, locale, tr2]
     );
-    const openSkillDoc = React40.useCallback(
+    const openSkillDoc = React36.useCallback(
       (skillName) => {
         const cleanName = String(skillName || "").trim();
         if (!cleanName) return;
@@ -34924,18 +36673,18 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       },
       [fetchSkillDoc, locale]
     );
-    React40.useEffect(() => {
+    React36.useEffect(() => {
       if (initialDoc) {
         openSkillDoc(initialDoc);
       }
     }, [initialDoc, openSkillDoc]);
-    const closeTopLayer = React40.useCallback(() => {
+    const closeTopLayer = React36.useCallback(() => {
       clearCopyTimer();
       docSeqRef.current += 1;
       api?.abortDomain("quick-skill-read-doc");
       setStack((prev) => popSkillLayer(prev));
     }, [api, clearCopyTimer]);
-    const retryActiveLayer = React40.useCallback(() => {
+    const retryActiveLayer = React36.useCallback(() => {
       const top = stackRef.current[stackRef.current.length - 1];
       if (!top) return;
       const reqCwd = activeCwdRef.current;
@@ -34950,7 +36699,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       );
       void fetchSkillDoc(top.layerId, top.skillName, reqCwd);
     }, [fetchSkillDoc]);
-    const toggleBodyLang = React40.useCallback(() => {
+    const toggleBodyLang = React36.useCallback(() => {
       const top = stackRef.current[stackRef.current.length - 1];
       if (!top || top.phase !== "ready" || !top.zh || !top.en) return;
       clearCopyTimer();
@@ -34962,7 +36711,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         }))
       );
     }, [clearCopyTimer]);
-    const copyActivePath = React40.useCallback(async () => {
+    const copyActivePath = React36.useCallback(async () => {
       const top = stackRef.current[stackRef.current.length - 1];
       const targetPath = resolveActiveCopyPath(top ?? null);
       if (!top || !targetPath) return;
@@ -34993,7 +36742,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     }, [clearCopyTimer, flashToast, host, isZh, tr2]);
     const safeIndex = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : -1;
     const activeItem = safeIndex >= 0 ? filtered[safeIndex] : null;
-    const scrollActiveIntoView = React40.useCallback((index) => {
+    const scrollActiveIntoView = React36.useCallback((index) => {
       const row = listRef.current?.querySelector(`[data-skill-index="${index}"]`);
       if (row && typeof row.scrollIntoView === "function") {
         row.scrollIntoView({ block: "nearest" });
@@ -35043,7 +36792,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       }
     };
     const workspaceRelativeDocPath = activeLayer ? workspaceSkillDocRelativePath(activeCwd, resolveActiveCopyPath(activeLayer)) : null;
-    return /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
       "section",
       {
         className: `ms-quick-skill-float${isReading ? " is-reading" : ""}`,
@@ -35052,7 +36801,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         "data-testid": "quick-skill-float",
         "data-mode": isReading ? "reading" : "list",
         onKeyDown: handleKeyDown,
-        children: isReading && activeLayer ? /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
+        children: isReading && activeLayer ? /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
           SkillDetailReader,
           {
             layer: activeLayer,
@@ -35074,9 +36823,9 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               host.openExternal(url);
             } : void 0
           }
-        ) : /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(import_jsx_runtime42.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("div", { className: "ms-quick-skill-header", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
+        ) : /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)(import_jsx_runtime40.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)("div", { className: "ms-quick-skill-header", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
               "input",
               {
                 ref: inputRef,
@@ -35094,12 +36843,12 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 onChange: (ev) => setQuery(ev.target.value)
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("span", { className: "ms-quick-skill-count", "data-testid": "quick-skill-count", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)("span", { className: "ms-quick-skill-count", "data-testid": "quick-skill-count", children: [
               filtered.length,
               "/",
               SKILLS.length
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
               "button",
               {
                 type: "button",
@@ -35108,13 +36857,13 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 "aria-label": tk("shell.quickSkill.close", "关闭", "Close"),
                 title: tk("shell.quickSkill.closeTitle", "关闭 (Esc)", "Close (Esc)"),
                 onClick: onClose,
-                children: /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(Icon, { name: "x" })
+                children: /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(Icon, { name: "x" })
               }
             )
           ] }),
-          filtered.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("div", { className: "ms-quick-skill-empty", "data-testid": "quick-skill-empty", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("p", { className: "ms-muted-text", children: tr2("sd.emptyFilter") }),
-            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
+          filtered.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)("div", { className: "ms-quick-skill-empty", "data-testid": "quick-skill-empty", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)("p", { className: "ms-muted-text", children: tr2("sd.emptyFilter") }),
+            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
               "button",
               {
                 type: "button",
@@ -35124,7 +36873,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 children: tr2("sd.resetFilter")
               }
             )
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
             "div",
             {
               ref: listRef,
@@ -35135,7 +36884,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               "data-testid": "quick-skill-list",
               children: filtered.map((item, idx) => {
                 const isActive = idx === safeIndex;
-                return /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
+                return /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)(
                   "div",
                   {
                     id: `ms-quick-skill-opt-${item.name}`,
@@ -35149,10 +36898,10 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                     onMouseEnter: () => setActiveIndex(idx),
                     onClick: (ev) => onSelectSkill(item.name, { forceConfirm: ev.shiftKey }),
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-skills-dot", "data-importance": item.importance, "aria-hidden": "true" }),
-                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-quick-skill-cmd", children: item.command }),
-                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-quick-skill-desc", title: item.summary, children: item.summary }),
-                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime40.jsx)("span", { className: "ms-skills-dot", "data-importance": item.importance, "aria-hidden": "true" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime40.jsx)("span", { className: "ms-quick-skill-cmd", children: item.command }),
+                      /* @__PURE__ */ (0, import_jsx_runtime40.jsx)("span", { className: "ms-quick-skill-desc", title: item.summary, children: item.summary }),
+                      /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
                         "button",
                         {
                           type: "button",
@@ -35164,7 +36913,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                             ev.stopPropagation();
                             openSkillDoc(item.name);
                           },
-                          children: /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(Icon, { name: "book-open", size: 14 })
+                          children: /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(Icon, { name: "book-open", size: 14 })
                         }
                       )
                     ]
@@ -35174,9 +36923,9 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               })
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("div", { className: "ms-quick-skill-footer", "data-testid": "quick-skill-footer", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-quick-skill-footer-hint", children: missingSkillCount > 0 ? isZh ? `有 ${missingSkillCount} 项未同步` : `${missingSkillCount} skills not synced` : isZh ? "Enter 快发 · Shift 编辑 · → 文档" : "Enter run · Shift edit · → docs" }),
-            onOpenSkillSync && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime40.jsxs)("div", { className: "ms-quick-skill-footer", "data-testid": "quick-skill-footer", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime40.jsx)("span", { className: "ms-quick-skill-footer-hint", children: missingSkillCount > 0 ? isZh ? `有 ${missingSkillCount} 项未同步` : `${missingSkillCount} skills not synced` : isZh ? "Enter 快发 · Shift 编辑 · → 文档" : "Enter run · Shift edit · → docs" }),
+            onOpenSkillSync && /* @__PURE__ */ (0, import_jsx_runtime40.jsx)(
               "button",
               {
                 type: "button",
@@ -35196,7 +36945,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
   }
 
   // packages/mattpocock-deck/src/panel/shell/ToastBar.tsx
-  var React41 = __toESM(require_react(), 1);
+  var React37 = __toESM(require_react(), 1);
 
   // packages/mattpocock-deck/src/panel/shell/toast-hub.ts
   var TOAST_SUCCESS_MS = 3500;
@@ -35363,7 +37112,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
   }
 
   // packages/mattpocock-deck/src/panel/shell/ToastBar.tsx
-  var import_jsx_runtime43 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime41 = __toESM(require_jsx_runtime(), 1);
   var TOAST_TONE_ICON = {
     success: "circle-check",
     info: "info",
@@ -35371,15 +37120,15 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     danger: "circle-alert"
   };
   function ToastBar({ hub, locale, tr: tr2 }) {
-    const toast = React41.useSyncExternalStore(hub.subscribe, hub.getCurrent, hub.getCurrent);
-    const [paused, setPaused] = React41.useState(false);
-    const remainingRef = React41.useRef(TOAST_SUCCESS_MS);
-    const startedAtRef = React41.useRef(0);
-    React41.useEffect(() => {
+    const toast = React37.useSyncExternalStore(hub.subscribe, hub.getCurrent, hub.getCurrent);
+    const [paused, setPaused] = React37.useState(false);
+    const remainingRef = React37.useRef(TOAST_SUCCESS_MS);
+    const startedAtRef = React37.useRef(0);
+    React37.useEffect(() => {
       remainingRef.current = toast?.durationMs ?? TOAST_SUCCESS_MS;
       setPaused(false);
     }, [toast?.id, toast?.durationMs]);
-    React41.useEffect(() => {
+    React37.useEffect(() => {
       if (!toast || toast.persist || paused) return;
       startedAtRef.current = Date.now();
       const delay = Math.max(50, remainingRef.current);
@@ -35395,7 +37144,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     if (!toast) return null;
     const isZh = locale !== "en";
     const tk = (key, zh, en) => tr2 ? tr2(key) : isZh ? zh : en;
-    return /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("div", { className: "ms-toast-layer", "data-testid": "shell-toast-layer", children: /* @__PURE__ */ (0, import_jsx_runtime43.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("div", { className: "ms-toast-layer", "data-testid": "shell-toast-layer", children: /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)(
       "div",
       {
         className: `ms-toast is-${toast.tone}`,
@@ -35412,10 +37161,10 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
           if (!next || !e.currentTarget.contains(next)) setPaused(false);
         },
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime43.jsxs)("div", { className: "ms-toast-row", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("span", { className: `ms-toast-icon is-${toast.tone}`, "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime43.jsx)(Icon, { name: TOAST_TONE_ICON[toast.tone] ?? "info", size: 16 }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("span", { className: "ms-toast-msg", children: toast.message }),
-            /* @__PURE__ */ (0, import_jsx_runtime43.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime41.jsxs)("div", { className: "ms-toast-row", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: `ms-toast-icon is-${toast.tone}`, "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(Icon, { name: TOAST_TONE_ICON[toast.tone] ?? "info", size: 16 }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("span", { className: "ms-toast-msg", children: toast.message }),
+            /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
               "button",
               {
                 type: "button",
@@ -35423,11 +37172,11 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 "data-testid": "shell-toast-dismiss",
                 "aria-label": tk("shell.toast.dismiss", "关闭提示", "Dismiss"),
                 onClick: () => hub.dismiss(toast.id),
-                children: /* @__PURE__ */ (0, import_jsx_runtime43.jsx)(Icon, { name: "x" })
+                children: /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(Icon, { name: "x" })
               }
             )
           ] }),
-          toast.actions.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("div", { className: "ms-toast-actions", children: toast.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime43.jsx)(
+          toast.actions.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime41.jsx)("div", { className: "ms-toast-actions", children: toast.actions.map((action) => /* @__PURE__ */ (0, import_jsx_runtime41.jsx)(
             "button",
             {
               type: "button",
@@ -35446,309 +37195,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     ) });
   }
 
-  // packages/mattpocock-deck/src/panel/shell/WorkspaceDispatchPresetPopover.tsx
-  var React42 = __toESM(require_react());
-  var import_jsx_runtime44 = __toESM(require_jsx_runtime());
-  function surfaceShortLabel(surface, isZh) {
-    switch (surface) {
-      case "chat":
-        return isZh ? "Chat 会话" : "Chat session";
-      case "terminal":
-        return isZh ? "终端会话" : "Terminal session";
-      case "auto":
-      default:
-        return isZh ? "跟随 Orca 设置（自动）" : "Follow Orca (Auto)";
-    }
-  }
-  function modeHonestLabel(mode, isZh) {
-    switch (mode) {
-      case "new-terminal":
-        return isZh ? "始终新开会话" : "Always new session";
-      case "ticket-worktree":
-        return isZh ? "独立 Ticket Worktree" : "Ticket Worktree";
-      case "auto":
-      default:
-        return isZh ? "自动（按内容择路）" : "Auto (Smart route)";
-    }
-  }
-  function WorkspaceDispatchPresetPopover({
-    open,
-    locale,
-    workspaceName,
-    isGitProject,
-    override,
-    globalDefaults,
-    agentCatalog,
-    onSaveOverride,
-    onResetAll,
-    onOpenGlobalSettings,
-    onClose
-  }) {
-    const isZh = locale !== "en";
-    const hasOverride = hasManagedDispatchOverrideFields(override);
-    const hasMoreOverride = override?.autoFocus !== void 0 || Boolean(override?.baseBranch);
-    const [busy, setBusy] = React42.useState(false);
-    const [agentDraft, setAgentDraft] = React42.useState(override?.agent ?? "");
-    const [branchDraft, setBranchDraft] = React42.useState(override?.baseBranch ?? "");
-    const [branchError, setBranchError] = React42.useState(null);
-    React42.useEffect(() => {
-      setAgentDraft(override?.agent ?? "");
-      setBranchDraft(override?.baseBranch ?? "");
-      setBranchError(null);
-    }, [override?.agent, override?.baseBranch, open]);
-    if (!open) return null;
-    const installedAgents = agentCatalog?.available !== false && Array.isArray(agentCatalog?.agents) ? agentCatalog.agents : [];
-    const hasAgentList = installedAgents.length > 0;
-    const currentAgentOverride = override?.agent ?? "";
-    const unknownAgentOverride = currentAgentOverride && !installedAgents.some((a) => a.id === currentAgentOverride) ? currentAgentOverride : null;
-    const runSave = async (patch) => {
-      setBusy(true);
-      try {
-        await onSaveOverride(patch);
-      } finally {
-        setBusy(false);
-      }
-    };
-    const handleSaveAgentInput = async () => {
-      const trimmed = agentDraft.trim();
-      await runSave({ agent: trimmed ? trimmed : null });
-    };
-    const handleSaveBranch = async () => {
-      const checked = validateBaseBranch(branchDraft);
-      if (!checked.ok) {
-        setBranchError(checked.reason || (isZh ? "基线分支名不合法" : "Invalid base branch name"));
-        return;
-      }
-      setBranchError(null);
-      const nextVal = checked.value ?? null;
-      if ((override?.baseBranch ?? null) === nextVal) return;
-      await runSave({ baseBranch: nextVal });
-    };
-    return /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)(
-      "div",
-      {
-        className: "ms-preset-popover",
-        role: "dialog",
-        "aria-label": isZh ? "工作区派发预设" : "Workspace Dispatch Preset",
-        "data-testid": "workspace-preset-popover",
-        "data-has-override": hasOverride ? "true" : "false",
-        onKeyDown: (ev) => {
-          if (ev.key === "Escape" && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            onClose();
-          }
-        },
-        children: [
-          /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("div", { className: "ms-preset-popover-head", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("div", { className: "ms-preset-popover-title-wrap", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { className: "ms-preset-popover-ws", title: workspaceName, children: workspaceName || (isZh ? "当前工作区" : "Workspace") }),
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)(
-                "span",
-                {
-                  className: `ms-preset-source-pill${hasOverride ? " is-overridden" : ""}`,
-                  "data-testid": "workspace-preset-source",
-                  children: [
-                    hasOverride && /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { className: "ms-preset-dot", "aria-hidden": "true" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { children: hasOverride ? isZh ? "已覆写" : "Overridden" : isZh ? "跟随全局" : "Global" })
-                  ]
-                }
-              )
-            ] }),
-            hasOverride && /* @__PURE__ */ (0, import_jsx_runtime44.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost is-sm ms-preset-reset-btn",
-                "data-testid": "workspace-preset-reset-all",
-                disabled: busy,
-                onClick: () => {
-                  setBusy(true);
-                  void onResetAll().finally(() => setBusy(false));
-                },
-                children: isZh ? "恢复跟随全局" : "Reset to global"
-              }
-            )
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("div", { className: "ms-preset-popover-body", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("label", { className: "ms-preset-field", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { className: "ms-preset-label", children: isZh ? "派发 Agent" : "Dispatch Agent" }),
-              hasAgentList ? /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)(
-                "select",
-                {
-                  className: "orca-input ms-preset-select",
-                  "data-testid": "workspace-preset-agent",
-                  value: currentAgentOverride,
-                  disabled: busy,
-                  onChange: (ev) => {
-                    const val = ev.target.value;
-                    void runSave({ agent: val ? val : null });
-                  },
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "", children: isZh ? `跟随全局（${globalDefaults.agent}）` : `Follow global (${globalDefaults.agent})` }),
-                    unknownAgentOverride && /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: unknownAgentOverride, children: isZh ? `${unknownAgentOverride}（未检测到）` : `${unknownAgentOverride} (not detected)` }),
-                    installedAgents.map((item) => /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: item.id, children: item.name && item.name !== item.id ? `${item.name} (${item.id})` : item.id }, item.id))
-                  ]
-                }
-              ) : /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("div", { className: "ms-preset-input-row", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime44.jsx)(
-                  "input",
-                  {
-                    type: "text",
-                    className: "orca-input ms-preset-input",
-                    "data-testid": "workspace-preset-agent",
-                    placeholder: isZh ? `跟随全局（${globalDefaults.agent}）` : `Follow global (${globalDefaults.agent})`,
-                    value: agentDraft,
-                    disabled: busy,
-                    onChange: (ev) => setAgentDraft(ev.target.value),
-                    onKeyDown: (ev) => {
-                      if (ev.key === "Enter") {
-                        ev.preventDefault();
-                        void handleSaveAgentInput();
-                      }
-                    }
-                  }
-                ),
-                /* @__PURE__ */ (0, import_jsx_runtime44.jsx)(
-                  "button",
-                  {
-                    type: "button",
-                    className: "ms-btn is-outline is-sm",
-                    "data-testid": "workspace-preset-agent-save",
-                    disabled: busy,
-                    onClick: () => void handleSaveAgentInput(),
-                    children: isZh ? "保存" : "Save"
-                  }
-                )
-              ] })
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("label", { className: "ms-preset-field", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { className: "ms-preset-label", children: isZh ? "会话形态" : "Surface" }),
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)(
-                "select",
-                {
-                  className: "orca-input ms-preset-select",
-                  "data-testid": "workspace-preset-surface",
-                  value: override?.launchSurface ?? "",
-                  disabled: busy,
-                  onChange: (ev) => {
-                    const val = ev.target.value;
-                    void runSave({ launchSurface: val ? val : null });
-                  },
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "", children: isZh ? `跟随全局（${surfaceShortLabel(globalDefaults.launchSurface, true)}）` : `Follow global (${surfaceShortLabel(globalDefaults.launchSurface, false)})` }),
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "auto", children: surfaceShortLabel("auto", isZh) }),
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "chat", children: surfaceShortLabel("chat", isZh) }),
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "terminal", children: surfaceShortLabel("terminal", isZh) })
-                  ]
-                }
-              )
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("label", { className: "ms-preset-field", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { className: "ms-preset-label", children: isZh ? "默认派发模式" : "Default Dispatch Mode" }),
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)(
-                "select",
-                {
-                  className: "orca-input ms-preset-select",
-                  "data-testid": "workspace-preset-mode",
-                  value: override?.defaultMode ?? "",
-                  disabled: busy,
-                  onChange: (ev) => {
-                    const val = ev.target.value;
-                    void runSave({ defaultMode: val ? val : null });
-                  },
-                  children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "", children: isZh ? `跟随全局（${modeHonestLabel(globalDefaults.defaultMode, true)}）` : `Follow global (${modeHonestLabel(globalDefaults.defaultMode, false)})` }),
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "auto", children: modeHonestLabel("auto", isZh) }),
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "new-terminal", children: modeHonestLabel("new-terminal", isZh) }),
-                    /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("option", { value: "ticket-worktree", disabled: !isGitProject, children: [
-                      modeHonestLabel("ticket-worktree", isZh),
-                      !isGitProject ? isZh ? "（非 Git 仓不可用）" : " (Git repo required)" : ""
-                    ] })
-                  ]
-                }
-              )
-            ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("details", { className: "ms-preset-more", "data-testid": "workspace-preset-more", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("summary", { className: "ms-preset-more-summary", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { children: isZh ? "更多本仓选项" : "More workspace options" }),
-                hasMoreOverride && /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { className: "ms-preset-dot", "aria-hidden": "true" })
-              ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("div", { className: "ms-preset-more-body", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("label", { className: "ms-preset-field", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { className: "ms-preset-label", children: isZh ? "派发后自动切焦" : "Auto-focus after dispatch" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)(
-                    "select",
-                    {
-                      className: "orca-input ms-preset-select",
-                      "data-testid": "workspace-preset-autofocus",
-                      value: override?.autoFocus === void 0 ? "" : override.autoFocus ? "true" : "false",
-                      disabled: busy,
-                      onChange: (ev) => {
-                        const raw = ev.target.value;
-                        void runSave({ autoFocus: raw === "" ? null : raw === "true" });
-                      },
-                      children: [
-                        /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "", children: isZh ? `跟随全局（${globalDefaults.autoFocus ? "开" : "关"}）` : `Follow global (${globalDefaults.autoFocus ? "On" : "Off"})` }),
-                        /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "true", children: isZh ? "开启" : "On" }),
-                        /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("option", { value: "false", children: isZh ? "关闭" : "Off" })
-                      ]
-                    }
-                  )
-                ] }),
-                isGitProject && /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("div", { className: "ms-preset-field", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("label", { className: "ms-preset-label", htmlFor: "ms-preset-basebranch-input", children: isZh ? "Ticket Worktree 基线分支" : "Ticket Worktree base branch" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("div", { className: "ms-preset-input-row", children: /* @__PURE__ */ (0, import_jsx_runtime44.jsx)(
-                    "input",
-                    {
-                      id: "ms-preset-basebranch-input",
-                      type: "text",
-                      className: "orca-input ms-preset-input",
-                      "data-testid": "workspace-preset-basebranch",
-                      placeholder: isZh ? "留空跟随项目默认分支" : "Blank = project default branch",
-                      value: branchDraft,
-                      disabled: busy,
-                      onChange: (ev) => {
-                        setBranchDraft(ev.target.value);
-                        if (branchError) setBranchError(null);
-                      },
-                      onBlur: () => void handleSaveBranch(),
-                      onKeyDown: (ev) => {
-                        if (ev.key === "Enter") {
-                          ev.preventDefault();
-                          void handleSaveBranch();
-                        }
-                      }
-                    }
-                  ) }),
-                  branchError && /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("p", { className: "ms-preset-error", role: "alert", "data-testid": "workspace-preset-basebranch-error", children: branchError })
-                ] })
-              ] })
-            ] })
-          ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime44.jsxs)("div", { className: "ms-preset-popover-footer", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime44.jsx)("span", { className: "ms-preset-footer-hint", children: isZh ? "仅作用于本工作区新派发" : "New dispatches in this workspace only" }),
-            /* @__PURE__ */ (0, import_jsx_runtime44.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-ghost is-sm ms-preset-global-link",
-                "data-testid": "workspace-preset-open-global",
-                onClick: () => {
-                  onClose();
-                  onOpenGlobalSettings();
-                },
-                children: isZh ? "全局默认设置 →" : "Global defaults →"
-              }
-            )
-          ] })
-        ]
-      }
-    );
-  }
-
   // packages/mattpocock-deck/src/panel/shell/AppShell.tsx
-  var import_jsx_runtime45 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime42 = __toESM(require_jsx_runtime(), 1);
   var QUICK_DISPATCH_TIMEOUT_MS = 6e4;
   var WORKTREE_DISPATCH_TIMEOUT_MS = 12e4;
   var ORCHESTRATION_SYNC_INTERVAL_MS = 6e3;
@@ -35948,12 +37396,12 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     const isZh = locale !== "en";
     const activeCwd = view.activeCwd;
     const activeCanon = canonicalizeWorkspaceCwd(activeCwd);
-    const toastHub = React43.useMemo(() => providedToastHub ?? createToastHub(), [providedToastHub]);
-    const [wsMenuOpen, setWsMenuOpen] = React43.useState(false);
-    const [presetOpen, setPresetOpen] = React43.useState(false);
-    const [delivery, setDelivery] = React43.useState(null);
-    const [listEpoch, setListEpoch] = React43.useState(0);
-    const liveTicketStates = React43.useMemo(() => {
+    const toastHub = React38.useMemo(() => providedToastHub ?? createToastHub(), [providedToastHub]);
+    const [wsMenuOpen, setWsMenuOpen] = React38.useState(false);
+    const [presetOpen, setPresetOpen] = React38.useState(false);
+    const [delivery, setDelivery] = React38.useState(null);
+    const [listEpoch, setListEpoch] = React38.useState(0);
+    const liveTicketStates = React38.useMemo(() => {
       const next = /* @__PURE__ */ new Map();
       const tickets = view.workRoute?.tickets;
       if (!Array.isArray(tickets)) return next;
@@ -35971,70 +37419,70 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       }
       return next;
     }, [view.workRoute]);
-    const liveTicketRuntimeMap = React43.useMemo(
+    const liveTicketRuntimeMap = React38.useMemo(
       () => buildLiveTicketRuntimeMap(view.workRoute, view.orchestration),
       [view.workRoute, view.orchestration]
     );
-    const workRouteUrgency = React43.useMemo(
+    const workRouteUrgency = React38.useMemo(
       () => computeWorkRouteUrgencyCounts(view.workRoute, view.orchestration),
       [view.workRoute, view.orchestration]
     );
-    const [onboardingState, setOnboardingState] = React43.useState(null);
-    const [onboardingLoading, setOnboardingLoading] = React43.useState(false);
-    const [onboardingError, setOnboardingError] = React43.useState(null);
-    const [acceptedConflicts, setAcceptedConflicts] = React43.useState([]);
-    const onboardingSeqRef = React43.useRef(0);
-    const acceptedConflictsRef = React43.useRef([]);
+    const [onboardingState, setOnboardingState] = React38.useState(null);
+    const [onboardingLoading, setOnboardingLoading] = React38.useState(false);
+    const [onboardingError, setOnboardingError] = React38.useState(null);
+    const [acceptedConflicts, setAcceptedConflicts] = React38.useState([]);
+    const onboardingSeqRef = React38.useRef(0);
+    const acceptedConflictsRef = React38.useRef([]);
     acceptedConflictsRef.current = acceptedConflicts;
-    const wasNotGraduatedByCwdRef = React43.useRef(/* @__PURE__ */ new Map());
-    const [worktreeMeta, setWorktreeMeta] = React43.useState(null);
-    const [deliverGlobals, setDeliverGlobals] = React43.useState({
+    const wasNotGraduatedByCwdRef = React38.useRef(/* @__PURE__ */ new Map());
+    const [worktreeMeta, setWorktreeMeta] = React38.useState(null);
+    const [deliverGlobals, setDeliverGlobals] = React38.useState({
       agent: "claude",
       launchSurface: "auto",
       defaultMode: "auto",
       autoFocus: true
     });
-    const worktreeMetaSeqRef = React43.useRef(0);
-    const [agentCatalog, setAgentCatalog] = React43.useState(null);
-    const agentCatalogSeqRef = React43.useRef(0);
-    const [agentSkillReadiness, setAgentSkillReadiness] = React43.useState(null);
-    const readinessSeqRef = React43.useRef(0);
-    const orchestrationSeqRef = React43.useRef(0);
-    const [pendingSetupDecision, setPendingSetupDecision] = React43.useState(null);
-    const [setupRetrying, setSetupRetrying] = React43.useState(false);
-    const draftVersion = React43.useSyncExternalStore(
+    const worktreeMetaSeqRef = React38.useRef(0);
+    const [agentCatalog, setAgentCatalog] = React38.useState(null);
+    const agentCatalogSeqRef = React38.useRef(0);
+    const [agentSkillReadiness, setAgentSkillReadiness] = React38.useState(null);
+    const readinessSeqRef = React38.useRef(0);
+    const orchestrationSeqRef = React38.useRef(0);
+    const [pendingSetupDecision, setPendingSetupDecision] = React38.useState(null);
+    const [setupRetrying, setSetupRetrying] = React38.useState(false);
+    const draftVersion = React38.useSyncExternalStore(
       dispatchDraftStore.subscribe,
       dispatchDraftStore.getVersion,
       dispatchDraftStore.getVersion
     );
-    const shellRootRef = React43.useRef(null);
-    const tabHostRef = React43.useRef(null);
-    const tabbarRef = React43.useRef(null);
-    const wsAnchorRef = React43.useRef(null);
-    const wsBtnRef = React43.useRef(null);
-    const presetAnchorRef = React43.useRef(null);
-    const presetBtnRef = React43.useRef(null);
-    const quickSkillBtnRef = React43.useRef(null);
-    const quickSkillWrapRef = React43.useRef(null);
-    const envSettingsBtnRef = React43.useRef(null);
-    const deliverySettleRef = React43.useRef(null);
-    const deliveryQueueRef = React43.useRef(Promise.resolve());
-    const deliveryRestoreRef = React43.useRef(null);
-    const envSettingsRestoreRef = React43.useRef(null);
-    const prevActiveCanonRef = React43.useRef(activeCanon);
-    const localeRef = React43.useRef(locale);
+    const shellRootRef = React38.useRef(null);
+    const tabHostRef = React38.useRef(null);
+    const tabbarRef = React38.useRef(null);
+    const wsAnchorRef = React38.useRef(null);
+    const wsBtnRef = React38.useRef(null);
+    const presetAnchorRef = React38.useRef(null);
+    const presetBtnRef = React38.useRef(null);
+    const quickSkillBtnRef = React38.useRef(null);
+    const quickSkillWrapRef = React38.useRef(null);
+    const envSettingsBtnRef = React38.useRef(null);
+    const deliverySettleRef = React38.useRef(null);
+    const deliveryQueueRef = React38.useRef(Promise.resolve());
+    const deliveryRestoreRef = React38.useRef(null);
+    const envSettingsRestoreRef = React38.useRef(null);
+    const prevActiveCanonRef = React38.useRef(activeCanon);
+    const localeRef = React38.useRef(locale);
     localeRef.current = locale;
-    const activeCwdRef = React43.useRef(activeCwd);
+    const activeCwdRef = React38.useRef(activeCwd);
     activeCwdRef.current = activeCwd;
-    const workspaceOverride = React43.useMemo(() => {
+    const workspaceOverride = React38.useMemo(() => {
       if (!activeCwd) return null;
       const key = dispatchOverridePrefKey(activeCwd);
       return key ? parseWorkspaceDispatchOverride(view.prefsEntries[key]) : null;
     }, [activeCwd, view.prefsEntries]);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       sync.setContainerElement(shellRootRef.current);
     }, [sync]);
-    const loadOnboardingState = React43.useCallback(async (force = false, overrides) => {
+    const loadOnboardingState = React38.useCallback(async (force = false, overrides) => {
       const cwd = activeCwdRef.current;
       if (!cwd) {
         setOnboardingState(null);
@@ -36075,7 +37523,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         return null;
       }
     }, [rpc, toastHub]);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       setOnboardingState(null);
       setOnboardingError(null);
       if (!activeCwd) {
@@ -36084,7 +37532,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       }
       void loadOnboardingState(false);
     }, [activeCwd, loadOnboardingState]);
-    const loadWorktreeMeta = React43.useCallback(async () => {
+    const loadWorktreeMeta = React38.useCallback(async () => {
       const cwd = activeCwdRef.current;
       if (!cwd) {
         setWorktreeMeta(null);
@@ -36115,12 +37563,12 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         return null;
       }
     }, [rpc]);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       setWorktreeMeta(null);
       if (!activeCwd) return;
       void loadWorktreeMeta();
     }, [activeCwd, loadWorktreeMeta]);
-    const loadAgentCatalog = React43.useCallback(async () => {
+    const loadAgentCatalog = React38.useCallback(async () => {
       const cwd = activeCwdRef.current;
       const seq = ++agentCatalogSeqRef.current;
       try {
@@ -36138,7 +37586,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         return null;
       }
     }, [rpc]);
-    const loadAgentSkillReadiness = React43.useCallback(async () => {
+    const loadAgentSkillReadiness = React38.useCallback(async () => {
       const cwd = activeCwdRef.current;
       const seq = ++readinessSeqRef.current;
       try {
@@ -36150,7 +37598,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         return null;
       }
     }, [rpc]);
-    const loadOrchestrationSnapshot = React43.useCallback(async () => {
+    const loadOrchestrationSnapshot = React38.useCallback(async () => {
       const cwd = activeCwdRef.current;
       if (!cwd) {
         store.setOrchestration(null);
@@ -36166,11 +37614,11 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         return null;
       }
     }, [rpc, store]);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       void loadAgentCatalog();
       void loadAgentSkillReadiness();
     }, [activeCwd, workspaceOverride?.agent, loadAgentCatalog, loadAgentSkillReadiness]);
-    const handleSetDefaultAgent = React43.useCallback(async (nextAgent) => {
+    const handleSetDefaultAgent = React38.useCallback(async (nextAgent) => {
       const trimmed = nextAgent.trim();
       if (!trimmed) return false;
       const cwd = activeCwdRef.current;
@@ -36227,7 +37675,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         return false;
       }
     }, [loadAgentSkillReadiness, loadOnboardingState, rpc, toastHub]);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       const subs = [];
       const pluginBridge = typeof window !== "undefined" ? window.orca?.plugin : void 0;
       if (typeof pluginBridge?.on === "function") {
@@ -36278,7 +37726,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         }
       };
     }, [host.settings, loadAgentCatalog, loadAgentSkillReadiness, loadOnboardingState, loadOrchestrationSnapshot, loadWorktreeMeta]);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       if (!activeCwd) {
         store.setOrchestration(null);
         return;
@@ -36299,14 +37747,14 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       };
     }, [activeCwd, loadOrchestrationSnapshot, rpc, store]);
     const shouldPollOrchestration = view.isPaneVisible && Boolean(activeCwd) && (view.activeTab === "workroute" || workRouteUrgency.totalActive > 0);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       if (!shouldPollOrchestration) return;
       const timer = globalThis.setInterval(() => {
         void loadOrchestrationSnapshot();
       }, ORCHESTRATION_SYNC_INTERVAL_MS);
       return () => globalThis.clearInterval(timer);
     }, [loadOrchestrationSnapshot, shouldPollOrchestration]);
-    const handleDismissOnboarding = React43.useCallback(async () => {
+    const handleDismissOnboarding = React38.useCallback(async () => {
       const cwd = activeCwdRef.current;
       if (!cwd) return;
       try {
@@ -36322,7 +37770,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       } catch {
       }
     }, [onboardingState, rpc]);
-    const handleReopenOnboarding = React43.useCallback(async () => {
+    const handleReopenOnboarding = React38.useCallback(async () => {
       const cwd = activeCwdRef.current;
       if (!cwd) return;
       try {
@@ -36348,13 +37796,13 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         store.setActiveTab("board");
       }
     }, [loadOnboardingState, onboardingState?.projectId, rpc, store, toastHub]);
-    const handleAcceptSkillConflict = React43.useCallback((skillNames) => {
+    const handleAcceptSkillConflict = React38.useCallback((skillNames) => {
       const merged = Array.from(/* @__PURE__ */ new Set([...acceptedConflictsRef.current, ...skillNames]));
       setAcceptedConflicts(merged);
       acceptedConflictsRef.current = merged;
       void loadOnboardingState(false, { acceptedConflicts: merged });
     }, [loadOnboardingState]);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       const prev = prevActiveCanonRef.current;
       prevActiveCanonRef.current = activeCanon;
       if (prev && activeCanon && prev !== activeCanon) {
@@ -36371,7 +37819,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         }
       }
     }, [activeCanon, store]);
-    React43.useEffect(() => {
+    React38.useEffect(() => {
       if (!wsMenuOpen && !presetOpen && !view.quickSkillOpen || typeof document === "undefined") return;
       const handlePointerDown = (ev) => {
         const target = ev.target;
@@ -36405,11 +37853,11 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         document.removeEventListener("keydown", handleDocKeyDown);
       };
     }, [presetOpen, store, view.quickSkillOpen, wsMenuOpen]);
-    React43.useEffect(() => () => {
+    React38.useEffect(() => () => {
       deliverySettleRef.current?.({ ok: false, via: "empty" });
       deliverySettleRef.current = null;
     }, []);
-    React43.useLayoutEffect(() => {
+    React38.useLayoutEffect(() => {
       const main = tabHostRef.current?.closest(".ms-main");
       if (delivery !== null) {
         if (main) main.scrollTop = 0;
@@ -36421,7 +37869,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       if (main) main.scrollTop = restore.scrollTop;
       restore.focus?.focus?.();
     }, [delivery]);
-    React43.useLayoutEffect(() => {
+    React38.useLayoutEffect(() => {
       const main = tabHostRef.current?.closest(".ms-main");
       if (view.envSettingsSection !== null && delivery === null) {
         if (!envSettingsRestoreRef.current) {
@@ -36440,19 +37888,19 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         restore.focus?.focus?.();
       }
     }, [delivery, view.envSettingsSection]);
-    const flashToast = React43.useCallback((message, tone = "success") => {
+    const flashToast = React38.useCallback((message, tone = "success") => {
       if (!message) return;
       toastHub.push({ tone, message });
     }, [toastHub]);
-    const trFn = React43.useCallback(
+    const trFn = React38.useCallback(
       (key, vars) => tr(locale, key, vars),
       [locale]
     );
-    const renderPromptFn = React43.useCallback(
+    const renderPromptFn = React38.useCallback(
       (id, vars) => renderPrompt(locale, id, vars),
       [locale]
     );
-    const focusTerminalAction = React43.useCallback((terminalId, label) => ({
+    const focusTerminalAction = React38.useCallback((terminalId, label) => ({
       id: "focus-terminal",
       label,
       testId: "toast-action-focus",
@@ -36471,7 +37919,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         );
       }
     }), [rpc, toastHub]);
-    const openConfirmSheet = React43.useCallback((req) => new Promise((resolve) => {
+    const openConfirmSheet = React38.useCallback((req) => new Promise((resolve) => {
       const main = tabHostRef.current?.closest(".ms-main");
       deliveryRestoreRef.current = {
         scrollTop: main ? main.scrollTop : 0,
@@ -36480,7 +37928,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       deliverySettleRef.current = resolve;
       setDelivery(req);
     }), []);
-    const presentSuccessToast = React43.useCallback((outcome, defaultLabel) => {
+    const presentSuccessToast = React38.useCallback((outcome, defaultLabel) => {
       const zh = localeRef.current !== "en";
       const focusMsg = focusOutcomeMessage(outcome.focusOutcome, zh);
       if (outcome.focusOutcome === "terminal_exited") {
@@ -36506,7 +37954,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         actions
       });
     }, [focusTerminalAction, toastHub]);
-    const presentOrphanWorktreeToast = React43.useCallback((info) => {
+    const presentOrphanWorktreeToast = React38.useCallback((info) => {
       const zh = localeRef.current !== "en";
       const label = info.worktreeName ? ` (${info.worktreeName})` : "";
       toastHub.push({
@@ -36548,7 +37996,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         ]
       });
     }, [rpc, toastHub]);
-    const handleTicketWorktree = React43.useCallback(async (input) => {
+    const handleTicketWorktree = React38.useCallback(async (input) => {
       const zh = localeRef.current !== "en";
       const targetCwd = input.cwd || activeCwdRef.current || void 0;
       try {
@@ -36632,10 +38080,10 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         return { ok: false, via: "failed", error: msg };
       }
     }, [loadWorktreeMeta, presentOrphanWorktreeToast, presentSuccessToast, rpc, toastHub]);
-    const deliverPromptRef = React43.useRef(
+    const deliverPromptRef = React38.useRef(
       async () => ({ ok: false, via: "empty" })
     );
-    const deliverPrompt = React43.useCallback(
+    const deliverPrompt = React38.useCallback(
       (rawText, opts) => {
         const text2 = String(rawText ?? "");
         const targetCwd = opts?.cwd || activeCwdRef.current || void 0;
@@ -36896,7 +38344,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       setDelivery(null);
       settle?.(outcome);
     };
-    const handleResetWorkspaceOverride = React43.useCallback(async () => {
+    const handleResetWorkspaceOverride = React38.useCallback(async () => {
       const cwd = activeCwdRef.current;
       if (!cwd) return;
       const key = dispatchOverridePrefKey(cwd);
@@ -36915,7 +38363,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         message: zh ? "已恢复跟随全局派发设置" : "Reset to global dispatch defaults"
       });
     }, [loadAgentCatalog, loadAgentSkillReadiness, store, sync, toastHub]);
-    const handleSaveWorkspaceOverride = React43.useCallback(async (patch) => {
+    const handleSaveWorkspaceOverride = React38.useCallback(async (patch) => {
       const cwd = activeCwdRef.current;
       if (!cwd) return;
       const key = dispatchOverridePrefKey(cwd);
@@ -36936,14 +38384,14 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         message: zh ? "已保存本工作区派发偏好" : "Saved workspace dispatch preference"
       });
     }, [handleResetWorkspaceOverride, loadAgentCatalog, loadAgentSkillReadiness, store, sync, toastHub]);
-    const hasDispatchDraft = React43.useCallback(
+    const hasDispatchDraft = React38.useCallback(
       (actionKey) => {
         void draftVersion;
         return activeCwd ? dispatchDraftStore.has(activeCwd, actionKey) : false;
       },
       [activeCwd, draftVersion]
     );
-    const handleQuickSkillSelect = React43.useCallback((skillName, opts) => {
+    const handleQuickSkillSelect = React38.useCallback((skillName, opts) => {
       store.setQuickSkillOpen(false);
       const cmd = `/${skillName}`;
       void deliverPromptRef.current(cmd, {
@@ -36953,7 +38401,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         ...opts?.forceConfirm ? { forceConfirm: true } : {}
       });
     }, [store]);
-    const handleNavigateTab = React43.useCallback(
+    const handleNavigateTab = React38.useCallback(
       (tab, opts) => {
         setWsMenuOpen(false);
         setPresetOpen(false);
@@ -36965,7 +38413,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       },
       [store]
     );
-    const handleTakeoverTicketRuntime = React43.useCallback(async (info) => {
+    const handleTakeoverTicketRuntime = React38.useCallback(async (info) => {
       const zh = localeRef.current !== "en";
       if (info.state === "gate") {
         applyNavigationTarget(store, { view: "workroute", filter: "attention", ticketKey: info.ticketKey });
@@ -37009,7 +38457,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       }
       applyNavigationTarget(store, { view: "workroute", filter: "all", ticketKey: info.ticketKey });
     }, [rpc, store, toastHub]);
-    const gearDot = React43.useMemo(
+    const gearDot = React38.useMemo(
       () => computeGearDotStatus({
         connectionStatus: view.connectionStatus,
         syncState: activeBucket?.syncState ?? "idle",
@@ -37019,13 +38467,13 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       }),
       [activeBucket?.checks, activeBucket?.syncState, agentSkillReadiness, onboardingState, view.connectionStatus]
     );
-    const handleOpenEnvSettings = React43.useCallback((section, anchor) => {
+    const handleOpenEnvSettings = React38.useCallback((section, anchor) => {
       setWsMenuOpen(false);
       setPresetOpen(false);
       store.setQuickSkillOpen(false);
       store.setEnvSettingsSection(section ?? gearDot.defaultSection, anchor ?? null);
     }, [gearDot.defaultSection, store]);
-    const handleToggleEnvSettings = React43.useCallback(() => {
+    const handleToggleEnvSettings = React38.useCallback(() => {
       setWsMenuOpen(false);
       setPresetOpen(false);
       store.setQuickSkillOpen(false);
@@ -37035,7 +38483,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         store.setEnvSettingsSection(gearDot.defaultSection, null);
       }
     }, [gearDot.defaultSection, store, view.envSettingsSection]);
-    const handleRefreshAll = React43.useCallback(() => {
+    const handleRefreshAll = React38.useCallback(() => {
       void sync.refreshCurrent(true);
       void loadOnboardingState(true);
       void loadWorktreeMeta();
@@ -37112,7 +38560,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     ];
     const missingSkillCount = (agentSkillReadiness?.missingCount ?? 0) + (agentSkillReadiness?.outdatedCount ?? 0) + (agentSkillReadiness?.unmigratedCount ?? 0);
     const inEnvSettings = view.envSettingsSection !== null && delivery === null;
-    return /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+    return /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
       "div",
       {
         ref: shellRootRef,
@@ -37121,9 +38569,9 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
         "data-switch-epoch": view.switchEpoch,
         onKeyDown: handleRootKeyDown,
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("header", { className: "ms-topbar", "data-testid": "shell-topbar", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("div", { className: "ms-topbar-anchor ms-ws-anchor", ref: wsAnchorRef, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("header", { className: "ms-topbar", "data-testid": "shell-topbar", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("div", { className: "ms-topbar-anchor ms-ws-anchor", ref: wsAnchorRef, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
                 "button",
                 {
                   ref: wsBtnRef,
@@ -37142,7 +38590,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                     setWsMenuOpen((prev) => !prev);
                   },
                   children: [
-                    view.mode === "pinned" ? /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-ws-lock-icon", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(Icon, { name: "lock", size: 14 }) }) : /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+                    view.mode === "pinned" ? /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-ws-lock-icon", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(Icon, { name: "lock", size: 14 }) }) : /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
                       "span",
                       {
                         className: `ms-ws-sync-dot is-${syncStatusKind}`,
@@ -37150,12 +38598,12 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                         "aria-hidden": "true"
                       }
                     ),
-                    /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-ws-trigger-name", children: activeWsName }),
-                    /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-ws-trigger-chevron", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(Icon, { name: "chevron-down", size: 14 }) })
+                    /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-ws-trigger-name", children: activeWsName }),
+                    /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-ws-trigger-chevron", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(Icon, { name: "chevron-down", size: 14 }) })
                   ]
                 }
               ),
-              wsMenuOpen && /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+              wsMenuOpen && /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
                 "div",
                 {
                   className: "ms-ws-popover",
@@ -37163,8 +38611,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   "aria-label": isZh ? "切换工作区" : "Switch workspace",
                   "data-testid": "workspace-switcher-popover",
                   children: [
-                    view.mode === "pinned" && view.hostCwd && /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(import_jsx_runtime45.Fragment, { children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+                    view.mode === "pinned" && view.hostCwd && /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(import_jsx_runtime42.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
                         "button",
                         {
                           type: "button",
@@ -37175,16 +38623,16 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                             setWsMenuOpen(false);
                             void sync.syncToHostWorkspace();
                           },
-                          children: /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { children: isZh ? `恢复跟随宿主（${hostWsName || view.hostCwd}）` : `Follow host (${hostWsName || view.hostCwd})` })
+                          children: /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { children: isZh ? `恢复跟随宿主（${hostWsName || view.hostCwd}）` : `Follow host (${hostWsName || view.hostCwd})` })
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("div", { className: "ms-dropdown-sep", role: "separator" })
+                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("div", { className: "ms-dropdown-sep", role: "separator" })
                     ] }),
-                    view.workspaces.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("div", { className: "ms-ws-popover-empty", children: isZh ? "未检测到工作区" : "No workspaces detected" }) : view.workspaces.map((ws) => {
+                    view.workspaces.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("div", { className: "ms-ws-popover-empty", children: isZh ? "未检测到工作区" : "No workspaces detected" }) : view.workspaces.map((ws) => {
                       const wsCanon = canonicalizeWorkspaceCwd(ws.cwd);
                       const isActive = wsCanon === activeCanon;
                       const isHost = Boolean(view.hostCwd && wsCanon === canonicalizeWorkspaceCwd(view.hostCwd));
-                      return /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+                      return /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
                         "button",
                         {
                           type: "button",
@@ -37198,18 +38646,18 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                             void sync.switchWorkspace(ws.cwd);
                           },
                           children: [
-                            /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("span", { className: "ms-ws-option-main", children: [
-                              /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-ws-option-name", children: ws.name || workspaceBasename(ws.cwd) || ws.cwd }),
-                              isHost && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-ws-host-tag", children: isZh ? "宿主" : "Host" })
+                            /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("span", { className: "ms-ws-option-main", children: [
+                              /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-ws-option-name", children: ws.name || workspaceBasename(ws.cwd) || ws.cwd }),
+                              isHost && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-ws-host-tag", children: isZh ? "宿主" : "Host" })
                             ] }),
-                            isActive && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-dropdown-check", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(Icon, { name: "check", size: 14 }) })
+                            isActive && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-dropdown-check", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(Icon, { name: "check", size: 14 }) })
                           ]
                         },
                         ws.cwd
                       );
                     }),
-                    /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("div", { className: "ms-dropdown-sep", role: "separator" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+                    /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("div", { className: "ms-dropdown-sep", role: "separator" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
                       "button",
                       {
                         type: "button",
@@ -37221,11 +38669,11 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                           handleRefreshAll();
                         },
                         children: [
-                          /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("span", { className: "ms-dropdown-label-row", children: [
-                            /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(Icon, { name: "refresh-cw", size: 14 }),
-                            /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { children: isZh ? "刷新当前快照" : "Refresh snapshot" })
+                          /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("span", { className: "ms-dropdown-label-row", children: [
+                            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(Icon, { name: "refresh-cw", size: 14 }),
+                            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { children: isZh ? "刷新当前快照" : "Refresh snapshot" })
                           ] }),
-                          /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-dropdown-sub", children: syncStatusLabel })
+                          /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-dropdown-sub", children: syncStatusLabel })
                         ]
                       }
                     )
@@ -37233,8 +38681,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 }
               )
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("div", { className: "ms-topbar-anchor ms-preset-anchor", ref: presetAnchorRef, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("div", { className: "ms-topbar-anchor ms-preset-anchor", ref: presetAnchorRef, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
                 "button",
                 {
                   ref: presetBtnRef,
@@ -37252,16 +38700,16 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                     setPresetOpen((prev) => !prev);
                   },
                   children: [
-                    hasPresetOverride && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-preset-dot", "data-testid": "workspace-preset-override-dot", "aria-hidden": "true" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-preset-agent-label", children: effectiveAgent }),
-                    presetSuffix && /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("span", { className: "ms-preset-suffix", children: [
+                    hasPresetOverride && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-preset-dot", "data-testid": "workspace-preset-override-dot", "aria-hidden": "true" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-preset-agent-label", children: effectiveAgent }),
+                    presetSuffix && /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("span", { className: "ms-preset-suffix", children: [
                       " · ",
                       presetSuffix
                     ] })
                   ]
                 }
               ),
-              /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+              /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
                 WorkspaceDispatchPresetPopover,
                 {
                   open: presetOpen,
@@ -37281,7 +38729,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 }
               )
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
               "button",
               {
                 ref: quickSkillBtnRef,
@@ -37297,10 +38745,10 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   setPresetOpen(false);
                   store.setQuickSkillOpen(!view.quickSkillOpen);
                 },
-                children: /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(Icon, { name: "sparkles" })
+                children: /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(Icon, { name: "sparkles" })
               }
             ),
-            /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+            /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
               "button",
               {
                 ref: envSettingsBtnRef,
@@ -37312,8 +38760,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 title: isZh ? "环境与设置" : "Environment & Settings",
                 onClick: handleToggleEnvSettings,
                 children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(Icon, { name: "settings" }),
-                  gearDot.tone !== null && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(Icon, { name: "settings" }),
+                  gearDot.tone !== null && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
                     "span",
                     {
                       className: `ms-gear-status-dot is-${gearDot.tone}`,
@@ -37326,7 +38774,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               }
             )
           ] }),
-          !inEnvSettings && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+          !inEnvSettings && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
             "nav",
             {
               ref: tabbarRef,
@@ -37354,7 +38802,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               },
               children: tabs.map((tab) => {
                 const isWorkRoute = tab.id === "workroute";
-                return /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+                return /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
                   "button",
                   {
                     type: "button",
@@ -37369,8 +38817,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                       store.setActiveTab(tab.id);
                     },
                     children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { children: tab.label }),
-                      isWorkRoute && workRouteUrgencyLevel !== null && /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { children: tab.label }),
+                      isWorkRoute && workRouteUrgencyLevel !== null && /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
                         "span",
                         {
                           className: `ms-tab-count ms-pixel-num is-${workRouteUrgencyLevel}`,
@@ -37378,8 +38826,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                           "data-urgency": workRouteUrgencyLevel,
                           title: workRouteBadgeTitle || void 0,
                           children: [
-                            (workRouteUrgencyLevel === "danger" || workRouteUrgencyLevel === "warning") && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { className: "ms-tab-badge-dot", "aria-hidden": "true" }),
-                            /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("span", { children: workRouteBadgeText })
+                            (workRouteUrgencyLevel === "danger" || workRouteUrgencyLevel === "warning") && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { className: "ms-tab-badge-dot", "aria-hidden": "true" }),
+                            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("span", { children: workRouteBadgeText })
                           ]
                         }
                       )
@@ -37390,12 +38838,12 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               })
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("main", { className: `ms-main${delivery !== null ? " has-subview" : ""}${inEnvSettings ? " has-env-settings" : ""}`, children: !activeCwd && !inEnvSettings ? /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("div", { className: "ms-empty-state", "data-testid": "empty-workspace", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("h3", { children: isZh ? "Orca MattPocock Deck 已就绪" : "Orca MattPocock Deck Ready" }),
-            /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("p", { className: "ms-muted-text", children: isZh ? "请选择或打开一个工作区目录以加载任务板与环境检查。" : "Select or open a workspace folder to load the board and environment checks." })
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(TabErrorBoundary, { resetKey: `${activeCwd}:${view.activeTab}:${view.envSettingsSection ?? "wb"}`, title: tr(locale, "panel.snapErr"), retryLabel: tr(locale, "pr.retry"), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("div", { ref: tabHostRef, className: "orca-tab-host", hidden: delivery !== null || view.envSettingsSection !== null, children: [
-              pendingSetupDecision && /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("main", { className: `ms-main${delivery !== null ? " has-subview" : ""}${inEnvSettings ? " has-env-settings" : ""}`, children: !activeCwd && !inEnvSettings ? /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("div", { className: "ms-empty-state", "data-testid": "empty-workspace", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("h3", { children: isZh ? "Orca MattPocock Deck 已就绪" : "Orca MattPocock Deck Ready" }),
+            /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("p", { className: "ms-muted-text", children: isZh ? "请选择或打开一个工作区目录以加载任务板与环境检查。" : "Select or open a workspace folder to load the board and environment checks." })
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(TabErrorBoundary, { resetKey: `${activeCwd}:${view.activeTab}:${view.envSettingsSection ?? "wb"}`, title: tr(locale, "panel.snapErr"), retryLabel: tr(locale, "pr.retry"), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("div", { ref: tabHostRef, className: "orca-tab-host", hidden: delivery !== null || view.envSettingsSection !== null, children: [
+              pendingSetupDecision && /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)(
                 "div",
                 {
                   className: "orca-confirm-strip ms-wt-setup-strip",
@@ -37410,10 +38858,10 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                     }
                   },
                   children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("div", { id: "shell-wt-setup-title", className: "orca-confirm-title", children: isZh ? "该项目的 setup 脚本需要确认" : "Project setup script needs a decision" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("p", { className: "orca-confirm-desc", children: isZh ? `创建 ${pendingSetupDecision.worktreeName || "Ticket Worktree"} 前，Orca 需要你决定如何处理项目的 setup 脚本（绝不会静默跳过）。` : `Before creating ${pendingSetupDecision.worktreeName || "Ticket Worktree"}, Orca requires a decision on the project's setup script (never skipped silently).` }),
-                    /* @__PURE__ */ (0, import_jsx_runtime45.jsxs)("div", { className: "orca-decision-actions", children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+                    /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("div", { id: "shell-wt-setup-title", className: "orca-confirm-title", children: isZh ? "该项目的 setup 脚本需要确认" : "Project setup script needs a decision" }),
+                    /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("p", { className: "orca-confirm-desc", children: isZh ? `创建 ${pendingSetupDecision.worktreeName || "Ticket Worktree"} 前，Orca 需要你决定如何处理项目的 setup 脚本（绝不会静默跳过）。` : `Before creating ${pendingSetupDecision.worktreeName || "Ticket Worktree"}, Orca requires a decision on the project's setup script (never skipped silently).` }),
+                    /* @__PURE__ */ (0, import_jsx_runtime42.jsxs)("div", { className: "orca-decision-actions", children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
                         "button",
                         {
                           type: "button",
@@ -37430,7 +38878,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                           children: setupRetrying ? isZh ? "创建中…" : "Creating…" : isZh ? "跳过 setup 脚本创建" : "Skip setup & create"
                         }
                       ),
-                      /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+                      /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
                         "button",
                         {
                           type: "button",
@@ -37451,7 +38899,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   ]
                 }
               ),
-              (view.activeTab === "board" || view.activeTab === "map-v2") && activeCwd && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+              (view.activeTab === "board" || view.activeTab === "map-v2") && activeCwd && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
                 OnboardingCard,
                 {
                   state: onboardingState,
@@ -37479,9 +38927,9 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                   }
                 }
               ),
-              activeCwd && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(ActiveFeature, { ...featureProps })
+              activeCwd && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(ActiveFeature, { ...featureProps })
             ] }),
-            inEnvSettings && view.envSettingsSection && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+            inEnvSettings && view.envSettingsSection && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
               EnvSettingsView,
               {
                 section: view.envSettingsSection,
@@ -37498,7 +38946,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
                 }
               }
             ),
-            delivery !== null && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+            delivery !== null && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
               DeliveryModal,
               {
                 rpc,
@@ -37519,7 +38967,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               }
             )
           ] }) }),
-          delivery === null && view.quickSkillOpen && /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("div", { ref: quickSkillWrapRef, className: "ms-quick-skill-overlay", children: /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(
+          delivery === null && view.quickSkillOpen && /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("div", { ref: quickSkillWrapRef, className: "ms-quick-skill-overlay", children: /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(
             QuickSkillFloat,
             {
               locale,
@@ -37539,8 +38987,8 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
               }
             }
           ) }),
-          /* @__PURE__ */ (0, import_jsx_runtime45.jsx)(ToastBar, { hub: toastHub, locale, tr: trFn }),
-          /* @__PURE__ */ (0, import_jsx_runtime45.jsx)("div", { id: "dropdown-layer", className: "ms-dropdown-layer" })
+          /* @__PURE__ */ (0, import_jsx_runtime42.jsx)(ToastBar, { hub: toastHub, locale, tr: trFn }),
+          /* @__PURE__ */ (0, import_jsx_runtime42.jsx)("div", { id: "dropdown-layer", className: "ms-dropdown-layer" })
         ]
       }
     );
@@ -37916,7 +39364,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
   }
 
   // packages/mattpocock-deck/src/panel/main.tsx
-  var import_jsx_runtime46 = __toESM(require_jsx_runtime(), 1);
+  var import_jsx_runtime43 = __toESM(require_jsx_runtime(), 1);
   var BOOT_TIMEOUT_MS = 15e3;
   var CHANGE_COALESCE_MS = 200;
   function markBooted() {
@@ -37973,7 +39421,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
       }
     };
   }
-  var RenderBoundary = class extends React44.Component {
+  var RenderBoundary = class extends React39.Component {
     constructor() {
       super(...arguments);
       __publicField(this, "state", { errorMessage: null });
@@ -37987,10 +39435,10 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     render() {
       if (this.state.errorMessage === null) return this.props.children;
       const isZh = this.props.store.getState().view.prefs.locale !== "en";
-      return /* @__PURE__ */ (0, import_jsx_runtime46.jsxs)("div", { className: "ms-error-card orca-boot-state", role: "alert", "data-testid": "render-error-card", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("div", { style: { fontWeight: 600, marginBottom: "6px" }, children: isZh ? "Orca MattPocock Deck 渲染异常" : "Orca MattPocock Deck failed to render" }),
-        /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("pre", { children: this.state.errorMessage }),
-        /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("button", { type: "button", className: "ms-btn is-primary", "data-testid": "render-error-retry", onClick: () => this.setState({ errorMessage: null }), children: isZh ? "重试渲染" : "Retry rendering" }) })
+      return /* @__PURE__ */ (0, import_jsx_runtime43.jsxs)("div", { className: "ms-error-card orca-boot-state", role: "alert", "data-testid": "render-error-card", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("div", { style: { fontWeight: 600, marginBottom: "6px" }, children: isZh ? "Orca MattPocock Deck 渲染异常" : "Orca MattPocock Deck failed to render" }),
+        /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("pre", { children: this.state.errorMessage }),
+        /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("button", { type: "button", className: "ms-btn is-primary", "data-testid": "render-error-retry", onClick: () => this.setState({ errorMessage: null }), children: isZh ? "重试渲染" : "Retry rendering" }) })
       ] });
     }
   };
@@ -38072,7 +39520,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     const changeRefresher = createChangeRefresher(store, sync);
     subscribe(() => orca.plugin.on("deck.changed", changeRefresher.push));
     root.render(
-      /* @__PURE__ */ (0, import_jsx_runtime46.jsx)(React44.StrictMode, { children: /* @__PURE__ */ (0, import_jsx_runtime46.jsx)(RenderBoundary, { store, children: /* @__PURE__ */ (0, import_jsx_runtime46.jsx)(AppShell, { store, api, rpc, host, sync, toastHub }) }) })
+      /* @__PURE__ */ (0, import_jsx_runtime43.jsx)(React39.StrictMode, { children: /* @__PURE__ */ (0, import_jsx_runtime43.jsx)(RenderBoundary, { store, children: /* @__PURE__ */ (0, import_jsx_runtime43.jsx)(AppShell, { store, api, rpc, host, sync, toastHub }) }) })
     );
     void sync.start();
     return {
@@ -38101,7 +39549,7 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     };
   }
   function BootState({ isZh }) {
-    return /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("div", { className: "orca-boot-state", role: "status", "data-testid": "orca-boot-state", children: isZh ? "正在启动 Orca MattPocock Deck…" : "Starting Orca MattPocock Deck…" });
+    return /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("div", { className: "orca-boot-state", role: "status", "data-testid": "orca-boot-state", children: isZh ? "正在启动 Orca MattPocock Deck…" : "Starting Orca MattPocock Deck…" });
   }
   function BootFailure({
     message,
@@ -38109,11 +39557,11 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     onRetry
   }) {
     const resolvedZh = isZh ?? (typeof document === "undefined" || !String(document.documentElement?.lang || "zh").toLowerCase().startsWith("en"));
-    return /* @__PURE__ */ (0, import_jsx_runtime46.jsxs)("div", { className: "ms-error-card orca-boot-state", role: "alert", "data-testid": "boot-error-card", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("div", { style: { fontWeight: 600, marginBottom: "6px" }, children: resolvedZh ? "Orca MattPocock Deck 面板未能启动" : "Orca MattPocock Deck panel failed to start" }),
-      /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("p", { className: "ms-muted-text", children: resolvedZh ? "请确认插件已启用，然后重试；若仍失败，重新打开面板或重新加载插件。" : "Check that the plugin is enabled, then retry; if it still fails, reopen the panel or reload the plugin." }),
-      /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("pre", { children: message }),
-      /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime46.jsx)("button", { type: "button", className: "ms-btn is-primary", "data-testid": "orca-boot-retry", onClick: onRetry, children: resolvedZh ? "重试" : "Retry" }) })
+    return /* @__PURE__ */ (0, import_jsx_runtime43.jsxs)("div", { className: "ms-error-card orca-boot-state", role: "alert", "data-testid": "boot-error-card", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("div", { style: { fontWeight: 600, marginBottom: "6px" }, children: resolvedZh ? "Orca MattPocock Deck 面板未能启动" : "Orca MattPocock Deck panel failed to start" }),
+      /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("p", { className: "ms-muted-text", children: resolvedZh ? "请确认插件已启用，然后重试；若仍失败，重新打开面板或重新加载插件。" : "Check that the plugin is enabled, then retry; if it still fails, reopen the panel or reload the plugin." }),
+      /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("pre", { children: message }),
+      /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("div", { className: "ms-action-row", children: /* @__PURE__ */ (0, import_jsx_runtime43.jsx)("button", { type: "button", className: "ms-btn is-primary", "data-testid": "orca-boot-retry", onClick: onRetry, children: resolvedZh ? "重试" : "Retry" }) })
     ] });
   }
   function createPanelBootController(orca, root, options) {
@@ -38133,13 +39581,13 @@ Execution: after the user confirms with the reply "Apply it", you do not change 
     } catch {
     }
     const fail = (message) => {
-      root.render(/* @__PURE__ */ (0, import_jsx_runtime46.jsx)(BootFailure, { message, isZh, onRetry: () => void boot() }));
+      root.render(/* @__PURE__ */ (0, import_jsx_runtime43.jsx)(BootFailure, { message, isZh, onRetry: () => void boot() }));
     };
     const boot = async () => {
       app?.dispose();
       app = null;
       if (typeof document !== "undefined") applyHostTheme(readHostTheme(), null);
-      root.render(/* @__PURE__ */ (0, import_jsx_runtime46.jsx)(BootState, { isZh }));
+      root.render(/* @__PURE__ */ (0, import_jsx_runtime43.jsx)(BootState, { isZh }));
       if (!orca) {
         fail(isZh ? "面板宿主桥（window.orca）不可用。" : "The panel host bridge (window.orca) is unavailable.");
         return null;
