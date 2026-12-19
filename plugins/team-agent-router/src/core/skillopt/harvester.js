@@ -437,13 +437,65 @@ async function defaultOrcaCliRunner(args) {
   }
 }
 
+function unwrapCliResult(data) {
+  if (data && typeof data === 'object' && !Array.isArray(data) && data.result && typeof data.result === 'object') {
+    return data.result;
+  }
+  return data;
+}
+
 function extractListFromCliPayload(data, candidateKeys) {
   if (Array.isArray(data)) return data;
-  if (!data || typeof data !== 'object') return [];
+  const unwrapped = unwrapCliResult(data);
+  if (Array.isArray(unwrapped)) return unwrapped;
+  if (!unwrapped || typeof unwrapped !== 'object') return [];
   for (const key of candidateKeys) {
-    if (Array.isArray(data[key])) return data[key];
+    if (Array.isArray(unwrapped[key])) return unwrapped[key];
+    if (key === 'transcript' && unwrapped.transcript && typeof unwrapped.transcript === 'object' && Array.isArray(unwrapped.transcript.messages)) {
+      return unwrapped.transcript.messages;
+    }
   }
   return [];
+}
+
+function flattenTranscriptEntries(rawEntries) {
+  if (!Array.isArray(rawEntries)) return [];
+  const out = [];
+  for (const entry of rawEntries) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (Array.isArray(entry.blocks) && entry.blocks.length > 0) {
+      const textParts = [];
+      let hasToolBlock = false;
+      for (const block of entry.blocks) {
+        if (!block || typeof block !== 'object') continue;
+        const bType = cleanStr(block.type || block.kind).toLowerCase();
+        if (bType === 'tool-call' || bType === 'tool_call' || bType === 'tool_use' || bType === 'tool-result' || bType === 'tool_result') {
+          hasToolBlock = true;
+        } else if (typeof block.text === 'string' && block.text) {
+          textParts.push(block.text);
+        }
+      }
+      if (!hasToolBlock || textParts.length > 0 || entry.usage) {
+        out.push({
+          ...entry,
+          ...(textParts.length > 0 && !entry.text ? { text: textParts.join('\n') } : {}),
+        });
+      }
+      for (const block of entry.blocks) {
+        if (!block || typeof block !== 'object') continue;
+        const bType = cleanStr(block.type || block.kind).toLowerCase();
+        if (bType === 'tool-call' || bType === 'tool_call' || bType === 'tool_use' || bType === 'tool-result' || bType === 'tool_result') {
+          out.push({
+            ...block,
+            ...(block.timestamp === undefined && entry.timestamp !== undefined ? { timestamp: entry.timestamp } : {}),
+          });
+        }
+      }
+      continue;
+    }
+    out.push(entry);
+  }
+  return out;
 }
 
 function createTargetObsAccumulator(targetKey, assetSha256 = '') {
@@ -567,9 +619,13 @@ async function harvestLayer1Orchestration({
     const readRes = await cliRunner(readArgs);
     scannedDispatches += 1;
 
-    const readData = readRes?.data && typeof readRes.data === 'object' ? readRes.data : {};
-    const entries = extractListFromCliPayload(readData, ['entries', 'events', 'items', 'messages', 'transcript']);
-    const nextCursor = cleanStr(readData.nextCursor || readData.cursor || readData.next_cursor) || prevCursor || null;
+    const readData = unwrapCliResult(readRes?.data && typeof readRes.data === 'object' ? readRes.data : {});
+    const entries = flattenTranscriptEntries(
+      extractListFromCliPayload(readData, ['entries', 'events', 'items', 'messages', 'transcript']),
+    );
+    const nextCursor = cleanStr(
+      readData.transcript?.nextCursor || readData.nextCursor || readData.cursor || readData.next_cursor,
+    ) || prevCursor || null;
 
     // Extract TAR-META from worker-read spec/brief or fallback to `orca orchestration brief --dispatch <id>`
     let specText = cleanStr(readData.brief || readData.spec || w.brief || w.spec);
@@ -605,8 +661,12 @@ async function harvestLayer1Orchestration({
     const plannedModel = normalizeModelValue(tarMeta?.plannedModel || planTask?.plannedModel);
     const writeTools = tarMeta?.writeTools ?? (typeof planTask?.writeTools === 'boolean' ? planTask.writeTools : null);
 
-    const actualAgent = cleanStr(readData.agent || w.agent || tarMeta?.plannedAgent) || 'unknown';
-    const actualModel = normalizeModelValue(readData.model || w.model || w.actualModel || w.resolvedModel);
+    const rawAgentStr = cleanStr(readData.agent || w.agent || tarMeta?.plannedAgent) || 'unknown';
+    const agentSlashIdx = rawAgentStr.indexOf('/');
+    const actualAgent = agentSlashIdx > 0 ? rawAgentStr.slice(0, agentSlashIdx) : rawAgentStr;
+    const rawModelCandidate = readData.model || w.model || w.actualModel || w.resolvedModel
+      || (agentSlashIdx > 0 ? rawAgentStr.slice(agentSlashIdx + 1) : '');
+    const actualModel = normalizeModelValue(rawModelCandidate);
     const runId = cleanStr(w.runId || w.run_id || readData.runId || prevCursorEntry?.runId) || null;
     const taskId = cleanStr(w.taskId || w.task_id || readData.taskId || prevCursorEntry?.taskId) || null;
     const linkedSessionId = cleanStr(w.sessionId || w.session_id || readData.sessionId) || null;
