@@ -75,9 +75,9 @@ function makeBaseState(overrides: Partial<OnboardingStateData> = {}): Onboarding
     probing: false,
     stages: [
       { id: 'skills:installed', order: 1, scope: 'machine', status: 'pending', blocksStages: ['tracker:initialized'] },
-      { id: 'selection:backendSelected', order: 2, scope: 'project', status: 'pending', blocksStages: ['tracker:initialized'] },
-      { id: 'tracker:initialized', order: 3, scope: 'project', status: 'blocked', blocksStages: [], blockedBy: ['skills:installed', 'selection:backendSelected'] },
-      { id: 'checks:coreReady', order: 4, scope: 'project', status: 'pending', blocksStages: [] },
+      { id: 'selection:backendSelected', order: 2, scope: 'project', status: 'pending', blocksStages: ['checks:coreReady', 'tracker:initialized'] },
+      { id: 'checks:coreReady', order: 3, scope: 'project', status: 'blocked', blocksStages: ['tracker:initialized'], blockedBy: ['selection:backendSelected'] },
+      { id: 'tracker:initialized', order: 4, scope: 'project', status: 'blocked', blocksStages: [], blockedBy: ['skills:installed', 'selection:backendSelected', 'checks:coreReady'] },
     ],
     currentStage: 'skills:installed',
     currentStepOrder: 1,
@@ -85,7 +85,7 @@ function makeBaseState(overrides: Partial<OnboardingStateData> = {}): Onboarding
     allPassed: false,
     dismissed: false,
     dismissRecord: null,
-    failingStageHash: 'skills:installed|selection:backendSelected|tracker:initialized|checks:coreReady',
+    failingStageHash: 'skills:installed|selection:backendSelected|checks:coreReady|tracker:initialized',
     regressed: false,
     skills: {
       total: 27,
@@ -163,15 +163,15 @@ test('ONBOARDING_STEPS exports fixed 1..4 order, scopes, and blocksStages', () =
     })),
     [
       { id: 'skills:installed', order: 1, scope: 'machine', blocksStages: ['tracker:initialized'] },
-      { id: 'selection:backendSelected', order: 2, scope: 'project', blocksStages: ['tracker:initialized'] },
-      { id: 'tracker:initialized', order: 3, scope: 'project', blocksStages: [] },
-      { id: 'checks:coreReady', order: 4, scope: 'project', blocksStages: [] },
+      { id: 'selection:backendSelected', order: 2, scope: 'project', blocksStages: ['checks:coreReady', 'tracker:initialized'] },
+      { id: 'checks:coreReady', order: 3, scope: 'project', blocksStages: ['tracker:initialized'] },
+      { id: 'tracker:initialized', order: 4, scope: 'project', blocksStages: [] },
     ],
   );
   assert.equal(onboardingStageOrder('skills:installed'), 1);
   assert.equal(onboardingStageOrder('selection:backendSelected'), 2);
-  assert.equal(onboardingStageOrder('tracker:initialized'), 3);
-  assert.equal(onboardingStageOrder('checks:coreReady'), 4);
+  assert.equal(onboardingStageOrder('checks:coreReady'), 3);
+  assert.equal(onboardingStageOrder('tracker:initialized'), 4);
   assert.equal(onboardingPrefKey('proj-a', '/tmp/a'), onboardingProjectPrefKey('proj-a'));
   assert.equal(onboardingPrefKey(null, '/tmp/a'), onboardingWorkspacePrefKey('/tmp/a'));
 });
@@ -212,9 +212,9 @@ test('OnboardingCard SSR: Stage 1..4 render single expanded stage in zh and en',
   const s2State = makeBaseState({
     stages: [
       { id: 'skills:installed', order: 1, scope: 'machine', status: 'passed', blocksStages: ['tracker:initialized'] },
-      { id: 'selection:backendSelected', order: 2, scope: 'project', status: 'pending', blocksStages: ['tracker:initialized'] },
-      { id: 'tracker:initialized', order: 3, scope: 'project', status: 'blocked', blocksStages: [] },
-      { id: 'checks:coreReady', order: 4, scope: 'project', status: 'pending', blocksStages: [] },
+      { id: 'selection:backendSelected', order: 2, scope: 'project', status: 'pending', blocksStages: ['checks:coreReady', 'tracker:initialized'] },
+      { id: 'checks:coreReady', order: 3, scope: 'project', status: 'blocked', blocksStages: ['tracker:initialized'] },
+      { id: 'tracker:initialized', order: 4, scope: 'project', status: 'blocked', blocksStages: [] },
     ],
     currentStage: 'selection:backendSelected',
     currentStepOrder: 2,
@@ -230,48 +230,17 @@ test('OnboardingCard SSR: Stage 1..4 render single expanded stage in zh and en',
   assert.match(s2Zh, /需登录/);
   assert.match(s2Zh, /未安装/);
 
-  // Stage 3 (pending and partial)
+  // Stage 3 (FS-16: checks:coreReady — only failing blocking checks <= 3 rows)
   const s3State = makeBaseState({
     stages: [
       { id: 'skills:installed', order: 1, scope: 'machine', status: 'passed', blocksStages: ['tracker:initialized'] },
-      { id: 'selection:backendSelected', order: 2, scope: 'project', status: 'passed', blocksStages: ['tracker:initialized'] },
-      { id: 'tracker:initialized', order: 3, scope: 'project', status: 'pending', blocksStages: [] },
-      { id: 'checks:coreReady', order: 4, scope: 'project', status: 'passed', blocksStages: [] },
-    ],
-    currentStage: 'tracker:initialized',
-    currentStepOrder: 3,
-    passedCount: 3,
-  });
-  const s3Zh = renderToStaticMarkup(React.createElement(OnboardingCard, makeCardProps({ state: s3State, locale: 'zh' })));
-  assert.match(s3Zh, /data-stage="3"/);
-  assert.match(s3Zh, /一键初始化工作区/);
-  assert.match(s3Zh, /我已完成，重新检测/);
-
-  const s3Partial = renderToStaticMarkup(
-    React.createElement(
-      OnboardingCard,
-      makeCardProps({
-        state: {
-          ...s3State,
-          tracker: { issueTrackerExists: false, triageLabelsExists: true, domainDocExists: false, partial: true },
-        },
-        locale: 'zh',
-      }),
-    ),
-  );
-  assert.match(s3Partial, /补齐工作区配置/);
-
-  // Stage 4 (only failing blocking checks <= 3 rows)
-  const s4State = makeBaseState({
-    stages: [
-      { id: 'skills:installed', order: 1, scope: 'machine', status: 'passed', blocksStages: ['tracker:initialized'] },
-      { id: 'selection:backendSelected', order: 2, scope: 'project', status: 'passed', blocksStages: ['tracker:initialized'] },
-      { id: 'tracker:initialized', order: 3, scope: 'project', status: 'passed', blocksStages: [] },
-      { id: 'checks:coreReady', order: 4, scope: 'project', status: 'pending', blocksStages: [] },
+      { id: 'selection:backendSelected', order: 2, scope: 'project', status: 'passed', blocksStages: ['checks:coreReady', 'tracker:initialized'] },
+      { id: 'checks:coreReady', order: 3, scope: 'project', status: 'pending', blocksStages: ['tracker:initialized'] },
+      { id: 'tracker:initialized', order: 4, scope: 'project', status: 'blocked', blocksStages: [] },
     ],
     currentStage: 'checks:coreReady',
-    currentStepOrder: 4,
-    passedCount: 3,
+    currentStepOrder: 3,
+    passedCount: 2,
     checks: {
       ipcReady: false,
       sqliteAvailable: true,
@@ -286,12 +255,43 @@ test('OnboardingCard SSR: Stage 1..4 render single expanded stage in zh and en',
       totalCount: 5,
     },
   });
+  const s3Zh = renderToStaticMarkup(React.createElement(OnboardingCard, makeCardProps({ state: s3State, locale: 'zh' })));
+  assert.match(s3Zh, /data-stage="3"/);
+  assert.match(s3Zh, /去登录 gh/);
+  assert.match(s3Zh, /修复远端/);
+  assert.match(s3Zh, /重启检查/);
+  assert.doesNotMatch(s3Zh, /extra:hidden/, 'Stage 3 (checks:coreReady) must cap failing rows at 3');
+
+  // Stage 4 (FS-16: tracker:initialized — pending and partial)
+  const s4State = makeBaseState({
+    stages: [
+      { id: 'skills:installed', order: 1, scope: 'machine', status: 'passed', blocksStages: ['tracker:initialized'] },
+      { id: 'selection:backendSelected', order: 2, scope: 'project', status: 'passed', blocksStages: ['checks:coreReady', 'tracker:initialized'] },
+      { id: 'checks:coreReady', order: 3, scope: 'project', status: 'passed', blocksStages: ['tracker:initialized'] },
+      { id: 'tracker:initialized', order: 4, scope: 'project', status: 'pending', blocksStages: [] },
+    ],
+    currentStage: 'tracker:initialized',
+    currentStepOrder: 4,
+    passedCount: 3,
+  });
   const s4Zh = renderToStaticMarkup(React.createElement(OnboardingCard, makeCardProps({ state: s4State, locale: 'zh' })));
   assert.match(s4Zh, /data-stage="4"/);
-  assert.match(s4Zh, /去登录 gh/);
-  assert.match(s4Zh, /修复远端/);
-  assert.match(s4Zh, /重启检查/);
-  assert.doesNotMatch(s4Zh, /extra:hidden/, 'Stage 4 must cap failing rows at 3');
+  assert.match(s4Zh, /一键初始化工作区/);
+  assert.match(s4Zh, /我已完成，重新检测/);
+
+  const s4Partial = renderToStaticMarkup(
+    React.createElement(
+      OnboardingCard,
+      makeCardProps({
+        state: {
+          ...s4State,
+          tracker: { issueTrackerExists: false, triageLabelsExists: true, domainDocExists: false, partial: true },
+        },
+        locale: 'zh',
+      }),
+    ),
+  );
+  assert.match(s4Partial, /补齐工作区配置/);
 });
 
 test('OnboardingCard SSR: dismissed and allPassed unmount completely (0px)', async () => {

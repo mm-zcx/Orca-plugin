@@ -265,12 +265,14 @@ export interface OrchestrationServiceDeps {
   readonly defaultEffort?: () => Promise<string>;
   readonly onLaunched?: () => void;
   readonly onActiveSnapshot?: () => void;
+  readonly onSnapshotChanged?: (snapshot: OrchestrationSnapshotData) => void;
   readonly now?: () => number;
 }
 
 export interface OrchestrationService {
   launch(req: OrchestrationLaunchRequest): Promise<OrchestrationLaunchResult>;
   snapshot(req?: OrchestrationSnapshotRequest & { readonly forceRefresh?: boolean }): Promise<OrchestrationSnapshotData>;
+  getCachedSnapshot(): OrchestrationSnapshotData | null;
   workerRead(req: OrchestrationWorkerReadRequest): Promise<OrchestrationWorkerReadResult>;
   workerStop(dispatchId: string): Promise<OrchestrationWorkerActionResult>;
   workerRelease(dispatchId: string): Promise<OrchestrationWorkerActionResult>;
@@ -347,6 +349,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
   const pendingLaunches: PendingCoordinatorLaunch[] = [];
   const settledRunCache = new Map<string, OrchestrationRunSummary>();
   let lastSnapshotHadActive = false;
+  let cachedSnapshot: OrchestrationSnapshotData | null = null;
 
   function pruneExpiredPendingLaunches(at: number): void {
     for (let i = pendingLaunches.length - 1; i >= 0; i -= 1) {
@@ -635,7 +638,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
 
     if (!runsRes.ok) {
       lastSnapshotHadActive = false;
-      return {
+      const unavailableData: OrchestrationSnapshotData = {
         at,
         available: false,
         runs: [],
@@ -644,6 +647,8 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         tarDetected,
         detail: runsRes.message,
       };
+      cachedSnapshot = unavailableData;
+      return unavailableData;
     }
 
     const allKnownRunIds = new Set(
@@ -762,7 +767,14 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           ...(rawRun.legacy === true ? { legacy: true } : {}),
           ...(createdAt ? { createdAt } : {}),
           ...(updatedAt ? { updatedAt } : {}),
-          ...(coordChat ? { coordinatorChatRef: coordChat.chatRef, coordinatorTitle: coordChat.title, coordinatorState: coordChat.state } : {}),
+          ...(coordChat
+            ? {
+                coordinatorChatRef: coordChat.chatRef,
+                coordinatorTitle: coordChat.title,
+                coordinatorState: coordChat.state,
+                ...(coordChat.workspaceId ? { coordinatorWorkspaceId: coordChat.workspaceId } : {}),
+              }
+            : {}),
           tasks,
           workers,
           gates,
@@ -800,6 +812,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         return pendingObjNorm !== '' && r.objective.trim().toLowerCase() === pendingObjNorm;
       });
       if (matchedRealRun) {
+        if (!matchedRealRun.coordinatorWorkspaceId && pending.workspaceId) {
+          matchedRealRun.coordinatorWorkspaceId = pending.workspaceId;
+        }
         if (!matchedRealRun.coordinatorChatRef && pending.chatRef) {
           deps.chatRegistry.bindChatToRun(pending.chatRef, matchedRealRun.runId);
           const resolved = deps.chatRegistry.resolveChatByRef(pending.chatRef);
@@ -809,6 +824,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           }
           if (resolved?.state) {
             matchedRealRun.coordinatorState = resolved.state;
+          }
+          if (resolved?.workspaceId && !matchedRealRun.coordinatorWorkspaceId) {
+            matchedRealRun.coordinatorWorkspaceId = resolved.workspaceId;
           }
         }
       } else {
@@ -830,6 +848,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           ...(pending.chatRef ? { coordinatorChatRef: pending.chatRef } : {}),
           ...(resolved?.title || pending.chatTitle ? { coordinatorTitle: resolved?.title || pending.chatTitle } : {}),
           coordinatorState: resolved?.state ?? 'working',
+          ...(resolved?.workspaceId || pending.workspaceId
+            ? { coordinatorWorkspaceId: resolved?.workspaceId || pending.workspaceId }
+            : {}),
           tasks: pending.ticketKeys.map((k, idx) => ({
             id: `pending-task-${idx + 1}`,
             title: `[#${k}] 等待领队创建任务`,
@@ -873,9 +894,18 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       tarDetected,
     };
 
+    const prevSig = cachedSnapshot
+      ? `${cachedSnapshot.totalPendingGates}:${cachedSnapshot.totalActiveWorkers}:${cachedSnapshot.runs.length}`
+      : '';
+    const nextSig = `${data.totalPendingGates}:${data.totalActiveWorkers}:${data.runs.length}`;
+    cachedSnapshot = data;
+
     lastSnapshotHadActive = totalActiveWorkers > 0 || totalPendingGates > 0;
     if (lastSnapshotHadActive) {
       deps.onActiveSnapshot?.();
+    }
+    if (prevSig !== nextSig) {
+      deps.onSnapshotChanged?.(data);
     }
 
     if (deps.notifications) {
@@ -1053,6 +1083,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
   return {
     launch,
     snapshot,
+    getCachedSnapshot: () => cachedSnapshot,
     workerRead,
     workerStop,
     workerRelease,

@@ -263,6 +263,8 @@ export type SkillTargetId = 'global-shared' | 'global-claude' | 'global-agents' 
 export type AgentSyncStrategy = 'symlink' | 'reads-canonical' | 'manual-config'
 export type SkillProjectionMode = 'link' | 'copy'
 export type AgentEffectiveSource = 'workspace-override' | 'global-default' | 'fallback'
+/** FS-18：Hermes 只读配置探测状态（Onboarding / Skills / Checks 三处唯一口径）。 */
+export type HermesConfigState = 'configured' | 'not-configured' | 'unreadable'
 
 // `SkillLang` (bundled tree language, independent of the panel UI locale) and `SkillInstallStatus`
 // (the five states of spec §5.5) are declared once in the RPC contract and re-exported here.
@@ -300,6 +302,7 @@ export interface AgentSyncSummary {
   shadowedPaths?: string[]
   configHint?: string
   configSnippet?: string
+  hermesConfigState?: HermesConfigState
 }
 
 export interface SkillsTargetInfo {
@@ -698,7 +701,7 @@ export interface OnboardingStageInfo {
 export interface OnboardingBackendCliStatus {
   id: 'github' | 'gitlab' | 'gitea' | 'markdown'
   available: boolean
-  cliStatus: 'ready' | 'needs-login' | 'not-installed' | 'local'
+  cliStatus: 'ready' | 'installed' | 'needs-login' | 'not-installed' | 'local'
   detail?: string
 }
 
@@ -756,11 +759,15 @@ export interface OnboardingStateData {
     effectiveAgent?: string
     strategy?: AgentSyncStrategy
     targetDir?: string
+    hermesConfigState?: HermesConfigState
   }
   backend: {
     selectedBackendId: string | null
     selectionSource: 'workspace-yaml' | 'issue-tracker' | 'none'
     candidates: OnboardingBackendCliStatus[]
+    recommendedBackendId?: 'github' | 'gitlab' | 'gitea' | 'markdown' | null
+    recommendReason?: 'single-remote' | 'no-remote' | 'ambiguous-remotes' | 'selected'
+    remoteHostHint?: string | null
   }
   tracker: {
     issueTrackerExists: boolean
@@ -845,6 +852,27 @@ export interface AgentSetDefaultRequest {
   cwd?: string
 }
 
+export interface AutoSkillProjectionSummary {
+  agentId: string
+  strategy: AgentSyncStrategy
+  status:
+    | 'projected'
+    | 'up-to-date'
+    | 'skipped-remote'
+    | 'skipped-empty-canonical'
+    | 'conflict'
+    | 'symlink-blocked'
+    | 'manual-config'
+    | 'shadowed'
+    | 'failed'
+  linkedCount: number
+  conflictCount: number
+  symlinkBlockedCount: number
+  shadowedCount?: number
+  hermesConfigState?: HermesConfigState
+  detail?: string
+}
+
 export interface AgentSetDefaultResult {
   ok: boolean
   defaultAgent: string
@@ -852,6 +880,7 @@ export interface AgentSetDefaultResult {
   effectiveSource: AgentEffectiveSource
   workspaceOverrideAgent: string | null
   message?: string
+  autoProjection?: AutoSkillProjectionSummary
 }
 
 export interface AgentSkillReadinessRequest {
@@ -885,6 +914,7 @@ export interface AgentSkillReadinessData {
   shadowedPaths?: string[]
   configHint?: string
   configSnippet?: string
+  hermesConfigState?: HermesConfigState
   needsSync: boolean
   status: 'ready' | 'needs-sync' | 'dir-missing' | 'manual-config' | 'shadowed'
 }
@@ -983,6 +1013,8 @@ export interface OrchestrationRunSummary {
   coordinatorChatRef?: string
   coordinatorTitle?: string
   coordinatorState?: string
+  /** FS-22：编排领队 Chat 所属 Orca 工作区 ID，供「打开领队工作区」与 `focus-active-ticket` 使用。 */
+  coordinatorWorkspaceId?: string
   tasks: OrchestrationTaskSummary[]
   workers: OrchestrationWorkerSummary[]
   gates: OrchestrationGateSummary[]

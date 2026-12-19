@@ -19,8 +19,8 @@ export interface OnboardingStepDef {
 }
 
 /**
- * v0.2 Onboarding Card 四阶段单一真相源（spec §5.1 / §5.2，one order, three readers）：
- * 由 OnboardingCard、顶栏 `引导 k/4` 胶囊与 Checks 页三方共同消费。
+ * Onboarding Card 四阶段单一真相源（FS-16，one order, three readers）：
+ * Order 3（checks:coreReady）前置阻断 Order 4（tracker:initialized），已存在 issue-tracker.md 的老仓仍如实报告 passed。
  */
 export const ONBOARDING_STEPS: ReadonlyArray<OnboardingStepDef> = Object.freeze([
   Object.freeze({
@@ -33,16 +33,16 @@ export const ONBOARDING_STEPS: ReadonlyArray<OnboardingStepDef> = Object.freeze(
     id: 'selection:backendSelected' as const,
     order: 2 as const,
     scope: 'project' as const,
+    blocksStages: Object.freeze(['checks:coreReady' as const, 'tracker:initialized' as const]),
+  }),
+  Object.freeze({
+    id: 'checks:coreReady' as const,
+    order: 3 as const,
+    scope: 'project' as const,
     blocksStages: Object.freeze(['tracker:initialized' as const]),
   }),
   Object.freeze({
     id: 'tracker:initialized' as const,
-    order: 3 as const,
-    scope: 'project' as const,
-    blocksStages: Object.freeze([] as const),
-  }),
-  Object.freeze({
-    id: 'checks:coreReady' as const,
     order: 4 as const,
     scope: 'project' as const,
     blocksStages: Object.freeze([] as const),

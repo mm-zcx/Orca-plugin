@@ -44426,16 +44426,16 @@ var init_guide_steps = __esm({
         id: "selection:backendSelected",
         order: 2,
         scope: "project",
+        blocksStages: Object.freeze(["checks:coreReady", "tracker:initialized"])
+      }),
+      Object.freeze({
+        id: "checks:coreReady",
+        order: 3,
+        scope: "project",
         blocksStages: Object.freeze(["tracker:initialized"])
       }),
       Object.freeze({
         id: "tracker:initialized",
-        order: 3,
-        scope: "project",
-        blocksStages: Object.freeze([])
-      }),
-      Object.freeze({
-        id: "checks:coreReady",
         order: 4,
         scope: "project",
         blocksStages: Object.freeze([])
@@ -69521,6 +69521,17 @@ var DISPATCH_OVERRIDE_LRU_CAP = 64;
 function isDispatchMode(value) {
   return value === "auto" || value === "new-terminal" || value === "ticket-worktree";
 }
+function isLaunchSurface(value) {
+  return value === "auto" || value === "chat" || value === "terminal";
+}
+function isEffortLevel(value) {
+  return value === "low" || value === "medium" || value === "high" || value === "xhigh" || value === "max";
+}
+function nonEmptyTrimmed(value) {
+  if (typeof value !== "string") return void 0;
+  const trimmed = value.trim();
+  return trimmed !== "" ? trimmed : void 0;
+}
 function isDispatchOverridePrefKey(key) {
   return typeof key === "string" && key.startsWith(DISPATCH_OVERRIDE_PREF_PREFIX) && key.length > DISPATCH_OVERRIDE_PREF_PREFIX.length;
 }
@@ -69542,9 +69553,15 @@ function parseWorkspaceDispatchOverride(raw) {
   const updatedAt = typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt) && rec.updatedAt >= 0 ? Math.floor(rec.updatedAt) : 0;
   const out = { workspacePath, updatedAt };
   if (isDispatchMode(rec.defaultMode)) out.defaultMode = rec.defaultMode;
-  if (typeof rec.agent === "string" && rec.agent.trim() !== "") out.agent = rec.agent.trim();
+  const agent = nonEmptyTrimmed(rec.agent);
+  if (agent) out.agent = agent;
+  if (isLaunchSurface(rec.launchSurface)) out.launchSurface = rec.launchSurface;
   if (typeof rec.autoFocus === "boolean") out.autoFocus = rec.autoFocus;
-  if (typeof rec.baseBranch === "string" && rec.baseBranch.trim() !== "") out.baseBranch = rec.baseBranch.trim();
+  const baseBranch = nonEmptyTrimmed(rec.baseBranch);
+  if (baseBranch) out.baseBranch = baseBranch;
+  const model = nonEmptyTrimmed(rec.model);
+  if (model) out.model = model;
+  if (isEffortLevel(rec.effort)) out.effort = rec.effort;
   return out;
 }
 function updatedAtOfRaw(raw) {
@@ -70048,6 +70065,32 @@ import * as path9 from "node:path";
 var SENSITIVE_KEY_RE = /(?:token|secret|password|passwd|authorization|cookie|credential|api[-_]?key|private[-_]?key)/i;
 var SENSITIVE_VAL_RE = /^(?:Bearer\s+\S+|Basic\s+\S+|(?:ghp|gho|ghu|ghs|ghr|glpat)-[A-Za-z0-9_-]{8,}|[0-9a-f]{64})$/i;
 var ALLOWED_LOG_LEVELS = /* @__PURE__ */ new Set(["debug", "info", "warn", "error"]);
+var LOGS_EXPORT_CONTENT_MAX_BYTES = 8 * 1024 * 1024;
+var EXPORT_JSON_SENSITIVE_PAIR_RE = /(["']?(?:token|secret|password|passwd|authorization|cookie|credential|api[-_]?key|private[-_]?key|session[-_]?id|orca[-_]?session[-_]?id|session[-_]?key|process[-_]?session[-_]?id|provider[-_]?session[-_]?id)["']?\s*[:=]\s*)(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|([^\s,;}\]]+))/gi;
+var EXPORT_BEARER_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
+var EXPORT_TOKEN_PREFIX_RE = /\b(?:ghp|gho|ghu|ghs|ghr|glpat)-[A-Za-z0-9_-]{8,}\b/gi;
+var EXPORT_HEX64_RE = /\b[0-9a-f]{64}\b/gi;
+var EXPORT_SESSION_HANDLE_RE = /\b(?:orca_session_id|orca-term|orca-mcp|structworker|session):?[A-Za-z0-9._-]{6,}/gi;
+function sanitizeExportLogContent(raw) {
+  if (!raw) return "";
+  let out = raw.replace(EXPORT_BEARER_RE, "[REDACTED]");
+  out = out.replace(EXPORT_TOKEN_PREFIX_RE, "[REDACTED]");
+  out = out.replace(EXPORT_HEX64_RE, "[REDACTED]");
+  out = out.replace(EXPORT_SESSION_HANDLE_RE, "[REDACTED_SESSION]");
+  out = out.replace(EXPORT_JSON_SENSITIVE_PAIR_RE, (_m, prefix, dq, sq) => {
+    if (dq !== void 0) return `${prefix}"[REDACTED]"`;
+    if (sq !== void 0) return `${prefix}'[REDACTED]'`;
+    return `${prefix}[REDACTED]`;
+  });
+  return out;
+}
+function buildSafeSuggestedExportName(exportedPath, fallbackTs = Date.now()) {
+  const base = path9.basename(exportedPath || "").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^\.+/, "");
+  if (base && /^[a-zA-Z0-9._-]+$/.test(base) && !base.includes("..")) {
+    return base;
+  }
+  return `mattpocock-deck-diagnostic-${Math.floor(fallbackTs)}.txt`;
+}
 function sanitizeLogScalar(value, depth = 0) {
   if (value === null || value === void 0) return value;
   if (typeof value === "boolean" || typeof value === "number") {
@@ -70207,15 +70250,18 @@ function createSettingsLogsService(assembly, options = {}) {
         try {
           const raw = await assembly.logger.handleLogExport?.({});
           if (raw && raw.ok === true) {
+            if (typeof raw.text === "string") {
+              exportText = raw.text;
+            }
             if (typeof raw.path === "string" && raw.path.trim()) {
               const inside = assertPathInsideRoot(assembly.ports.env.cacheDir, raw.path);
               if (inside.ok) {
-                exportedPath = inside.resolved;
-                exportedBytes = Number(raw.bytes ?? 0);
+                const stat7 = await fsp5.stat(inside.resolved).catch(() => null);
+                if (stat7?.isFile() && (stat7.size > 0 || raw.fallback !== true)) {
+                  exportedPath = inside.resolved;
+                  exportedBytes = Number(raw.bytes ?? 0) || stat7.size;
+                }
               }
-            }
-            if (typeof raw.text === "string") {
-              exportText = raw.text;
             }
           }
         } catch {
@@ -70237,6 +70283,7 @@ function createSettingsLogsService(assembly, options = {}) {
           const stat7 = await fsp5.stat(targetPath2);
           exportedPath = targetPath2;
           exportedBytes = stat7.size;
+          exportText = bodyText;
         } else if (exportedBytes <= 0) {
           try {
             const stat7 = await fsp5.stat(exportedPath);
@@ -70245,10 +70292,35 @@ function createSettingsLogsService(assembly, options = {}) {
             exportedBytes = Buffer.byteLength(exportText, "utf8");
           }
         }
-        return apiOk({
+        const suggestedName = buildSafeSuggestedExportName(exportedPath);
+        const result = {
           exportPath: exportedPath,
-          sizeBytes: exportedBytes
-        });
+          sizeBytes: exportedBytes,
+          suggestedName
+        };
+        if (req?.includeContent === true) {
+          if (exportedBytes > LOGS_EXPORT_CONTENT_MAX_BYTES) {
+            result.contentOmitted = true;
+          } else {
+            let rawText2 = exportText;
+            if (!rawText2 && exportedPath) {
+              try {
+                rawText2 = await fsp5.readFile(exportedPath, "utf8");
+              } catch {
+                rawText2 = "";
+              }
+            }
+            const sanitized = sanitizeExportLogContent(rawText2);
+            const sanitizedBytes = Buffer.byteLength(sanitized, "utf8");
+            if (sanitizedBytes > LOGS_EXPORT_CONTENT_MAX_BYTES) {
+              result.contentOmitted = true;
+            } else {
+              result.content = sanitized;
+              result.contentOmitted = false;
+            }
+          }
+        }
+        return apiOk(result);
       } catch (err) {
         return safeUnexpectedError(err, "\u5BFC\u51FA\u8BCA\u65AD\u65E5\u5FD7\u5931\u8D25");
       }

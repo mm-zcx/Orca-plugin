@@ -7,7 +7,11 @@ import { afterEach, assert, beforeEach, describe, test } from 'orca/testing';
 import type { ApiResult, ChecksData, PrefsGetData, WebHealthData } from '../deck-contract.d.ts';
 import type { LocalOrcaWorkspace, OnboardingBackendCliStatus } from '../orca-types.ts';
 import {
+  clearOnboardingCliProbeCache,
   computeFailingStageHash,
+  createOnboardingFileWatcher,
+  defaultProbeBackendCli,
+  deriveCliStatusFromChecks,
   evaluateOnboardingState,
   ONBOARDING_STEPS,
   parseOnboardingDismissRecord,
@@ -15,7 +19,13 @@ import {
   setOnboardingDismissed,
 } from '../onboarding.ts';
 import type { OnboardingDeps } from '../onboarding.ts';
-import { installSkills, listBundledSkillNames } from '../skill-installer.ts';
+import {
+  inspectAgentSkillReadiness,
+  installSkills,
+  listBundledSkillNames,
+  listSkillTargets,
+  SKILL_LANG_PREF_KEY,
+} from '../skill-installer.ts';
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -38,6 +48,12 @@ interface HarnessOptions {
   readonly checksByBackend?: Record<string, ChecksData>;
   readonly checksError?: string;
   readonly cliProbe?: Record<'github' | 'gitlab' | 'gitea', OnboardingBackendCliStatus>;
+  readonly detectResult?: {
+    backendId: string | null;
+    source: string;
+    candidates: Array<{ id: string; available: boolean; reason?: string }>;
+  };
+  readonly listChecksSpy?: (req: { cwd: string }) => void;
 }
 
 function createOnboardingHarness(opts: HarnessOptions): { deps: OnboardingDeps; prefs: Record<string, string> } {
@@ -59,10 +75,11 @@ function createOnboardingHarness(opts: HarnessOptions): { deps: OnboardingDeps; 
   });
 
   const runChecks = async (req: { cwd: string }): Promise<ApiResult<ChecksData>> => {
+    opts.listChecksSpy?.(req);
     if (opts.checksError) return makeErr('internal', opts.checksError);
     // Pick matching backend checks if provided
     const yamlPath = path.join(req.cwd, 'docs', 'agents', 'workspace.yaml');
-    let bid = 'markdown';
+    let bid = opts.detectResult?.backendId ?? 'markdown';
     try {
       const raw = await fs.readFile(yamlPath, 'utf8');
       const m = raw.match(/backendId\s*:\s*([a-z]+)/i);
@@ -80,6 +97,14 @@ function createOnboardingHarness(opts: HarnessOptions): { deps: OnboardingDeps; 
         runtime: { sqliteAvailable: opts.sqliteAvailable !== false },
       } as never,
       services: {
+        workspace: {
+          detect: async ({ cwd }: { cwd: string }) =>
+            makeOk(
+              opts.detectResult
+                ? { cwd, ...opts.detectResult }
+                : { cwd, backendId: null, source: 'fallback', candidates: [{ id: 'markdown', available: true }] },
+            ),
+        },
         health: {
           getHealth: async (): Promise<ApiResult<WebHealthData>> =>
             opts.healthOk === false
@@ -139,22 +164,22 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
     await fs.rm(tmpRoot, { recursive: true, force: true });
   });
 
-  test('ONBOARDING_STEPS defines fixed 1..4 order, scopes, and blocksStages', () => {
+  test('ONBOARDING_STEPS defines fixed 1..4 order, scopes, and blocksStages (FS-16: Order 3 checks precedes Order 4 tracker)', () => {
     assert.deepEqual(
       ONBOARDING_STEPS.map((s) => [s.order, s.id, s.scope, [...s.blocksStages]]),
       [
         [1, 'skills:installed', 'machine', ['tracker:initialized']],
-        [2, 'selection:backendSelected', 'project', ['tracker:initialized']],
-        [3, 'tracker:initialized', 'project', []],
-        [4, 'checks:coreReady', 'project', []],
+        [2, 'selection:backendSelected', 'project', ['checks:coreReady', 'tracker:initialized']],
+        [3, 'checks:coreReady', 'project', ['tracker:initialized']],
+        [4, 'tracker:initialized', 'project', []],
       ],
     );
   });
 
-  test('Stage 1..4 truth sources: zero repo writes, workspace.yaml alone does NOT pass Stage 3, AGENTS.md never written', async () => {
+  test('Stage 1..4 truth sources: zero repo writes, Order 3 blocks Order 4, workspace.yaml alone does NOT pass Stage 4, AGENTS.md never written', async () => {
     const { deps } = createOnboardingHarness({ cwd: wsDir, realHomeDir: realHome });
 
-    // 0. Fresh empty workspace: Stage 1 missing 27 skills, Stage 2 unselected, Stage 3 blocked by ①②, zero files created
+    // 0. Fresh empty workspace: Stage 1 missing 27 skills, Stage 2 unselected, Stage 3 blocked by ②, Stage 4 blocked by ①②③, zero files created
     const s0 = await evaluateOnboardingState(deps, { cwd: wsDir });
     assert.equal(s0.allPassed, false);
     assert.equal(s0.currentStage, 'skills:installed');
@@ -162,9 +187,12 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
     assert.equal(s0.skills.missingCount, 27);
     assert.equal(s0.stages[0].status, 'pending');
     assert.equal(s0.stages[1].status, 'pending');
+    assert.equal(s0.stages[2].id, 'checks:coreReady');
     assert.equal(s0.stages[2].status, 'blocked');
-    assert.deepEqual(s0.stages[2].blockedBy, ['skills:installed', 'selection:backendSelected']);
-    assert.equal(s0.stages[3].status, 'pending');
+    assert.deepEqual(s0.stages[2].blockedBy, ['selection:backendSelected']);
+    assert.equal(s0.stages[3].id, 'tracker:initialized');
+    assert.equal(s0.stages[3].status, 'blocked');
+    assert.deepEqual(s0.stages[3].blockedBy, ['skills:installed', 'selection:backendSelected', 'checks:coreReady']);
     // MUST NEVER write workspace.yaml or AGENTS.md or any file inside wsDir
     assert.deepEqual(await fs.readdir(wsDir), []);
 
@@ -181,10 +209,11 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
     assert.equal(s1.currentStage, 'selection:backendSelected');
     assert.equal(s1.currentStepOrder, 2);
     assert.equal(s1.stages[2].status, 'blocked');
-    assert.deepEqual(s1.stages[2].blockedBy, ['selection:backendSelected']);
+    assert.equal(s1.stages[3].status, 'blocked');
+    assert.deepEqual(s1.stages[3].blockedBy, ['selection:backendSelected', 'checks:coreReady']);
     assert.deepEqual(await fs.readdir(wsDir), [], 'still zero repo writes without explicit click');
 
-    // 2. Write docs/agents/workspace.yaml ONLY → Stage 2 passes, Stage 3 STILL fails (requires issue-tracker.md!)
+    // 2. Write docs/agents/workspace.yaml (markdown) ONLY → Stage 2 & Stage 3 pass, Stage 4 STILL fails (requires issue-tracker.md!)
     await fs.mkdir(path.join(wsDir, 'docs', 'agents'), { recursive: true });
     await fs.writeFile(path.join(wsDir, 'docs', 'agents', 'workspace.yaml'), 'version: 2\nbackendId: markdown\nsource: user\n', 'utf8');
 
@@ -193,24 +222,23 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
     assert.equal(s2.stages[1].status, 'passed');
     assert.equal(s2.backend.selectedBackendId, 'markdown');
     assert.equal(s2.backend.selectionSource, 'workspace-yaml');
-    assert.equal(s2.stages[2].status, 'pending', 'workspace.yaml alone must NOT pass Stage 3');
+    assert.equal(s2.stages[2].status, 'passed', 'markdown backend passes Order 3 checks:coreReady immediately');
+    assert.equal(s2.stages[3].status, 'pending', 'workspace.yaml alone must NOT pass Order 4 tracker:initialized');
     assert.equal(s2.tracker.issueTrackerExists, false);
     assert.equal(s2.currentStage, 'tracker:initialized');
-    assert.equal(s2.currentStepOrder, 3);
-    // Stage 4 is NOT blocked by Stage 3!
-    assert.equal(s2.stages[3].status, 'passed');
+    assert.equal(s2.currentStepOrder, 4);
 
-    // 3. Partial init (triage-labels.md exists without issue-tracker.md) → Stage 3 is 'partial' AND does NOT block Stage 4!
+    // 3. Partial init (triage-labels.md exists without issue-tracker.md) → Stage 4 is 'partial'
     await fs.writeFile(path.join(wsDir, 'docs', 'agents', 'triage-labels.md'), '# Triage labels\n', 'utf8');
     const sPartial = await evaluateOnboardingState(deps, { cwd: wsDir });
-    assert.equal(sPartial.stages[2].status, 'partial');
+    assert.equal(sPartial.stages[2].status, 'passed');
+    assert.equal(sPartial.stages[3].status, 'partial');
     assert.equal(sPartial.tracker.partial, true);
-    assert.equal(sPartial.stages[3].status, 'passed', 'partial Stage 3 MUST NOT block Stage 4');
 
-    // 4. Create docs/agents/issue-tracker.md → Stage 3 passes → all 4 stages pass (graduated)!
+    // 4. Create docs/agents/issue-tracker.md → Stage 4 passes → all 4 stages pass (graduated)!
     await fs.writeFile(path.join(wsDir, 'docs', 'agents', 'issue-tracker.md'), '# Issue tracker: Local Markdown\n', 'utf8');
     const s3 = await evaluateOnboardingState(deps, { cwd: wsDir });
-    assert.equal(s3.stages[2].status, 'passed');
+    assert.equal(s3.stages[3].status, 'passed');
     assert.equal(s3.allPassed, true);
     assert.equal(s3.passedCount, 4);
     assert.equal(s3.currentStage, null);
@@ -248,7 +276,7 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
     assert.equal(accepted.skills.conflictCount, 0);
   });
 
-  test('Stage 4: fails when IPC/SQLite or selected backend core check fails', async () => {
+  test('Order 3 (checks:coreReady): fails when IPC/SQLite or backend check fails, blocks Order 4 when uninitialized, while legacy issue-tracker.md still reports passed', async () => {
     const allNames = await listBundledSkillNames(PLUGIN_ROOT, 'zh');
     await installSkills(
       { skills: allNames, targetId: 'global-claude', lang: 'zh' },
@@ -256,7 +284,6 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
     );
     await fs.mkdir(path.join(wsDir, 'docs', 'agents'), { recursive: true });
     await fs.writeFile(path.join(wsDir, 'docs', 'agents', 'workspace.yaml'), 'version: 2\nbackendId: github\nsource: user\n', 'utf8');
-    await fs.writeFile(path.join(wsDir, 'docs', 'agents', 'issue-tracker.md'), '# Issue tracker: GitHub\n', 'utf8');
 
     const { deps } = createOnboardingHarness({
       cwd: wsDir,
@@ -277,17 +304,30 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
       },
     });
 
-    const st = await evaluateOnboardingState(deps, { cwd: wsDir, lang: 'en' });
-    assert.equal(st.stages[0].status, 'passed');
-    assert.equal(st.stages[1].status, 'passed');
-    assert.equal(st.stages[2].status, 'passed');
-    assert.equal(st.stages[3].status, 'pending');
-    assert.equal(st.currentStage, 'checks:coreReady');
-    assert.deepEqual(st.checks.failingItems.map((i) => [i.id, i.fixKind]), [
+    // Without issue-tracker.md: Order 3 pending blocks Order 4!
+    const stBlocked = await evaluateOnboardingState(deps, { cwd: wsDir, lang: 'en' });
+    assert.equal(stBlocked.stages[0].status, 'passed');
+    assert.equal(stBlocked.stages[1].status, 'passed');
+    assert.equal(stBlocked.stages[2].id, 'checks:coreReady');
+    assert.equal(stBlocked.stages[2].status, 'pending');
+    assert.equal(stBlocked.stages[3].id, 'tracker:initialized');
+    assert.equal(stBlocked.stages[3].status, 'blocked');
+    assert.deepEqual(stBlocked.stages[3].blockedBy, ['checks:coreReady']);
+    assert.equal(stBlocked.currentStage, 'checks:coreReady');
+    assert.equal(stBlocked.currentStepOrder, 3);
+    assert.deepEqual(stBlocked.checks.failingItems.map((i) => [i.id, i.fixKind]), [
       ['gh:authed', 'cli-login'],
       ['gh:remote', 'remote-fix'],
       ['runtime:ipc', 'recheck'],
     ]);
+
+    // Legacy repo with existing issue-tracker.md STILL honestly reports Order 4 'passed' even when Order 3 fails!
+    await fs.writeFile(path.join(wsDir, 'docs', 'agents', 'issue-tracker.md'), '# Issue tracker: GitHub\n', 'utf8');
+    const stLegacy = await evaluateOnboardingState(deps, { cwd: wsDir, lang: 'en' });
+    assert.equal(stLegacy.stages[2].status, 'pending');
+    assert.equal(stLegacy.stages[3].status, 'passed');
+    assert.equal(stLegacy.currentStage, 'checks:coreReady');
+    assert.equal(stLegacy.currentStepOrder, 3);
   });
 
   test('Project-scoped dismiss shared across worktrees of the same Git repo, regression detection without force-reopen, reopen & auto-graduation', async () => {
@@ -417,5 +457,361 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
         `${path.relative(PLUGIN_ROOT, file)} must contain 0 occurrences of .gemini/config/plugins`,
       );
     }
+  });
+
+  test('FS-15 / FS-16: unselected backend has ZERO false needs-login, pending check yields installed, single-remote triggers real check & recommendation', async () => {
+    // 1. defaultProbeBackendCli returns 'installed' (never 'needs-login') when binary exists on PATH
+    const fakeBinDir = path.join(tmpRoot, 'fake-bin');
+    await fs.mkdir(fakeBinDir, { recursive: true });
+    const fakeGh = path.join(fakeBinDir, process.platform === 'win32' ? 'gh.exe' : 'gh');
+    await fs.writeFile(fakeGh, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const origPath = process.env.PATH;
+    clearOnboardingCliProbeCache();
+    try {
+      process.env.PATH = fakeBinDir;
+      const ghProbe = await defaultProbeBackendCli('gh' === 'gh' ? 'github' : 'github');
+      assert.equal(ghProbe.cliStatus, 'installed');
+      assert.equal(ghProbe.available, true);
+      const glabProbe = await defaultProbeBackendCli('gitlab');
+      assert.equal(glabProbe.cliStatus, 'not-installed');
+    } finally {
+      process.env.PATH = origPath;
+      clearOnboardingCliProbeCache();
+    }
+
+    // 2. deriveCliStatusFromChecks: pending -> 'installed', fail/error/current -> 'needs-login', done -> 'ready'
+    assert.equal(
+      deriveCliStatusFromChecks('github', {
+        cwd: wsDir,
+        backendId: 'github',
+        items: [
+          { id: 'gh:installed', status: 'done' },
+          { id: 'gh:authed', status: 'pending' },
+        ],
+        passed: 1,
+        total: 2,
+      })?.cliStatus,
+      'installed',
+    );
+    assert.equal(
+      deriveCliStatusFromChecks('github', {
+        cwd: wsDir,
+        backendId: 'github',
+        items: [
+          { id: 'gh:installed', status: 'done' },
+          { id: 'gh:authed', status: 'fail' },
+        ],
+        passed: 1,
+        total: 2,
+      })?.cliStatus,
+      'needs-login',
+    );
+    assert.equal(
+      deriveCliStatusFromChecks('github', {
+        cwd: wsDir,
+        backendId: 'github',
+        items: [
+          { id: 'gh:installed', status: 'done' },
+          { id: 'gh:authed', status: 'done' },
+        ],
+        passed: 2,
+        total: 2,
+      })?.cliStatus,
+      'ready',
+    );
+
+    // 3. Single remote detected -> recommends that remote and reuses engine listChecks ONCE to populate real 'ready'
+    let listChecksCalls = 0;
+    const singleHarness = createOnboardingHarness({
+      cwd: wsDir,
+      realHomeDir: realHome,
+      detectResult: {
+        backendId: 'github',
+        source: 'remote',
+        candidates: [
+          { id: 'github', available: true, reason: 'github.com/mm-zcx/Orca-plugin' },
+          { id: 'markdown', available: true },
+        ],
+      },
+      cliProbe: {
+        github: { id: 'github', available: true, cliStatus: 'installed' },
+        gitlab: { id: 'gitlab', available: true, cliStatus: 'installed' },
+        gitea: { id: 'gitea', available: false, cliStatus: 'not-installed' },
+      },
+      checksByBackend: {
+        github: {
+          cwd: wsDir,
+          backendId: 'github',
+          items: [
+            { id: 'gh:installed', status: 'done' },
+            { id: 'gh:authed', status: 'done' },
+            { id: 'gh:remote', status: 'done' },
+          ],
+          passed: 3,
+          total: 3,
+        },
+      },
+      listChecksSpy: () => {
+        listChecksCalls += 1;
+      },
+    });
+    const singleState = await evaluateOnboardingState(singleHarness.deps, { cwd: wsDir });
+    assert.equal(singleState.backend.recommendedBackendId, 'github');
+    assert.equal(singleState.backend.recommendReason, 'single-remote');
+    assert.equal(singleState.backend.remoteHostHint, 'github.com/mm-zcx/Orca-plugin');
+    assert.equal(listChecksCalls, 1, 'should reuse engine listChecks once for the single remote');
+    assert.equal(singleState.backend.candidates.find((c) => c.id === 'github')?.cliStatus, 'ready');
+    assert.equal(singleState.backend.candidates.find((c) => c.id === 'gitlab')?.cliStatus, 'installed');
+
+    // 4. Ambiguous remotes -> recommendedBackendId = null, no engine check scan
+    let ambiguousCalls = 0;
+    const ambHarness = createOnboardingHarness({
+      cwd: wsDir,
+      realHomeDir: realHome,
+      detectResult: {
+        backendId: null,
+        source: 'ambiguous',
+        candidates: [
+          { id: 'github', available: true },
+          { id: 'gitlab', available: true },
+          { id: 'markdown', available: true },
+        ],
+      },
+      listChecksSpy: () => {
+        ambiguousCalls += 1;
+      },
+    });
+    const ambState = await evaluateOnboardingState(ambHarness.deps, { cwd: wsDir });
+    assert.equal(ambState.backend.recommendedBackendId, null);
+    assert.equal(ambState.backend.recommendReason, 'ambiguous-remotes');
+    assert.equal(ambiguousCalls, 0);
+
+    // 5. No remotes -> recommends 'markdown'
+    const localHarness = createOnboardingHarness({ cwd: wsDir, realHomeDir: realHome });
+    const localState = await evaluateOnboardingState(localHarness.deps, { cwd: wsDir });
+    assert.equal(localState.backend.recommendedBackendId, 'markdown');
+    assert.equal(localState.backend.recommendReason, 'no-remote');
+  });
+
+  test('FS-17: OnboardingFileWatcher tracks deepest ancestor (FD <= 1), auto-graduates on issue-tracker.md, handles ENOSPC/M7/timeout & disposes cleanly', async () => {
+    const changedCwds: string[] = [];
+    let openHandles = 0;
+    let peakHandles = 0;
+    const mockWatcherCallbacks: Array<() => void> = [];
+
+    const watcher = createOnboardingFileWatcher({
+      debounceMs: 15,
+      toolProbeThrottleMs: 25,
+      maxDurationMs: 5_000,
+      onArtifactChanged: (cwd) => {
+        changedCwds.push(cwd);
+      },
+      watchFs: (dir, listener) => {
+        openHandles += 1;
+        peakHandles = Math.max(peakHandles, openHandles);
+        let closed = false;
+        const cb = () => {
+          if (!closed) listener('rename', 'issue-tracker.md');
+        };
+        mockWatcherCallbacks.push(cb);
+        return {
+          on: () => ({} as never),
+          close: () => {
+            if (!closed) {
+              closed = true;
+              openHandles -= 1;
+            }
+          },
+        } as never;
+      },
+    });
+
+    try {
+      // Inactive during Stage 1/2
+      await watcher.syncWithOnboardingState({
+        cwd: wsDir,
+        allPassed: false,
+        dismissed: false,
+        currentStage: 'selection:backendSelected',
+      });
+      assert.equal(watcher.isActive(), false);
+      assert.equal(openHandles, 0);
+
+      // Activates on Stage 4 (tracker:initialized), watching deepest existing ancestor (wsDir)
+      await watcher.syncWithOnboardingState({
+        cwd: wsDir,
+        allPassed: false,
+        dismissed: false,
+        currentStage: 'tracker:initialized',
+      });
+      assert.equal(watcher.isActive(), true);
+      assert.equal(watcher.hasFsWatcher(), true);
+      assert.equal(watcher.watchedDir(), path.resolve(wsDir));
+      assert.equal(openHandles, 1);
+
+      // Create docs/agents/issue-tracker.md and fire Layer 1 event -> drills down to docs/agents while keeping FD <= 1, notifies change!
+      await fs.mkdir(path.join(wsDir, 'docs', 'agents'), { recursive: true });
+      await fs.writeFile(path.join(wsDir, 'docs', 'agents', 'issue-tracker.md'), '# Issue tracker: Local Markdown\n', 'utf8');
+      mockWatcherCallbacks[mockWatcherCallbacks.length - 1]!();
+      await new Promise((r) => setTimeout(r, 60));
+
+      assert.equal(peakHandles, 1, 'FD count must never exceed 1 even when drilling down');
+      assert.equal(openHandles, 1);
+      assert.equal(watcher.watchedDir(), path.join(path.resolve(wsDir), 'docs', 'agents'));
+      assert.deepEqual(changedCwds, [path.resolve(wsDir)]);
+
+      // Layer 2: M7-pure dirty flag + agent.status.changed working -> done wakeup
+      await fs.appendFile(path.join(wsDir, 'docs', 'agents', 'issue-tracker.md'), 'updated\n', 'utf8');
+      watcher.markToolAfterDirty();
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(changedCwds.length, 2);
+
+      await fs.appendFile(path.join(wsDir, 'docs', 'agents', 'issue-tracker.md'), 'updated-2\n', 'utf8');
+      watcher.handleAgentStatusChanged({ state: 'working', terminalId: 't-1' } as never);
+      watcher.handleAgentStatusChanged({ state: 'done', terminalId: 't-1' } as never);
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(changedCwds.length, 3);
+
+      // Graduation immediately disposes handle (FD -> 0)
+      await watcher.syncWithOnboardingState({
+        cwd: wsDir,
+        allPassed: true,
+        dismissed: false,
+        currentStage: null,
+      });
+      assert.equal(watcher.isActive(), false);
+      assert.equal(openHandles, 0);
+
+      // Reactivate then test workspace switch & dismiss dispose
+      await watcher.syncWithOnboardingState({
+        cwd: wsDir,
+        allPassed: false,
+        dismissed: false,
+        currentStage: 'checks:coreReady',
+      });
+      assert.equal(openHandles, 1);
+      watcher.switchWorkspace(path.join(tmpRoot, 'other-ws'));
+      assert.equal(openHandles, 0);
+
+      await watcher.syncWithOnboardingState({
+        cwd: wsDir,
+        allPassed: false,
+        dismissed: false,
+        currentStage: 'tracker:initialized',
+      });
+      assert.equal(openHandles, 1);
+      watcher.handleDismissed(wsDir);
+      assert.equal(openHandles, 0);
+    } finally {
+      watcher.dispose();
+    }
+
+    // ENOSPC fallback + hard timeout test
+    const fallbackChanges: string[] = [];
+    const fallbackWatcher = createOnboardingFileWatcher({
+      debounceMs: 10,
+      toolProbeThrottleMs: 15,
+      maxDurationMs: 60,
+      onArtifactChanged: (cwd) => {
+        fallbackChanges.push(cwd);
+      },
+      watchFs: () => {
+        throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+      },
+    });
+    await fallbackWatcher.syncWithOnboardingState({
+      cwd: wsDir,
+      allPassed: false,
+      dismissed: false,
+      currentStage: 'tracker:initialized',
+    });
+    assert.equal(fallbackWatcher.isActive(), true, 'Layer 2 stays active after ENOSPC');
+    assert.equal(fallbackWatcher.hasFsWatcher(), false);
+    await fs.appendFile(path.join(wsDir, 'docs', 'agents', 'issue-tracker.md'), 'layer2\n', 'utf8');
+    fallbackWatcher.markToolAfterDirty();
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(fallbackChanges.length, 1);
+    // Hard timeout stops watcher automatically
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(fallbackWatcher.isActive(), false);
+    fallbackWatcher.dispose();
+  });
+
+  test('FS-18: Hermes readiness and SkillLang stay 100% consistent across Onboarding, Skills, and Checks', async () => {
+    const allNames = await listBundledSkillNames(PLUGIN_ROOT, 'zh');
+    await installSkills(
+      { skills: allNames, targetId: 'global-shared', lang: 'zh' },
+      { realHomeDir: realHome, pluginRoot: PLUGIN_ROOT, pluginVersion: '0.3.0', installedAgents: ['hermes'] },
+    );
+    const prefs = { [SKILL_LANG_PREF_KEY]: 'zh' };
+
+    // 1. Before configuring ~/.hermes/config.yaml: all 3 agree on 'not-configured' / 'manual-config' / Stage 1 pending
+    const { deps } = createOnboardingHarness({ cwd: wsDir, realHomeDir: realHome, prefs });
+    const onbUnconfigured = await evaluateOnboardingState(
+      { ...deps, resolveEffectiveAgent: async () => 'hermes' },
+      { cwd: wsDir },
+    );
+    const readinessUnconfigured = await inspectAgentSkillReadiness({
+      agent: 'hermes',
+      cwd: wsDir,
+      realHomeDir: realHome,
+      pluginRoot: PLUGIN_ROOT,
+      lang: 'zh',
+    });
+    const targetsUnconfigured = await listSkillTargets({
+      cwd: wsDir,
+      realHomeDir: realHome,
+      pluginRoot: PLUGIN_ROOT,
+      installedAgents: ['hermes'],
+      lang: 'zh',
+    });
+    const summaryUnconfigured = targetsUnconfigured.targets
+      .find((t) => t.id === 'global-shared')
+      ?.agentStatuses?.find((a) => a.agentId === 'hermes');
+
+    assert.equal(onbUnconfigured.skills.hermesConfigState, 'not-configured');
+    assert.equal(onbUnconfigured.stages[0].status, 'pending');
+    assert.equal(onbUnconfigured.skills.installedLang, 'zh');
+    assert.equal(readinessUnconfigured.hermesConfigState, 'not-configured');
+    assert.equal(readinessUnconfigured.status, 'manual-config');
+    assert.equal(summaryUnconfigured?.hermesConfigState, 'not-configured');
+
+    // 2. Write ~/.hermes/config.yaml with external_dirs pointing to ~/.agents/skills -> all 3 agree on 'configured' & 'ready' / passed!
+    await fs.mkdir(path.join(realHome, '.hermes'), { recursive: true });
+    await fs.writeFile(
+      path.join(realHome, '.hermes', 'config.yaml'),
+      '# comment\nskills:\n  external_dirs:\n    - ~/.agents/skills\n',
+      'utf8',
+    );
+
+    const onbConfigured = await evaluateOnboardingState(
+      { ...deps, resolveEffectiveAgent: async () => 'hermes' },
+      { cwd: wsDir },
+    );
+    const readinessConfigured = await inspectAgentSkillReadiness({
+      agent: 'hermes',
+      cwd: wsDir,
+      realHomeDir: realHome,
+      pluginRoot: PLUGIN_ROOT,
+      lang: 'zh',
+    });
+    const targetsConfigured = await listSkillTargets({
+      cwd: wsDir,
+      realHomeDir: realHome,
+      pluginRoot: PLUGIN_ROOT,
+      installedAgents: ['hermes'],
+      lang: 'zh',
+    });
+    const summaryConfigured = targetsConfigured.targets
+      .find((t) => t.id === 'global-shared')
+      ?.agentStatuses?.find((a) => a.agentId === 'hermes');
+
+    assert.equal(onbConfigured.skills.hermesConfigState, 'configured');
+    assert.equal(onbConfigured.stages[0].status, 'passed');
+    assert.equal(readinessConfigured.hermesConfigState, 'configured');
+    assert.equal(readinessConfigured.status, 'ready');
+    assert.equal(readinessConfigured.readyCount, 27);
+    assert.equal(summaryConfigured?.hermesConfigState, 'configured');
+    assert.equal(summaryConfigured?.readyCount, 27);
   });
 });
