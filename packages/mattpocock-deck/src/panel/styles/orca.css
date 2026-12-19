@@ -1272,7 +1272,7 @@
 }
 
 /* 2-11b：页签计数 = 16 px 中性 Badge（只在 > 0 时渲染，字用链接蓝） */
-.ms-tab-count {
+#root .ms-tab-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1333,7 +1333,7 @@
   line-height: 1.3;
   white-space: nowrap;
 }
-.ms-wr-pill .ms-pixel-num {
+#root .ms-wr-pill .ms-pixel-num {
   color: inherit;
   font-family: var(--ms-font-sans);
 }
@@ -1422,8 +1422,9 @@
   flex: 1 1 auto;
 }
 
-.ms-wr-key,
-.ms-wr-heading .ms-wr-key.ms-pixel-num {
+/* `#root` so the key wins over `#root .ms-pixel-num` (tokens.css) — 3-22c: key is sans, not mono */
+#root .ms-wr-key,
+#root .ms-wr-heading .ms-wr-key.ms-pixel-num {
   font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
   font-weight: 500;
