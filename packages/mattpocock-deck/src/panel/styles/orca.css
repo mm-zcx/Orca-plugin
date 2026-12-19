@@ -641,17 +641,17 @@
   margin-left: auto;
 }
 
-/* The "update" tag on an outdated skill chip. */
+/* The "update" tag on an outdated skill chip — 2-14d：中性 Badge（去天蓝） */
 .orca-chip-tag {
   margin-left: auto;
-  padding: 0 var(--ms-space-4);
-  border: 1px solid var(--ms-info-border);
+  padding: 0 var(--ms-space-8);
+  border: 1px solid transparent;
   border-radius: var(--ms-radius-pill);
   font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
   font-weight: 500;
-  color: var(--ms-info-fg);
-  background: var(--ms-info-bg);
+  color: var(--orca-secondary-foreground);
+  background: var(--orca-secondary);
 }
 
 /* Skill language picker: two short options side by side, stacking only on narrow panels. */
@@ -1268,6 +1268,8 @@
   gap: var(--ms-space-6);
   min-width: 0;
 }
+  font-family: var(--ms-font-sans);
+  font-family: var(--ms-font-sans);
 
 .ms-wr-row {
   display: flex;
@@ -1466,9 +1468,9 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 8px 10px;
-  border: 1px solid var(--ms-border);
-  border-radius: 8px;
+  padding: var(--ms-space-8) var(--ms-space-10);
+  border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
+  border-radius: var(--ms-radius-xl);
   background: var(--ms-card);
   color: var(--ms-fg);
   min-width: 0;
@@ -1555,6 +1557,7 @@
 .ms-onb-desc {
   font-size: 11.5px;
   line-height: 1.35;
+/* 2-15b：引导卡容器与卡片同一套（圆角 14、半透明边、shadow-sm） */
   color: var(--ms-secondary-fg);
   min-width: 0;
 }
@@ -1565,8 +1568,10 @@
   color: var(--ms-muted-fg);
   min-width: 0;
 }
+  box-shadow: var(--ms-shadow-sm);
 
 .ms-onb-actions {
+  box-shadow: var(--ms-shadow-sm);
   display: flex;
   align-items: center;
   flex-wrap: wrap;

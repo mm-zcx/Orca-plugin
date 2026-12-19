@@ -108,11 +108,12 @@
   flex-shrink: 0;
 }
 
+/* 2-14a：快筛选中态与通用 chip 一致——宿主底 + 1px 边、500，去规格蓝 */
 .ms-board-quick-group .ms-capsule-chip.is-active {
-  border-color: var(--ms-spec-border);
-  background: var(--ms-spec-bg);
-  color: var(--ms-spec-fg);
-  font-weight: 600;
+  border-color: var(--orca-border);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  font-weight: 500;
 }
 
 .ms-board-label-chip {

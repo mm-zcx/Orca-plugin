@@ -520,7 +520,7 @@ body {
   display: none;
 }
 
-/* 标签 chip（2-14a，宿主 Badge 形）：22 高、透明边、--orca-secondary 底；选中 = 宿主底 + 1 px 边 */
+/* 标签 chip（2-14a，宿主 Badge 形；底部状态胶囊本身已按 2-18 删除，列表快筛与技能页仍在用这个类）：22 高、透明边、--orca-secondary 底；选中 = 宿主底 + 1 px 边 */
 .ms-capsule-chip {
   display: inline-flex;
   align-items: center;
@@ -530,6 +530,7 @@ body {
   border-radius: var(--ms-radius-pill);
   border: 1px solid transparent;
   background: var(--orca-secondary);
+  box-shadow: var(--ms-shadow-sm);
   color: var(--orca-secondary-foreground);
   font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
@@ -580,14 +581,14 @@ body {
   flex-shrink: 0;
 }
 
-/* ── 通用空态、加载、错误卡片 ────────────────────────────────────────── */
+/* ── 通用空态、加载、错误卡片（2-15b：与卡片同一套容器形） ─────────────── */
 .ms-empty-state,
 .ms-loading,
 .ms-error-card,
 .ms-transition-card {
   padding: var(--ms-space-12);
-  border-radius: var(--ms-radius-md);
-  border: 1px solid var(--ms-card-border);
+  border-radius: var(--ms-radius-xl);
+  border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
   background: var(--ms-card);
   color: var(--ms-card-fg);
 }
