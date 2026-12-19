@@ -1,45 +1,61 @@
 /**
- * src/panel/shell/ToastBar.tsx —— 全局底栏 Toast 纪律（Spec §7.5 #5）
+ * src/panel/shell/ToastBar.tsx —— 全站唯一底栏 Toast（FS-10）
  *
  * 规则：
- *   - 最多同时展示 1 条（队列上限 3；新错误 / 持久化提示立即顶替成功 Toast）；
- *   - 成功 / 信息提示 3.5 s 自动消失，悬停或键盘聚焦时暂停计时；
- *   - 失败 / 运行中终端冲突（`jumpedBusy`）Toast 持久常驻（`persist: true`），提供明确下一步按钮与关闭 `×`。
+ *   - 全面板唯一通知通道：同时承接宿主 `deck.notice` 与面板自身反馈（零双层叠压）；
+ *   - 每条带 16px Lucide 语义图标 + 左侧 3px 语气色条；
+ *   - `info`/`success` 3.5s、`warning` 5s 自动消失，悬停或键盘聚焦时暂停计时；
+ *   - `danger` / `persist: true` 持久常驻，提供明确下一步按钮与关闭 `×`。
  */
 import * as React from 'react'
 import type { LocaleCode } from '../state/shared-prefs.js'
-import { Icon } from '../shared/icons.js'
+import { Icon, type IconName } from '../shared/icons.js'
 import type { TranslateFn } from './i18n.js'
 import {
   HOST_NOTICE_MERGE_WINDOW_MS,
   TOAST_QUEUE_CAP,
   TOAST_SUCCESS_MS,
-  createHostNoticeToastCoordinator,
+  TOAST_WARNING_MS,
   createToastHub,
   mergeHostWarningMessage,
+  pushNoticeToToast,
   type DeckToast,
   type DeckToastAction,
   type DeckToastInput,
+  type DeckToastSource,
   type DeckToastTone,
-  type HostNoticeLike,
-  type HostNoticeSink,
+  type PanelNoticeAction,
+  type PanelNoticeInput,
+  type PushNoticeToToastOptions,
   type ToastHub,
+  type ToastHubOptions,
 } from './toast-hub.js'
 
 export {
   HOST_NOTICE_MERGE_WINDOW_MS,
   TOAST_QUEUE_CAP,
   TOAST_SUCCESS_MS,
-  createHostNoticeToastCoordinator,
+  TOAST_WARNING_MS,
   createToastHub,
   mergeHostWarningMessage,
+  pushNoticeToToast,
   type DeckToast,
   type DeckToastAction,
   type DeckToastInput,
+  type DeckToastSource,
   type DeckToastTone,
-  type HostNoticeLike,
-  type HostNoticeSink,
+  type PanelNoticeAction,
+  type PanelNoticeInput,
+  type PushNoticeToToastOptions,
   type ToastHub,
+  type ToastHubOptions,
+}
+
+const TOAST_TONE_ICON: Readonly<Record<DeckToastTone, IconName>> = {
+  success: 'circle-check',
+  info: 'info',
+  warning: 'alert-triangle',
+  danger: 'circle-alert',
 }
 
 export interface ToastBarProps {
@@ -56,9 +72,9 @@ export function ToastBar({ hub, locale, tr }: ToastBarProps): React.ReactElement
   const startedAtRef = React.useRef<number>(0)
 
   React.useEffect(() => {
-    remainingRef.current = TOAST_SUCCESS_MS
+    remainingRef.current = toast?.durationMs ?? TOAST_SUCCESS_MS
     setPaused(false)
-  }, [toast?.id])
+  }, [toast?.id, toast?.durationMs])
 
   React.useEffect(() => {
     if (!toast || toast.persist || paused) return
@@ -85,6 +101,7 @@ export function ToastBar({ hub, locale, tr }: ToastBarProps): React.ReactElement
         role={toast.tone === 'danger' || toast.persist ? 'alert' : 'status'}
         data-testid="shell-toast"
         data-tone={toast.tone}
+        data-source={toast.source}
         data-persist={toast.persist ? 'true' : 'false'}
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
@@ -95,6 +112,9 @@ export function ToastBar({ hub, locale, tr }: ToastBarProps): React.ReactElement
         }}
       >
         <div className="ms-toast-row">
+          <span className={`ms-toast-icon is-${toast.tone}`} aria-hidden="true">
+            <Icon name={TOAST_TONE_ICON[toast.tone] ?? 'info'} size={16} />
+          </span>
           <span className="ms-toast-msg">{toast.message}</span>
           <button
             type="button"

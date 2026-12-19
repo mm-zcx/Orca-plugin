@@ -34,8 +34,8 @@ zh:
   orch.unavailableTitle: 编排服务不可用
   orch.unavailableDesc: 无法读取本机 Orca 编排状态，请确认本机 Orca CLI 可用后重试。
   orch.emptyTitle: 还没有编排运行
-  orch.emptyDesc: 可在「地图 V2」页点击「编排此图」拉起领队 Chat 并行推进多张工单。
-  orch.goMap: 去地图 V2 编排
+  orch.emptyDesc: 可在「地图」页点击「编排此图」拉起领队 Chat 并行推进多张工单。
+  orch.goMap: 去地图编排
   orch.refresh: 刷新
   orch.loading: 正在读取 Orca 编排状态…
   orch.gateTitle: 待裁决 Gate
@@ -58,12 +58,24 @@ zh:
   cfg.unsynced: 未同步
   cfg.more: 详情
   map.emptyTitle: 没有进行中的地图
-  map.emptyDesc: 在列表页点「新建需求」，即可创建探索地图或规格容器。
+  map.emptyDesc: 可立即发起新需求，创建探索地图或规格容器。
   map.emptyCreate: 新建地图
+  map.emptyCreateExplore: 新建探索地图
   map.emptyActiveTitle: 没有进行中的地图
   map.emptyArchivedTitle: 没有已归档的地图
+  wr.filter.all: 全部
+  wr.filter.attention: 需处理
+  wr.filter.orchestration: 编排
+  wr.historySection: 历史与陈旧
+  wr.runtime.gate: 待裁决
+  wr.runtime.blocked: 阻塞
+  wr.runtime.waiting: 待输入
+  wr.runtime.working: 运行中
+  wr.goBoardDispatch: 去看板派发
+  wr.startNewDemand: 发起新需求
   shell.quickSkill.close: 关闭
   shell.quickSkill.closeTitle: 关闭 (Esc)
+  shell.quickSkill.sync: 技能同步
   shell.toast.dismiss: 关闭提示
 
 en:
@@ -90,8 +102,8 @@ en:
   orch.unavailableTitle: Orchestration service unavailable
   orch.unavailableDesc: Cannot read local Orca orchestration status. Confirm the Orca CLI is available and retry.
   orch.emptyTitle: No orchestration runs yet
-  orch.emptyDesc: Use "Orchestrate Map" in Map V2 to launch a Coordinator Chat.
-  orch.goMap: Go to Map V2
+  orch.emptyDesc: Use "Orchestrate Map" in Map to launch a Coordinator Chat.
+  orch.goMap: Go to Map
   orch.refresh: Refresh
   orch.loading: Loading Orca orchestration runs…
   orch.gateTitle: Pending Gate
@@ -114,10 +126,22 @@ en:
   cfg.unsynced: Not synced
   cfg.more: Details
   map.emptyTitle: No maps in progress
-  map.emptyDesc: Open the board and choose “New demand” to create a map or spec container.
+  map.emptyDesc: Start a new demand to create an explore map or spec container.
   map.emptyCreate: New map
+  map.emptyCreateExplore: New Explore Map
   map.emptyActiveTitle: No maps in progress
   map.emptyArchivedTitle: No archived maps
+  wr.filter.all: All
+  wr.filter.attention: Attention
+  wr.filter.orchestration: Runs
+  wr.historySection: History & Stale
+  wr.runtime.gate: Gate
+  wr.runtime.blocked: Blocked
+  wr.runtime.waiting: Waiting
+  wr.runtime.working: Working
+  wr.goBoardDispatch: Go to Board
+  wr.startNewDemand: Start New Demand
   shell.quickSkill.close: Close
   shell.quickSkill.closeTitle: Close (Esc)
+  shell.quickSkill.sync: Skill Sync
   shell.toast.dismiss: Dismiss

@@ -23,8 +23,8 @@ const LOCALES: readonly Locale[] = ['zh', 'en'];
 const ENTRY = `
 export { AppShell } from './shell/AppShell.tsx'
 export { tr } from './shell/i18n.ts'
-export { PREF_KEY_LOCALE, PREF_KEY_PANE_BAR_POS } from './state/shared-prefs.ts'
-export { createClientStore } from './state/store.ts'
+export { PREF_KEY_LOCALE } from './state/shared-prefs.ts'
+export { applyNavigationTarget, createClientStore } from './state/store.ts'
 export { createDeckApiClient } from './rpc/DeckApiClient.ts'
 export { createOrcaRpcClient } from './rpc/OrcaRpcClient.ts'
 export { TabErrorBoundary } from './shell/shell-parts.tsx'
@@ -51,7 +51,7 @@ interface Panel {
   readonly AppShell: (props: any) => unknown;
   readonly tr: (locale: Locale, key: string, vars?: Record<string, string | number>) => string;
   readonly PREF_KEY_LOCALE: string;
-  readonly PREF_KEY_PANE_BAR_POS: string;
+  readonly applyNavigationTarget: (store: any, target: { view: string; filter?: string; ticketKey?: string }) => void;
   readonly createClientStore: (options?: any) => any;
   readonly createDeckApiClient: (options: any) => any;
   readonly createOrcaRpcClient: (bridge: any) => any;
@@ -144,7 +144,7 @@ function fixture(p: Panel, locale: Locale, options: { workspace?: boolean; tab?:
   store.applyPrefsEntries({ [p.PREF_KEY_LOCALE]: locale });
   if (workspace) {
     store.setActiveWorkspace(CWD, 'follow', 1);
-    store.setActiveTab(tab);
+    p.applyNavigationTarget(store, { view: tab });
     options.prepare?.(store, CWD);
   }
   const orca = {
@@ -216,23 +216,22 @@ test('panel states render in zh and en', async (t) => {
   forLocale(p, 'the shell chrome', (locale, copy, zh) => {
     const html = fixture(p, locale).render();
     const main = html.slice(html.indexOf('<main'));
-    for (const id of ['follow-toggle', 'sync-status-badge', 'refresh-btn', 'prefs-popover-btn', 'prefs-popover', 'board-filters', 'board-search-input']) {
+    for (const id of ['workspace-switcher-trigger', 'workspace-preset-trigger', 'quick-skill-trigger-btn', 'env-settings-trigger-btn', 'board-filters', 'board-search-input']) {
       assert.ok(hasId(html, id), `missing ${id}`);
     }
     assert.ok(!hasId(html, 'sidebar-status-capsule'), 'the bottom status capsule is gone (UI-fit 2-18)');
-    // Orca workspaces come from the top bar select: there is no directory picker, not even a hidden one.
     assert.ok(!hasId(html, 'pick-dir-btn'), 'no directory-picker button under Orca');
-    assert.deepEqual([...html.matchAll(/data-tab-id="([^"]+)"/g)].map((m) => m[1]), ['board', 'map-v2', 'workroute', 'skills', 'checks', 'settings']);
-    assert.equal((html.match(/role="tab"/g) ?? []).length, 6);
+    assert.ok(!hasId(html, 'prefs-popover') && !hasId(html, 'topbar-more-trigger') && !hasId(html, 'follow-toggle'), 'legacy topbar controls are removed (FS-02)');
+    assert.deepEqual([...html.matchAll(/data-tab-id="([^"]+)"/g)].map((m) => m[1]), ['board', 'map-v2', 'workroute']);
+    assert.equal((html.match(/role="tab"/g) ?? []).length, 3);
     assert.equal((html.match(/aria-selected="true"/g) ?? []).length, 1);
     assert.ok(/aria-selected="true"[^>]*data-tab-id="board"|data-tab-id="board"[^>]*aria-selected="true"/.test(html));
-    expectCopy(html, ...(zh ? ['列表', '地图 V2', 'WorkRoute', '技能', '环境检查', '配置'] : ['List', 'Map V2', 'WorkRoute', 'Skills', 'Checks', 'Config']));
-    expectCopy(html, ...(zh ? ['跟随当前'] : ['Following']));
+    expectCopy(html, ...(zh ? ['看板', '地图', '运行态'] : ['Board', 'Map', 'WorkRoute']));
     assert.ok(html.includes('class="ms-tabbar" role="tablist"'));
     assert.ok(html.includes('class="ms-main"'), 'the page has exactly one .ms-main');
     assert.equal((html.match(/class="ms-main"/g) ?? []).length, 1);
-    assert.ok(main.includes('class="orca-tab-host"') && !/<div class="orca-tab-host" hidden/.test(main), 'the D5 tab wrapper is visible and not hidden');
-    assert.ok(html.includes(`<option value="${CWD}">`) || html.includes(`value="${CWD}"`));
+    assert.ok(main.includes('class="orca-tab-host"') && !/<div class="orca-tab-host" hidden/.test(main), 'the tab wrapper is visible and not hidden');
+    assert.ok(html.includes('demo'), 'workspace name is displayed in topbar trigger');
     assert.deepEqual(fixture(p, locale).bridgeCalls, []);
   });
 
@@ -275,7 +274,7 @@ test('panel states render in zh and en', async (t) => {
     assert.ok(hasId(html, 'board-ticket-list'));
     assert.ok(!hasId(html, 'board-loading'));
     assert.ok(/data-sync-state="loading"/.test(html));
-    expectCopy(html, copy('list.refreshing'));
+    assert.ok(html.includes(copy('list.refreshing')), 'sync state tooltip reflects refreshing status');
   });
 
   // Upstream words an empty snapshot as "nothing matches the filters" and offers to clear them.
@@ -315,31 +314,28 @@ test('panel states render in zh and en', async (t) => {
     } }).render();
     assert.ok(hasId(html, 'board-ticket-list'), 'a degraded refresh keeps the last good snapshot on screen');
     assert.ok(/data-sync-state="degraded"/.test(html));
-    assert.ok(/ms-sync-badge is-degraded/.test(html));
-    expectCopy(html, copy('list.fallbackMark'));
+    assert.ok(/ms-ws-sync-dot is-degraded/.test(html));
+    assert.ok(html.includes('data-testid="env-settings-status-dot"') && html.includes('data-tone="danger"'), 'degraded snapshot lights gear red dot');
+    assert.ok(html.includes(copy('list.fallbackMark')));
   });
 
   forLocale(p, 'list tab: connection lost and reconnecting', (locale, copy, zh) => {
     const reconnecting = fixture(p, locale, { prepare: (store) => store.setConnectionStatus('reconnecting') }).render();
     assert.ok(/data-connection-status="reconnecting"/.test(reconnecting));
-    expectCopy(reconnecting, ...(zh ? ['重连中…'] : ['Reconnecting…']));
+    assert.ok(reconnecting.includes(zh ? '重连中…' : 'Reconnecting…'));
     const disconnected = fixture(p, locale, { prepare: (store) => store.setConnectionStatus('disconnected') }).render();
     assert.ok(/data-connection-status="disconnected"/.test(disconnected));
-    expectCopy(disconnected, ...(zh ? ['已断开'] : ['Disconnected']));
+    assert.ok(disconnected.includes(zh ? '已断开' : 'Disconnected'));
     const synced = fixture(p, locale).render();
     assert.ok(/data-connection-status="connected"/.test(synced));
-    expectCopy(synced, ...(zh ? ['已同步'] : ['Synced']));
+    assert.ok(synced.includes(zh ? '已同步' : 'Synced'));
   });
 
-  // The tabs are static imports now (no chunk loading, no Suspense fallback), and renderToStaticMarkup never
-  // enters a client error boundary. The boundary's contract is checked through its real pair of
-  // getDerivedStateFromError + render with the derived state: a tab error becomes a retryable alert card
-  // while the rest of the shell stays mounted around it (the shell renders every tab inside one).
   forLocale(p, 'the tab error boundary turns a thrown error into a retryable alert card', (locale) => {
     const f = fixture(p, locale);
     const shell = f.render();
-    for (const id of ['follow-toggle', 'sync-status-badge', 'refresh-btn']) assert.ok(hasId(shell, id), `missing ${id}`);
-    assert.equal((shell.match(/role="tab"/g) ?? []).length, 6);
+    for (const id of ['workspace-switcher-trigger', 'workspace-preset-trigger', 'quick-skill-trigger-btn', 'env-settings-trigger-btn']) assert.ok(hasId(shell, id), `missing ${id}`);
+    assert.equal((shell.match(/role="tab"/g) ?? []).length, 3);
     assert.ok(shell.includes('class="orca-tab-host"'), 'the active tab sits inside the boundary-wrapped tab host');
 
     const error = new Error('tab exploded');

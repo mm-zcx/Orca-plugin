@@ -28,6 +28,10 @@ export type IconName =
   | 'plug'
   | 'circle-check'
   | 'plus'
+  | 'settings'
+  | 'book-open'
+  | 'external-link'
+  | 'rotate-ccw'
 
 /** One Lucide icon node: `[tag, attributes]` (Lucide's own IconNode shape). */
 type IconNode = readonly [tag: string, attrs: Readonly<Record<string, string | number>>]
@@ -65,6 +69,23 @@ const ICONS: Readonly<Record<IconName, readonly IconNode[]>> = {
   'plug': [path('M12 22v-5'), path('M15 8V2'), path('M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z'), path('M9 8V2')],
   'circle-check': [circle(12, 12, 10), path('m9 12 2 2 4-4')],
   'plus': [path('M5 12h14'), path('M12 5v14')],
+  'settings': [
+    path('M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'),
+    circle(12, 12, 3),
+  ],
+  'book-open': [
+    path('M12 7v14'),
+    path('M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z'),
+  ],
+  'external-link': [
+    path('M15 3h6v6'),
+    path('M10 14 21 3'),
+    path('M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'),
+  ],
+  'rotate-ccw': [
+    path('M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8'),
+    path('M3 3v5h5'),
+  ],
 }
 
 export interface IconProps {

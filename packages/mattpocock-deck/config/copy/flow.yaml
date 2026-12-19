@@ -202,8 +202,8 @@ zh:
   cfg.tabLocal: 本机与模板
   cfg.tabLogs: 诊断日志
   cfg.tabAll: 全部
-  cfg.prefsTitle: 共享持久化偏好
-  cfg.prefsDesc: 与中间快捷状态条共同持久化至 ui-prefs.json，即时同步到全局壳层与内联状态条。
+  cfg.prefsTitle: 界面语言与偏好
+  cfg.prefsDesc: 界面语言与工作区派发预设持久化至 ui-prefs.json，全局派发默认直接读写 Orca 插件设置。
   cfg.prefsReload: 重新读取
   cfg.prefsSyncing: 同步中…
   cfg.localTitle: 整机本机设置
@@ -496,8 +496,8 @@ en:
   cfg.tabLocal: Local & Templates
   cfg.tabLogs: Logs
   cfg.tabAll: All
-  cfg.prefsTitle: Shared Persistent Preferences
-  cfg.prefsDesc: Persisted to ui-prefs.json and shared immediately between the side panel and inline status bar.
+  cfg.prefsTitle: Language & Preferences
+  cfg.prefsDesc: UI language and workspace dispatch presets are persisted in ui-prefs.json; global defaults sync directly with Orca plugin settings.
   cfg.prefsReload: Reload
   cfg.prefsSyncing: Syncing…
   cfg.localTitle: Local Settings

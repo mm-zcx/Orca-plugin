@@ -36,6 +36,7 @@ zh:
   card.copyLink: 复制链接
   card.openLink: 打开链接
   card.moreActions: 更多操作
+  # [retired in FS-11] 详情页旧「附上下文」按钮已退役，仅保留兼容键待 Flow-3 清理完毕
   card.context: 附上下文
   card.detail: 详情
   card.cardWall: 卡片墙
@@ -97,6 +98,7 @@ en:
   card.copyLink: Copy link
   card.openLink: Open link
   card.moreActions: More actions
+  # [retired in FS-11] Legacy detail context action retired; kept until Flow-3 cleans remaining references
   card.context: Context
   card.detail: Details
   card.cardWall: Card wall

@@ -8,23 +8,44 @@
 
 import type {
   AgentCatalogData,
+  AgentSkillReadinessData,
   FocusOutcome,
   LaunchSurfaceSetting,
   OnboardingStateData,
+  OrchestrationSnapshotData,
   TicketWorktreeEntry,
   WorkRouteState,
   WorkspaceDispatchOverride,
 } from '../../../../../plugins/mattpocock-deck/src/orca-types.ts'
+import type { WorkspaceDispatchOverridePatch } from '../../shared/dispatch-override.js'
 import type { PanelHost } from '../bridge/PanelHost.js'
 import type { DeckApiClient } from '../rpc/DeckApiClient.js'
 import type { OrcaRpcClient } from '../rpc/OrcaRpcClient.js'
 import type { LocaleCode } from '../state/shared-prefs.js'
-import type { AppTabId, WebClientStore } from '../state/store.js'
+import type { EnvSettingsSection, WebClientStore, WorkbenchTabId } from '../state/store.js'
 import type { SyncController } from '../state/sync-controller.js'
 import type { RenderPromptFn, TranslateFn } from './i18n.js'
 import type { DeckToastTone } from './ToastBar.js'
 
 export type DeliverPromptMode = 'auto' | 'send' | 'context' | 'new-session'
+
+/** 兼容目标 Tab：3 个一级工作台 Tab + 3 个旧运维 Tab（经 `applyNavigationTarget` 路由到环境与设置次级视图）。 */
+export type NavigateTabTarget = WorkbenchTabId | 'skills' | 'checks' | 'settings'
+
+/** Board / Map V2 卡片行内 4 运行态（FS-22：gate > blocked > waiting > working）。 */
+export type CardRuntimeState = 'gate' | 'blocked' | 'waiting' | 'working'
+
+export interface CardRuntimeInfo {
+  readonly state: CardRuntimeState
+  readonly ticketKey: string
+  readonly sessionKind?: 'chat' | 'terminal'
+  readonly terminalId?: string
+  readonly workspaceId?: string
+  readonly chatRef?: string
+  readonly chatTitle?: string
+  readonly runId?: string
+  readonly gateId?: string
+}
 
 export interface DeliverWorktreeMeta {
   readonly isGitProject: boolean
@@ -105,16 +126,27 @@ export interface FeatureTabProps {
   /** 3-26b：语气跟着结果走（成功 / 警告 / 危险 / 信息），默认 success */
   readonly flashToast: (message: string, tone?: DeckToastTone) => void
   readonly deliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
-  readonly navigateTab: (tab: AppTabId) => void
+  readonly navigateTab: (tab: NavigateTabTarget, opts?: { readonly filter?: string; readonly ticketKey?: string }) => void
   /** 当前工作区实时 WorkRoute 票据态（由 `deck.workroute.changed` 被动更新），供卡片主按钮动态文案使用。 */
   readonly liveTicketStates?: ReadonlyMap<string, WorkRouteState>
+  /** FS-22：融合 WorkRoute 与 Orchestration 产出的 4 态运行信息（gate > blocked > waiting > working）。 */
+  readonly liveTicketRuntimeMap?: ReadonlyMap<string, CardRuntimeInfo>
+  /** FS-22：Board / Map 行内运行态就地轻接管（Terminal 直焦 / Gate 或 Chat 跳 WorkRoute 定位或切仓提示）。 */
+  readonly onTakeoverTicketRuntime?: (info: CardRuntimeInfo) => Promise<void>
+  /** 当前工作区实时编排运行快照（由 AppShell 提升维护并同步至 store.view.orchestration）。 */
+  readonly orchestration?: OrchestrationSnapshotData | null
+  readonly onRefreshOrchestration?: () => Promise<OrchestrationSnapshotData | null>
+  /** 打开顶栏「环境与设置」整页次级视图并可选落位分区与锚点。 */
+  readonly onOpenEnvSettings?: (section?: EnvSettingsSection, anchor?: string | null) => void
+  /** 打开顶栏工作区派发预设浮层。 */
+  readonly onOpenWorkspacePreset?: () => void
   /** 判断当前工作区下某动作是否有未发 Confirm Dispatch 草稿。 */
   readonly hasDispatchDraft?: (actionKey: string) => boolean
   /** 当前工作区的派发覆写（`matt-deck:dispatch:ws:<wsHash16>`）。 */
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
-  readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => Promise<void>
+  readonly onSaveWorkspaceOverride?: (patch: WorkspaceDispatchOverridePatch) => Promise<void>
   readonly onResetWorkspaceOverride?: () => Promise<void>
-  /** 当前工作区的新手引导状态与重开回调（Spec §5.3：Settings / Checks 确定性重入）。 */
+  /** 当前工作区的新手引导状态与重开回调（Spec §5.3 / FS-03）。 */
   readonly onboardingState?: OnboardingStateData | null
   readonly onReopenOnboarding?: () => Promise<void>
   /** 当前工作区的 Git Ticket Worktree 元数据（是否 Git 项目、并发数、按票号索引的已有 Worktree）。 */
@@ -123,6 +155,9 @@ export interface FeatureTabProps {
   readonly onTicketWorktree?: (input: TicketWorktreeActionInput) => Promise<PromptDeliveryOutcome>
   /** 本机已安装 Agent 目录与当前生效来源（AG-02 / AG-04）。 */
   readonly agentCatalog?: AgentCatalogData | null
+  /** 当前生效 Agent 的技能投影就绪状态（FS-03 / FS-18）。 */
+  readonly agentSkillReadiness?: AgentSkillReadinessData | null
+  readonly onRefreshAgentSkillReadiness?: () => Promise<AgentSkillReadinessData | null>
   /** 更新 Orca 宿主插件全局默认 Agent（调 `deck.agents.setDefault`）。 */
   readonly onSetDefaultAgent?: (agent: string) => Promise<boolean>
   /** 手动刷新本机 Agent 目录与生效来源。 */

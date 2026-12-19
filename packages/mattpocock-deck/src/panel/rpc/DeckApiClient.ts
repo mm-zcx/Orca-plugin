@@ -2,7 +2,13 @@
 // workspace-switch epoch with stale-answer dropping, per-domain cancellation, and a back-off health probe
 // (`deck.health`) that reports the connection as lost and recovered.
 import type {} from '../../../../../plugins/mattpocock-deck/src/protocol.ts';
-import type { DeckSnapshotChangesInput, SnapshotChangesData, WebHealthData } from '../../../../../plugins/mattpocock-deck/src/protocol.ts';
+import type {
+  DeckSnapshotChangesInput,
+  LogsExportData,
+  LogsExportRequest,
+  SnapshotChangesData,
+  WebHealthData,
+} from '../../../../../plugins/mattpocock-deck/src/protocol.ts';
 
 import { apiErr, type ApiErrorCode, type ApiResult } from '../../shared/api-contract/index.ts';
 import type { DeckRouteData, DeckRouteInput, DeckRouteName, OrcaRpcClient, RpcRequestOptions } from './OrcaRpcClient.ts';
@@ -45,6 +51,11 @@ export interface DeckApiClient {
     payload: DeckSnapshotChangesInput,
     options?: Omit<DeckApiRequestOptions, 'workspaceScoped' | 'domain'>,
   ): Promise<ApiResult<SnapshotChangesData>>;
+  /** FS-09: exports sanitized logs and forwards optional `includeContent` for zero-permission `orca.files.saveAs`. */
+  exportLogs(
+    payload?: LogsExportRequest,
+    options?: Omit<DeckApiRequestOptions, 'workspaceScoped' | 'domain'>,
+  ): Promise<ApiResult<LogsExportData>>;
   probeHealth(): Promise<ApiResult<WebHealthData>>;
   getSwitchEpoch(): number;
   advanceSwitchEpoch(): number;
@@ -266,6 +277,18 @@ export function createDeckApiClient(options: DeckApiClientOptions): DeckApiClien
         domain: 'snapshot-changes',
         backgroundPoll: reqOpts.backgroundPoll ?? true,
         abortPreviousInDomain: true,
+      },
+      false,
+    ),
+    exportLogs: (payload = {}, reqOpts = {}) => executeRaw(
+      'deck.logs.export',
+      payload,
+      {
+        ...reqOpts,
+        workspaceScoped: false,
+        domain: 'logs-export',
+        abortPreviousInDomain: true,
+        skipReconnectProbe: true,
       },
       false,
     ),

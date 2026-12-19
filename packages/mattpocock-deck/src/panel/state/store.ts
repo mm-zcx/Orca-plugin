@@ -1,10 +1,12 @@
 /**
  * src/panel/state/store.ts —— 双层客户端状态库（基于 React 19 useSyncExternalStore）
  *
- * 严格隔离两层状态（遵循 ADR 20261209 §2.2）：
- *   1. byWorkspace[canonicalCwd]：工作区共享投影缓存（rev、etag、snapshot、checks、notifications、labelColors、syncState）；
- *   2. view：当前面板实例私有阅读态（follow/pinned 模式、activeCwd、switchEpoch、activeTab、共享偏好 prefs
- *      与按规范化工作区根路径隔离的 byWorkspaceDrafts 草稿/筛选状态）。
+ * 严格隔离两层状态（遵循 ADR 20261209 §2.2 & FS-01 / FS-03 / FS-10 / FS-19）：
+ *   1. byWorkspace[canonicalCwd]：工作区共享投影缓存（rev、etag、snapshot、checks、labelColors、syncState）；
+ *      已彻底删除零读写的死桶 `notifications` 与 `applyNotifications`；
+ *   2. view：当前面板实例私有阅读态（follow/pinned 模式、activeCwd、switchEpoch、3-Tab 工作台 `activeTab`、
+ *      整页次级视图 `envSettingsSection`、提升后的 `orchestration`、WorkRoute 过滤/聚焦态、共享偏好 `prefs`
+ *      与按规范化工作区根路径隔离的 `byWorkspaceDrafts` 草稿/筛选状态）。
  *
  * 严禁依赖 window.localStorage：全部持久化偏好只接受来自 `deck.prefs.*` 路由的快照。
  */
@@ -14,15 +16,18 @@ import * as React from 'react'
 import type {
   ChecksData,
   LabelColorEntry,
-  NotificationsListData,
   SnapshotChangesData,
   SnapshotReadData,
   WorkspaceSummaryItem,
 } from '../../shared/api-contract/index.js'
-import type { WorkRouteSnapshotData } from '../../../../../plugins/mattpocock-deck/src/orca-types.js'
+import type {
+  NavigationIntentView,
+  OrchestrationSnapshotData,
+  WorkRouteSnapshotData,
+} from '../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import { SNAPSHOT_CHANGES_MAX_ROWS } from '../../shared/time-config/src/values.js'
 import type { ConnectionStatus } from '../rpc/DeckApiClient.js'
-import { parseSharedPrefs, type SharedPrefsSnapshot } from './shared-prefs.js'
+import { parseSharedPrefs, type LocaleCode, type SharedPrefsSnapshot } from './shared-prefs.js'
 import {
   canonicalizeWorkspaceCwd,
   mergeIncrementalSnapshot,
@@ -35,16 +40,18 @@ export { canonicalizeWorkspaceCwd, summarizeWorkspaceCounts, type WorkspaceStatu
 
 export type SyncState = 'idle' | 'loading' | 'degraded' | 'reconnecting'
 export type WorkspaceFollowMode = 'follow' | 'pinned'
-export type AppTabId = 'board' | 'map-v2' | 'workroute' | 'skills' | 'checks' | 'settings'
+/** 一级工作台 Tab（FS-01：6 → 3 收敛）。 */
+export type WorkbenchTabId = 'board' | 'map-v2' | 'workroute'
+/** 向后兼容别名（主工作台 Tab 联合类型）。 */
+export type AppTabId = WorkbenchTabId
+/** 顶栏「环境与设置」整页次级视图三分区（FS-03）。 */
+export type EnvSettingsSection = 'env' | 'skills' | 'settings'
+/** WorkRoute 单流过滤段（FS-19）。 */
+export type WorkRouteFilterId = 'all' | 'attention' | 'orchestration'
 export type TicketFilterState = 'open' | 'closed' | 'all'
 export type QuickFilterKind = 'all' | 'ready' | 'bug' | 'triage'
 export type ThemeMode = 'light' | 'dark'
 export type WorkspaceChecksState = WorkspaceChecksSummary
-
-export interface WorkspaceNotificationsState {
-  readonly items: Array<Record<string, unknown>>
-  readonly unreadCount: number
-}
 
 export interface WorkspaceProjectionState {
   readonly canonicalCwd: string
@@ -54,7 +61,6 @@ export interface WorkspaceProjectionState {
   readonly backendId: string | null
   readonly snapshot: Record<string, unknown> | null
   readonly checks: WorkspaceChecksState | null
-  readonly notifications: WorkspaceNotificationsState
   readonly labelColors: LabelColorEntry[]
   readonly updatedAt: number | null
   readonly syncState: SyncState
@@ -77,7 +83,10 @@ export interface ViewPrivateState {
   readonly hostCwd: string
   readonly workspaces: WorkspaceSummaryItem[]
   readonly switchEpoch: number
-  readonly activeTab: AppTabId
+  readonly activeTab: WorkbenchTabId
+  readonly envSettingsSection: EnvSettingsSection | null
+  readonly envSettingsAnchor: string | null
+  readonly hostLocale: LocaleCode
   readonly prefs: SharedPrefsSnapshot
   readonly prefsEntries: Record<string, string>
   readonly byWorkspaceDrafts: Record<string, WorkspaceDraftState>
@@ -85,8 +94,13 @@ export interface ViewPrivateState {
   readonly isPaneVisible: boolean
   readonly theme: ThemeMode
   readonly workRoute: WorkRouteSnapshotData | null
+  readonly orchestration: OrchestrationSnapshotData | null
+  readonly workRouteFilter: WorkRouteFilterId
+  readonly workRouteFocusTicketKey: string | null
   readonly newDemandOpen: boolean
   readonly quickSkillOpen: boolean
+  readonly quickSkillInitialQuery: string
+  readonly quickSkillInitialDoc: string | null
 }
 
 export interface ClientStateModel {
@@ -119,7 +133,6 @@ function createEmptyBucket(canonicalCwd: string, rawCwd: string): WorkspaceProje
     backendId: null,
     snapshot: null,
     checks: null,
-    notifications: { items: [], unreadCount: 0 },
     labelColors: [],
     updatedAt: null,
     syncState: 'idle',
@@ -128,12 +141,19 @@ function createEmptyBucket(canonicalCwd: string, rawCwd: string): WorkspaceProje
 }
 
 export interface WebClientStoreOptions {
-  readonly initialTab?: AppTabId
+  readonly initialTab?: WorkbenchTabId
+  readonly initialEnvSettingsSection?: EnvSettingsSection | null
+  readonly initialEnvSettingsAnchor?: string | null
+  readonly initialHostLocale?: LocaleCode
   readonly initialTheme?: ThemeMode
   readonly initialVisible?: boolean
   readonly initialPrefs?: Record<string, string>
   readonly initialNewDemandOpen?: boolean
   readonly initialQuickSkillOpen?: boolean
+  readonly initialQuickSkillQuery?: string
+  readonly initialQuickSkillDoc?: string | null
+  readonly initialWorkRouteFilter?: WorkRouteFilterId
+  readonly initialWorkRouteFocusTicketKey?: string | null
 }
 
 export interface WebClientStore {
@@ -145,24 +165,29 @@ export interface WebClientStore {
   applySnapshotRead(rawCwd: string, data: SnapshotReadData, opts?: { degraded?: boolean; now?: number }): void
   applySnapshotChanges(rawCwd: string, data: SnapshotChangesData, opts?: { now?: number }): { needsFullRead: boolean }
   applyChecks(rawCwd: string, data: ChecksData): void
-  applyNotifications(rawCwd: string, data: NotificationsListData): void
   applyLabelColors(rawCwd: string, rows: LabelColorEntry[]): void
   setActiveWorkspace(cwd: string, mode: WorkspaceFollowMode, switchEpoch: number): void
   setViewMode(mode: WorkspaceFollowMode): void
   setWorkspaces(workspaces: WorkspaceSummaryItem[], hostCwd?: string): void
-  setActiveTab(tab: AppTabId): void
+  setActiveTab(tab: WorkbenchTabId): void
+  setEnvSettingsSection(section: EnvSettingsSection | null, anchor?: string | null): void
+  setHostLocale(locale: LocaleCode): void
   applyPrefsEntries(entries: Record<string, string>): void
   updateWorkspaceDraft(cwd: string, patch: Partial<WorkspaceDraftState>): void
   setConnectionStatus(status: ConnectionStatus): void
   setPaneVisible(visible: boolean): void
   setTheme(theme: ThemeMode): void
   setWorkRoute(snapshot: WorkRouteSnapshotData | null): void
+  setOrchestration(snapshot: OrchestrationSnapshotData | null): void
+  setWorkRouteFilter(filter: WorkRouteFilterId): void
+  setWorkRouteFocusTicketKey(ticketKey: string | null): void
   setNewDemandOpen(open: boolean): void
-  setQuickSkillOpen(open: boolean): void
+  setQuickSkillOpen(open: boolean, opts?: { readonly initialQuery?: string; readonly initialDoc?: string | null }): void
 }
 
 export function createClientStore(options: WebClientStoreOptions = {}): WebClientStore {
   const initialEntries = options.initialPrefs ? { ...options.initialPrefs } : {}
+  const initialHostLocale: LocaleCode = options.initialHostLocale ?? 'zh'
   let state: ClientStateModel = {
     byWorkspace: {},
     view: {
@@ -172,15 +197,23 @@ export function createClientStore(options: WebClientStoreOptions = {}): WebClien
       workspaces: [],
       switchEpoch: 1,
       activeTab: options.initialTab ?? 'board',
-      prefs: parseSharedPrefs(initialEntries),
+      envSettingsSection: options.initialEnvSettingsSection ?? null,
+      envSettingsAnchor: options.initialEnvSettingsAnchor ?? null,
+      hostLocale: initialHostLocale,
+      prefs: parseSharedPrefs(initialEntries, initialHostLocale),
       prefsEntries: initialEntries,
       byWorkspaceDrafts: {},
       connectionStatus: 'connected',
       isPaneVisible: options.initialVisible ?? true,
       theme: options.initialTheme ?? 'light',
       workRoute: null,
+      orchestration: null,
+      workRouteFilter: options.initialWorkRouteFilter ?? 'all',
+      workRouteFocusTicketKey: options.initialWorkRouteFocusTicketKey ?? null,
       newDemandOpen: options.initialNewDemandOpen ?? false,
       quickSkillOpen: options.initialQuickSkillOpen ?? false,
+      quickSkillInitialQuery: options.initialQuickSkillQuery ?? '',
+      quickSkillInitialDoc: options.initialQuickSkillDoc ?? null,
     },
   }
 
@@ -311,12 +344,6 @@ export function createClientStore(options: WebClientStoreOptions = {}): WebClien
         checks: { items: Array.isArray(data.items) ? data.items : [], passed: Number(data.passed || 0), total: Number(data.total || 0) },
       }))
     },
-    applyNotifications(rawCwd, data) {
-      updateBucket(rawCwd, (prev) => ({
-        ...prev,
-        notifications: { items: Array.isArray(data.items) ? data.items : [], unreadCount: Number(data.unreadCount || 0) },
-      }))
-    },
     applyLabelColors(rawCwd, rows) {
       updateBucket(rawCwd, (prev) => ({ ...prev, labelColors: Array.isArray(rows) ? rows : [] }))
     },
@@ -332,10 +359,28 @@ export function createClientStore(options: WebClientStoreOptions = {}): WebClien
     setWorkspaces(workspaces, hostCwd) {
       updateView({ workspaces: Array.isArray(workspaces) ? workspaces : [], ...(hostCwd !== undefined ? { hostCwd } : {}) })
     },
-    setActiveTab(activeTab) { if (state.view.activeTab !== activeTab) updateView({ activeTab }) },
+    setActiveTab(activeTab) {
+      if (state.view.activeTab !== activeTab) updateView({ activeTab })
+    },
+    setEnvSettingsSection(envSettingsSection, anchor) {
+      const nextAnchor = envSettingsSection === null ? null : (anchor !== undefined ? anchor : state.view.envSettingsAnchor)
+      if (state.view.envSettingsSection !== envSettingsSection || state.view.envSettingsAnchor !== nextAnchor) {
+        updateView({ envSettingsSection, envSettingsAnchor: nextAnchor })
+      }
+    },
+    setHostLocale(hostLocale) {
+      if (state.view.hostLocale === hostLocale) return
+      updateView({
+        hostLocale,
+        prefs: parseSharedPrefs(state.view.prefsEntries, hostLocale),
+      })
+    },
     applyPrefsEntries(entries) {
       const nextEntries = entries && typeof entries === 'object' ? { ...entries } : {}
-      updateView({ prefsEntries: nextEntries, prefs: parseSharedPrefs(nextEntries) })
+      updateView({
+        prefsEntries: nextEntries,
+        prefs: parseSharedPrefs(nextEntries, state.view.hostLocale),
+      })
     },
     updateWorkspaceDraft(cwd, patch) {
       const canon = canonicalizeWorkspaceCwd(cwd)
@@ -347,8 +392,133 @@ export function createClientStore(options: WebClientStoreOptions = {}): WebClien
     setPaneVisible(isPaneVisible) { if (state.view.isPaneVisible !== isPaneVisible) updateView({ isPaneVisible }) },
     setTheme(theme) { if (state.view.theme !== theme) updateView({ theme }) },
     setWorkRoute(workRoute) { updateView({ workRoute }) },
+    setOrchestration(orchestration) { updateView({ orchestration }) },
+    setWorkRouteFilter(workRouteFilter) {
+      if (state.view.workRouteFilter !== workRouteFilter) updateView({ workRouteFilter })
+    },
+    setWorkRouteFocusTicketKey(workRouteFocusTicketKey) {
+      if (state.view.workRouteFocusTicketKey !== workRouteFocusTicketKey) updateView({ workRouteFocusTicketKey })
+    },
     setNewDemandOpen(newDemandOpen) { if (state.view.newDemandOpen !== newDemandOpen) updateView({ newDemandOpen }) },
-    setQuickSkillOpen(quickSkillOpen) { if (state.view.quickSkillOpen !== quickSkillOpen) updateView({ quickSkillOpen }) },
+    setQuickSkillOpen(quickSkillOpen, opts) {
+      const nextQuery = quickSkillOpen
+        ? (opts?.initialQuery !== undefined ? opts.initialQuery : state.view.quickSkillInitialQuery)
+        : ''
+      const nextDoc = quickSkillOpen
+        ? (opts?.initialDoc !== undefined ? opts.initialDoc : state.view.quickSkillInitialDoc)
+        : null
+      if (
+        state.view.quickSkillOpen !== quickSkillOpen
+        || state.view.quickSkillInitialQuery !== nextQuery
+        || state.view.quickSkillInitialDoc !== nextDoc
+      ) {
+        updateView({
+          quickSkillOpen,
+          quickSkillInitialQuery: nextQuery,
+          quickSkillInitialDoc: nextDoc,
+        })
+      }
+    },
+  }
+}
+
+/** 统一兼容导航目标（FS-04：覆盖全部 8 个 `NavigationIntentView`、6 条命令与 `deck.notice` `switchTab`）。 */
+export interface NavigationTarget {
+  readonly view: NavigationIntentView
+  readonly filter?: string
+  readonly ticketKey?: string
+}
+
+/**
+ * 统一兼容路由函数（FS-04）：
+ *   - `'board'` / `'map-v2'`：关闭次级视图与浮层，激活对应一级 Tab，有 `ticketKey` 则定位该票；
+ *   - `'workroute'`：关闭次级视图与浮层，激活运行态 Tab，映射 `filter`（`attention` / `orchestration` / 默认 `all`）与 `ticketKey`；
+ *   - `'new-demand'`：关闭次级视图与浮层，激活 `board`，打开 `newDemandOpen` 并清 `selectedTicketKey`；
+ *   - `'checks'`：关闭浮层，打开「环境与设置」`env` 分区（底层工作台 Tab 不变）；
+ *   - `'settings'`：关闭浮层，打开「环境与设置」`settings` 分区并记录 `filter` 锚点；
+ *   - `'skills'`：`filter` 为 `doc:<name>` 时关次级视图并打开 `QuickSkillFloat` 原地展开该技能文档；否则进 `skills` 分区；
+ *   - `'skill-quick-pick'`：关闭次级视图（底层 Tab 不变），打开真轻 `QuickSkillFloat` 并带 `filter` 预填词。
+ */
+export function applyNavigationTarget(
+  store: WebClientStore,
+  target: NavigationTarget,
+  opts?: { readonly fallbackCwd?: string | null },
+): void {
+  const cleanKey = typeof target.ticketKey === 'string' && target.ticketKey.trim() !== ''
+    ? target.ticketKey.trim()
+    : null
+  const cleanFilter = typeof target.filter === 'string' && target.filter.trim() !== ''
+    ? target.filter.trim()
+    : null
+  const activeCwd = store.getState().view.activeCwd || (typeof opts?.fallbackCwd === 'string' ? opts.fallbackCwd.trim() : '')
+
+  switch (target.view) {
+    case 'board': {
+      store.setEnvSettingsSection(null)
+      store.setQuickSkillOpen(false)
+      store.setActiveTab('board')
+      if (cleanKey && activeCwd) {
+        store.updateWorkspaceDraft(activeCwd, { selectedTicketKey: cleanKey })
+      }
+      return
+    }
+    case 'map-v2': {
+      store.setEnvSettingsSection(null)
+      store.setQuickSkillOpen(false)
+      store.setActiveTab('map-v2')
+      if (cleanKey && activeCwd) {
+        store.updateWorkspaceDraft(activeCwd, { selectedTicketKey: cleanKey })
+      }
+      return
+    }
+    case 'workroute': {
+      store.setEnvSettingsSection(null)
+      store.setQuickSkillOpen(false)
+      store.setActiveTab('workroute')
+      const nextFilter: WorkRouteFilterId =
+        cleanFilter === 'attention' || cleanFilter === 'orchestration' ? cleanFilter : 'all'
+      store.setWorkRouteFilter(nextFilter)
+      store.setWorkRouteFocusTicketKey(cleanKey)
+      return
+    }
+    case 'new-demand': {
+      store.setEnvSettingsSection(null)
+      store.setQuickSkillOpen(false)
+      store.setActiveTab('board')
+      store.setNewDemandOpen(true)
+      if (activeCwd) {
+        store.updateWorkspaceDraft(activeCwd, { selectedTicketKey: null })
+      }
+      return
+    }
+    case 'checks': {
+      store.setQuickSkillOpen(false)
+      store.setEnvSettingsSection('env', cleanFilter)
+      return
+    }
+    case 'settings': {
+      store.setQuickSkillOpen(false)
+      store.setEnvSettingsSection('settings', cleanFilter)
+      return
+    }
+    case 'skills': {
+      if (cleanFilter && cleanFilter.startsWith('doc:')) {
+        const docName = cleanFilter.slice('doc:'.length).trim()
+        if (docName) {
+          store.setEnvSettingsSection(null)
+          store.setQuickSkillOpen(true, { initialQuery: '', initialDoc: docName })
+          return
+        }
+      }
+      store.setQuickSkillOpen(false)
+      store.setEnvSettingsSection('skills', cleanFilter)
+      return
+    }
+    case 'skill-quick-pick': {
+      store.setEnvSettingsSection(null)
+      store.setQuickSkillOpen(true, { initialQuery: cleanFilter ?? '', initialDoc: null })
+      return
+    }
   }
 }
 

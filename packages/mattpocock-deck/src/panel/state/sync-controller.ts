@@ -63,6 +63,7 @@ export interface SyncController {
   applyWriteRev(cwd?: string): Promise<void>
   pollOnce(): Promise<void>
   updatePref(key: string, value: string): Promise<boolean>
+  removePref(key: string): Promise<boolean>
   addManualWorkspace(cwd: string): Promise<void>
 }
 
@@ -87,7 +88,16 @@ export function createSyncController(options: SyncControllerOptions): SyncContro
   let refreshInFlight = false
   let refreshEpochInFlight = 0
   let prefWriteQueue: Promise<unknown> = Promise.resolve()
-  const pendingPrefs: Record<string, string> = {}
+  const pendingPrefs: Record<string, string | null> = {}
+
+  const applyPendingPrefsOverlay = (base: Readonly<Record<string, string>>): Record<string, string> => {
+    const merged: Record<string, string> = { ...base }
+    for (const [k, v] of Object.entries(pendingPrefs)) {
+      if (v === null) delete merged[k]
+      else merged[k] = v
+    }
+    return merged
+  }
 
   let offHostWorkspaces: () => void = () => {}
   let offApiConn: () => void = () => {}
@@ -319,17 +329,33 @@ export function createSyncController(options: SyncControllerOptions): SyncContro
     pollOnce,
     async updatePref(key, value) {
       pendingPrefs[key] = value
-      store.applyPrefsEntries({ ...store.getState().view.prefsEntries, ...pendingPrefs })
+      store.applyPrefsEntries(applyPendingPrefsOverlay(store.getState().view.prefsEntries))
       const runWrite = async (): Promise<boolean> => {
         const res = await api.call('deck.prefs.set', { key, value }, { workspaceScoped: false, domain: 'prefs-set' })
         if (pendingPrefs[key] === value) delete pendingPrefs[key]
         if (res.ok && !stopped) {
-          store.applyPrefsEntries({ ...res.data.prefs, ...pendingPrefs })
+          store.applyPrefsEntries(applyPendingPrefsOverlay(res.data.prefs))
           return true
         }
         return false
       }
       const task = prefWriteQueue.then(runWrite, runWrite)
+      prefWriteQueue = task.then(() => {}, () => {})
+      return task
+    },
+    async removePref(key) {
+      pendingPrefs[key] = null
+      store.applyPrefsEntries(applyPendingPrefsOverlay(store.getState().view.prefsEntries))
+      const runRemove = async (): Promise<boolean> => {
+        const res = await api.call('deck.prefs.remove', { key }, { workspaceScoped: false, domain: 'prefs-remove' })
+        if (pendingPrefs[key] === null) delete pendingPrefs[key]
+        if (res.ok && !stopped) {
+          store.applyPrefsEntries(applyPendingPrefsOverlay(res.data.prefs))
+          return true
+        }
+        return false
+      }
+      const task = prefWriteQueue.then(runRemove, runRemove)
       prefWriteQueue = task.then(() => {}, () => {})
       return task
     },

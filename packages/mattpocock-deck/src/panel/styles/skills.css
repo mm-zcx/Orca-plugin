@@ -291,7 +291,7 @@
   max-width: 100%;
 }
 
-/* ── 全高技能详情阅读器 ──────────────────────────────────────────────── */
+/* ── 全高技能详情阅读器（含 FS-05 浮层内原地阅读形态） ─────────────── */
 .ms-skills-reader {
   display: flex;
   flex-direction: column;
@@ -300,6 +300,25 @@
   overflow: hidden;
   padding: 0;
   gap: 0;
+}
+
+.ms-skills-reader.is-in-float {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  max-height: 100%;
+}
+
+.ms-skills-reader.is-in-float .ms-skills-reader-top,
+.ms-skills-reader.is-in-float .ms-skills-reader-bot {
+  padding: var(--ms-space-6) var(--ms-space-8);
+}
+
+.ms-skills-reader.is-in-float .ms-skills-reader-body {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--ms-space-8) var(--ms-space-10);
 }
 
 .ms-skills-reader-top,

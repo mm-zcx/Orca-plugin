@@ -10,6 +10,7 @@
 
 import * as React from 'react'
 
+import { Icon } from '../../shared/icons.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import { extractMarkdownHeadings, renderSkillMarkdown } from './skills-markdown.js'
@@ -34,6 +35,9 @@ export interface SkillDetailReaderProps {
   readonly onTrigger: (skillName: string) => void
   readonly onOpenSkill: (skillName: string) => void
   readonly onOpenExternalUrl?: (url: string) => void
+  /** FS-05：挂载在真轻 `QuickSkillFloat` 内原地阅读时使用紧凑返回头与浮层关闭钮。 */
+  readonly inFloat?: boolean
+  readonly onCloseFloat?: () => void
 }
 
 export function SkillDetailReader({
@@ -49,6 +53,8 @@ export function SkillDetailReader({
   onTrigger,
   onOpenSkill,
   onOpenExternalUrl,
+  inFloat = false,
+  onCloseFloat,
 }: SkillDetailReaderProps) {
   const bodyRef = React.useRef<HTMLDivElement | null>(null)
 
@@ -109,25 +115,33 @@ export function SkillDetailReader({
   }
 
   const backLabel = stackDepth > 1
-    ? (locale === 'zh' ? '← 返回上一层' : '← Back')
-    : tr('sd.close')
+    ? (locale === 'zh' ? '返回上一层' : 'Back')
+    : inFloat
+      ? (locale === 'zh' ? '列表' : 'List')
+      : tr('sd.close')
+
+  const triggerLabel = inFloat
+    ? (locale === 'zh' ? `派发 /${layer.skillName}` : `Dispatch /${layer.skillName}`)
+    : tr('sd.injectChat')
 
   return (
     <section
-      className="ms-skills-reader ms-pixel-card"
+      className={inFloat ? 'ms-skills-reader is-in-float' : 'ms-skills-reader ms-pixel-card'}
       data-testid="skill-detail-reader"
       data-skill-name={layer.skillName}
       data-phase={layer.phase}
+      data-in-float={inFloat ? 'true' : undefined}
       aria-label={`/${layer.skillName}`}
     >
       <header className="ms-skills-reader-top">
         <button
           type="button"
-          className="ms-btn is-ghost"
+          className="ms-btn is-ghost is-sm"
           data-testid="skill-detail-back"
           onClick={onClose}
         >
-          {backLabel}
+          {(inFloat || stackDepth > 1) && <Icon name="arrow-left" size={14} />}
+          <span>{backLabel}</span>
         </button>
 
         <strong className="ms-skills-reader-title" data-testid="skill-detail-title">
@@ -148,13 +162,26 @@ export function SkillDetailReader({
         {canToggleLang && (
           <button
             type="button"
-            className={`ms-btn ${activeLang === 'zh' ? 'is-active' : ''}`}
+            className={`ms-btn is-sm ${activeLang === 'zh' ? 'is-active' : ''}`}
             data-testid="skill-lang-toggle"
             data-body-lang={activeLang}
             aria-pressed={activeLang === 'zh'}
             onClick={onToggleLang}
           >
             {activeLang === 'en' ? tr('sd.toZh') : tr('sd.toEn')}
+          </button>
+        )}
+
+        {inFloat && onCloseFloat && (
+          <button
+            type="button"
+            className="ms-btn is-ghost is-icon is-sm"
+            data-testid="quick-skill-close-btn"
+            aria-label={locale === 'zh' ? '关闭' : 'Close'}
+            title={locale === 'zh' ? '关闭' : 'Close'}
+            onClick={onCloseFloat}
+          >
+            <Icon name="x" />
           </button>
         )}
       </header>
@@ -274,7 +301,7 @@ export function SkillDetailReader({
           data-testid="skill-detail-trigger"
           onClick={() => onTrigger(layer.skillName)}
         >
-          {tr('sd.injectChat')}
+          {triggerLabel}
         </button>
       </footer>
     </section>

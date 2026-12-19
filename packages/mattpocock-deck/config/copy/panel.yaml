@@ -179,7 +179,10 @@ zh:
   env.backendSwitch: 可用 · 点击切换
   panel.snapErr: 快照异常
   panel.loading: 加载中…
-  panel.tabList: 列表
+  panel.tabList: 看板
+  panel.tabBoard: 看板
+  panel.tabMap: 地图
+  panel.tabWorkRoute: 运行态
   panel.tabPr: 拉取请求
   panel.tabSkills: 技能
   panel.tabChecks: 环境检查
@@ -319,9 +322,25 @@ zh:
   notice.budgetNone: 没有额度
   notice.budgetExpand: 原始读数
   notice.budgetCollapse: 收起
-  shell.prefsOpen: 快捷偏好设置
-  shell.prefsTitle: 快捷偏好
-  shell.prefsMoreSettings: 全部设置…
+  shell.envSettings.title: 环境与设置
+  shell.envSettings.back: 返回
+  shell.envSettings.tabEnv: 环境
+  shell.envSettings.tabSkills: 技能同步
+  shell.envSettings.tabSettings: 设置
+  dispatch.mode.auto: 自动（按内容择路）
+  dispatch.mode.autoDesc: 单行短指令优先复用空闲终端；多行工单自动新开会话，已绑定工单优先回原会话。
+  dispatch.mode.newSession: 始终新开会话
+  dispatch.mode.newSessionDesc: 每次派发都在当前工作区按所选会话形态（Chat / 终端）开启全新会话。
+  dispatch.mode.ticketWorktree: 独立 Ticket Worktree
+  dispatch.mode.ticketWorktreeDesc: 为每张工单创建或跳转独立 Git worktree 与会话并行推进（非 Git 仓库退回新开会话）。
+  dispatch.surface.label: 会话形态
+  dispatch.surface.auto: 跟随 Orca 设置（自动）
+  dispatch.surface.chat: Chat 会话
+  dispatch.surface.terminal: 终端会话
+  dispatch.target.newSession: 新会话
+  dispatch.target.ticketWorktree: Ticket Worktree
+  dispatch.target.existingTerminal: 已有终端（单行）
+  dispatch.target.editAndChoose: 编辑提示词 / 选择目标…
 en:
   nav.word: Consolidate
   nav.takeable: Ready
@@ -488,7 +507,10 @@ en:
   env.backendSwitch: Available · Switch
   panel.snapErr: Snapshot error
   panel.loading: Loading…
-  panel.tabList: List
+  panel.tabList: Board
+  panel.tabBoard: Board
+  panel.tabMap: Map
+  panel.tabWorkRoute: WorkRoute
   panel.tabPr: Pull requests
   panel.tabSkills: Skills
   panel.tabChecks: Checks
@@ -628,6 +650,22 @@ en:
   notice.budgetNone: No quota
   notice.budgetExpand: Raw numbers
   notice.budgetCollapse: Hide
-  shell.prefsOpen: Quick preferences
-  shell.prefsTitle: Preferences
-  shell.prefsMoreSettings: All settings…
+  shell.envSettings.title: Environment & Settings
+  shell.envSettings.back: Back
+  shell.envSettings.tabEnv: Checks
+  shell.envSettings.tabSkills: Skills
+  shell.envSettings.tabSettings: Settings
+  dispatch.mode.auto: Auto (Smart route)
+  dispatch.mode.autoDesc: Single-line commands reuse an idle terminal when safe; multi-line tickets open a new session, and bound tickets return to their session.
+  dispatch.mode.newSession: Always new session
+  dispatch.mode.newSessionDesc: Always start a fresh session in this workspace using the selected surface (Chat or Terminal).
+  dispatch.mode.ticketWorktree: Ticket Worktree
+  dispatch.mode.ticketWorktreeDesc: Create or jump to an isolated Git worktree and session per ticket (falls back to new session outside Git).
+  dispatch.surface.label: Surface
+  dispatch.surface.auto: Follow Orca (Auto)
+  dispatch.surface.chat: Chat session
+  dispatch.surface.terminal: Terminal session
+  dispatch.target.newSession: New session
+  dispatch.target.ticketWorktree: Ticket Worktree
+  dispatch.target.existingTerminal: Existing terminal (single-line)
+  dispatch.target.editAndChoose: Edit prompt / choose target…
