@@ -12,6 +12,7 @@ import * as React from 'react'
 import type { MattSkillImportance } from '../../../shared/matt-skills.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import { Callout } from '../../shared/Callout.js'
 import type { SkillCatalogItem } from './skills-model.js'
 
 export interface SkillsListProps {
@@ -81,6 +82,11 @@ export function SkillsList({
       <div className="ms-skills-list-header">
         <span className="ms-skills-list-title">
           {tr('sd.listTitle')}
+          {error && (
+            <span className="ms-pixel-badge ms-skills-stale-badge" data-testid="skills-stale-badge">
+              {tr('skills.staleResult')}
+            </span>
+          )}
         </span>
 
         <div
@@ -143,18 +149,19 @@ export function SkillsList({
       </div>
 
       {error && (
-        <div className="ms-error-card ms-skills-list-error" role="alert">
-          <span className="ms-muted-text ms-skills-error-text">{error}</span>
-          <button
-            type="button"
-            className="ms-btn"
-            data-testid="skills-list-retry"
-            disabled={loading}
-            onClick={onReload}
-          >
-            {tr('sd.retry')}
-          </button>
-        </div>
+        <Callout
+          tone="danger"
+          title={tr('skills.loadErrorTitle')}
+          className="ms-skills-list-error"
+          testId="skills-list-error"
+          action={{ label: tr('sd.retry'), onAction: onReload, testId: 'skills-list-retry' }}
+        >
+          {/* 3-27d：原始错误串收进折叠「详情」，正文不露服务层方法名 */}
+          <details className="ms-skills-error-details" data-testid="skills-error-details">
+            <summary>{tr('skills.errorDetails')}</summary>
+            <span className="ms-skills-error-text">{error}</span>
+          </details>
+        </Callout>
       )}
 
       {filteredItems.length === 0 ? (
@@ -236,6 +243,7 @@ export function SkillsList({
                   className="ms-btn is-primary ms-skill-trigger-btn"
                   data-testid={`skill-trigger-btn-${item.name}`}
                   title={locale === 'zh' ? `运行 /${item.name}` : `Run /${item.name}`}
+                  disabled={Boolean(error)}
                   onClick={() => onTrigger(item.name)}
                 >
                   <span className="ms-skill-short">{locale === 'zh' ? '▶ 运行' : '▶ Run'}</span>

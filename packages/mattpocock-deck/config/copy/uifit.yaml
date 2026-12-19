@@ -1,0 +1,47 @@
+# config/copy/uifit.yaml —— 界面词表 —— UI 贴合（#50 切片 3）新增的页面文案
+#
+# 这是界面文案的真源：运行时读生成物 src/panel/generated/locale-data.ts（由
+# scripts/gen-config.mjs 按本文件生成、不入库）。
+#
+# 写法约定：
+#   · 每种语言一段（今天 zh / en；加一门语言 = 在这里补一段同名键的词条）。
+#   · 同一段里每个键都要有，缺一条生成器就报错；值一律是字符串。
+#   · 值里的 {name} 是占位符，由界面渲染处替换；同一键的中英两份占位符必须一字不差。
+#   · 想改界面上的字：改这里 → 跑 node scripts/gen-config.mjs → 重新构建。
+#   · 键名沿用所在页面的前缀（list. / map. / wr. / skills. / checks. / cfg.），便于按页面查找。
+
+zh:
+  list.loadErrorTitle: 读取失败
+  list.retry: 重试
+  map.feedErrorShort: 读取失败
+  map.feedErrorTitle: 读取失败
+  wr.loadErrorTitle: 读取失败
+  wr.retry: 重试
+  skills.staleResult: 上次结果
+  skills.loadErrorTitle: 读取失败
+  skills.errorDetails: 详情
+  checks.loadErrorTitle: 读取失败
+  checks.errorDetails: 详情
+  checks.lastResultAt: 上次结果 · {time}
+  cfg.loadErrorTitle: 读取失败
+  cfg.retry: 重试
+  cfg.errorDetails: 详情
+  cfg.unsynced: 未同步
+
+en:
+  list.loadErrorTitle: Failed to load
+  list.retry: Retry
+  map.feedErrorShort: Failed to load
+  map.feedErrorTitle: Failed to load
+  wr.loadErrorTitle: Failed to load
+  wr.retry: Retry
+  skills.staleResult: Last result
+  skills.loadErrorTitle: Failed to load
+  skills.errorDetails: Details
+  checks.loadErrorTitle: Failed to load
+  checks.errorDetails: Details
+  checks.lastResultAt: Last result · {time}
+  cfg.loadErrorTitle: Failed to load
+  cfg.retry: Retry
+  cfg.errorDetails: Details
+  cfg.unsynced: Not synced

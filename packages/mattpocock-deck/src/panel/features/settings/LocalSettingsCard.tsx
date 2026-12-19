@@ -6,6 +6,7 @@ import * as React from 'react'
 
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import { Callout } from '../../shared/Callout.js'
 import { extractTemplatesMap } from './settings-utils.js'
 
 export interface LocalSettingsCardProps {
@@ -63,9 +64,18 @@ export function LocalSettingsCard({
       </div>
 
       {error && (
-        <div className="ms-muted-text ms-settings-error" role="alert">
-          {error}
-        </div>
+        <Callout
+          tone="danger"
+          title={tr('cfg.loadErrorTitle')}
+          className="ms-settings-error"
+          testId="local-settings-error"
+          action={{ label: tr('cfg.retry'), onAction: () => void onRefresh(), testId: 'local-settings-retry-btn' }}
+        >
+          <details className="ms-settings-error-details" data-testid="local-settings-error-details">
+            <summary>{tr('cfg.errorDetails')}</summary>
+            <span className="ms-settings-error-text">{error}</span>
+          </details>
+        </Callout>
       )}
 
       <div className="ms-chip-row ms-settings-chips" data-testid="local-settings-summary">

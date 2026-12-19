@@ -325,7 +325,7 @@ export function useSkillsController({
     if (outcome.copied) {
       flashToast(tr('sd.copied'))
     } else {
-      flashToast(locale === 'zh' ? `路径：${targetPath}` : `Path: ${targetPath}`)
+      flashToast(locale === 'zh' ? `路径：${targetPath}` : `Path: ${targetPath}`, 'warning') // 复制失败时弹出路径供手动复制
     }
   }, [clearCopyTimer, flashToast, locale, tr])
 

@@ -11,6 +11,7 @@ import * as React from 'react'
 import type { LogsExportData, LogsStatusData } from '../../../shared/api-contract/index.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import { Callout } from '../../shared/Callout.js'
 import { formatBytes } from './settings-utils.js'
 
 export type LogsBusyAction = 'status' | 'switch' | 'export' | 'openDir' | 'clear' | null
@@ -83,9 +84,18 @@ export function LogsSection({
       <p className="ms-muted-text ms-settings-desc">{tr('cfg.dbgDesc')}</p>
 
       {error && (
-        <div className="ms-muted-text ms-settings-error" role="alert">
-          {error}
-        </div>
+        <Callout
+          tone="danger"
+          title={tr('cfg.loadErrorTitle')}
+          className="ms-settings-error"
+          testId="logs-error"
+          action={{ label: tr('cfg.retry'), onAction: () => void onRefreshStatus(), testId: 'logs-retry-btn' }}
+        >
+          <details className="ms-settings-error-details" data-testid="logs-error-details">
+            <summary>{tr('cfg.errorDetails')}</summary>
+            <span className="ms-settings-error-text">{error}</span>
+          </details>
+        </Callout>
       )}
 
       <div className="ms-logs-box" data-testid="logs-status-card">

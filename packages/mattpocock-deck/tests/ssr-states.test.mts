@@ -402,12 +402,14 @@ test('panel states render in zh and en', async (t) => {
     expectCopy(loading, ...(zh ? ['– 张子票'] : ['– sub-issues']));
     assert.ok(!hasId(loading, 'map-v2-retry-btn') && !hasId(loading, 'map-v2-feed-error'));
 
-    // A failed fetch is reported in the open "sync details" block, with a retry button.
+    // A failed fetch is announced by the alert badge on the "sync details" summary (3-27b); the details
+    // block itself stays closed so the head card does not grow, and the retry sits in a Callout inside it.
     const failedFeed = { ...loadingFeed, state: 'failed', failedMessage: 'tracker offline' };
     const failed = header(failedFeed);
     assert.ok(/data-testid="map-v2-feed-status"[^>]*data-feed-state="failed"/.test(failed));
-    assert.ok(hasId(failed, 'map-v2-feed-details') && /<details[^>]*open=""|<details[^>]*open(="")?[ >]/.test(failed), 'the details block is opened by an alert');
-    assert.ok(hasId(failed, 'map-v2-feed-segments') && hasId(failed, 'map-v2-retry-btn'));
+    assert.ok(hasId(failed, 'map-v2-feed-details') && !/<details[^>]*\sopen/.test(failed), 'the details block stays closed');
+    assert.ok(hasId(failed, 'map-v2-feed-error') && /data-testid="map-v2-feed-error"[^>]*role="alert"/.test(failed), 'the summary badge announces the failure');
+    assert.ok(hasId(failed, 'map-v2-feed-error-callout') && hasId(failed, 'map-v2-feed-segments') && hasId(failed, 'map-v2-retry-btn'));
     expectCopy(failed, 'tracker offline', copy('map.subCountRetry'));
     assert.ok(!hasId(failed, 'map-v2-profile-error'), 'a failed fetch is not a failed snapshot');
     assert.ok(!hasId(loading, 'map-v2-retry-btn'), 'nothing to retry while the first fetch is still running');

@@ -315,10 +315,10 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
       if (res.ok) {
         flashToast(isZh ? '已新开智能体会话并切焦' : 'Opened a new agent session')
       } else {
-        flashToast(`${isZh ? '未能启动会话：' : 'Could not open session: '}${res.detail ?? ''}`.trim())
+        flashToast(`${isZh ? '未能启动会话：' : 'Could not open session: '}${res.detail ?? ''}`.trim(), 'danger')
       }
     } catch (err) {
-      flashToast(`${isZh ? '未能启动会话：' : 'Could not open session: '}${failureText(err)}`)
+      flashToast(`${isZh ? '未能启动会话：' : 'Could not open session: '}${failureText(err)}`, 'danger')
     } finally {
       setLaunchingSession(false)
     }
@@ -697,6 +697,7 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
                         : written > 0
                           ? (isZh ? `已处理 ${written} 个技能` : `Updated ${written} skill(s)`)
                           : (isZh ? '没有技能需要安装' : 'Nothing to install'),
+                      report.failed.length > 0 ? 'danger' : written > 0 ? 'success' : 'info',
                     )
                     close(written > 0)
                   }}

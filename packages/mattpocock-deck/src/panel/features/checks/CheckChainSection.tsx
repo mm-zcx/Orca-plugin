@@ -4,6 +4,7 @@
 
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import { Callout } from '../../shared/Callout.js'
 import { trSafe, type CheckStepTone, type CheckStepView } from './checks-model.js'
 
 export interface CheckChainSectionProps {
@@ -203,16 +204,25 @@ export function CheckChainSection({
       </div>
 
       {error && (
-        <div className="ms-error-card" role="alert" data-testid="checks-error-banner">
-          <span className="ms-muted-text ms-checks-error-text">{error}</span>
-        </div>
+        <Callout
+          tone="danger"
+          title={trSafe(tr, locale, 'checks.loadErrorTitle', '读取失败', 'Failed to load')}
+          testId="checks-error-banner"
+          action={{ label: trSafe(tr, locale, 'env.recheck', '重新检查', 'Re-check'), onAction: onRecheck, testId: 'checks-error-retry-btn' }}
+        >
+          {/* 3-27e：原始错误串收进折叠「详情」，正文不露服务层方法名 */}
+          <details className="ms-checks-error-details" data-testid="checks-error-details">
+            <summary>{trSafe(tr, locale, 'checks.errorDetails', '详情', 'Details')}</summary>
+            <span className="ms-checks-error-text">{error}</span>
+          </details>
+        </Callout>
       )}
 
       {loading && steps.length === 0 ? (
         <div className="ms-loading" data-testid="checks-loading">
           {trSafe(tr, locale, 'env.checking', '检查中…', 'Checking…')}
         </div>
-      ) : steps.length === 0 ? (
+      ) : error ? null : steps.length === 0 ? (
         <p className="ms-muted-text" data-testid="checks-empty">
           {trSafe(tr, locale, 'err.chainEmpty', '暂无检查步骤', 'No check steps reported')}
         </p>

@@ -17,6 +17,8 @@ export interface BoardListProps {
   readonly items: readonly BoardItem[]
   readonly hasSnapshot: boolean
   readonly loading: boolean
+  /** 读取失败时的错误串；有值且列表为空时不画空态（错误由页面顶部的 Callout 说明） */
+  readonly loadError?: string | null
   readonly locale: LocaleCode
   readonly tr: TranslateFn
   readonly renderPrompt: RenderPromptFn
@@ -39,6 +41,7 @@ export function BoardList({
   items,
   hasSnapshot,
   loading,
+  loadError = null,
   locale,
   tr,
   renderPrompt,
@@ -65,6 +68,7 @@ export function BoardList({
   }
 
   if (items.length === 0) {
+    if (loadError) return null
     return (
       <div className="ms-empty-state" data-testid="board-empty">
         <strong>{tr('list.none')}</strong>

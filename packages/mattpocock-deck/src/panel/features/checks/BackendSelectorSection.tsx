@@ -22,8 +22,18 @@ export interface BackendSelectorSectionProps {
   readonly detecting: boolean
   readonly switchingBackendId: string | null
   readonly detectError: string | null
+  /** 3-27e：有值时在标题旁标「上次结果 · 时间」（检查链读取失败、列表仍是上一次的结果） */
+  readonly lastResultAt?: number | null
   readonly onRedetect: () => void
   readonly onSelectBackend: (backendId: string) => void
+}
+
+function formatClock(ts: number, locale: LocaleCode): string {
+  try {
+    return new Date(ts).toLocaleTimeString(locale === 'en' ? 'en-US' : 'zh-CN', { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
 }
 
 export function BackendSelectorSection({
@@ -35,6 +45,7 @@ export function BackendSelectorSection({
   detecting,
   switchingBackendId,
   detectError,
+  lastResultAt = null,
   onRedetect,
   onSelectBackend,
 }: BackendSelectorSectionProps) {
@@ -64,6 +75,11 @@ export function BackendSelectorSection({
           {sourceLabel && (
             <span className="ms-pixel-chip" data-testid="detect-source-badge">
               {sourceLabel}
+            </span>
+          )}
+          {lastResultAt !== null && (
+            <span className="ms-muted-text ms-checks-stale-label" data-testid="backend-last-result-label">
+              {trSafe(tr, locale, 'checks.lastResultAt', '上次结果 · {time}', 'Last result · {time}', { time: formatClock(lastResultAt, locale) })}
             </span>
           )}
         </div>

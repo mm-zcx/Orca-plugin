@@ -97,6 +97,7 @@ export function SettingsFeature(props: FeatureTabProps) {
           prefs={prefs}
           busyKey={ctrl.busyPrefKey}
           refreshing={ctrl.refreshingPrefs}
+          error={ctrl.prefsError}
           workspaceOverride={props.workspaceOverride}
           onResetWorkspaceOverride={props.onResetWorkspaceOverride}
           onReopenOnboarding={props.onReopenOnboarding}

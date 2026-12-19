@@ -194,8 +194,16 @@
   word-break: break-word;
 }
 
-.ms-map-profile-error {
-  padding: var(--ms-space-6) var(--ms-space-8);
+/* 3-27b：读取失败的 Callout 独占「同步详情」正文一行；错误串 12px、 destructive 色，不用等宽 */
+.ms-map-feed-callout {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.ms-map-feed-callout .ms-callout-text {
+  color: var(--orca-destructive);
+  font-family: var(--ms-font-sans);
+  word-break: break-word;
 }
 
 /* ── 卡片墙纯 CSS Grid 零抖动网格 ────────────────────────────────────── */

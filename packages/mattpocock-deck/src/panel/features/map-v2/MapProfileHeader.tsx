@@ -7,6 +7,7 @@
 
 import * as React from 'react'
 
+import { Callout } from '../../shared/Callout.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import type { MapProfile, TicketBoardCounts, TicketFeed } from './model/index.js'
@@ -67,8 +68,12 @@ export function MapProfileHeader({
     .filter(Boolean)
     .join(' · ')
 
-  const showRetry = Boolean(feedErrorMessage || feed.state === 'failed' || feedPartial)
-  const hasFeedAlert = Boolean(liveSyncing || feedErrorMessage || feed.state === 'failed' || feedPartial || feed.capped)
+  // 3-27b：馈送读取失败与档案组装失败都算「读取失败」；错误正文与「重试」收进折叠的「同步详情」，
+  // 摘要行只留一枚短徽章，头卡高度不随错误串长度变化。
+  const feedFailed = Boolean(feedErrorMessage || feed.state === 'failed')
+  const hasProfileError = Boolean(profile.errorText)
+  const showRetry = Boolean(feedFailed || feedPartial)
+  const hasFeedAlert = Boolean(liveSyncing || feedFailed || hasProfileError || feedPartial || feed.capped)
 
   return (
     <section
@@ -204,7 +209,7 @@ export function MapProfileHeader({
           <details
             className="ms-map-feed-details"
             data-testid="map-v2-feed-details"
-            open={hasFeedAlert || feedDetailsOpen}
+            open={feedDetailsOpen}
             onToggle={(e) => setFeedDetailsOpen(Boolean((e.currentTarget as HTMLDetailsElement).open))}
           >
             <summary className="ms-map-feed-summary">
@@ -224,9 +229,9 @@ export function MapProfileHeader({
                   {tr('map.subCountCapped', { n: 1000 })}
                 </span>
               )}
-              {feedErrorMessage && (
+              {(feedFailed || hasProfileError) && (
                 <span className="ms-sync-badge is-degraded" data-testid="map-v2-feed-error" role="alert">
-                  {feedErrorMessage}
+                  {tr('map.feedErrorShort')}
                 </span>
               )}
             </summary>
@@ -237,10 +242,26 @@ export function MapProfileHeader({
                   {segmentsText}
                 </span>
               )}
-              {showRetry && (
+              {feedFailed && (
+                <Callout
+                  tone="danger"
+                  title={tr('map.feedErrorTitle')}
+                  testId="map-v2-feed-error-callout"
+                  className="ms-map-feed-callout"
+                  action={{ label: tr('map.subCountRetry'), onAction: onRetry, testId: 'map-v2-retry-btn' }}
+                >
+                  {feedErrorMessage || feed.failedMessage}
+                </Callout>
+              )}
+              {hasProfileError && (
+                <Callout tone="danger" title={tr('map.feedErrorTitle')} testId="map-v2-profile-error" className="ms-map-feed-callout">
+                  {profile.errorText}
+                </Callout>
+              )}
+              {showRetry && !feedFailed && (
                 <button
                   type="button"
-                  className="ms-btn"
+                  className="ms-btn is-outline"
                   data-testid="map-v2-retry-btn"
                   onClick={onRetry}
                 >
@@ -251,12 +272,6 @@ export function MapProfileHeader({
           </details>
         )}
       </div>
-
-      {profile.errorText && (
-        <div className="ms-error-card ms-map-profile-error" data-testid="map-v2-profile-error" role="alert">
-          {profile.errorText}
-        </div>
-      )}
     </section>
   )
 }

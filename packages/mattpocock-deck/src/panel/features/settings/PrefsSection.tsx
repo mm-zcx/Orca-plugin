@@ -15,6 +15,7 @@ import {
   type SharedPrefsSnapshot,
 } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import { Callout } from '../../shared/Callout.js'
 
 export interface PrefsSectionProps {
   readonly locale: LocaleCode
@@ -22,6 +23,8 @@ export interface PrefsSectionProps {
   readonly prefs: SharedPrefsSnapshot
   readonly busyKey: string | null
   readonly refreshing: boolean
+  /** 3-27f：共享偏好读取失败串；有值时页面内画 Callout + 重试，表单值标「未同步」 */
+  readonly error?: string | null
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
   readonly onResetWorkspaceOverride?: () => Promise<void>
   readonly onReopenOnboarding?: () => Promise<void>
@@ -37,6 +40,7 @@ export function PrefsSection({
   prefs,
   busyKey,
   refreshing,
+  error = null,
   workspaceOverride = null,
   onResetWorkspaceOverride,
   onReopenOnboarding,
@@ -81,6 +85,11 @@ export function PrefsSection({
     >
       <div className="ms-pixel-card-hd">
         <span className="ms-pixel-badge is-spec">{tr('cfg.tabPrefs')}</span>
+        {error && (
+          <span className="ms-pixel-badge is-unsynced" data-testid="prefs-unsynced-badge">
+            {tr('cfg.unsynced')}
+          </span>
+        )}
         <button
           type="button"
           className="ms-btn"
@@ -93,6 +102,21 @@ export function PrefsSection({
       </div>
 
       <p className="ms-muted-text ms-settings-desc">{tr('cfg.prefsDesc')}</p>
+
+      {error && (
+        <Callout
+          tone="danger"
+          title={tr('cfg.loadErrorTitle')}
+          className="ms-settings-error"
+          testId="prefs-error"
+          action={{ label: tr('cfg.retry'), onAction: () => void onRefreshPrefs(), testId: 'prefs-retry-btn' }}
+        >
+          <details className="ms-settings-error-details" data-testid="prefs-error-details">
+            <summary>{tr('cfg.errorDetails')}</summary>
+            <span className="ms-settings-error-text">{error}</span>
+          </details>
+        </Callout>
+      )}
 
       <div className="ms-pref-row">
         <div className="ms-pref-row-head">

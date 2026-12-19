@@ -519,13 +519,13 @@ export function MapV2Feature({
             const row = findRow(facts)
             const target = rowUrlOf(row) || `${facts.noText || `#${facts.rowKey}`}`
             void copyTextSafe(target).then((ok) => {
-              flashToast(ok ? tr('toast.copied') : target)
+              flashToast(ok ? tr('toast.copied') : target, ok ? 'success' : 'warning') // 复制失败时弹出目标文本供手动复制
             })
           },
           onOpen: (facts) => {
             const targetUrl = rowUrlOf(findRow(facts))
             if (!targetUrl) {
-              flashToast(locale === 'zh' ? '该工单暂无来源路径' : 'No source path for this ticket')
+              flashToast(locale === 'zh' ? '该工单暂无来源路径' : 'No source path for this ticket', 'info')
               return
             }
             if (/^https?:\/\//i.test(targetUrl)) {

@@ -17,11 +17,17 @@ import type {
 } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import { formatConcurrencyWarning, worktreeConcurrencyLevel } from '../../../shared/ticket-worktree.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
+import type { TranslateFn } from '../../shell/i18n.js'
+import { Callout } from '../../shared/Callout.js'
 
 export interface WorkRouteViewProps {
   readonly snapshot: WorkRouteSnapshotData | null
   readonly loading?: boolean
+  /** 3-27c：读取失败串；有值且没有快照时页面内画 Callout + 重试，不画空态 */
+  readonly loadError?: string | null
   readonly locale: LocaleCode
+  /** 文案函数；测试直渲染组件时不传，退回内联中英文 */
+  readonly tr?: TranslateFn
   readonly ticketTitles?: Readonly<Record<string, string>>
   readonly busyTicketKey?: string | null
   readonly preemptedTicketKey?: string | null
@@ -93,7 +99,9 @@ function sortTicketsForView(tickets: readonly WorkRouteSnapshotTicket[]): WorkRo
 export function WorkRouteView({
   snapshot,
   loading = false,
+  loadError = null,
   locale,
+  tr,
   ticketTitles,
   busyTicketKey = null,
   preemptedTicketKey = null,
@@ -115,6 +123,10 @@ export function WorkRouteView({
   headerSlot,
 }: WorkRouteViewProps) {
   const isZh = locale !== 'en'
+  const t = React.useCallback(
+    (key: string, zh: string, en: string): string => (tr ? tr(key) : isZh ? zh : en),
+    [isZh, tr],
+  )
   const [staleExpanded, setStaleExpanded] = React.useState(false)
   const [replyTicketKey, setReplyTicketKey] = React.useState<string | null>(null)
   const [replyText, setReplyText] = React.useState('')
@@ -614,6 +626,21 @@ export function WorkRouteView({
         </div>
       )}
 
+      {loadError && (
+        <Callout
+          tone="danger"
+          title={t('wr.loadErrorTitle', '读取失败', 'Failed to load')}
+          testId="workroute-error"
+          action={{
+            label: t('wr.retry', '重试', 'Retry'),
+            onAction: () => onRefresh?.(),
+            testId: 'workroute-retry-btn',
+          }}
+        >
+          {loadError}
+        </Callout>
+      )}
+
       {snapshot && snapshot.liveStatusAvailable === false && (
         <div className="ms-wr-banner is-warning" role="status" data-testid="workroute-live-unavailable">
           {isZh
@@ -626,7 +653,7 @@ export function WorkRouteView({
         <div className="ms-wr-empty" role="status" data-testid="workroute-loading">
           {isZh ? '正在读取 WorkRoute 实时状态…' : 'Loading live WorkRoute status…'}
         </div>
-      ) : tickets.length === 0 ? (
+      ) : loadError && !snapshot ? null : tickets.length === 0 ? (
         <div className="ms-wr-empty" data-testid="workroute-empty">
           {isZh
             ? '当前工作区暂无 WorkRoute 在办记录。派发工单或调用 deck_issue_report 后会在此实时显示。'

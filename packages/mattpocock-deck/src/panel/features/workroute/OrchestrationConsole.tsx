@@ -97,10 +97,10 @@ export function OrchestrationConsole({
       const res = await rpc.invoke('deck.orchestration.workerRead', { dispatchId: worker.dispatchId, limit: 15 })
       setReadDrawer(res)
       if (!res.ok) {
-        flashToast(res.message || t('读取 Worker 输出失败', 'Failed to read worker output'))
+        flashToast(res.message || t('读取 Worker 输出失败', 'Failed to read worker output'), 'danger')
       }
     } catch (err) {
-      flashToast(err instanceof Error ? err.message : String(err))
+      flashToast(err instanceof Error ? err.message : String(err), 'danger')
     } finally {
       setBusyId(null)
     }
@@ -111,10 +111,10 @@ export function OrchestrationConsole({
     try {
       const res = await rpc.invoke('deck.orchestration.workerStop', { dispatchId })
       setConfirmStopId(null)
-      flashToast(res.message || (res.ok ? t('已停机', 'Stopped') : t('停机失败', 'Stop failed')))
+      flashToast(res.message || (res.ok ? t('已停机', 'Stopped') : t('停机失败', 'Stop failed')), res.ok ? 'success' : 'danger')
       onRefresh()
     } catch (err) {
-      flashToast(err instanceof Error ? err.message : String(err))
+      flashToast(err instanceof Error ? err.message : String(err), 'danger')
     } finally {
       setBusyId(null)
     }
@@ -124,10 +124,10 @@ export function OrchestrationConsole({
     setBusyId(dispatchId)
     try {
       const res = await rpc.invoke('deck.orchestration.workerRelease', { dispatchId })
-      flashToast(res.message || (res.ok ? t('已释放', 'Released') : t('释放失败', 'Release failed')))
+      flashToast(res.message || (res.ok ? t('已释放', 'Released') : t('释放失败', 'Release failed')), res.ok ? 'success' : 'danger')
       onRefresh()
     } catch (err) {
-      flashToast(err instanceof Error ? err.message : String(err))
+      flashToast(err instanceof Error ? err.message : String(err), 'danger')
     } finally {
       setBusyId(null)
     }
@@ -152,10 +152,10 @@ export function OrchestrationConsole({
         flashToast(res.message || t('已发送给编排领队 Chat', 'Sent to coordinator chat'))
         onRefresh()
       } else {
-        flashToast(res.message || t('发送失败', 'Failed to send'))
+        flashToast(res.message || t('发送失败', 'Failed to send'), 'danger')
       }
     } catch (err) {
-      flashToast(err instanceof Error ? err.message : String(err))
+      flashToast(err instanceof Error ? err.message : String(err), 'danger')
     } finally {
       setBusyId(null)
     }

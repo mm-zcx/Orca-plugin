@@ -7,6 +7,7 @@
 
 import * as React from 'react'
 
+import { Callout } from '../../shared/Callout.js'
 import type { FeatureTabProps } from '../../shell/feature-props.js'
 import { useClientStore, type WorkspaceDraftState } from '../../state/store.js'
 import { BoardFilters } from './BoardFilters.js'
@@ -184,9 +185,15 @@ export function BoardFeature({
       data-feature-tab="board"
     >
       {bucket?.lastError && (
-        <div className="ms-error-card ms-board-inline-alert" role="alert">
+        <Callout
+          tone="danger"
+          title={tr('list.loadErrorTitle')}
+          className="ms-board-inline-alert"
+          testId="board-inline-alert"
+          action={{ label: tr('list.retry'), onAction: () => void sync.refreshCurrent(true), testId: 'board-retry-btn' }}
+        >
           {bucket.lastError}
-        </div>
+        </Callout>
       )}
 
       {selectedItem && (
@@ -288,6 +295,7 @@ export function BoardFeature({
           items={filteredItems}
           hasSnapshot={hasSnapshot}
           loading={isLoading}
+          loadError={bucket?.lastError ?? null}
           locale={locale}
           tr={tr}
           renderPrompt={renderPrompt}
