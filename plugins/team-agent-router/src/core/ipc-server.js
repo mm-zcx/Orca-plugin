@@ -12,6 +12,7 @@ import {
 
 export const IPC_DISCOVERY_SCHEMA_VERSION = 1;
 export const IPC_DISCOVERY_FILE_NAME = 'worker-ipc.json';
+export const DATA_DIR_POINTER_FILE = 'data-dir.json';
 export const DEFAULT_ENDPOINT_DIR = path.join(os.homedir(), '.orca', 'team-agent-router');
 export const ENDPOINT_DIR_MODE = 0o700;
 export const DISCOVERY_FILE_MODE = 0o600;
@@ -20,14 +21,94 @@ export const IPC_REQUEST_TIMEOUT_MS = 300_000;
 
 const LOOPBACK_HOST_RE = /^(127\.0\.0\.1|localhost)(?::(\d{1,5}))?$/i;
 
-function envDir(name) {
-  const raw = process.env[name];
+function envDir(name, env = process.env) {
+  const raw = env?.[name];
   if (typeof raw !== 'string' || !raw.trim()) return '';
   return path.resolve(raw.trim());
 }
 
-export function resolveEndpointDir() {
-  return envDir('ORCA_TAR_ENDPOINT_DIR') || envDir('ORCA_TAR_DATA_DIR') || DEFAULT_ENDPOINT_DIR;
+export function resolveRealHomeDir(env = process.env) {
+  const raw = env?.ORCA_TAR_REAL_HOME;
+  if (typeof raw === 'string' && raw.trim()) return path.resolve(raw.trim());
+  return os.homedir();
+}
+
+export function getDefaultDataDir(homeDir = resolveRealHomeDir()) {
+  return path.join(homeDir, '.orca', 'team-agent-router');
+}
+
+export function getDataDirPointerPath(homeDir = resolveRealHomeDir()) {
+  return path.join(getDefaultDataDir(homeDir), DATA_DIR_POINTER_FILE);
+}
+
+export function expandDataDirSetting(setting, homeDir = resolveRealHomeDir()) {
+  const raw = typeof setting === 'string' ? setting.trim() : '';
+  if (!raw) return '';
+  if (raw === '~' || raw === '~/' || raw === '~\\') return path.resolve(homeDir);
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) {
+    return path.resolve(path.join(homeDir, raw.slice(2)));
+  }
+  return path.resolve(raw);
+}
+
+export function readDataDirPointerSync(homeDir = resolveRealHomeDir()) {
+  try {
+    const raw = fsSync.readFileSync(getDataDirPointerPath(homeDir), 'utf8').replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.dataDir === 'string' && parsed.dataDir.trim()) {
+      return path.resolve(parsed.dataDir.trim());
+    }
+  } catch {
+    // Missing or invalid pointer falls back to default dir
+  }
+  return '';
+}
+
+export async function syncDataDirPointer(resolution, homeDir = resolveRealHomeDir()) {
+  const pointer = getDataDirPointerPath(homeDir);
+  const base = getDefaultDataDir(homeDir);
+  if (resolution?.source === 'setting' && resolution.dataDir && path.resolve(resolution.dataDir) !== base) {
+    try {
+      await ensureEndpointDirMode(path.dirname(pointer));
+      const tmp = `${pointer}.tmp.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}`;
+      try {
+        await fs.writeFile(tmp, `${JSON.stringify({ dataDir: path.resolve(resolution.dataDir) }, null, 2)}\n`, {
+          encoding: 'utf8',
+          mode: DISCOVERY_FILE_MODE,
+          flag: 'wx',
+        });
+        await renameWithRetry(tmp, pointer);
+      } finally {
+        await fs.rm(tmp, { force: true }).catch(() => {});
+      }
+      return 'written';
+    } catch {
+      return 'failed';
+    }
+  }
+  if (
+    resolution?.source === 'default'
+    || (resolution?.source === 'setting' && resolution.dataDir && path.resolve(resolution.dataDir) === base)
+  ) {
+    try {
+      await fs.rm(pointer, { force: true });
+      return 'removed';
+    } catch {
+      return 'failed';
+    }
+  }
+  return 'untouched';
+}
+
+export function resolveEndpointDir({ dataDir = '', env = process.env, homeDir = resolveRealHomeDir(env) } = {}) {
+  const explicitEndpoint = envDir('ORCA_TAR_ENDPOINT_DIR', env);
+  if (explicitEndpoint) return explicitEndpoint;
+  if (typeof dataDir === 'string' && dataDir.trim()) return path.resolve(dataDir.trim());
+  const envData = envDir('ORCA_TAR_DATA_DIR', env);
+  if (envData) return envData;
+  const pointed = readDataDirPointerSync(homeDir);
+  if (pointed) return pointed;
+  return getDefaultDataDir(homeDir);
 }
 
 export function getDiscoveryFilePath(endpointDir = resolveEndpointDir()) {

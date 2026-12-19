@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Team Agent Router</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: var(--orca-background, #ffffff);
+      color: var(--orca-foreground, #1f2328);
+      font-family: var(--orca-font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    html.dark body {
+      background: var(--orca-background, #0d1117);
+      color: var(--orca-foreground, #e6edf3);
+    }
+    .tar-placeholder {
+      border: 1px solid var(--orca-border, #d0d7de);
+      border-radius: 8px;
+      padding: 12px 14px;
+      background: var(--orca-card, #f6f8fa);
+    }
+    html.dark .tar-placeholder {
+      border-color: var(--orca-border, #30363d);
+      background: var(--orca-card, #161b22);
+    }
+    h1 { margin: 0 0 6px; font-size: 14px; }
+    p { margin: 0; opacity: 0.85; }
+  </style>
+</head>
+<body>
+  <main id="root">
+    <section class="tar-placeholder" data-testid="tar-panel-placeholder">
+      <h1>Team Agent Router v0.4.0</h1>
+      <p>HTML panel placeholder — replaced by the esbuild panel bundle in T5.</p>
+    </section>
+  </main>
+</body>
+</html>

@@ -15,23 +15,18 @@ import {
 } from './routing.js';
 
 export const CONFIG_VERSION = 4;
-export const SELECTION_MODES = Object.freeze(['self-judge', 'rule-table', 'fixed-default']);
-export const FALLBACK_MODES = Object.freeze(['reject', 'default']);
 export const PROMPT_FALLBACK_MODES = Object.freeze(['always-include']);
 export const PROMPT_SOURCE_MODES = Object.freeze(['snapshot', 'link']);
+export const WORKSPACE_ISOLATION_MODES = Object.freeze(['current', 'new-child']);
+export const DEFAULT_WORKSPACE_ISOLATION = 'current';
 export const BUILTIN_DEFAULT_AGENT = 'builtin/implementer';
 
 export const DEFAULT_CONFIG = Object.freeze({
   version: CONFIG_VERSION,
+  defaultWorkspaceIsolation: DEFAULT_WORKSPACE_ISOLATION,
   prompts: Object.freeze({
     fallbackMode: 'always-include',
     sources: Object.freeze([]),
-  }),
-  selection: Object.freeze({
-    mode: 'self-judge',
-    fallback: 'reject',
-    defaultAgent: BUILTIN_DEFAULT_AGENT,
-    rulesFile: null,
   }),
   routing: Object.freeze({
     autoInitialized: false,
@@ -44,6 +39,14 @@ export const DEFAULT_CONFIG = Object.freeze({
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isNonEmptyString = (v) => typeof v === 'string' && v.trim().length > 0;
+
+/**
+ * Normalize workspace isolation values, including v0.3 legacy `defaultDispatchMode` aliases
+ * (`"launch" -> "current"`, `"worktree" -> "new-child"`).
+ */
+export function normalizeWorkspaceIsolation(raw) {
+  return normalizeWorktreeMode(raw);
+}
 
 // Members under this namespace ship with the plugin; a source that claims it would replace them
 export const RESERVED_SOURCE_NAMESPACES = Object.freeze(['builtin']);
@@ -81,7 +84,9 @@ function normalizeTracks(rawTracks) {
       || def.agent;
     const model = row.model !== undefined ? normalizeModelId(row.model) : def.model;
     const effort = row.effort !== undefined ? normalizeEffort(row.effort) : def.effort;
-    const worktreeMode = normalizeWorktreeMode(row.worktreeMode || row.workspaceStrategy) || def.worktreeMode;
+    const worktreeMode = normalizeWorktreeMode(
+      row.workspaceIsolation || row.worktreeMode || row.workspaceStrategy,
+    ) || def.worktreeMode;
     out[track] = { agent, model, effort, worktreeMode };
   }
   return out;
@@ -101,7 +106,9 @@ function normalizeAgentOverrides(rawAgents) {
       const agent = normalizeOrcaAgent(value.agent);
       const model = value.model !== undefined && value.model !== 'auto' ? normalizeModelId(value.model) : null;
       const effort = value.effort !== undefined && value.effort !== 'auto' ? normalizeEffort(value.effort) : null;
-      const worktreeMode = normalizeWorktreeMode(value.worktreeMode || value.workspaceStrategy);
+      const worktreeMode = normalizeWorktreeMode(
+        value.workspaceIsolation || value.worktreeMode || value.workspaceStrategy,
+      );
       if (track) row.track = track;
       if (agent) row.agent = agent;
       if (model && model !== 'auto') row.model = model;
@@ -127,7 +134,6 @@ function normalizeDivisions(rawDivisions) {
 export function normalizeConfig(raw = {}) {
   const src = isPlainObject(raw) ? raw : {};
   const rawPrompts = isPlainObject(src.prompts) ? src.prompts : {};
-  const rawSelection = isPlainObject(src.selection) ? src.selection : {};
   const rawRouting = isPlainObject(src.routing) ? src.routing : {};
 
   // A stored source under the reserved namespace, from before it was rejected, is dropped rather than loaded
@@ -137,19 +143,20 @@ export function normalizeConfig(raw = {}) {
       .map(cloneSource)
     : [];
 
+  // Compat: accept v0.4 defaultWorkspaceIsolation or v0.3 defaultDispatchMode (top-level or under routing)
+  const defaultWorkspaceIsolation = normalizeWorkspaceIsolation(
+    src.defaultWorkspaceIsolation
+      ?? rawRouting.defaultWorkspaceIsolation
+      ?? src.defaultDispatchMode
+      ?? rawRouting.defaultDispatchMode,
+  ) || DEFAULT_WORKSPACE_ISOLATION;
+
   return {
     version: CONFIG_VERSION,
+    defaultWorkspaceIsolation,
     prompts: {
       fallbackMode: 'always-include',
       sources,
-    },
-    selection: {
-      mode: SELECTION_MODES.includes(rawSelection.mode) ? rawSelection.mode : 'self-judge',
-      fallback: FALLBACK_MODES.includes(rawSelection.fallback) ? rawSelection.fallback : 'reject',
-      defaultAgent: isNonEmptyString(rawSelection.defaultAgent)
-        ? rawSelection.defaultAgent.trim()
-        : BUILTIN_DEFAULT_AGENT,
-      rulesFile: isNonEmptyString(rawSelection.rulesFile) ? rawSelection.rulesFile.trim() : null,
     },
     routing: {
       autoInitialized: Boolean(rawRouting.autoInitialized),
@@ -166,11 +173,14 @@ export function validateConfig(raw) {
     return { ok: false, errors: ['Config must be a plain JSON object'] };
   }
   const errors = [];
-  if (raw.selection !== undefined && !isPlainObject(raw.selection)) {
-    errors.push('selection must be an object');
-  }
   if (raw.routing !== undefined && !isPlainObject(raw.routing)) {
     errors.push('routing must be an object');
+  }
+  if (
+    raw.defaultWorkspaceIsolation !== undefined
+    && normalizeWorkspaceIsolation(raw.defaultWorkspaceIsolation) === null
+  ) {
+    errors.push('defaultWorkspaceIsolation must be "current" or "new-child"');
   }
   if (errors.length > 0) return { ok: false, errors };
   return { ok: true, config: normalizeConfig(raw), errors: [] };
@@ -181,17 +191,18 @@ export function mergeConfigPatch(base, patch = {}) {
   if (!isPlainObject(patch)) return current;
   const next = structuredClone(current);
 
-  if (isPlainObject(patch.prompts) && Array.isArray(patch.prompts.sources)) {
-    next.prompts.sources = patch.prompts.sources.filter(isPlainObject).map(cloneSource);
+  const patchedIsolation = normalizeWorkspaceIsolation(
+    patch.defaultWorkspaceIsolation
+      ?? patch.routing?.defaultWorkspaceIsolation
+      ?? patch.defaultDispatchMode
+      ?? patch.routing?.defaultDispatchMode,
+  );
+  if (patchedIsolation) {
+    next.defaultWorkspaceIsolation = patchedIsolation;
   }
 
-  if (isPlainObject(patch.selection)) {
-    if (SELECTION_MODES.includes(patch.selection.mode)) next.selection.mode = patch.selection.mode;
-    if (FALLBACK_MODES.includes(patch.selection.fallback)) next.selection.fallback = patch.selection.fallback;
-    if (isNonEmptyString(patch.selection.defaultAgent)) next.selection.defaultAgent = patch.selection.defaultAgent.trim();
-    if (patch.selection.rulesFile === null || isNonEmptyString(patch.selection.rulesFile)) {
-      next.selection.rulesFile = patch.selection.rulesFile ? patch.selection.rulesFile.trim() : null;
-    }
+  if (isPlainObject(patch.prompts) && Array.isArray(patch.prompts.sources)) {
+    next.prompts.sources = patch.prompts.sources.filter(isPlainObject).map(cloneSource);
   }
 
   if (isPlainObject(patch.routing)) {
@@ -208,7 +219,9 @@ export function mergeConfigPatch(base, patch = {}) {
         if (a) next.routing.tracks[track].agent = a;
         if (row.model !== undefined) next.routing.tracks[track].model = normalizeModelId(row.model);
         if (row.effort !== undefined) next.routing.tracks[track].effort = normalizeEffort(row.effort);
-        const wm = normalizeWorktreeMode(row.worktreeMode || row.workspaceStrategy);
+        const wm = normalizeWorktreeMode(
+          row.workspaceIsolation || row.worktreeMode || row.workspaceStrategy,
+        );
         if (wm) next.routing.tracks[track].worktreeMode = wm;
       }
       next.routing.autoInitialized = true;
@@ -245,10 +258,18 @@ export function mergeConfigPatch(base, patch = {}) {
           if (val.effort === null || val.effort === '' || val.effort === 'auto') delete merged.effort;
           else if (isNonEmptyString(val.effort)) merged.effort = normalizeEffort(val.effort);
 
-          if (val.worktreeMode === null || val.worktreeMode === '' || val.workspaceStrategy === null) {
+          if (
+            val.workspaceIsolation === null
+            || val.workspaceIsolation === ''
+            || val.worktreeMode === null
+            || val.worktreeMode === ''
+            || val.workspaceStrategy === null
+          ) {
             delete merged.worktreeMode;
           } else {
-            const wm = normalizeWorktreeMode(val.worktreeMode || val.workspaceStrategy);
+            const wm = normalizeWorktreeMode(
+              val.workspaceIsolation || val.worktreeMode || val.workspaceStrategy,
+            );
             if (wm) merged.worktreeMode = wm;
           }
 
@@ -270,7 +291,7 @@ export async function loadConfig(dataDir) {
   const filePath = getConfigPath(dataDir);
   try {
     const raw = await readTextWithRetry(filePath);
-    const parsed = JSON.parse(raw.replace(/^﻿/, ''));
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
     return normalizeConfig(parsed);
   } catch {
     return normalizeConfig(DEFAULT_CONFIG);

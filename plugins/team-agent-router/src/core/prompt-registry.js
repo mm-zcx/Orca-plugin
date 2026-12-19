@@ -1202,8 +1202,8 @@ export function createPromptRegistry({
       return internalConfigCache.config;
     }
     const loaded = await loadConfig(dataDir);
-    internalConfigCache = { config: loaded.config, checkedAt: now };
-    return loaded.config;
+    internalConfigCache = { config: loaded, checkedAt: now };
+    return loaded;
   }
 
   async function persistSourcesToConfig(nextSources) {
@@ -1212,17 +1212,15 @@ export function createPromptRegistry({
       await configProvider.updateSources(nextSources);
       return;
     }
-    const loaded = await loadConfig(dataDir);
-    const merged = mergeConfigPatch(loaded.config, {
+    const current = await loadConfig(dataDir);
+    const merged = mergeConfigPatch(current, {
       prompts: {
         fallbackMode: 'always-include',
         sources: nextSources.filter((s) => !isReservedSourceNamespace(s?.namespace)),
       },
     });
-    if (merged.ok) {
-      const saved = await saveConfig(dataDir, merged.config);
-      internalConfigCache = { config: saved.config, checkedAt: nowMs() };
-    }
+    const saved = await saveConfig(dataDir, merged);
+    internalConfigCache = { config: saved, checkedAt: nowMs() };
   }
 
   async function loadBuiltin({ forceRefresh = false } = {}) {

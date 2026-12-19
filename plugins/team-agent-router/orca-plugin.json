@@ -3,11 +3,11 @@
   "manifestVersion": 2,
   "id": "team-agent-router",
   "name": "Team Agent Router",
-  "version": "0.3.0",
-  "description": "Multi-agent team router for Orca: prompt roster with CJK search, dynamic DAG batch planner, readonly Workspace File Manifest, 3-track Orca agent routing, SkillLens + SkillOpt approval & rollback workflow, and native 9-tool MCP server.",
+  "version": "0.4.0",
+  "description": "Team Advisor & Skill Evolution Layer on Orca native orchestration: layered Role Roster with CJK search, 3-track live routing, Write Conflict Matrix, Readonly Workspace Manifest, and SkillLens + SkillOpt $0 evolution loop.",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.300"
+    "orca": ">=1.4.314"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -18,19 +18,22 @@
         "id": "router",
         "title": "Team Agent Router",
         "icon": "bot",
-        "entry": "src/panel.tsx",
-        "ui": "components"
+        "entry": "panel/index.html",
+        "ui": "html"
       }
     ],
     "commands": [
       {
-        "id": "team-router.toggleWorkspaceMode",
-        "title": "Team Agent Router: Toggle Workspace Team Mode",
-        "when": "workspace"
+        "id": "team-router.openStatusTarget",
+        "title": "Team Agent Router: Open Status Target"
+      },
+      {
+        "id": "team-router.syncSkills",
+        "title": "Team Agent Router: Sync Bundled Skills"
       },
       {
         "id": "team-router.reloadCatalog",
-        "title": "Team Agent Router: Reload Prompt Roster"
+        "title": "Team Agent Router: Reload Role Roster"
       },
       {
         "id": "team-router.runSkilloptHarvest",
@@ -39,13 +42,13 @@
     ],
     "statusBarItems": [
       {
-        "id": "team-mode",
-        "text": "Team: OFF",
+        "id": "tar-status",
+        "text": "TAR: 就绪",
         "icon": "bot",
         "tone": "neutral",
-        "tooltip": "Team Agent Router — 点击切换当前工作区团队模式",
+        "tooltip": "Team Agent Router — 点击定位当前最高优先级视图",
         "alignment": "right",
-        "command": "team-router.toggleWorkspaceMode"
+        "command": "team-router.openStatusTarget"
       }
     ],
     "events": [
@@ -58,10 +61,6 @@
     ],
     "hooks": [
       {
-        "event": "agent.prompt.before",
-        "onError": "pass"
-      },
-      {
         "event": "agent.tool.after",
         "onError": "pass"
       }
@@ -71,18 +70,18 @@
         "key": "dataDir",
         "title": "Data Directory",
         "type": "string",
-        "description": "Optional custom directory for router config, sessions, imported prompts, SkillOpt proposals, and logs (defaults to ~/.orca/team-agent-router).",
+        "description": "Optional custom root directory for router config, materialized plans, imported prompts, SkillOpt data, logs, and MCP IPC endpoint (defaults to ~/.orca/team-agent-router).",
         "default": "",
         "placeholder": "~/.orca/team-agent-router"
       },
       {
-        "key": "defaultDispatchMode",
-        "title": "Default Dispatch Mode",
+        "key": "defaultWorkspaceIsolation",
+        "title": "Default Workspace Isolation",
         "type": "string",
-        "description": "Whether member dispatches default to a new terminal in the current workspace or a new Git worktree.",
-        "default": "launch",
-        "enum": ["launch", "worktree"],
-        "enumLabels": ["Current Workspace (agent.launch)", "Isolated Worktree (workspace.create)"]
+        "description": "Default workspace isolation strategy for write tasks when not overridden by track or request.",
+        "default": "current",
+        "enum": ["current", "new-child"],
+        "enumLabels": ["Current Workspace (current)", "Isolated Child Worktree (new-child)"]
       }
     ],
     "mcpServers": [
@@ -91,7 +90,7 @@
         "command": "node",
         "args": [
           "-e",
-          "import('node:os').then(async({default:os})=>{const path=(await import('node:path')).default;const d=String(process.env.ORCA_TAR_ENDPOINT_DIR||process.env.ORCA_TAR_DATA_DIR||'').trim();const p=path.join(d?d:path.join(os.homedir(),'.orca','team-agent-router'),'mcp-server.mjs');const m=await import((await import('node:url')).pathToFileURL(p).href);m.startMcpStdioServer();})"
+          "import('node:os').then(async({default:os})=>{const path=(await import('node:path')).default;const fs=await import('node:fs');const home=String(process.env.ORCA_TAR_REAL_HOME||'').trim()||os.homedir();const base=path.join(home,'.orca','team-agent-router');let d=String(process.env.ORCA_TAR_ENDPOINT_DIR||process.env.ORCA_TAR_DATA_DIR||'').trim();if(!d){try{const j=JSON.parse(fs.readFileSync(path.join(base,'data-dir.json'),'utf8'));d=typeof j.dataDir==='string'?j.dataDir.trim():'';}catch{}}d=d?path.resolve(d):base;const p=path.join(d,'mcp-server.mjs');const m=await import((await import('node:url')).pathToFileURL(p).href);m.startMcpStdioServer();})"
         ]
       }
     ]
@@ -101,22 +100,13 @@
       "kind": "workspace:read"
     },
     {
-      "kind": "workspace:create"
+      "kind": "workspace:write"
     },
     {
       "kind": "agent:read"
     },
     {
-      "kind": "agent:launch"
-    },
-    {
       "kind": "history:read"
-    },
-    {
-      "kind": "automation:read"
-    },
-    {
-      "kind": "automation:write"
     },
     {
       "kind": "notifications:show"

@@ -24,7 +24,6 @@ import {
   set,
   Spinner,
   Stack,
-  Switch,
   Tab,
   Table,
   Tabs,
@@ -111,8 +110,6 @@ const proposals = atom<SkillOptProposalSummary[]>([])
 const selectedProposalId = atom<string>('')
 const selectedProposalDetail = atom<SkillOptProposalDetail | null>(null)
 const pendingForceRollback = atom<{ proposalId: string; runId?: string } | null>(null)
-const weeklyCron = atom('0 9 * * 1')
-const weeklyAgent = atom('claude')
 
 function syncRoutingDrafts(cfg: RouterConfigData) {
   set(draftDeepAgent, cfg.routing.tracks.deep.agent)
@@ -261,31 +258,6 @@ async function runSearch(query: string, division: string): Promise<void> {
       tone: 'danger',
       text: err instanceof Error ? err.message : String(err),
     })
-  }
-}
-
-async function toggleTeamMode(scope: 'workspace' | 'global', nextChecked: boolean): Promise<void> {
-  set(busy, true)
-  try {
-    const snap = read(statusSnap)
-    const wsPath = snap?.focusedWorkspace?.path || ''
-    const effectiveScope = scope === 'workspace' && !wsPath ? 'global' : scope
-    const res = await plugin.request('router.sessionMode', {
-      action: nextChecked ? 'on' : 'off',
-      scope: effectiveScope,
-      workspace: wsPath,
-    })
-    if (!res.ok) {
-      set(notice, { tone: 'danger', text: res.error || '切换模式失败' })
-    } else {
-      set(notice, {
-        tone: 'success',
-        text: `已${nextChecked ? '开启' : '关闭'}团队模式 (${effectiveScope === 'workspace' ? snap?.focusedWorkspace?.name || '当前仓库' : '全局'})`,
-      })
-    }
-    await refreshAll()
-  } finally {
-    set(busy, false)
   }
 }
 
@@ -651,27 +623,6 @@ async function handleRejectProposal(proposalId: string, runId?: string): Promise
   }
 }
 
-async function handleCreateWeeklyAutomation(): Promise<void> {
-  set(busy, true)
-  try {
-    const res = await plugin.request('router.automations', {
-      action: 'create_weekly',
-      agent: read(weeklyAgent),
-      schedule: read(weeklyCron).trim() || '0 9 * * 1',
-    })
-    if (!res.ok) {
-      set(notice, { tone: 'danger', text: res.error || '创建定时任务失败' })
-    } else {
-      set(notice, {
-        tone: 'success',
-        text: `已创建未启用态每周体检任务 (${res.automationId})，请前往 Orca Automations 页面核对后手动开启。`,
-      })
-    }
-  } finally {
-    set(busy, false)
-  }
-}
-
 let statusRefreshInFlight = false
 
 async function refreshStatusOnly(): Promise<void> {
@@ -749,9 +700,7 @@ export default function Panel() {
     )
   }
 
-  const modeEnabled = Boolean(snap?.mode?.enabled)
   const wsName = snap?.focusedWorkspace?.name || '未聚焦工作区'
-  const wsHasPath = Boolean(snap?.focusedWorkspace?.path)
   const regressions = report?.diagnostics?.regressionAlerts?.length
     ? report.diagnostics.regressionAlerts
     : (snap?.skilloptSummary?.regressionAlerts || [])
@@ -794,8 +743,8 @@ export default function Panel() {
       <Row justify="between" align="center">
         <Row gap="xs" align="center">
           <Heading level={2}>Team Agent Router</Heading>
-          <Badge tone={modeEnabled ? 'success' : 'neutral'}>
-            {modeEnabled ? 'ON' : 'OFF'}
+          <Badge tone="neutral">
+            v{snap?.pluginVersion || '0.4.0'}
           </Badge>
           {regressions.length > 0 && (
             <Badge tone="danger">回归 {regressions.length}</Badge>
@@ -824,26 +773,10 @@ export default function Panel() {
 
       <Card
         title={wsName}
-        description={snap?.focusedWorkspace?.branch ? `分支: ${snap.focusedWorkspace.branch}` : '团队模式开启后，Orca 触发或派发的 prompt 可用 @namespace/slug 单轮点名'}
+        description={snap?.focusedWorkspace?.branch ? `分支: ${snap.focusedWorkspace.branch}` : 'Team Advisor & Skill Evolution Layer'}
       >
-        <Stack gap="sm">
-          <Switch
-            label={wsHasPath ? '本仓库常开团队模式' : '全局开启团队模式'}
-            checked={modeEnabled}
-            disabled={isBusy}
-            onChange={(checked) => void toggleTeamMode(wsHasPath ? 'workspace' : 'global', checked)}
-          />
-          {wsHasPath && (
-            <Switch
-              label="全局默认开启"
-              checked={Boolean(snap?.globalDefaultEnabled)}
-              disabled={isBusy}
-              onChange={(checked) => void toggleTeamMode('global', checked)}
-            />
-          )}
-        </Stack>
         <Text size="xs" muted>
-          团队模式门控作用于 Orca 触发或提交的 prompt（如工作区启动与路由派发），不拦截人工在终端内直接键入的 prompt。
+          默认工作区隔离：{snap?.defaultWorkspaceIsolation || 'current'}
         </Text>
       </Card>
 
@@ -1530,44 +1463,16 @@ export default function Panel() {
                 )}
               </Stack>
             </Card>
-
-            <Collapsible title="每周定时体检模板（Orca Automation）" description="默认停用态创建，人工审核后手动开启">
-              <Stack gap="sm">
-                <Row gap="xs">
-                  <Box grow>
-                    <Input
-                      label="Cron 表达式"
-                      value={read(weeklyCron)}
-                      onChange={(v) => set(weeklyCron, v)}
-                    />
-                  </Box>
-                  <Select
-                    label="执行 Agent"
-                    value={read(weeklyAgent)}
-                    options={buildAgentOptions(cat, read(weeklyAgent))}
-                    onChange={(v) => set(weeklyAgent, v)}
-                  />
-                </Row>
-                <Button
-                  variant="outline"
-                  icon="calendar"
-                  disabled={isBusy}
-                  onPress={() => void handleCreateWeeklyAutomation()}
-                >
-                  创建停用态每周体检任务
-                </Button>
-              </Stack>
-            </Collapsible>
           </Stack>
         </Tab>
 
         <Tab value="observe" label="状态与观测" icon="activity">
           <Stack gap="md">
-            <Card title="Worker 与 9 工具 MCP 运行态">
+            <Card title="Worker 运行态">
               <KeyValue
                 items={[
-                  { label: '插件版本', value: snap?.pluginVersion || '0.3.0' },
-                  { label: '团队模式', value: modeEnabled ? '已开启' : '未开启', tone: modeEnabled ? 'success' : 'neutral' },
+                  { label: '插件版本', value: snap?.pluginVersion || '0.4.0' },
+                  { label: '默认隔离策略', value: snap?.defaultWorkspaceIsolation || 'current' },
                   { label: '活跃角色数', value: snap?.catalogSummary?.totalMembers ?? 0 },
                   { label: '就绪 Agent', value: `${readyAgentCount} / ${totalAgentCount}` },
                   { label: 'Loopback IPC', value: snap?.ipcPort ? `127.0.0.1:${snap.ipcPort}` : '未启动', code: true },
