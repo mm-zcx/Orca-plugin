@@ -649,16 +649,18 @@ body {
   flex-shrink: 0;
 }
 
+/* 2-13b：文本域与输入框同一套（r8、1px --input、8px 12px、透明底 + shadow-xs） */
 .ms-textarea {
   width: 100%;
-  padding: var(--ms-space-6) var(--ms-space-8);
+  padding: var(--ms-space-8) var(--ms-space-12);
   border-radius: var(--ms-radius-sm);
-  border: 1px solid var(--ms-control-border, var(--ms-card-border));
-  background: var(--ms-bg);
+  border: 1px solid var(--input);
+  background: transparent;
   color: var(--ms-fg);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
   line-height: 1.5;
+  box-shadow: var(--ms-shadow-xs);
   resize: vertical;
 }
 

@@ -2,7 +2,7 @@
  * src/panel/shared/SplitDispatchButton.tsx —— Split Control `[▶ primary][▾]` 与 `#dropdown-layer` 钳制菜单（Spec §7.5 #3）
  *
  * 硬约束：
- *   - 两个物理独立的 `<button>`：`[▶ primary]` 与 `[▾]`，`gap: 4px`，`[▾]` 宽 `28px`、高 `28px`（`<380px`）/ `30px`（`>=380px`）；
+ *   - 两个物理独立的 `<button>`：`[▶ primary]` 与 `[▾]`，`gap: 0`（2-12d 两段相连），两段都 `28px` 高、`[▾]` 宽 `28px`；
  *   - `<= 359px` 容器宽度自动切换 `<= 4` 字短文案（纯 CSS `@container ms-shell`，零 JS 测量）；
  *   - 单击主按钮直接 Quick Dispatch（零弹窗）；`Shift+Click` 或右键主按钮直接进入 Confirm Dispatch；
  *   - `[▾]` 通过 Portal 挂载到顶层 `#dropdown-layer`（`position: fixed`，6px 视口留白动态钳制，空间不足向上翻转）；
@@ -10,6 +10,7 @@
  */
 import * as React from 'react'
 import { createPortal } from 'react-dom'
+import { Icon } from './icons.js'
 import type {
   DeliveryModeSetting,
   WorkRouteState,
@@ -575,7 +576,7 @@ export function SplitDispatchButton({
         }}
         onKeyDown={handleCaretKeyDown}
       >
-        <span aria-hidden="true">▾</span>
+        <Icon name="chevron-down" />
       </button>
 
       {open && portalTarget && createPortal(

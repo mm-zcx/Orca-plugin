@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { DARK_LINK_FG, LIGHT_LINK_FG, controlBorderAuditPass, darkLinkFgPass } from './ui-fit-gates.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(HERE, '..');
@@ -2475,7 +2476,19 @@ async function browserDriver() {
         }
         return bg;
       };
+      // 2-13d（UI-fit §2.4 例外 5）：控件边框不再要求 ≥ 3:1，改为断言可见边框色等于宿主令牌的计算值（--orca-border / --orca-input；选中态允许 --orca-ring）。
+      const probe = document.createElement('div');
+      probe.style.cssText = 'position:absolute;width:0;height:0;border-top-style:solid';
+      document.body.appendChild(probe);
+      const tokenColor = (name) => {
+        probe.style.borderTopColor = `var(${name})`;
+        return getComputedStyle(probe).borderTopColor;
+      };
+      const hostBorders = new Set(['--orca-border', '--orca-input'].map(tokenColor));
+      const ringColor = tokenColor('--orca-ring');
+      probe.remove();
       const sel = 'button, input, textarea, select, [role="radio"], .ms-split-caret, .ms-pixel-badge, .ms-pixel-chip, .ms-wr-pill, .ms-sync-badge, .orca-choice, .orca-chip, .ms-onb-badge';
+      const sides = ['Top', 'Right', 'Bottom', 'Left'];
       const seen = new Set();
       const failing = [];
       let checked = 0;
@@ -2488,25 +2501,25 @@ async function browserDriver() {
         if (rect.width < 2 || rect.height < 2) continue;
         const cs = getComputedStyle(el);
         if (cs.visibility === 'hidden' || Number(cs.opacity) < 0.95) continue;
-        const isTab = el.getAttribute('role') === 'tab';
-        const bw = isTab ? parseFloat(cs.borderBottomWidth) : parseFloat(cs.borderTopWidth);
-        const bs = isTab ? cs.borderBottomStyle : cs.borderTopStyle;
-        const bcStr = isTab ? cs.borderBottomColor : cs.borderTopColor;
-        if (!bw || bw <= 0 || bs === 'none') continue;
+        const side = sides.find((s) => parseFloat(cs[`border${s}Width`]) > 0 && cs[`border${s}Style`] !== 'none');
+        if (!side) continue;
+        const bcStr = cs[`border${side}Color`];
         const bc = parse(bcStr);
         if (bc[3] < 0.05) continue;
+        const selected = el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-pressed') === 'true' || el.classList.contains('is-selected');
+        const allowed = hostBorders.has(bcStr) || (selected && bcStr === ringColor);
         const parentBg = bgOf(el.parentElement || el);
         const effectiveBorder = bc[3] < 0.999 ? over(bc, parentBg) : bc;
         const r = ratio(effectiveBorder, parentBg);
         const label = `${el.tagName.toLowerCase()}${typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.') : ''}${el.dataset.testid ? `[${el.dataset.testid}]` : ''}`;
-        const key = `${label}|${hex(effectiveBorder)}|${hex(parentBg)}`;
+        const key = `${label}|${bcStr}`;
         if (seen.has(key)) continue;
         seen.add(key);
         checked += 1;
         if (r < minRatio) minRatio = r;
-        if (r < 3.0) failing.push({ element: label, border: hex(effectiveBorder), bg: hex(parentBg), ratio: r });
+        if (!allowed) failing.push({ element: label, border: bcStr, bg: hex(parentBg), ratio: r, expected: [...hostBorders] });
       }
-      return { checked, minRatio: checked ? minRatio : null, failing };
+      return { checked, minRatio: checked ? minRatio : null, hostBorders: [...hostBorders], failing };
     };
 
     const darkLinkAudit = () => {
@@ -3397,37 +3410,22 @@ function evaluateGates(harness, browserOut) {
     tw,
   );
 
-  // 12. Issue #22: Narrow-pane & Accessibility Closure Gates
+  // 12. Issue #22 → UI-fit 2-13d: Narrow-pane & Accessibility Closure Gates（纯函数在 ./ui-fit-gates.mjs）
   const na = out.narrowA11y ?? {};
-  const bAudits = Array.isArray(na.borderAudits) ? na.borderAudits : [];
-  const borderFailing = bAudits.flatMap((a) => (a.failing || []).map((f) => ({ theme: a.theme, surface: a.surface, ...f })));
-  const borderThemes = new Set(bAudits.filter((a) => a.checked > 0).map((a) => a.theme));
+  const borderGate = controlBorderAuditPass(na.borderAudits);
   gate(
     'control-border-contrast',
-    '#22 交互控件边框对比度（WCAG 2.1 SC 1.4.11）：亮/暗主题下全部按钮、输入框、文本域、选择器、单选卡、caret 与中性徽章边框 ≥ 3.0:1',
-    bAudits.length >= 10 && borderThemes.has('light') && borderThemes.has('dark') && borderFailing.length === 0,
-    {
-      audits: bAudits.map((a) => ({ theme: a.theme, surface: a.surface, checked: a.checked, minRatio: a.minRatio, failingCount: (a.failing || []).length })),
-      failing: borderFailing,
-    },
+    '#22 → UI-fit 2-13d 交互控件边框随宿主：亮/暗主题下被审控件（按钮、输入框、文本域、选择器、单选卡、caret、徽章）的可见边框色等于 --orca-border / --orca-input 的计算值（选中态允许 --orca-ring），不再要求 ≥ 3:1',
+    borderGate.pass,
+    { audits: borderGate.audits, failing: borderGate.failing },
   );
 
-  const dlDemand = na.darkLinkDemand ?? {};
-  const dlQs = na.darkLinkQuickSkill ?? {};
-  const dlForbidden = [...(dlDemand.forbidden || []), ...(dlQs.forbidden || [])];
-  const dlLow = [...(dlDemand.lowContrast || []), ...(dlQs.lowContrast || [])];
+  const darkLinkGate = darkLinkFgPass(na);
   gate(
     'dark-link-fg',
-    '#22 暗色链接与斜杠命令前景：零使用 #1f6feb 作文字色、全部使用 --ms-link-fg (#79c0ff) 且对比度 ≥ 4.5:1',
-    Boolean(
-      na.lightLinkToken === '#0969da'
-      && dlDemand.linkToken === '#79c0ff'
-      && (dlDemand.count ?? 0) >= 3
-      && (dlQs.count ?? 0) >= 27
-      && dlForbidden.length === 0
-      && dlLow.length === 0,
-    ),
-    { lightLinkToken: na.lightLinkToken, darkDemand: dlDemand, darkQuickSkill: { linkToken: dlQs.linkToken, count: dlQs.count, forbidden: dlQs.forbidden, lowContrast: dlQs.lowContrast, samples: dlQs.samples } },
+    `#22 暗色链接与斜杠命令前景：零使用 #1f6feb 作文字色、亮主题 --ms-link-fg ${LIGHT_LINK_FG}、暗主题 ${DARK_LINK_FG} 且对比度 ≥ 4.5:1`,
+    darkLinkGate.pass,
+    { lightLinkToken: darkLinkGate.lightLinkToken, darkDemand: darkLinkGate.darkDemand, darkQuickSkill: darkLinkGate.darkQuickSkill },
   );
 
   const sCta = na.skillsCta ?? {};

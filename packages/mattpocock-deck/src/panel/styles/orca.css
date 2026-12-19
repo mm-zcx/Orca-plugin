@@ -317,18 +317,20 @@
   overflow-wrap: anywhere;
 }
 
+/* 2-13a：输入框套宿主 Input（紧凑 32）：r8、px12、1px --input、透明底 + shadow-xs */
 .orca-input {
   display: block;
   width: 100%;
   min-width: 0;
-  height: 26px;
-  padding: 0 var(--ms-space-8);
-  border: 1px solid var(--ms-control-border);
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
+  border: 1px solid var(--input);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg);
+  background: transparent;
   color: var(--ms-fg);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
+  box-shadow: var(--ms-shadow-xs);
   text-overflow: ellipsis;
 }
 
@@ -424,15 +426,16 @@
   min-width: 0;
 }
 
+/* 2-13b：文本域 r8、1px --input、8px 12px；代码内容保持等宽 */
 .orca-highlight-layer,
 .orca-highlight-input {
   display: block;
   margin: 0;
-  padding: var(--ms-space-8) var(--ms-space-10);
-  border: 1px solid var(--ms-control-border);
+  padding: var(--ms-space-8) var(--ms-space-12);
+  border: 1px solid var(--input);
   border-radius: var(--ms-radius-sm);
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -702,42 +705,58 @@
 }
 
 /* ── 6b. Split Control [▶ primary][▾] + #dropdown-layer + Disciplined Toast (Spec §7.5 #3 & #5) ─ */
+/* 2-12d：两段相连（gap 0）、同底、无边框、无分隔线；工具条档 28；▾ 是 Lucide chevron-down（icons.tsx） */
 .ms-split-actions {
   display: inline-flex;
   align-items: stretch;
-  gap: 4px;
+  gap: 0;
   flex-shrink: 0;
   max-width: 100%;
 }
 
 .ms-btn.ms-split-primary {
-  height: 28px;
-  min-height: 28px;
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
   padding: 0 10px;
-  font-size: var(--ms-text-sm);
-  gap: 4px;
+  border-radius: var(--ms-radius-sm) 0 0 var(--ms-radius-sm);
+  font-size: var(--ms-text-control);
+  font-weight: 500;
+  gap: var(--ms-space-4);
 }
 
 .ms-btn.ms-split-caret {
-  width: 28px;
-  min-width: 28px;
-  height: 28px;
-  min-height: 28px;
+  width: var(--ms-control-h-sm);
+  min-width: var(--ms-control-h-sm);
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
   padding: 0;
-  border-color: var(--ms-control-border);
-  background: var(--ms-card);
-  color: var(--ms-fg);
-  font-size: var(--ms-text-sm);
+  border: 1px solid transparent;
+  border-radius: 0 var(--ms-radius-sm) var(--ms-radius-sm) 0;
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
+  font-size: var(--ms-text-control);
 }
 
 .ms-btn.ms-split-caret:hover:not(:disabled) {
-  background: var(--ms-accent);
-  color: var(--ms-accent-fg);
+  opacity: 0.9;
 }
 
-.ms-split-icon {
-  font-size: 10px;
-  line-height: 1;
+.ms-btn.ms-split-primary.is-outline,
+.ms-btn.ms-split-caret.is-outline {
+  border: 1px solid var(--orca-border);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  box-shadow: var(--ms-shadow-xs);
+}
+
+.ms-btn.ms-split-caret.is-outline {
+  margin-left: -1px;
+}
+
+.ms-btn.ms-split-primary.is-outline:hover:not(:disabled),
+.ms-btn.ms-split-caret.is-outline:hover:not(:disabled) {
+  opacity: 1;
+  background: var(--orca-accent);
 }
 
 .ms-dot {
@@ -930,10 +949,13 @@
   gap: 5px;
 }
 
+/* 2-12c：小号钮也是工具条档 28（2.4 例外 2），全矩阵没有 < 28 的文字钮 */
 .ms-btn.is-sm {
-  height: 24px;
-  padding: 0 8px;
-  font-size: var(--ms-text-xs);
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+  padding: 0 var(--ms-space-8);
+  font-size: var(--ms-text-control);
+  font-weight: 500;
 }
 
 .ms-btn.ms-skill-trigger-btn {
@@ -945,15 +967,6 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-@container ms-shell (min-width: 380px) {
-  .ms-btn.ms-split-primary,
-  .ms-btn.ms-split-caret,
-  .ms-btn.ms-skill-trigger-btn {
-    height: 30px;
-    min-height: 30px;
-  }
 }
 
 @container ms-shell (max-width: 399px) {
@@ -1975,14 +1988,15 @@
   width: 100%;
   min-width: 0;
   min-height: 66px;
-  padding: 7px 8px;
-  border: 1px solid var(--ms-control-border);
+  padding: var(--ms-space-8) var(--ms-space-12);
+  border: 1px solid var(--input);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg);
+  background: transparent;
   color: var(--ms-fg);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
   line-height: 1.5;
+  box-shadow: var(--ms-shadow-xs);
   resize: none;
   overflow: hidden;
 }
@@ -2053,7 +2067,6 @@
   width: 100%;
   flex: none;
   min-width: 0;
-  border-color: var(--ms-control-border);
 }
 
 .ms-quick-skill-list {
@@ -2119,22 +2132,49 @@
 }
 
 /* ── 12. v0.3 WorkRoute Subtabs, Chat T3c Reply, Orchestration Console & Checks Linkage ── */
+/* 2-11c：WorkRoute 子页签套宿主分段控件（TSX 换 .ms-segmented-group 在切片 3，这里先把 .ms-btn 实心用法盖掉） */
 .ms-wr-subtabs {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: var(--ms-space-2);
+  height: var(--ms-control-h-sm);
+  padding: 3px;
+  border-radius: var(--ms-radius-lg);
+  background: var(--orca-muted);
 }
 
-.ms-wr-subtab {
+.ms-wr-subtabs .ms-btn.ms-wr-subtab {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: var(--ms-space-4);
+  height: 22px;
   min-width: 0;
+  padding: var(--ms-space-4) var(--ms-space-8);
+  border: 1px solid transparent;
+  border-radius: var(--ms-radius-sm);
+  background: transparent;
+  color: var(--orca-muted-foreground);
+  font-size: var(--ms-text-control);
+  font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ms-wr-subtabs .ms-btn.ms-wr-subtab:hover {
+  color: var(--orca-foreground);
+  background: color-mix(in srgb, var(--orca-background) 50%, transparent);
+}
+
+.ms-wr-subtabs .ms-btn.ms-wr-subtab.is-primary {
+  border-color: var(--orca-border);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  font-weight: 500;
+  opacity: 1;
 }
 
 .ms-wr-dot {
