@@ -615,7 +615,7 @@ export function SplitDispatchButton({
                     </span>
                   )}
                 </span>
-                {entry.checked && <span className="ms-dropdown-check" aria-hidden="true">✓</span>}
+                {entry.checked && <span className="ms-dropdown-check" aria-hidden="true"><Icon name="check" /></span>}
               </button>
             </React.Fragment>
           ))}

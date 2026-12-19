@@ -706,42 +706,49 @@ body {
   color: var(--ms-fg);
 }
 
+/* 2-17a：卡片「···」菜单与下拉菜单同一套（r8、1px --orca-border、popover 95% + blur + shadow-floating；项 32 / 6px 8px） */
 .ms-more-popover {
   position: absolute;
   top: calc(100% + var(--ms-space-4));
   right: 0;
   z-index: 80;
   min-width: 132px;
-  padding: var(--ms-space-4);
-  border-radius: var(--ms-radius-md);
-  border: 1px solid var(--ms-control-border, var(--ms-card-border));
-  background: var(--ms-card);
-  color: var(--ms-card-fg);
-  box-shadow: var(--ms-shadow-md);
+  padding: var(--ms-space-4) 0;
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid var(--orca-border);
+  background: color-mix(in srgb, var(--orca-popover) 95%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--orca-popover-foreground);
+  box-shadow: var(--ms-shadow-floating);
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-2);
 }
 
 .ms-more-item {
   display: flex;
   align-items: center;
   width: 100%;
+  min-height: var(--ms-control-h);
   padding: var(--ms-space-6) var(--ms-space-8);
   border: none;
-  border-radius: var(--ms-radius-xs);
+  border-radius: var(--ms-radius-sm);
   background: transparent;
-  color: var(--ms-fg);
+  color: var(--orca-foreground);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms ease;
+  transition: background-color var(--ms-motion);
 }
 
 .ms-more-item:hover:not(:disabled) {
-  background: var(--ms-interactive-hover);
+  background: rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme="dark"] .ms-more-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .ms-more-item:disabled {

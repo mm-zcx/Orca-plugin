@@ -10,6 +10,8 @@
  */
 
 import * as React from 'react'
+import { Callout } from '../shared/Callout.js'
+import { Icon } from '../shared/icons.js'
 
 import type {
   OnboardingCoreCheckItem,
@@ -548,7 +550,8 @@ export function OnboardingCard({
               disabled={busy}
               onClick={() => void handleLaunchNewSession()}
             >
-              {isZh ? '▶ 新开智能体会话' : '▶ New agent session'}
+              <Icon name="play" />
+              {isZh ? '新开智能体会话' : 'New agent session'}
             </button>
             <button
               type="button"
@@ -797,15 +800,16 @@ export function OnboardingCard({
               disabled={busy}
               onClick={() => void handleDispatchInit()}
             >
+              <Icon name="play" />
               <span className="ms-onb-long-cta">
                 {state.tracker.partial
-                  ? (isZh ? '▶ 补齐工作区配置' : '▶ Complete workspace config')
-                  : (isZh ? '▶ 一键初始化工作区' : '▶ Initialize workspace')}
+                  ? (isZh ? '补齐工作区配置' : 'Complete workspace config')
+                  : (isZh ? '一键初始化工作区' : 'Initialize workspace')}
               </span>
               <span className="ms-onb-short-cta">
                 {state.tracker.partial
-                  ? (isZh ? '▶ 补齐配置' : '▶ Complete')
-                  : (isZh ? '▶ 一键初始化' : '▶ Init')}
+                  ? (isZh ? '补齐配置' : 'Complete')
+                  : (isZh ? '一键初始化' : 'Init')}
               </span>
             </button>
             <button
@@ -827,25 +831,24 @@ export function OnboardingCard({
         <div className="ms-onb-body" data-testid="onb-stage-4">
           <div className="ms-onb-check-list">
             {state.checks.failingItems.slice(0, 3).map((item) => (
-              <div
+              <Callout
                 key={item.id}
+                tone="danger"
                 className="ms-onb-check-row"
-                data-testid={`onb-check-${item.id}`}
-              >
-                <div className="ms-onb-check-info">
-                  <span className="ms-onb-badge is-danger">{isZh ? '失败' : 'Fail'}</span>
-                  <span className="ms-onb-check-title" title={item.detail || item.title}>{item.title}</span>
-                </div>
-                <button
-                  type="button"
-                  className="ms-btn ms-onb-sm"
-                  data-testid={`onb-check-fix-${item.id}`}
-                  disabled={busy}
-                  onClick={() => void handleCoreCheckFix(item)}
-                >
-                  {fixButtonLabel(item, isZh)}
-                </button>
-              </div>
+                testId={`onb-check-${item.id}`}
+                title={<span className="ms-onb-check-title" title={item.detail || item.title}>{item.title}</span>}
+                actions={(
+                  <button
+                    type="button"
+                    className="ms-btn is-outline ms-onb-sm"
+                    data-testid={`onb-check-fix-${item.id}`}
+                    disabled={busy}
+                    onClick={() => void handleCoreCheckFix(item)}
+                  >
+                    {fixButtonLabel(item, isZh)}
+                  </button>
+                )}
+              />
             ))}
           </div>
           <div className="ms-onb-meta-row">

@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react'
+import { Icon } from '../shared/icons.js'
 
 import { SKILLS, type MattSkillImportance } from '../../shared/matt-skills.js'
 import type { LocaleCode } from '../state/shared-prefs.js'
@@ -132,12 +133,13 @@ export function QuickSkillFloat({
           </h2>
           <button
             type="button"
-            className="ms-btn is-sm"
+            className="ms-btn is-ghost is-icon is-sm"
             data-testid="quick-skill-close-btn"
-            aria-label={isZh ? '关闭技能速选' : 'Close Quick Skill Picker'}
+            aria-label={isZh ? '关闭' : 'Close'}
+            title={isZh ? '关闭 (Esc)' : 'Close (Esc)'}
             onClick={onClose}
           >
-            {isZh ? '关闭 (Esc)' : 'Close (Esc)'}
+            <Icon name="x" />
           </button>
         </div>
 

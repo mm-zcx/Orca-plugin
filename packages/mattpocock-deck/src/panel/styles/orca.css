@@ -199,8 +199,13 @@
   border-bottom: 1px solid var(--ms-border);
 }
 
-.orca-subview-back {
-  font-weight: 500;
+/* 2-17c：返回钮是 IconButton 24（Lucide arrow-left，TSX 在 delivery-modal.tsx）；这里只兜住尺寸 */
+.ms-btn.orca-subview-back.is-icon {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
 }
 
 .orca-subview-title,
@@ -277,6 +282,14 @@
   margin-left: var(--ms-space-6);
 }
 
+/* 2-17c：Confirm Dispatch 表单是唯一 36 档（例外 2）：动作条里的按钮 36、px12 */
+.orca-subview[data-orca-step] .orca-subview-actions .ms-btn {
+  height: var(--ms-control-h-lg);
+  min-height: var(--ms-control-h-lg);
+  padding: 0 var(--ms-space-12);
+  font-size: var(--ms-text-control);
+}
+
 .orca-subview-actions > :first-child {
   margin-left: 0;
 }
@@ -347,16 +360,16 @@
   column-gap: var(--ms-space-6);
   row-gap: var(--ms-space-2);
   padding: var(--ms-space-8) var(--ms-space-10);
-  border: 1px solid var(--ms-control-border);
+  border: 1px solid var(--orca-border);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg);
-  color: var(--ms-fg);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
   cursor: pointer;
 }
 
 .orca-choice.is-selected {
-  border-color: var(--ms-primary);
-  background: var(--ms-secondary);
+  border-color: var(--orca-ring);
+  background: var(--orca-accent);
 }
 
 .orca-choice:has(input:disabled) {
@@ -366,7 +379,7 @@
 
 .orca-choice input[type="radio"] {
   margin: 2px 0 0;
-  accent-color: var(--ms-primary);
+  accent-color: var(--orca-primary);
 }
 
 .orca-choice-title {
@@ -380,11 +393,12 @@
 
 .orca-choice-tag {
   padding: 0 var(--ms-space-6);
-  border: 1px solid var(--ms-control-border);
+  border: 1px solid transparent;
   border-radius: var(--ms-radius-pill);
   font-size: var(--ms-text-xs);
   font-weight: 400;
-  color: var(--ms-muted-fg);
+  color: var(--orca-secondary-foreground);
+  background: var(--orca-secondary);
 }
 
 .orca-choice-desc {
@@ -414,10 +428,44 @@
   cursor: pointer;
 }
 
+/* 2-17c：复选框自绘（宿主 Checkbox 16：r4、1px --input、选中 --orca-primary + check） */
 .orca-check input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
   margin: 0;
-  accent-color: var(--ms-primary);
+  border: 1px solid var(--input);
+  border-radius: var(--ms-radius-xs);
+  background: transparent;
   flex-shrink: 0;
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+}
+
+.orca-check input[type="checkbox"]::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background-color: var(--orca-primary-foreground);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: 0;
+}
+
+.orca-check input[type="checkbox"]:checked {
+  border-color: var(--orca-primary);
+  background: var(--orca-primary);
+}
+
+.orca-check input[type="checkbox"]:checked::before {
+  opacity: 1;
+}
+
+.orca-check input[type="checkbox"]:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--orca-ring) 50%, transparent);
+  outline-offset: 0;
 }
 
 /* Editable prompt with 【slot】 highlighting: a <pre> sits behind a transparent-text textarea. */
@@ -827,6 +875,7 @@
   z-index: 70;
 }
 
+/* 2-17a：菜单套宿主 DropdownMenu——容器 r8、4px 0、1px --orca-border、popover 95% + blur 8 + shadow-floating；项 32 / 6px 8px / r8 */
 .ms-dropdown-menu {
   position: fixed;
   z-index: 70;
@@ -836,27 +885,29 @@
   width: max-content;
   min-width: 196px;
   max-width: min(256px, calc(100vw - 12px));
-  padding: 4px;
-  border: 1px solid var(--ms-control-border);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-popover);
-  color: var(--ms-popover-fg);
-  box-shadow: var(--ms-shadow-md);
+  padding: var(--ms-space-4) 0;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--ms-radius-sm);
+  background: color-mix(in srgb, var(--orca-popover) 95%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--orca-popover-foreground);
+  box-shadow: var(--ms-shadow-floating);
 }
 
 .ms-dropdown-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  min-height: 30px;
-  padding: 4px 8px;
+  gap: var(--ms-space-8);
+  min-height: var(--ms-control-h);
+  padding: var(--ms-space-6) var(--ms-space-8);
   border: 0;
-  border-radius: var(--ms-radius-xs);
+  border-radius: var(--ms-radius-sm);
   background: transparent;
-  color: var(--ms-popover-fg);
+  color: var(--orca-foreground);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
@@ -864,8 +915,13 @@
 
 .ms-dropdown-item:hover:not(:disabled),
 .ms-dropdown-item:focus-visible {
-  background: var(--ms-accent);
-  color: var(--ms-accent-fg);
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--orca-foreground);
+}
+
+:root[data-theme="dark"] .ms-dropdown-item:hover:not(:disabled),
+:root[data-theme="dark"] .ms-dropdown-item:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .ms-dropdown-item:disabled {
@@ -875,13 +931,13 @@
 
 .ms-dropdown-sep {
   height: 1px;
-  margin: 4px 0;
-  background: var(--ms-border);
+  margin: var(--ms-space-4) var(--ms-space-8);
+  background: var(--orca-border);
 }
 
 .ms-dropdown-check {
-  color: var(--ms-link-fg);
-  font-weight: 600;
+  display: inline-flex;
+  color: var(--orca-foreground);
   flex-shrink: 0;
 }
 
@@ -895,7 +951,7 @@
 
 .ms-dropdown-sub {
   font-family: var(--ms-font-mono);
-  font-size: 10px;
+  font-size: var(--ms-text-xs);
   line-height: 1.3;
   color: var(--ms-muted-fg);
   overflow: hidden;
@@ -998,7 +1054,15 @@
   min-height: var(--ms-control-h-sm);
   padding: 0 var(--ms-space-8);
   font-size: var(--ms-text-control);
-  font-weight: 400;
+  font-weight: 500;
+}
+
+/* 图标小钮（× 关闭）按 §8.3 第 4 行是 24×24 */
+.ms-btn.is-icon.is-sm {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
 }
 
 .ms-btn.ms-skill-trigger-btn {
@@ -1536,7 +1600,7 @@
 }
 
 .ms-onb-neutral-text {
-  font-size: 12px;
+  font-size: var(--ms-text-xs);
   color: var(--ms-secondary-fg);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1569,19 +1633,17 @@
   gap: 4px;
 }
 
+/* 2-17e：进度条去绿——未到 muted，已过与当前都是 --orca-primary */
 .ms-onb-seg {
   display: block;
   height: 4px;
   border-radius: 999px;
-  background: var(--ms-border);
+  background: var(--orca-muted);
 }
 
-.ms-onb-seg.is-done {
-  background: var(--ms-success-accent);
-}
-
+.ms-onb-seg.is-done,
 .ms-onb-seg.is-current {
-  background: var(--ms-primary);
+  background: var(--orca-primary);
 }
 
 .ms-onb-body {
@@ -1601,14 +1663,14 @@
 }
 
 .ms-onb-desc {
-  font-size: 11.5px;
+  font-size: var(--ms-text-xs);
   line-height: 1.35;
   color: var(--ms-secondary-fg);
   min-width: 0;
 }
 
 .ms-onb-hint {
-  font-size: 11px;
+  font-size: var(--ms-text-xs);
   line-height: 1.3;
   color: var(--ms-muted-fg);
   min-width: 0;
@@ -1622,14 +1684,22 @@
   min-width: 0;
 }
 
+/* 2-17e：引导卡里的按钮都是工具条档 28（2-12c）；实心主钮之外的默认钮不加边 */
 .ms-onb-sm {
-  height: 24px;
-  padding: 0 7px;
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+  padding: 0 var(--ms-space-8);
   font-size: var(--ms-text-control);
 }
 
-.ms-onboarding .ms-btn:not(.is-primary):not(.is-ghost) {
-  border-color: var(--ms-control-border);
+.ms-onboarding .ms-btn.ms-onb-sm:not(.is-primary):not(.is-ghost):not(.is-outline):not(.is-icon) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ms-onboarding .ms-btn.ms-onb-sm:not(.is-primary):not(.is-ghost):not(.is-outline):not(.is-icon):hover:not(:disabled) {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
 }
 
 .ms-onb-opts {
@@ -1640,66 +1710,71 @@
   min-width: 0;
 }
 
+/* 2-17e：语言选择与选择器套宿主分段控件 / Input（紧凑 32） */
 .ms-onb-select {
   flex: 1 1 120px;
   min-width: 0;
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 5px;
-  border: 1px solid var(--ms-control-border);
-  background: var(--ms-bg);
-  color: var(--ms-fg);
-  font-size: 11px;
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid var(--input);
+  background: transparent;
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-control);
+  box-shadow: var(--ms-shadow-xs);
 }
 
 .ms-onb-lang-seg {
   display: inline-flex;
-  border: 1px solid var(--ms-control-border);
-  border-radius: 5px;
+  height: var(--ms-control-h-sm);
+  padding: 3px;
+  gap: var(--ms-space-2);
+  border: 0;
+  border-radius: var(--ms-radius-lg);
   overflow: hidden;
-  background: var(--ms-bg);
+  background: var(--orca-muted);
   flex-shrink: 0;
 }
 
 .ms-onb-lang-btn {
   height: 22px;
-  padding: 0 7px;
-  border: 0;
+  padding: 0 var(--ms-space-8);
+  border: 1px solid transparent;
+  border-radius: var(--ms-radius-sm);
   background: transparent;
-  color: var(--ms-secondary-fg);
-  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  font-size: var(--ms-text-control);
   font-weight: 500;
   cursor: pointer;
 }
 
 .ms-onb-lang-btn.is-active {
-  background: var(--ms-accent);
-  color: var(--ms-accent-fg);
-  font-weight: 600;
+  background: var(--orca-background);
+  border-color: var(--orca-border);
+  color: var(--orca-foreground);
 }
 
+/* 2-17e：成功/失败提示改 Callout 形（语义色只在 1px 边 50%，底 --orca-secondary） */
 .ms-onb-callout-success {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 6px 8px;
-  border: 1px solid var(--ms-success-border);
-  border-radius: 6px;
-  background: var(--ms-success-bg);
-  color: var(--ms-success-fg);
-}
-
-.ms-onb-callout-success .ms-onb-desc {
-  color: var(--ms-success-fg);
+  gap: var(--ms-space-6);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid color-mix(in srgb, var(--ms-success) 50%, transparent);
+  border-radius: var(--ms-radius-sm);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-xs);
+  line-height: 16px;
 }
 
 .ms-onb-err {
-  padding: 4px 7px;
-  border-radius: 5px;
-  border: 1px solid var(--ms-danger-border);
-  background: var(--ms-danger-bg);
-  color: var(--ms-danger-fg);
-  font-size: 11px;
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--ms-danger) 50%, transparent);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-xs);
 }
 
 .ms-onb-conflict {
@@ -1713,12 +1788,12 @@
   margin: 0;
   padding: 4px 8px;
   list-style: none;
-  border-radius: 4px;
-  border: 1px solid var(--ms-border);
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid var(--orca-border);
   background: var(--ms-bg);
   color: var(--ms-fg);
   font-family: var(--ms-font-mono);
-  font-size: 11px;
+  font-size: var(--ms-text-xs);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1732,12 +1807,13 @@
 }
 
 .ms-backend-card {
+  font-family: inherit;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
   padding: 4px 6px;
-  border: 1px solid var(--ms-control-border);
+  border: 1px solid var(--orca-border);
   border-radius: 6px;
   background: var(--ms-bg);
   color: var(--ms-fg);
@@ -1767,39 +1843,37 @@
   max-width: 100%;
 }
 
+/* 2-17e：徽章套宿主 Badge（22、0 8px、12/500、透明边、--orca-secondary 底），类型色只在 6 px 点 */
 .ms-onb-badge {
+  font-family: inherit;
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 5px;
+  gap: var(--ms-space-6);
+  height: 22px;
+  padding: 0 var(--ms-space-8);
   border-radius: 999px;
-  border: 1px solid var(--ms-control-border);
-  background: var(--ms-secondary);
-  color: var(--ms-secondary-fg);
-  font-size: 10.5px;
+  border: 1px solid transparent;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
+  font-size: var(--ms-text-xs);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
-.ms-onb-badge.is-success {
-  border-color: var(--ms-success-border);
-  background: var(--ms-success-bg);
-  color: var(--ms-success-fg);
+.ms-onb-badge.is-success::before,
+.ms-onb-badge.is-warning::before,
+.ms-onb-badge.is-danger::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ms-success);
 }
 
-.ms-onb-badge.is-warning {
-  border-color: var(--ms-warning-border);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
-}
-
-.ms-onb-badge.is-danger {
-  border-color: var(--ms-danger-border);
-  background: var(--ms-danger-bg);
-  color: var(--ms-danger-fg);
-}
+.ms-onb-badge.is-warning::before { background: var(--ms-warning-accent); }
+.ms-onb-badge.is-danger::before { background: var(--orca-destructive); }
 
 /* Stage 4: failing-only core check rows (<= 3 rows) */
 .ms-onb-check-list {
@@ -1809,15 +1883,9 @@
   min-width: 0;
 }
 
-.ms-onb-check-row {
-  display: flex;
+/* 2-17e：阶段 4 失败项是 danger Callout（边、底、图标由 .ms-callout 给），这里只排右侧按钮 */
+.ms-onb-check-row.ms-callout {
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 3px 6px;
-  border: 1px solid var(--ms-border);
-  border-radius: 6px;
-  background: var(--ms-bg);
   min-width: 0;
 }
 
@@ -1830,7 +1898,7 @@
 }
 
 .ms-onb-check-title {
-  font-size: 11.5px;
+  font-size: var(--ms-text-xs);
   color: var(--ms-fg);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2117,33 +2185,37 @@
   min-width: 0;
 }
 
+/* 2-17d：速选列表是菜单行（无边框、min 32、6px 8px、r8、hover/激活 --orca-accent），不是卡片 */
 .ms-quick-skill-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   min-width: 0;
 }
 
 .ms-quick-skill-item {
+  font-family: inherit;
   display: flex;
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--ms-control-border);
+  min-height: var(--ms-control-h);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 0;
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-card);
-  color: var(--ms-fg);
+  background: transparent;
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-control);
   text-align: left;
   cursor: pointer;
   min-width: 0;
   height: auto;
+  transition: background-color var(--ms-motion);
 }
 
 .ms-quick-skill-item:hover,
 .ms-quick-skill-item.is-active {
-  border-color: var(--ms-primary);
-  background: var(--ms-secondary);
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
 }
 
 .ms-quick-skill-item-top {
@@ -2155,8 +2227,8 @@
 
 .ms-quick-skill-cmd {
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-text-sm);
-  font-weight: 600;
+  font-size: var(--ms-text-control);
+  font-weight: 500;
   color: var(--ms-link-fg);
   overflow-wrap: anywhere;
 }
