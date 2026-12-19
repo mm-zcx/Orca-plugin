@@ -212,5 +212,17 @@ The human-approved evolution loop that turns SkillLens content-defect findings i
 _Avoid_: 自动改写, 提示词自优化, 热更新
 
 **Skill Overlay (技能覆写层)**:
-A reversible, auditable revision applied by SkillOpt to a Role Persona override or a skill in the Canonical Skill Root, with provenance and backups stored in plugin-private state so host and sibling-plugin skill manifests remain intact.
+A reversible, auditable revision applied by SkillOpt to a Role Persona override, a workspace-scoped skill, or a TAR-owned skill in the Canonical Skill Root, with provenance and backups stored exclusively in plugin-private state so host and sibling-plugin skill manifests remain untouched.
 _Avoid_: 补丁文件, 技能热补丁, 原地覆盖
+
+**Observation Coverage (观测覆盖面)**:
+The explicit breakdown of which Orca execution surfaces (Orchestration Runs, local hooked tools, session token history, and unobservable free Chat or remote sessions) contributed evidence to a SkillLens diagnostic pass, so unobserved gaps are never mistaken for healthy behavior.
+_Avoid_: 采集率, 埋点完整度, 日志覆盖
+
+**Post-Adopt Baseline (采纳后基线)**:
+The observational health snapshot frozen when a person adopts a SkillOpt proposal, used over the following observation window to detect performance or cost regressions against the same model before recommending rollback.
+_Avoid_: 回归基线, 历史快照, 旧指标
+
+**Staged Proposal (暂存提案)**:
+A validated, human-reviewable SkillOpt revision candidate that has passed all deterministic and blind-judge gates and waits for explicit panel approval before touching any skill or Role Persona file.
+_Avoid_: 草稿补丁, 自动建议, 待生效修改
