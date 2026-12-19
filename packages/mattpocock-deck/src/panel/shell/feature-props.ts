@@ -7,6 +7,7 @@
  */
 
 import type {
+  AgentCatalogData,
   FocusOutcome,
   LaunchSurfaceSetting,
   OnboardingStateData,
@@ -71,6 +72,8 @@ export interface DeliverPromptOptions {
   readonly baseBranch?: string
   /** 用户经 inline alertdialog 确认跳过未决 setup 脚本后传入 `'skip'`。 */
   readonly setup?: 'skip'
+  /** 单次派发指定 Agent（不修改全局默认或工作区覆写，AG-04b）。 */
+  readonly agent?: string
   /** 远程工单 URL（用于 Ticket Worktree 创建时顺手挂接 `--reference`；本地 Markdown 无远程 URL 不传）。 */
   readonly issueUrl?: string
 }
@@ -116,4 +119,10 @@ export interface FeatureTabProps {
   readonly worktreeMeta?: DeliverWorktreeMeta | null
   /** 显式触发 Ticket Worktree（创建、同票直跳、另建副本、setup alertdialog、孤儿 Toast 恢复）。 */
   readonly onTicketWorktree?: (input: TicketWorktreeActionInput) => Promise<PromptDeliveryOutcome>
+  /** 本机已安装 Agent 目录与当前生效来源（AG-02 / AG-04）。 */
+  readonly agentCatalog?: AgentCatalogData | null
+  /** 更新 Orca 宿主插件全局默认 Agent（调 `deck.agents.setDefault`）。 */
+  readonly onSetDefaultAgent?: (agent: string) => Promise<boolean>
+  /** 手动刷新本机 Agent 目录与生效来源。 */
+  readonly onRefreshAgentCatalog?: () => Promise<AgentCatalogData | null>
 }

@@ -97,6 +97,8 @@ export function SettingsFeature(props: FeatureTabProps) {
           prefs={prefs}
           busyKey={ctrl.busyPrefKey}
           refreshing={ctrl.refreshingPrefs}
+          agentCatalog={props.agentCatalog}
+          onSetDefaultAgent={props.onSetDefaultAgent}
           workspaceOverride={props.workspaceOverride}
           onResetWorkspaceOverride={props.onResetWorkspaceOverride}
           onReopenOnboarding={props.onReopenOnboarding}

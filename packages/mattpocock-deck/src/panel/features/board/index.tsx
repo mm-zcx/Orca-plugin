@@ -42,6 +42,7 @@ export function BoardFeature({
   onResetWorkspaceOverride,
   worktreeMeta,
   onTicketWorktree,
+  agentCatalog,
 }: FeatureTabProps) {
   const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd))
   const draft = useClientStore(store, (s) => store.getWorkspaceDraft(activeCwd))
@@ -304,6 +305,7 @@ export function BoardFeature({
           onTicketWorktree={onTicketWorktree}
           onSaveWorkspaceOverride={onSaveWorkspaceOverride}
           onResetWorkspaceOverride={onResetWorkspaceOverride}
+          agentCatalog={agentCatalog}
         />
       </div>
     </section>

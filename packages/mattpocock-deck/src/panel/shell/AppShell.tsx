@@ -9,6 +9,7 @@
 import * as React from 'react'
 
 import type {
+  AgentCatalogData,
   DeliverSendResult,
   OnboardingStateData,
   WorkRouteState,
@@ -147,6 +148,9 @@ export function AppShell({
   // Ticket Worktree metadata for active workspace (isGitProject, concurrentWorktrees, worktreesByTicket).
   const [worktreeMeta, setWorktreeMeta] = React.useState<DeliverWorktreeMeta | null>(null)
   const worktreeMetaSeqRef = React.useRef<number>(0)
+  // Installed agents catalog & effective Agent source (AG-02 / AG-04).
+  const [agentCatalog, setAgentCatalog] = React.useState<AgentCatalogData | null>(null)
+  const agentCatalogSeqRef = React.useRef<number>(0)
   // Unresolved setup script inline alertdialog state (Spec §4.10; NEVER window.confirm).
   const [pendingSetupDecision, setPendingSetupDecision] = React.useState<PendingWorktreeSetupDecision | null>(null)
   const [setupRetrying, setSetupRetrying] = React.useState<boolean>(false)
@@ -264,6 +268,74 @@ export function AppShell({
     void loadWorktreeMeta()
   }, [activeCwd, loadWorktreeMeta])
 
+  const loadAgentCatalog = React.useCallback(async (): Promise<AgentCatalogData | null> => {
+    const cwd = activeCwdRef.current
+    const seq = ++agentCatalogSeqRef.current
+    try {
+      const next = await rpc.invoke('deck.agents.catalog', {
+        ...(cwd ? { cwd } : {}),
+        includeModels: false,
+      })
+      if (seq !== agentCatalogSeqRef.current) return null
+      setAgentCatalog(next)
+      return next
+    } catch {
+      return null
+    }
+  }, [rpc])
+
+  React.useEffect(() => {
+    void loadAgentCatalog()
+  }, [activeCwd, workspaceOverride?.agent, loadAgentCatalog])
+
+  const handleSetDefaultAgent = React.useCallback(async (nextAgent: string): Promise<boolean> => {
+    const trimmed = nextAgent.trim()
+    if (!trimmed) return false
+    const cwd = activeCwdRef.current
+    const isZh = localeRef.current !== 'en'
+    try {
+      const res = await rpc.invoke('deck.agents.setDefault', {
+        agent: trimmed,
+        ...(cwd ? { cwd } : {}),
+      })
+      if (!res.ok) {
+        toastHub.push({
+          tone: 'danger',
+          message: res.message || (isZh ? '保存默认 Agent 失败' : 'Failed to save default Agent'),
+        })
+        return false
+      }
+      setAgentCatalog((prev) => prev
+        ? {
+            ...prev,
+            defaultAgent: res.defaultAgent,
+            workspaceOverrideAgent: res.workspaceOverrideAgent,
+            effectiveAgent: res.effectiveAgent,
+            effectiveSource: res.effectiveSource,
+            selectedAgent: res.effectiveAgent,
+          }
+        : prev)
+      void loadOnboardingState(false)
+      toastHub.push({
+        tone: 'success',
+        message: res.workspaceOverrideAgent
+          ? (isZh
+              ? `已更新全局默认 Agent 为 ${res.defaultAgent}（当前工作区仍覆写为 ${res.workspaceOverrideAgent}）`
+              : `Updated global default Agent to ${res.defaultAgent} (workspace still overrides to ${res.workspaceOverrideAgent})`)
+          : (isZh
+              ? `已将默认 Agent 设为 ${res.defaultAgent}`
+              : `Default Agent set to ${res.defaultAgent}`),
+      })
+      return true
+    } catch (err) {
+      toastHub.push({
+        tone: 'danger',
+        message: `${isZh ? '保存默认 Agent 失败：' : 'Failed to save default Agent: '}${failureText(err)}`,
+      })
+      return false
+    }
+  }, [loadOnboardingState, rpc, toastHub])
+
   // Refresh onboarding state & worktree metadata when workspace files/skills/checks/worktrees change.
   React.useEffect(() => {
     if (typeof window === 'undefined') return
@@ -277,12 +349,14 @@ export function AppShell({
         if (activeCwdRef.current) {
           void loadOnboardingState(false)
           void loadWorktreeMeta()
+          void loadAgentCatalog()
         }
       }))
       subs.push(pluginBridge.on('deck.focus.changed', () => {
         if (activeCwdRef.current) {
           void loadOnboardingState(false)
           void loadWorktreeMeta()
+          void loadAgentCatalog()
         }
       }))
       subs.push(pluginBridge.on('deck.workroute.changed', () => {
@@ -685,6 +759,7 @@ export function AppShell({
             ticketKey: opts?.ticketKey,
             actionKey,
             initialAutoFocus: opts?.autoFocus,
+            ...(opts?.agent?.trim() ? { initialAgent: opts.agent.trim() } : {}),
             ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
           })
         }
@@ -701,12 +776,14 @@ export function AppShell({
             actionKey,
             confirmReason: 'needs_input',
             initialAutoFocus: opts?.autoFocus,
+            ...(opts?.agent?.trim() ? { initialAgent: opts.agent.trim() } : {}),
             ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
           })
         }
 
         // 3. Quick Dispatch (zero modal when ready!)
-        const strategy = opts?.strategy ?? (opts?.forceNewTerminal || opts?.mode === 'new-session' ? 'new-terminal' : 'quick')
+        const explicitAgent = opts?.agent?.trim() || ''
+        const strategy = opts?.strategy ?? (opts?.forceNewTerminal || opts?.mode === 'new-session' || explicitAgent ? 'new-terminal' : 'quick')
         const timeoutMs = strategy === 'ticket-worktree' ? WORKTREE_DISPATCH_TIMEOUT_MS : QUICK_DISPATCH_TIMEOUT_MS
         let result: DeliverSendResult
         try {
@@ -716,9 +793,10 @@ export function AppShell({
               strategy,
               text,
               ...(targetCwd ? { cwd: targetCwd } : {}),
+              ...(explicitAgent ? { agent: explicitAgent } : {}),
               ...(opts?.title || opts?.label ? { title: opts?.title || opts?.label } : {}),
               ...(opts?.ticketKey ? { ticketKey: opts.ticketKey } : {}),
-              ...(opts?.forceNewTerminal ? { forceNewTerminal: true } : {}),
+              ...(opts?.forceNewTerminal || explicitAgent ? { forceNewTerminal: true } : {}),
               ...(typeof opts?.autoFocus === 'boolean' ? { autoFocus: opts.autoFocus } : {}),
               ...(opts?.createCopy ? { createCopy: true } : {}),
               ...(opts?.baseBranch ? { baseBranch: opts.baseBranch } : {}),
@@ -1067,6 +1145,9 @@ export function AppShell({
     onReopenOnboarding: handleReopenOnboarding,
     worktreeMeta,
     onTicketWorktree: handleTicketWorktree,
+    agentCatalog,
+    onSetDefaultAgent: handleSetDefaultAgent,
+    onRefreshAgentCatalog: loadAgentCatalog,
   }
 
   const ActiveFeature = FEATURES[view.activeTab]

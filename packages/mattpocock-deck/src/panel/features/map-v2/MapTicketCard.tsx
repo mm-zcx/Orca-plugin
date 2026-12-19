@@ -7,7 +7,7 @@
 
 import * as React from 'react'
 
-import type { WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
+import type { AgentCatalogData, WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
 import { normalizeColor } from '../../../shared/label-color/src/colors.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import { SplitDispatchButton } from '../../shared/SplitDispatchButton.js'
@@ -28,6 +28,7 @@ export interface MapTicketCardProps {
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
   readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => Promise<void>
   readonly onResetWorkspaceOverride?: () => Promise<void>
+  readonly agentCatalog?: AgentCatalogData | null
 }
 
 function resolveTagColorHex(
@@ -54,6 +55,7 @@ export function MapTicketCard({
   workspaceOverride = null,
   onSaveWorkspaceOverride,
   onResetWorkspaceOverride,
+  agentCatalog = null,
 }: MapTicketCardProps) {
   const isClosed = Boolean(card.closed)
   const actionDisabled = Boolean(card.actionGate?.disabled)
@@ -207,6 +209,10 @@ export function MapTicketCard({
           liveState={liveState}
           hasDraft={hasDraft}
           workspaceOverride={workspaceOverride}
+          installedAgents={agentCatalog?.available ? agentCatalog.agents : []}
+          defaultAgent={agentCatalog?.defaultAgent}
+          effectiveAgent={agentCatalog?.effectiveAgent}
+          effectiveSource={agentCatalog?.effectiveSource}
           extraItems={extraItems}
           onQuickDispatch={() => {
             if (!actionDisabled) card.onMain?.()
@@ -214,6 +220,11 @@ export function MapTicketCard({
           onForceNewTerminal={() => {
             if (!actionDisabled) card.onNew?.()
           }}
+          onDispatchWithAgent={card.onDispatchWithAgent
+            ? (chosenAgent) => {
+                if (!actionDisabled) card.onDispatchWithAgent?.(chosenAgent)
+              }
+            : undefined}
           onTicketWorktree={card.onWorktree
             ? (wtOpts) => {
                 if (!actionDisabled) card.onWorktree?.(wtOpts)

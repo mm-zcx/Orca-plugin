@@ -2,7 +2,7 @@
  * src/panel/features/board/BoardList.tsx —— 任务板卡片列表（区分探索地图紫、规格容器蓝与普通工单，动作收敛）
  */
 
-import type { WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
+import type { AgentCatalogData, WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
 import { SplitDispatchButton } from '../../shared/SplitDispatchButton.js'
 import type { DeliverPromptOptions, DeliverWorktreeMeta, TicketWorktreeActionInput } from '../../shell/feature-props.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
@@ -33,6 +33,7 @@ export interface BoardListProps {
   readonly onTicketWorktree?: (input: TicketWorktreeActionInput) => Promise<PromptDeliveryOutcome>
   readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => Promise<void>
   readonly onResetWorkspaceOverride?: () => Promise<void>
+  readonly agentCatalog?: AgentCatalogData | null
 }
 
 export function BoardList({
@@ -55,6 +56,7 @@ export function BoardList({
   onTicketWorktree,
   onSaveWorkspaceOverride,
   onResetWorkspaceOverride,
+  agentCatalog = null,
 }: BoardListProps) {
   if (!hasSnapshot && loading) {
     return (
@@ -220,6 +222,24 @@ export function BoardList({
                     liveState={liveState}
                     hasDraft={hasDraft}
                     workspaceOverride={workspaceOverride}
+                    installedAgents={agentCatalog?.available ? agentCatalog.agents : []}
+                    defaultAgent={agentCatalog?.defaultAgent}
+                    effectiveAgent={agentCatalog?.effectiveAgent}
+                    effectiveSource={agentCatalog?.effectiveSource}
+                    onDispatchWithAgent={(chosenAgent) => {
+                      void onDeliverPrompt(primary.prompt, {
+                        mode: 'new-session',
+                        strategy: 'new-terminal',
+                        agent: chosenAgent,
+                        label: `[#${item.key}] ${primary.label}`,
+                        title: semanticTitle,
+                        cwd: activeCwd,
+                        ticketKey: item.key,
+                        actionKey,
+                        forceNewTerminal: true,
+                        ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+                      })
+                    }}
                     onQuickDispatch={() => {
                       void onDeliverPrompt(primary.prompt, {
                         mode: 'auto',

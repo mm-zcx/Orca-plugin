@@ -60,6 +60,7 @@ export function cardPropsOf(
     onMain: bind(facts, h.onMain),
     onNew: bind(facts, h.onNew),
     onConfirm: bind(facts, h.onConfirm),
+    onDispatchWithAgent: typeof h.onDispatchWithAgent === 'function' ? (agent: string) => h.onDispatchWithAgent!(facts, agent) : null,
     onWorktree: typeof h.onWorktree === 'function' ? (opts?: { createCopy?: boolean }) => h.onWorktree!(facts, opts) : null,
     onCopy: bind(facts, h.onCopy),
     onOpen: bind(facts, h.onOpen),

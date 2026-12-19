@@ -70,6 +70,7 @@ export interface IssueCardProps {
   onMain?: (() => void) | null
   onNew?: (() => void) | null
   onConfirm?: (() => void) | null
+  onDispatchWithAgent?: ((agent: string) => void) | null
   onWorktree?: ((opts?: { createCopy?: boolean }) => void) | null
   onCopy?: (() => void) | null
   onOpen?: (() => void) | null
@@ -370,6 +371,8 @@ export interface TicketCardHandlers {
   onNew?: (facts: TicketCardFacts) => void
   /** 「编辑完整提示词 / 指定目标 (Confirm Dispatch)」动作。 */
   onConfirm?: (facts: TicketCardFacts) => void
+  /** 用指定 Agent 单次直发此票（不改默认，AG-04b）。 */
+  onDispatchWithAgent?: (facts: TicketCardFacts, agent: string) => void
   /** 「在 Ticket Worktree 启动 / 跳转到 Worktree / 另建副本」动作。 */
   onWorktree?: (facts: TicketCardFacts, opts?: { createCopy?: boolean }) => void
   /** 「复制链接」按钮。 */
