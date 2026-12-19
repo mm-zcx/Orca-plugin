@@ -144,3 +144,21 @@ _Avoid_: 特例, 除外, 豁免
 **结构候选 (Structure Candidate)**:
 A proposed change to DOM structure rather than to styling. It enters an implementation ticket only after a prototype triptych and the maintainer's confirmation.
 _Avoid_: 结构改动（指已确认的）, 布局方案, 重排
+
+### Multi-agent switching and shared skills
+
+**Effective Agent (生效 Agent)**:
+The agent that will actually be launched for the next dispatch in a workspace, resolved in strict order: explicit per-dispatch pick, workspace override, global `defaultAgent` setting, or `claude` fallback.
+_Avoid_: 当前模型, 默认终端, active provider
+
+**Canonical Skill Root (技能真源)**:
+The single machine-global directory (`~/.agents/skills/`) where the Deck writes its bundled skills and managed manifest (`.matt-deck-skills.json`), so multiple agents share one copy without duplication.
+_Avoid_: 通用目录, `.agent/skills`, 公共仓库
+
+**Managed Symlink (托管软链)**:
+A relative directory symlink (or Windows junction) inside an agent-specific skills folder whose resolved real path points directly to a valid skill directory inside the Canonical Skill Root, allowing hash verification instead of being rejected as an unsafe external link.
+_Avoid_: 软链接（不区分内外）, 代理链接
+
+**Skill Projection (技能投影)**:
+The synchronization of bundled skills from the Canonical Skill Root into each installed agent's discovery location — creating Managed Symlinks for agents with dedicated folders (`claude`, `claude-agent-teams`, `antigravity`), recognizing canonical-root readers (`dsh`), or surfacing setup guidance for self-managed agents (`hermes`).
+_Avoid_: 技能拷贝, 多份安装, 强制同步
