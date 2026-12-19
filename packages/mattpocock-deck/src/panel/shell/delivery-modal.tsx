@@ -1,9 +1,12 @@
-// Confirm Dispatch inline drawer/sheet (Spec §4.5, §4.8, §7.5 #4):
-//   - Enters only when prompt has 【…】 / needsInput, user explicitly chose edit/target, or transport fallback;
-//   - Auto-selects the first 【…】 / [在此填写…] placeholder range on mount;
-//   - Persists draft in `dispatchDraftStore` keyed by `${canonicalWorkspaceKey}::${actionKey}` (survives cancel / Esc / theme / tab switch, cleared on successful dispatch);
-//   - Single-page inline subview inside `.ms-main` with seam-free Sticky Footer (zero nested scrolling);
-//   - Supports saving / resetting per-workspace dispatch override (`matt-deck:dispatch:ws:<wsHash16>`, LRU-64).
+// Confirm Dispatch inline subview (FS-13 / #69 micro-adjustment #2):
+//   - 6-section top-to-bottom layout: sticky header -> reason/recovery banner -> core decision area
+//     (target + 2-col Agent/Surface/BaseBranch + auto-focus) -> Worktree setup alertdialog ->
+//     3-line collapsible / auto-grow prompt editor -> sticky 36px single-row bottom action bar;
+//   - Zero user-facing internal transport codes;
+//   - Fail-closed multi-line guard: hides single-line existing terminal option when !canSendTextSafely
+//     and immediately switches mode back to 'launch' if editing introduces newlines/placeholders;
+//   - Auto-expands & focuses the first 【…】 / [在此填写…] placeholder on needsInput / remote_over_cap / restored draft;
+//   - Persists draft in `dispatchDraftStore` keyed by `${canonicalWorkspaceKey}::${actionKey}`.
 import * as React from 'react';
 
 import { Callout } from '../shared/Callout.js';
@@ -28,11 +31,12 @@ import type { OrcaRpcClient } from '../rpc/OrcaRpcClient.ts';
 import { AgentSelector } from '../shared/AgentSelector.js';
 import { buildDeliverSendRequest, deliveryFailureText, deliveryOutcomeOf, failureText, pickInitialMode } from './delivery-outcome.ts';
 import { dispatchDraftStore, type DispatchDraftStore, type DraftDispatchMode } from './dispatch-drafts.ts';
+import { remoteIssueUrlOf } from './uri-utils.js';
 
 const SEND_TIMEOUT_MS = 60_000;
 const WORKTREE_TIMEOUT_MS = 120_000;
 const PLACEHOLDER_PATTERN = /【[^【】\n]*】|\[在此填写[^\]\n]*\]?/g;
-const MIN_EDITOR_HEIGHT_PX = 132;
+const MIN_EDITOR_HEIGHT_PX = 120;
 
 export interface DeliveryRequest {
   readonly text: string;
@@ -83,6 +87,18 @@ function renderHighlighted(text: string): React.ReactNode {
   return nodes;
 }
 
+function formatHeaderTitle(request: DeliveryRequest, isZh: boolean): string {
+  const prefix = isZh ? '确认派发' : 'Confirm Dispatch';
+  const rawTitle = request.title?.trim() ?? '';
+  const rawKey = request.ticketKey?.trim().replace(/^#/, '') ?? '';
+  if (!rawTitle && !rawKey) return prefix;
+  if (!rawTitle) return `${prefix} · #${rawKey}`;
+  if (rawKey && !rawTitle.includes(`#${rawKey}`)) {
+    return `${prefix} · #${rawKey} ${rawTitle}`;
+  }
+  return `${prefix} · ${rawTitle}`;
+}
+
 function reasonBannerText(
   reason: ConfirmRequiredReason | undefined,
   isZh: boolean,
@@ -95,22 +111,22 @@ function reasonBannerText(
         : 'This prompt has placeholder(s) to fill in. The first placeholder is selected for you.';
     case 'relay_failed': {
       const base = isZh
-        ? '向已有终端续写失败（绝不降级为不安全的多行裸写）。可新开终端发送、复制提示词或重试：'
-        : 'Failed to relay prompt to the existing terminal (never falls back to unsafe multiline sendText). Send in a new terminal, copy prompt, or retry:';
+        ? '向已有会话续写失败（绝不降级为不安全的多行裸写）。可新开会话发送、复制提示词或重试：'
+        : 'Failed to relay prompt to the existing session (never falls back to unsafe multiline sendText). Send in a new session, copy prompt, or retry:';
       return relayDetail && relayDetail.trim() ? `${base} ${relayDetail.trim()}` : base.replace(/[：:]$/, '。');
     }
     case 'multiline_relay_unavailable':
       return isZh
-        ? '向已有终端发送多行或跨工作区提示词暂需确认：建议「新终端」派发，或先跳转原终端。'
-        : 'Multi-line or cross-workspace relay into an existing terminal requires confirmation: launch a new terminal or focus the existing one.';
+        ? '向已有终端发送多行或跨工作区提示词暂需确认：建议通过「新会话」派发，或先跳转原会话。'
+        : 'Multi-line or cross-workspace relay into an existing terminal requires confirmation: launch a new session or focus the existing one.';
     case 'remote_over_cap':
       return isZh
         ? '远端工作区提示词超过 4,096 字符上限（绝不静默截断），请精简后再派发。'
         : 'Prompt exceeds the 4,096-char cap for remote workspaces (never silently truncated). Please shorten it before dispatching.';
     case 'busy_terminal':
       return isZh
-        ? '该工单已有运行中终端；建议先跳转查看，或改选「新终端」另开会话派发。'
-        : 'This ticket already has a busy terminal; launch a new terminal or review before sending.';
+        ? '该工单已有运行中会话；建议先跳转查看，或改选「新会话」另开会话派发。'
+        : 'This ticket already has a busy session; launch a new session or review before sending.';
     default:
       return null;
   }
@@ -140,13 +156,28 @@ export function DeliveryModal({
     [draftWorkspaceKey, draftActionKey],
   );
 
-  const [text, setText] = React.useState<string>(() => restoredDraft?.text ?? request.text);
-  const [hasRestoredDraft, setHasRestoredDraft] = React.useState<boolean>(() => Boolean(restoredDraft && restoredDraft.text !== request.text));
+  const initialText = restoredDraft?.text ?? request.text;
+  const initialHasRestoredDraft = Boolean(restoredDraft && restoredDraft.text !== request.text);
+  const initialClassification = classifyPrompt(initialText);
+
+  const [text, setText] = React.useState<string>(() => initialText);
+  const [hasRestoredDraft, setHasRestoredDraft] = React.useState<boolean>(() => initialHasRestoredDraft);
+  const [promptExpanded, setPromptExpanded] = React.useState<boolean>(() => (
+    initialClassification.needsInput
+    || request.confirmReason === 'needs_input'
+    || request.confirmReason === 'remote_over_cap'
+    || initialHasRestoredDraft
+  ));
   const [targets, setTargets] = React.useState<DeliverTargetsData | null>(null);
   const [targetsError, setTargetsError] = React.useState<string | null>(null);
-  const [mode, setMode] = React.useState<DraftDispatchMode>(() => (
-    restoredDraft?.mode ?? (request.initialWorktreeMode ? 'ticket-worktree' : pickInitialMode(null, request.preferredMode))
-  ));
+  const [mode, setMode] = React.useState<DraftDispatchMode>(() => {
+    const candidate: DraftDispatchMode = restoredDraft?.mode
+      ?? (request.initialWorktreeMode ? 'ticket-worktree' : pickInitialMode(null, request.preferredMode));
+    if (candidate === 'type' && !initialClassification.safeForSendText) {
+      return 'launch';
+    }
+    return candidate;
+  });
   const [agent, setAgent] = React.useState<string>(() => request.initialAgent ?? restoredDraft?.agent ?? workspaceOverride?.agent ?? '');
   const [launchSurface, setLaunchSurface] = React.useState<LaunchSurfaceSetting>(() => workspaceOverride?.launchSurface ?? 'auto');
   const [agentCatalog, setAgentCatalog] = React.useState<AgentCatalogData | null>(null);
@@ -167,17 +198,26 @@ export function DeliveryModal({
 
   const backRef = React.useRef<HTMLButtonElement | null>(null);
   const editorRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const setupDialogRef = React.useRef<HTMLDivElement | null>(null);
   const onDoneRef = React.useRef(onDone);
   onDoneRef.current = onDone;
   const lastErrorRef = React.useRef<string | null>(null);
   const didMountSelectRef = React.useRef<boolean>(false);
+  const focusEditorOnExpandRef = React.useRef<boolean>(false);
 
   const cleanText = text.trim();
   const classification = React.useMemo(() => classifyPrompt(text), [text]);
   const placeholderCount = countPlaceholders(text);
   const canSendTextSafely = classification.safeForSendText;
 
-  // Auto-select first 【…】 / [在此填写…] placeholder on open (Spec §4.4 Step 0 / §4.5); otherwise focus back button.
+  // Fail-closed guard (G3): if editing turns a single-line prompt into multi-line / unsafe, immediately switch back to 'launch'.
+  React.useEffect(() => {
+    if (mode === 'type' && !canSendTextSafely) {
+      setMode('launch');
+    }
+  }, [canSendTextSafely, mode]);
+
+  // G1: Auto-select first 【…】 / [在此填写…] placeholder on open when needsInput; otherwise focus back button.
   React.useEffect(() => {
     if (didMountSelectRef.current) return;
     didMountSelectRef.current = true;
@@ -201,9 +241,22 @@ export function DeliveryModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // G4: Scroll pending Worktree setup alertdialog into view and move focus when it appears.
+  React.useEffect(() => {
+    if (!setupDecision) return;
+    const el = setupDialogRef.current;
+    if (!el) return;
+    if (typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    if (typeof el.focus === 'function') {
+      el.focus();
+    }
+  }, [setupDecision]);
+
   const baseBranchCheck = React.useMemo(() => validateBaseBranch(baseBranch), [baseBranch]);
 
-  // Persist draft on every edit so closing / Esc / theme switch / tab switch never loses work (Spec §4.8).
+  // Persist draft on every edit so closing / Esc / theme switch / tab switch never loses work (G5).
   React.useEffect(() => {
     if (!draftWorkspaceKey) return;
     const isDirty = text !== request.text
@@ -234,7 +287,6 @@ export function DeliveryModal({
             : (data.deliveryMode === 'ticket-worktree' && data.isGitProject && request.ticketKey
               ? 'ticket-worktree'
               : pickInitialMode(data, request.preferredMode));
-          // Multi-line prompts cannot be raw-written via terminal.sendText; default to launch.
           if (nextMode === 'type' && !classifyPrompt(request.text).safeForSendText && data.modes.includes('launch')) {
             nextMode = 'launch';
           }
@@ -269,13 +321,24 @@ export function DeliveryModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rpc, request.cwd]);
 
-  // Auto-grow textarea (zero nested scrolling, Spec §7.5 #1).
+  // Auto-grow textarea with zero nested scrolling (FS-13 / #69 micro-adjustment #2).
   React.useLayoutEffect(() => {
+    if (!promptExpanded) return;
     const el = editorRef.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.max(MIN_EDITOR_HEIGHT_PX, el.scrollHeight)}px`;
-  }, [text]);
+    if (focusEditorOnExpandRef.current) {
+      focusEditorOnExpandRef.current = false;
+      el.focus();
+      const range = findFirstPlaceholderRange(text);
+      if (range) {
+        try {
+          el.setSelectionRange(range.start, range.end);
+        } catch {}
+      }
+    }
+  }, [promptExpanded, text]);
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -311,6 +374,13 @@ export function DeliveryModal({
     setHasRestoredDraft(false);
   };
 
+  const handleTextChange = (nextText: string): void => {
+    setText(nextText);
+    if (mode === 'type' && !classifyPrompt(nextText).safeForSendText) {
+      setMode('launch');
+    }
+  };
+
   const sendWithPayload = async (
     targetMode: DeliverMode,
     payload: ReturnType<typeof buildDeliverSendRequest>,
@@ -339,7 +409,6 @@ export function DeliveryModal({
             autoFocus,
           }).catch(() => {});
         }
-        // Spec §4.8：派发成功后立即清空对应草稿。
         if (draftWorkspaceKey) draftStore.delete(draftWorkspaceKey, draftActionKey);
       }
     } catch (err) {
@@ -364,9 +433,7 @@ export function DeliveryModal({
     setSetupDecision(null);
     let outcome: PromptDeliveryOutcome | null = null;
     try {
-      const remoteIssueUrl = typeof request.issueUrl === 'string' && /^https?:\/\//i.test(request.issueUrl.trim())
-        ? request.issueUrl.trim()
-        : undefined;
+      const remoteIssueUrl = remoteIssueUrlOf(request.issueUrl);
       const res = await rpc.invoke(
         'deck.worktree.create',
         {
@@ -431,10 +498,15 @@ export function DeliveryModal({
   };
 
   const send = async (overrideMode?: DraftDispatchMode): Promise<void> => {
-    const targetMode = overrideMode ?? mode;
+    let targetMode = overrideMode ?? mode;
     if (targetMode === 'ticket-worktree') {
       await sendWorktree();
       return;
+    }
+    // Double-check fail-closed multi-line guard (G3)
+    if (targetMode === 'type' && !canSendTextSafely) {
+      setMode('launch');
+      targetMode = 'launch';
     }
     const payload = buildDeliverSendRequest({
       mode: targetMode,
@@ -457,7 +529,7 @@ export function DeliveryModal({
 
   const retryRelay = async (): Promise<void> => {
     const targetTerminalId = terminalId || request.suggestedTerminalId || '';
-    if (targetTerminalId) {
+    if (targetTerminalId && canSendTextSafely) {
       const payload = buildDeliverSendRequest({
         mode: 'type',
         strategy: 'confirm',
@@ -488,7 +560,7 @@ export function DeliveryModal({
       ticketKey: request.ticketKey,
       confirmBypass: true,
     });
-    await sendWithPayload('launch', payload);
+    await sendWithPayload('launch', { ...payload, surface: launchSurface });
   };
 
   const copyPrompt = async (): Promise<void> => {
@@ -521,16 +593,17 @@ export function DeliveryModal({
   const isRelayFailed = relayErrorDetail !== null;
   const effectiveReason: ConfirmRequiredReason | undefined = isRelayFailed ? 'relay_failed' : request.confirmReason;
   const banner = reasonBannerText(effectiveReason, isZh, relayErrorDetail);
+  const showMultilineTypeNote = !canSendTextSafely && (terminals.length > 0 || effectiveReason === 'multiline_relay_unavailable');
 
   return (
     <section
-      className="orca-subview"
+      className="orca-subview orca-delivery-subview"
       data-testid="orca-delivery-modal"
       data-orca-step="confirm"
       aria-labelledby="orca-delivery-title"
     >
-      <header className="orca-subview-header">
-        {/* 2-17c：「返回」是 IconButton 24（Lucide arrow-left 16），文字留在 aria-label / title */}
+      {/* 段 1：吸顶头栏 */}
+      <header className="orca-subview-header orca-delivery-header">
         <button
           ref={backRef}
           type="button"
@@ -543,8 +616,8 @@ export function DeliveryModal({
         >
           <Icon name="arrow-left" />
         </button>
-        <h2 id="orca-delivery-title" className="orca-subview-title">
-          {request.title ? `${t('确认派发', 'Confirm Dispatch')} · ${request.title}` : t('确认派发提示词', 'Confirm Dispatch')}
+        <h2 id="orca-delivery-title" className="orca-subview-title orca-delivery-title">
+          {formatHeaderTitle(request, isZh)}
         </h2>
         {hasRestoredDraft && (
           <button
@@ -559,7 +632,8 @@ export function DeliveryModal({
         )}
       </header>
 
-      <div className="orca-subview-body">
+      <div className="orca-subview-body orca-delivery-body">
+        {/* 段 2：原因 / 恢复横幅（条件） */}
         {banner && (
           <Callout tone="info" compact testId="orca-delivery-reason">
             {banner}
@@ -580,7 +654,7 @@ export function DeliveryModal({
               disabled={sending || cleanText === '' || !canLaunch}
               onClick={() => void send('launch')}
             >
-              {t('新开终端发送', 'Send in new terminal')}
+              {t('新开会话发送', 'Send in new session')}
             </button>
             <button
               type="button"
@@ -603,33 +677,8 @@ export function DeliveryModal({
           </div>
         )}
 
-        <div className="orca-field">
-          <div className="orca-field-row">
-            <label className="orca-field-label" htmlFor="orca-delivery-text">
-              {t('提示词（可直接编辑，【…】为待填位置）', 'Prompt (editable; 【…】 marks a slot to fill in)')}
-            </label>
-            <span className="orca-field-hint" data-testid="orca-delivery-placeholder-count">
-              {placeholderCount > 0
-                ? t(`共 ${placeholderCount} 处【待填】`, `${placeholderCount} slot(s) to fill in`)
-                : `${text.length} ${t('字', 'chars')}`}
-            </span>
-          </div>
-          <div className="orca-highlight-editor">
-            <pre className="orca-highlight-layer" aria-hidden="true">{renderHighlighted(text)}{'\n'}</pre>
-            <textarea
-              ref={editorRef}
-              id="orca-delivery-text"
-              className="orca-highlight-input"
-              data-testid="orca-delivery-text"
-              rows={6}
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              spellCheck={false}
-            />
-          </div>
-        </div>
-
-        <div className="orca-field">
+        {/* 段 3：核心决策区（提至首屏顶部） */}
+        <div className="orca-field orca-decision-section" data-testid="orca-delivery-decision">
           <span className="orca-field-label">{t('派发目标', 'Dispatch Target')}</span>
           {targetsError && (
             <Callout tone="danger" compact testId="orca-delivery-targets-error">
@@ -655,15 +704,88 @@ export function DeliveryModal({
                 disabled={!canLaunch || sending}
                 onChange={() => setMode('launch')}
               />
-              <span className="orca-choice-title">{t('新终端 (T1)', 'New terminal (T1)')}</span>
+              <span className="orca-choice-title">{t('新会话', 'New session')}</span>
               <span className="orca-choice-desc">
                 {canLaunch
-                  ? t('在当前工作区新开一个 agent 会话并自动提交提示词（多行安全）。', 'Opens a new agent session in this workspace and submits the prompt (multi-line safe).')
-                  : t('不可用：当前工作区无法启动 agent。', 'Unavailable: this workspace cannot launch an agent.')}
+                  ? t('在当前工作区新开智能体会话并自动提交提示词（多行安全）。', 'Opens a new agent session in this workspace and submits the prompt (multi-line safe).')
+                  : t('不可用：当前工作区无法启动智能体。', 'Unavailable: this workspace cannot launch an agent.')}
               </span>
             </label>
-            {mode === 'launch' && (
-              <div className="orca-choice-detail">
+
+            <label
+              className={`orca-choice${mode === 'ticket-worktree' ? ' is-selected' : ''}`}
+              data-testid="orca-delivery-mode-worktree"
+              data-available={canWorktree ? 'true' : 'false'}
+              title={!isGitProject ? t('仅 Git 仓库支持 Ticket Worktree', 'Ticket Worktree requires a Git repository') : undefined}
+            >
+              <input
+                type="radio"
+                name="orca-delivery-mode"
+                checked={mode === 'ticket-worktree'}
+                disabled={!canWorktree || sending}
+                onChange={() => {
+                  setMode('ticket-worktree');
+                  setSetupDecision(null);
+                }}
+              />
+              <span className="orca-choice-title">Ticket Worktree</span>
+              <span className="orca-choice-desc">
+                {!isGitProject
+                  ? t('仅 Git 仓库支持 Ticket Worktree', 'Ticket Worktree requires a Git repository')
+                  : canWorktree
+                    ? t('为该工单创建或跳转独立 Git worktree 与会话并行推进。', 'Creates or jumps to an isolated Git worktree and session for this ticket.')
+                    : t('不可用：当前工作区未就绪。', 'Unavailable: workspace is not ready.')}
+              </span>
+            </label>
+
+            {canSendTextSafely && (
+              <label
+                className={`orca-choice${mode === 'type' ? ' is-selected' : ''}`}
+                data-testid="orca-delivery-mode-type"
+                data-available={canType ? 'true' : 'false'}
+              >
+                <input
+                  type="radio"
+                  name="orca-delivery-mode"
+                  checked={mode === 'type'}
+                  disabled={!canType || sending}
+                  onChange={() => setMode('type')}
+                />
+                <span className="orca-choice-title">{t('已有终端（单行）', 'Existing terminal (single-line)')}</span>
+                <span className="orca-choice-desc">
+                  {terminals.length > 0 && availableModes.includes('type')
+                    ? t('向已打开的空闲终端发送单行命令。', 'Sends a single-line prompt to an open idle terminal.')
+                    : t('不可用：当前工作区没有打开的终端。', 'Unavailable: this workspace has no open terminal.')}
+                </span>
+              </label>
+            )}
+          </div>
+
+          {showMultilineTypeNote && (
+            <p className="orca-field-hint orca-multiline-note" data-testid="orca-delivery-multiline-note">
+              {t(
+                '当前提示词为多行或含待填项，已隐藏单行终端选项，请通过新会话或 Ticket Worktree 发送。',
+                'Single-line existing terminal is hidden for multi-line or placeholder prompts; use New session or Ticket Worktree.',
+              )}
+            </p>
+          )}
+
+          {/* 联动参数 2 列网格（<360px 折单列，补齐 ticket-worktree 的 Surface 下拉，不夹带 D3 模型选择） */}
+          {(mode === 'launch' || mode === 'ticket-worktree') && (
+            <div className="orca-decision-grid" data-testid="orca-delivery-params-grid">
+              {mode === 'ticket-worktree' && concurrencyWarning && (
+                <div className="orca-decision-span-full">
+                  <Callout
+                    tone={concurrencyLevel === 'high' ? 'danger' : 'warning'}
+                    compact
+                    testId="orca-delivery-concurrency-warning"
+                  >
+                    {concurrencyWarning}
+                  </Callout>
+                </div>
+              )}
+
+              <div className="orca-field">
                 <label className="orca-field-label" htmlFor="orca-delivery-agent">
                   {t('Agent', 'Agent')}
                 </label>
@@ -678,46 +800,54 @@ export function DeliveryModal({
                   fallbackHint={agentCatalog?.detail}
                   onChange={setAgent}
                 />
+              </div>
+
+              <div className="orca-field">
                 <label className="orca-field-label" htmlFor="orca-delivery-surface">
-                  {t('打开形态', 'Launch Surface')}
+                  {t('会话形态', 'Surface')}
                 </label>
                 <select
                   id="orca-delivery-surface"
                   className="orca-input"
                   data-testid="orca-delivery-surface"
                   value={launchSurface}
+                  disabled={sending}
                   onChange={(event) => setLaunchSurface(event.target.value as LaunchSurfaceSetting)}
                 >
-                  <option value="auto">{t('跟随 Orca 设置（自动）', 'Auto (Orca setting)')}</option>
-                  <option value="chat">{t('Chat 聊天界面', 'Chat interface')}</option>
-                  <option value="terminal">{t('Terminal 终端', 'Terminal CLI')}</option>
+                  <option value="auto">{t('跟随 Orca 设置（自动）', 'Follow Orca (Auto)')}</option>
+                  <option value="chat">{t('Chat 会话', 'Chat session')}</option>
+                  <option value="terminal">{t('终端会话', 'Terminal session')}</option>
                 </select>
               </div>
-            )}
 
-            <label
-              className={`orca-choice${mode === 'type' ? ' is-selected' : ''}`}
-              data-testid="orca-delivery-mode-type"
-              data-available={canType ? 'true' : 'false'}
-            >
-              <input
-                type="radio"
-                name="orca-delivery-mode"
-                checked={mode === 'type'}
-                disabled={!canType || sending}
-                onChange={() => setMode('type')}
-              />
-              <span className="orca-choice-title">{t('已有终端 (T3a · 单行)', 'Existing terminal (T3a · single-line)')}</span>
-              <span className="orca-choice-desc">
-                {!canSendTextSafely
-                  ? t('当前提示词为多行、超 2,048 字或含占位符/控制字符，请选择「新终端」发送。', 'Prompt is multi-line, >2,048 chars, or has placeholders/control chars; use New terminal.')
-                  : terminals.length > 0 && availableModes.includes('type')
-                    ? t('向已打开的空闲终端发送单行命令。', 'Sends a single-line prompt to an open terminal.')
-                    : t('不可用：当前工作区没有打开的终端。', 'Unavailable: this workspace has no open terminal.')}
-              </span>
-            </label>
-            {mode === 'type' && canType && (
-              <div className="orca-choice-detail">
+              {mode === 'ticket-worktree' && (
+                <div className="orca-field orca-decision-span-full">
+                  <label className="orca-field-label" htmlFor="orca-delivery-base-branch">
+                    {t('基线分支（留空默认项目主分支）', 'Base branch (leave blank for project default)')}
+                  </label>
+                  <input
+                    id="orca-delivery-base-branch"
+                    className="orca-input"
+                    data-testid="orca-delivery-base-branch"
+                    value={baseBranch}
+                    placeholder={t('默认分支（留空省略）', 'Project default branch')}
+                    onChange={(event) => setBaseBranch(event.target.value)}
+                    spellCheck={false}
+                    disabled={sending}
+                  />
+                  {!baseBranchCheck.ok && (
+                    <Callout tone="danger" compact testId="orca-delivery-base-branch-error">
+                      {baseBranchCheck.reason}
+                    </Callout>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode === 'type' && canType && (
+            <div className="orca-decision-grid" data-testid="orca-delivery-params-grid">
+              <div className="orca-field orca-decision-span-full">
                 <label className="orca-field-label" htmlFor="orca-delivery-terminal">
                   {t('终端', 'Terminal')}
                 </label>
@@ -744,127 +874,55 @@ export function DeliveryModal({
                   {t('输入后自动回车提交', 'Press Enter after typing')}
                 </label>
               </div>
-            )}
+            </div>
+          )}
 
-            <label
-              className={`orca-choice${mode === 'ticket-worktree' ? ' is-selected' : ''}`}
-              data-testid="orca-delivery-mode-worktree"
-              data-available={canWorktree ? 'true' : 'false'}
-              title={!isGitProject ? t('仅 Git 仓库支持 Ticket Worktree', 'Ticket Worktree requires a Git repository') : undefined}
-            >
+          <div className="orca-decision-toggles">
+            <label className="orca-check">
               <input
-                type="radio"
-                name="orca-delivery-mode"
-                checked={mode === 'ticket-worktree'}
-                disabled={!canWorktree || sending}
-                onChange={() => {
-                  setMode('ticket-worktree');
-                  setSetupDecision(null);
-                }}
+                type="checkbox"
+                data-testid="orca-delivery-auto-focus"
+                checked={autoFocus}
+                onChange={(event) => setAutoFocus(event.target.checked)}
               />
-              <span className="orca-choice-title">{t('Ticket Worktree (T2)', 'Ticket Worktree (T2)')}</span>
-              <span className="orca-choice-desc">
-                {!isGitProject
-                  ? t('仅 Git 仓库支持 Ticket Worktree', 'Ticket Worktree requires a Git repository')
-                  : canWorktree
-                    ? t('为该工单创建或跳转独立 Git worktree 与智能体会话并行推进。', 'Creates or jumps to an isolated Git worktree and agent session for this ticket.')
-                    : t('不可用：当前工作区未就绪。', 'Unavailable: workspace is not ready.')}
-              </span>
+              {t('派发后自动切焦到目标会话', 'Auto-focus target session after dispatch')}
             </label>
-            {mode === 'ticket-worktree' && canWorktree && (
-              <div className="orca-choice-detail">
-                {concurrencyWarning && (
-                  <Callout
-                    tone={concurrencyLevel === 'high' ? 'danger' : 'warning'}
-                    compact
-                    testId="orca-delivery-concurrency-warning"
-                  >
-                    {concurrencyWarning}
-                  </Callout>
-                )}
-                <label className="orca-field-label" htmlFor="orca-delivery-wt-agent">
-                  {t('Agent', 'Agent')}
-                </label>
-                <AgentSelector
-                  id="orca-delivery-wt-agent"
-                  testId="orca-delivery-agent"
-                  value={agent}
-                  agents={agentCatalog?.agents ?? []}
-                  available={Boolean(agentCatalog?.available)}
-                  locale={locale}
-                  disabled={sending}
-                  fallbackHint={agentCatalog?.detail}
-                  onChange={setAgent}
-                />
-                <label className="orca-field-label" htmlFor="orca-delivery-base-branch">
-                  {t('基线分支（留空默认项目主分支）', 'Base branch (leave blank for project default)')}
-                </label>
+            {onSaveWorkspaceOverride && (
+              <label className="orca-check">
                 <input
-                  id="orca-delivery-base-branch"
-                  className="orca-input"
-                  data-testid="orca-delivery-base-branch"
-                  value={baseBranch}
-                  placeholder={t('默认分支（留空省略）', 'Project default branch')}
-                  onChange={(event) => setBaseBranch(event.target.value)}
-                  spellCheck={false}
+                  type="checkbox"
+                  data-testid="orca-delivery-save-override"
+                  checked={saveAsWorkspaceDefault}
+                  onChange={(event) => setSaveAsWorkspaceDefault(event.target.checked)}
                 />
-                {!baseBranchCheck.ok && (
-                  <Callout tone="danger" compact testId="orca-delivery-base-branch-error">
-                    {baseBranchCheck.reason}
-                  </Callout>
-                )}
+                {t('将本次目标 / Agent / 会话形态保存为工作区预设', 'Save target / Agent / Surface as workspace preset')}
+              </label>
+            )}
+            {workspaceOverride && onResetWorkspaceOverride && (
+              <div className="orca-field-row">
+                <span className="orca-field-hint">
+                  {t('当前工作区已启用派发预设', 'Workspace dispatch preset active')}
+                </span>
+                <button
+                  type="button"
+                  className="ms-btn is-ghost is-sm"
+                  data-testid="orca-delivery-reset-override"
+                  onClick={() => void onResetWorkspaceOverride()}
+                >
+                  {t('恢复跟随全局', 'Reset to global')}
+                </button>
               </div>
             )}
           </div>
         </div>
 
-        <div className="orca-field">
-          <label className="orca-check">
-            <input
-              type="checkbox"
-              data-testid="orca-delivery-auto-focus"
-              checked={autoFocus}
-              onChange={(event) => setAutoFocus(event.target.checked)}
-            />
-            {t('派发后自动切焦到目标终端', 'Auto-focus target terminal after dispatch')}
-          </label>
-          {onSaveWorkspaceOverride && (
-            <label className="orca-check">
-              <input
-                type="checkbox"
-                data-testid="orca-delivery-save-override"
-                checked={saveAsWorkspaceDefault}
-                onChange={(event) => setSaveAsWorkspaceDefault(event.target.checked)}
-              />
-              {t('将当前模式 / Agent / 自动切焦设为本工作区默认', 'Save mode / agent / auto-focus as workspace default')}
-            </label>
-          )}
-          {workspaceOverride && onResetWorkspaceOverride && (
-            <div className="orca-field-row">
-              <span className="orca-field-hint">
-                {t('当前已启用单工作区覆写', 'Workspace dispatch override active')}
-              </span>
-              <button
-                type="button"
-                className="ms-btn is-ghost is-sm"
-                data-testid="orca-delivery-reset-override"
-                onClick={() => void onResetWorkspaceOverride()}
-              >
-                {t('恢复跟随全局默认', 'Reset to global default')}
-              </button>
-            </div>
-          )}
-        </div>
-
-        <p className="orca-field-hint">
-          {t('工作区：', 'Workspace: ')}
-          <code className="orca-path">{targets?.cwd || request.cwd || t('（未选择）', '(none)')}</code>
-        </p>
-
+        {/* 段 4：Worktree 未决 setup 确认条（条件，紧贴核心决策区下方，G4） */}
         {setupDecision && (
           <div
+            ref={setupDialogRef}
             className="orca-confirm-strip"
             role="alertdialog"
+            tabIndex={-1}
             aria-labelledby="orca-wt-setup-title"
             data-testid="worktree-setup-alertdialog"
           >
@@ -903,19 +961,85 @@ export function DeliveryModal({
           </div>
         )}
 
+        {/* 段 5：提示词限高/可折叠预览区（#69 微调 2：3 行预览用 margin 防 WebKit 第 4 行露头，展开随 scrollHeight 自增高） */}
+        <div className="orca-field orca-prompt-section" data-testid="orca-delivery-prompt-section">
+          <div className="orca-field-row orca-prompt-header">
+            <label className="orca-field-label" htmlFor={promptExpanded ? 'orca-delivery-text' : undefined}>
+              {t('提示词', 'Prompt')}
+            </label>
+            <div className="orca-prompt-header-meta">
+              <span className="orca-field-hint" data-testid="orca-delivery-placeholder-count">
+                {placeholderCount > 0
+                  ? t(`共 ${placeholderCount} 处【待填】`, `${placeholderCount} slot(s) to fill in`)
+                  : `${text.length} ${t('字', 'chars')}`}
+              </span>
+              <button
+                type="button"
+                className="ms-btn is-ghost is-sm orca-prompt-toggle-btn"
+                data-testid="orca-delivery-prompt-toggle"
+                aria-expanded={promptExpanded}
+                onClick={() => {
+                  if (!promptExpanded) focusEditorOnExpandRef.current = true;
+                  setPromptExpanded((prev) => !prev);
+                }}
+              >
+                <span>{promptExpanded ? t('收起', 'Collapse') : t('展开编辑', 'Edit')}</span>
+                <Icon name={promptExpanded ? 'chevron-up' : 'chevron-down'} size={14} />
+              </button>
+            </div>
+          </div>
+
+          {promptExpanded ? (
+            <div className="orca-highlight-editor orca-delivery-editor">
+              <pre className="orca-highlight-layer" aria-hidden="true">{renderHighlighted(text)}{'\n'}</pre>
+              <textarea
+                ref={editorRef}
+                id="orca-delivery-text"
+                className="orca-highlight-input orca-delivery-textarea"
+                data-testid="orca-delivery-text"
+                rows={5}
+                value={text}
+                onChange={(event) => handleTextChange(event.target.value)}
+                spellCheck={false}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="orca-prompt-preview-box"
+              data-testid="orca-delivery-prompt-preview"
+              title={t('点击展开编辑完整提示词', 'Click to expand and edit prompt')}
+              onClick={() => {
+                focusEditorOnExpandRef.current = true;
+                setPromptExpanded(true);
+              }}
+            >
+              <span className="orca-prompt-preview-text">
+                {cleanText ? renderHighlighted(text) : t('（提示词为空，点击输入）', '(Empty prompt — click to enter)')}
+              </span>
+            </button>
+          )}
+
+          <p className="orca-field-hint orca-delivery-ws-line">
+            {t('工作区：', 'Workspace: ')}
+            <code className="orca-path">{targets?.cwd || request.cwd || t('（未选择）', '(none)')}</code>
+          </p>
+        </div>
+
+        {/* 段 6：错误 Callout + 320px 单行并排吸底主动作栏（36px） */}
         {sendError && (
           <Callout tone="danger" compact testId="orca-delivery-error">
             {t('未送达：', 'Not delivered: ')}{sendError}
           </Callout>
         )}
 
-        <div className="orca-subview-actions">
-          <button type="button" className="ms-btn" data-testid="orca-delivery-cancel" onClick={cancel} disabled={sending}>
+        <div className="orca-subview-actions orca-delivery-actions">
+          <button type="button" className="ms-btn orca-delivery-cancel-btn" data-testid="orca-delivery-cancel" onClick={cancel} disabled={sending}>
             {t('取消', 'Cancel')}
           </button>
           <button
             type="button"
-            className="ms-btn is-primary"
+            className="ms-btn is-primary orca-delivery-send-btn"
             data-testid="orca-delivery-send"
             disabled={
               sending
@@ -930,7 +1054,7 @@ export function DeliveryModal({
           >
             {sending ? t('派发中…', 'Dispatching…') : (
               <>
-                <Icon name="play" />
+                <Icon name="play" size={16} />
                 <span>{t('确认派发', 'Confirm Dispatch')}</span>
               </>
             )}

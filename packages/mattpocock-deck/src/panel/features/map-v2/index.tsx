@@ -1,22 +1,22 @@
 /**
- * src/panel/features/map-v2/index.tsx —— 原生探索地图 V2 卡片墙页签入口
+ * src/panel/features/map-v2/index.tsx —— 原生探索地图卡片墙页签入口（FS-11 / FS-14 / FS-22）
  *
  * 组装：
- *   1. 容器选择器（MapContainerSelector）：提取全部探索地图与规格容器，支持无容器空态与草稿直跳；
- *   2. 两阶段取数流水线：打开/切换容器先发 `mode: 'projection'` 立即可绘，再发 `mode: 'live'` 补齐最新子票；
- *      全链路携带 `workspaceScoped: true`、`domain: 'map-v2-detail'`、`abortPreviousInDomain: true`，
- *      严格丢弃 `isStaleOrAbortedResult` 响应，防止切仓或快速切换容器串台；
- *   3. 100% 复用 `mapDetailPageModelOf()`，驱动档案头（`MapProfileHeader`）、
- *      纯 CSS Grid 零抖动卡片墙（`TicketCardWall`）及全页替换式详情视图（`MapTicketDetailDrawer`），
- *      保活选择器 DOM 并记忆 `.ms-main.scrollTop` 位置。
+ *   1. 容器选择器（MapContainerSelector）：随顶栏刷新引起的 `bucket.rev` 变化自动重拉 `live` 详情；
+ *   2. 两阶段取数流水线：先 `mode: 'projection'` 立即可绘，再 `mode: 'live'` 补齐最新子票；
+ *   3. 紧凑档案头（`MapProfileHeader` C5 ≤160px）、纯 CSS Grid 卡片墙（`TicketCardWall` 4 运行态轻接管）、
+ *      全页替换式详情视图（`MapTicketDetailDrawer` 吸底 32px SplitDispatchButton + 全量 5 类元数据透传）
+ *      及 `DetailShell` 编排子视图（`MapOrchestrationSheet`）。
  */
 
 import * as React from 'react'
 
 import type { OrchestrationTicketNode } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { TicketsMapDetailData } from '../../../shared/api-contract/index.js'
+import { normalizeTicketKey } from '../../../shared/workroute-urgency.js'
 import { isStaleOrAbortedResult } from '../../rpc/DeckApiClient.js'
 import type { FeatureTabProps } from '../../shell/feature-props.js'
+import { remoteIssueUrlOf } from '../../shell/uri-utils.js'
 import { canonicalizeWorkspaceCwd, useClientStore } from '../../state/store.js'
 import { MapContainerSelector } from './MapContainerSelector.js'
 import { MapOrchestrationSheet } from './MapOrchestrationSheet.js'
@@ -59,6 +59,7 @@ interface DrawerTarget {
   readonly fallbackTitle: string
   readonly fallbackUrl: string
   readonly promptText: string
+  readonly actionId: string
   readonly actionLabel: string
   readonly actionDisabled: boolean
   readonly scope: { readonly effort?: string; readonly feature?: string }
@@ -128,6 +129,14 @@ function extractInitialBlockers(facts: TicketCardFacts, row: MapTicketRow | unde
   return out
 }
 
+function lookupKeyed<T>(map: ReadonlyMap<string, T> | undefined, rawKey: string): T | null {
+  if (!map || !rawKey) return null
+  const direct = map.get(rawKey)
+  if (direct !== undefined) return direct
+  const norm = normalizeTicketKey(rawKey)
+  return norm ? (map.get(norm) ?? null) : null
+}
+
 export function MapV2Feature({
   store,
   api,
@@ -142,20 +151,22 @@ export function MapV2Feature({
   deliverPrompt,
   navigateTab,
   liveTicketStates,
+  liveTicketRuntimeMap,
+  onTakeoverTicketRuntime,
   hasDispatchDraft,
   workspaceOverride,
-  onSaveWorkspaceOverride,
-  onResetWorkspaceOverride,
   worktreeMeta,
   onTicketWorktree,
   agentCatalog,
 }: FeatureTabProps) {
   const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd))
   const draft = useClientStore(store, (s) => store.getWorkspaceDraft(activeCwd))
+  const workRoute = useClientStore(store, (s) => s.view.workRoute)
 
   const rootRef = React.useRef<HTMLElement | null>(null)
   const savedScrollTopRef = React.useRef<number>(0)
-  const prevDetailOpenRef = React.useRef<boolean>(false)
+  const prevOverlayOpenRef = React.useRef<boolean>(false)
+  const prevBucketRevRef = React.useRef<{ readonly cwd: string; readonly rev: number } | null>(null)
 
   const containers = React.useMemo(() => extractContainersFromBucket(bucket), [bucket])
   const partitioned = React.useMemo(
@@ -183,6 +194,18 @@ export function MapV2Feature({
       api.abortDomain('map-v2-detail')
     }
   }, [api])
+
+  // FS-14：删掉冗余页内刷新钮后，监听顶栏刷新带来的 `bucket.rev` 变化自动递增 refreshNonce 重拉 live 详情
+  const bucketRev = bucket?.rev ?? 0
+  React.useEffect(() => {
+    if (!activeCwd || bucketRev <= 0) return
+    const prev = prevBucketRevRef.current
+    if (prev && prev.cwd === activeCwd && prev.rev !== bucketRev) {
+      setRefreshNonce((n) => n + 1)
+    }
+    prevBucketRevRef.current = { cwd: activeCwd, rev: bucketRev }
+  }, [activeCwd, bucketRev])
+
   const draftContainerKey = readDraftContainerKey(draft)
   const draftMatchedContainer = React.useMemo(
     () => findContainerByDraftKey(containers, draftContainerKey),
@@ -224,16 +247,11 @@ export function MapV2Feature({
     }
   }, [getMainScrollContainer])
 
+  // 切仓或切换容器时关闭上一容器打开的详情视图与编排子视图
   React.useEffect(() => {
-    const isOpen = Boolean(activeDetail)
-    const mainEl = getMainScrollContainer()
-    if (isOpen && !prevDetailOpenRef.current) {
-      if (mainEl) mainEl.scrollTop = 0
-    } else if (!isOpen && prevDetailOpenRef.current) {
-      if (mainEl) mainEl.scrollTop = savedScrollTopRef.current
-    }
-    prevDetailOpenRef.current = isOpen
-  }, [activeDetail, getMainScrollContainer])
+    setDrawerTarget(null)
+    setOrchSheetOpen(false)
+  }, [activeCwd, selectedContainerId])
 
   // 从任务板等外部入口通过 draft.selectedContainerKey 直跳时，自动切入对应归档/进行中视图并消费草稿键
   React.useEffect(() => {
@@ -248,11 +266,6 @@ export function MapV2Feature({
       store.updateWorkspaceDraft(activeCwd, { selectedContainerKey: '' })
     }
   }, [activeCwd, canonCwd, draftMatchedContainer, store])
-
-  // 切仓或切换容器时关闭上一容器打开的详情视图
-  React.useEffect(() => {
-    setDrawerTarget(null)
-  }, [activeCwd, selectedContainerId])
 
   const runTwoPhaseLoad = React.useCallback(async (
     targetCwd: string,
@@ -359,7 +372,7 @@ export function MapV2Feature({
       && fetchState.containerId === selectedContainer.id
       && fetchState.detailData !== null
     void runTwoPhaseLoad(activeCwd, selectedContainer, skipProjection)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在工作区、选中容器或显式刷新计数变更时发起请求
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在工作区、选中容器或刷新计数变更时发起请求
   }, [activeCwd, selectedContainer?.id, refreshNonce, runTwoPhaseLoad])
 
   const activeFetchState = (
@@ -388,12 +401,14 @@ export function MapV2Feature({
     const key = facts.rowKey || (facts.number !== null ? String(facts.number) : '')
     if (!key) return
     captureWallScroll()
+    setOrchSheetOpen(false)
     setDrawerTarget({
       cwd: activeCwd,
       ticketKey: key,
       fallbackTitle: facts.title || facts.noText,
       fallbackUrl: payload.url,
       promptText: payload.prompt,
+      actionId: facts.action || 'execute',
       actionLabel: payload.actionLabel,
       actionDisabled: !facts.actionGate.clickable,
       scope: scopeForContainer(container),
@@ -437,6 +452,7 @@ export function MapV2Feature({
               renderPrompt,
             })
             const key = facts.rowKey || (facts.number !== null ? String(facts.number) : '')
+            const remoteIssueUrl = remoteIssueUrlOf(p.url)
             void deliverPrompt(p.prompt, {
               mode: 'auto',
               label: p.shortLabel,
@@ -444,6 +460,7 @@ export function MapV2Feature({
               cwd: activeCwd,
               ...(key ? { ticketKey: key } : {}),
               actionKey: `map:${key}:${facts.action}`,
+              ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
             })
           },
           onNew: (facts) => {
@@ -455,6 +472,7 @@ export function MapV2Feature({
               renderPrompt,
             })
             const key = facts.rowKey || (facts.number !== null ? String(facts.number) : '')
+            const remoteIssueUrl = remoteIssueUrlOf(p.url)
             void deliverPrompt(p.prompt, {
               mode: 'new-session',
               label: p.shortLabel,
@@ -463,6 +481,7 @@ export function MapV2Feature({
               ...(key ? { ticketKey: key } : {}),
               actionKey: `map:${key}:${facts.action}`,
               forceNewTerminal: true,
+              ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
             })
           },
           onConfirm: (facts) => {
@@ -474,6 +493,7 @@ export function MapV2Feature({
               renderPrompt,
             })
             const key = facts.rowKey || (facts.number !== null ? String(facts.number) : '')
+            const remoteIssueUrl = remoteIssueUrlOf(p.url)
             void deliverPrompt(p.prompt, {
               mode: 'auto',
               label: p.shortLabel,
@@ -482,6 +502,7 @@ export function MapV2Feature({
               ...(key ? { ticketKey: key } : {}),
               actionKey: `map:${key}:${facts.action}`,
               forceConfirm: true,
+              ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
             })
           },
           onDispatchWithAgent: (facts, chosenAgent) => {
@@ -493,6 +514,7 @@ export function MapV2Feature({
               renderPrompt,
             })
             const key = facts.rowKey || (facts.number !== null ? String(facts.number) : '')
+            const remoteIssueUrl = remoteIssueUrlOf(p.url)
             void deliverPrompt(p.prompt, {
               mode: 'new-session',
               strategy: 'new-terminal',
@@ -503,6 +525,7 @@ export function MapV2Feature({
               ...(key ? { ticketKey: key } : {}),
               actionKey: `map:${key}:${facts.action}`,
               forceNewTerminal: true,
+              ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
             })
           },
           onWorktree: (facts, wtOpts) => {
@@ -515,6 +538,7 @@ export function MapV2Feature({
             })
             const key = facts.rowKey || (facts.number !== null ? String(facts.number) : '')
             if (!key) return
+            const remoteIssueUrl = remoteIssueUrlOf(p.url)
             if (onTicketWorktree) {
               void onTicketWorktree({
                 ticketKey: key,
@@ -522,6 +546,7 @@ export function MapV2Feature({
                 prompt: p.prompt,
                 cwd: activeCwd,
                 actionKey: `map:${key}:${facts.action}`,
+                ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
                 ...(wtOpts?.createCopy ? { createCopy: true } : {}),
               })
               return
@@ -534,6 +559,7 @@ export function MapV2Feature({
               cwd: activeCwd,
               ticketKey: key,
               actionKey: `map:${key}:${facts.action}`,
+              ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
               ...(wtOpts?.createCopy ? { createCopy: true } : {}),
             })
           },
@@ -541,7 +567,7 @@ export function MapV2Feature({
             const row = findRow(facts)
             const target = rowUrlOf(row) || `${facts.noText || `#${facts.rowKey}`}`
             void copyTextSafe(target).then((ok) => {
-              flashToast(ok ? tr('toast.copied') : target, ok ? 'success' : 'warning') // 复制失败时弹出目标文本供手动复制
+              flashToast(ok ? tr('toast.copied') : target, ok ? 'success' : 'warning')
             })
           },
           onOpen: (facts) => {
@@ -584,12 +610,6 @@ export function MapV2Feature({
     setSelectedByCwdAndMode((prev) => ({ ...prev, [selectionScopeKey]: nextId }))
   }, [selectionScopeKey])
 
-  const handleRefresh = React.useCallback(() => {
-    if (!activeCwd) return
-    void sync.refreshCurrent(true)
-    setRefreshNonce((n) => n + 1)
-  }, [activeCwd, sync])
-
   const handleRetry = React.useCallback(() => {
     setRefreshNonce((n) => n + 1)
   }, [])
@@ -598,21 +618,96 @@ export function MapV2Feature({
     setRefreshNonce((n) => n + 1)
   }, [])
 
+  const handleOpenOrcaChecks = React.useCallback(async (workspaceId?: string) => {
+    try {
+      const res = await rpc.invoke('deck.desktop.openChecks', {
+        cwd: activeCwd,
+        ...(workspaceId ? { workspaceId } : {}),
+      })
+      const isZh = locale !== 'en'
+      flashToast(
+        res.message || (res.ok
+          ? (isZh ? '已切换 Orca PR Checks 面板' : 'Toggled Orca PR Checks')
+          : (isZh ? '打开 Orca Checks 失败' : 'Failed to open Orca Checks')),
+        res.ok ? 'success' : 'danger',
+      )
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : String(err), 'danger')
+    }
+  }, [activeCwd, flashToast, locale, rpc])
+
   const isSnapshotLoading = bucket?.syncState === 'loading'
-  const isRefreshing = Boolean(isSnapshotLoading || activeFetchState?.liveSyncing)
   const isSelectedArchived = Boolean(
     selectedContainer?.state === 'closed'
     || isClosedContainerState(activeFetchState?.detailData?.map?.state ?? activeFetchState?.detailData?.map?.status),
   )
 
+  const openOrchNodes = React.useMemo<OrchestrationTicketNode[]>(() => {
+    if (!orchSheetOpen || isSelectedArchived || !adapted) return []
+    const rowByKey = new Map<string, MapTicketRow>()
+    for (const row of adapted.model.feed.rows) {
+      if (row.key !== null && row.key !== undefined) rowByKey.set(String(row.key), row)
+      if (row.number !== null && row.number !== undefined) rowByKey.set(String(row.number), row)
+    }
+    const nodes: OrchestrationTicketNode[] = []
+    for (const facts of adapted.model.board.open) {
+      const key = String(facts.rowKey || (facts.number !== null ? facts.number : '')).trim()
+      if (!key) continue
+      const row = rowByKey.get(key)
+        ?? (facts.number !== null ? rowByKey.get(String(facts.number)) : undefined)
+      const deps: string[] = []
+      if (Array.isArray(row?.blockedBy) && row.blockedBy.length > 0) {
+        for (const dep of row.blockedBy) {
+          const d = String(dep).replace(/^#/, '').trim()
+          if (d && !deps.includes(d)) deps.push(d)
+        }
+      } else if (facts.blockedBy?.no) {
+        const d = String(facts.blockedBy.no).replace(/^#/, '').trim()
+        if (d) deps.push(d)
+      }
+      const rawUrl = row && typeof (row as { url?: unknown }).url === 'string'
+        ? (row as { url: string }).url.trim()
+        : ''
+      nodes.push({
+        ticketKey: key,
+        title: facts.title || facts.noText || `#${key}`,
+        ...(deps.length > 0 ? { deps } : {}),
+        ...(rawUrl ? { url: rawUrl } : {}),
+      })
+    }
+    return nodes
+  }, [adapted, isSelectedArchived, orchSheetOpen])
+
+  const activeOrchSheet = Boolean(
+    !activeDetail && orchSheetOpen && !isSelectedArchived && selectedContainer && adapted && openOrchNodes.length > 0,
+  )
+  const overlayOpen = Boolean(activeDetail || activeOrchSheet)
+
+  React.useEffect(() => {
+    const mainEl = getMainScrollContainer()
+    if (overlayOpen && !prevOverlayOpenRef.current) {
+      if (mainEl) mainEl.scrollTop = 0
+    } else if (!overlayOpen && prevOverlayOpenRef.current) {
+      if (mainEl) mainEl.scrollTop = savedScrollTopRef.current
+    }
+    prevOverlayOpenRef.current = overlayOpen
+  }, [getMainScrollContainer, overlayOpen])
+
+  const detailWorkRouteTicket = React.useMemo(() => {
+    if (!activeDetail || !Array.isArray(workRoute?.tickets)) return null
+    const norm = normalizeTicketKey(activeDetail.ticketKey)
+    if (!norm) return null
+    return workRoute.tickets.find((t) => normalizeTicketKey(t.ticketKey) === norm) ?? null
+  }, [activeDetail, workRoute])
+
   return (
     <section
       ref={rootRef}
-      className={`ms-map-v2-root${activeDetail ? ' is-detail-open' : ''}`}
+      className={`ms-map-v2-root${overlayOpen ? ' is-detail-open' : ''}`}
       data-feature-tab="map-v2"
       data-testid="map-v2-root"
     >
-      <div className="ms-map-wall-pane" hidden={Boolean(activeDetail)}>
+      <div className="ms-map-wall-pane" hidden={overlayOpen}>
         <MapContainerSelector
           containers={visibleContainers}
           activeCount={partitioned.active.length}
@@ -621,14 +716,11 @@ export function MapV2Feature({
           selectedId={selectedContainerId}
           locale={locale}
           tr={tr}
-          refreshing={isRefreshing}
           onChangeArchiveMode={handleChangeArchiveMode}
           onSelectContainer={handleSelectContainer}
-          onRefresh={handleRefresh}
         />
 
         {!bucket || (!bucket.snapshot && isSnapshotLoading) ? (
-          // 3-21l：首屏骨架（档案头一块 + 两张子票卡），不再是一张「加载中…」文字卡
           <div className="ms-map-skeleton" data-testid="map-v2-loading-snapshot" role="status" aria-label={tr('list.loading')}>
             <div className="ms-skeleton ms-map-skeleton-head" aria-hidden="true">
               <div className="ms-skeleton-row">
@@ -662,7 +754,7 @@ export function MapV2Feature({
             </div>
           </div>
         ) : containers.length === 0 ? (
-          // 3-21j：14/600 标题 + 12 px 说明 + 实心「新建地图」（走列表页现有的「新建需求」入口）
+          // FS-14：Map 无容器空态统一 —— 主「新建探索地图」（去 V2 且不硬编码他页按钮名）
           <div className="ms-empty-state ms-map-no-containers" data-testid="map-v2-empty-containers">
             <strong className="ms-map-empty-title">{tr('map.emptyTitle')}</strong>
             <p className="ms-muted-text ms-map-empty-text">{tr('map.emptyDesc')}</p>
@@ -676,7 +768,7 @@ export function MapV2Feature({
                   navigateTab('board')
                 }}
               >
-                {tr('map.emptyCreate')}
+                {tr('map.emptyCreateExplore')}
               </button>
             </div>
           </div>
@@ -747,12 +839,14 @@ export function MapV2Feature({
                 onRetry={handleRetry}
                 onOpenContainerArchive={() => {
                   captureWallScroll()
+                  setOrchSheetOpen(false)
                   setDrawerTarget({
                     cwd: activeCwd,
                     ticketKey: selectedContainer.key,
                     fallbackTitle: selectedContainer.title,
                     fallbackUrl: selectedContainer.url,
                     promptText: isSelectedArchived ? '' : (containerAction?.prompt || ''),
+                    actionId: containerAction?.id || 'map-execute',
                     actionLabel: containerAction?.label || tr('card.execute'),
                     actionDisabled: isSelectedArchived,
                     scope: scopeForContainer(selectedContainer),
@@ -768,86 +862,55 @@ export function MapV2Feature({
                 }}
                 onTriggerContainerAction={() => {
                   if (!containerAction) return
+                  const remoteIssueUrl = remoteIssueUrlOf(selectedContainer.url)
                   void deliverPrompt(containerAction.prompt, {
                     mode: 'auto',
                     label: `[#${selectedContainer.key}] ${containerAction.label}`,
                     title: containerAction.title,
                     cwd: activeCwd,
+                    ticketKey: selectedContainer.key,
+                    actionKey: `map-container:${selectedContainer.key}:${containerAction.id}`,
+                    ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
                   })
                 }}
-                onOrchestrateMap={() => setOrchSheetOpen((prev) => !prev)}
+                onOrchestrateMap={() => {
+                  captureWallScroll()
+                  setOrchSheetOpen(true)
+                }}
               />
-
-              {orchSheetOpen && !isSelectedArchived && (() => {
-                const rowByKey = new Map<string, MapTicketRow>()
-                for (const row of adapted.model.feed.rows) {
-                  if (row.key !== null && row.key !== undefined) rowByKey.set(String(row.key), row)
-                  if (row.number !== null && row.number !== undefined) rowByKey.set(String(row.number), row)
-                }
-                const openNodes: OrchestrationTicketNode[] = []
-                for (const facts of adapted.model.board.open) {
-                  const key = String(facts.rowKey || (facts.number !== null ? facts.number : '')).trim()
-                  if (!key) continue
-                  const row = rowByKey.get(key)
-                    ?? (facts.number !== null ? rowByKey.get(String(facts.number)) : undefined)
-                  const deps: string[] = []
-                  if (Array.isArray(row?.blockedBy) && row.blockedBy.length > 0) {
-                    for (const dep of row.blockedBy) {
-                      const d = String(dep).replace(/^#/, '').trim()
-                      if (d && !deps.includes(d)) deps.push(d)
-                    }
-                  } else if (facts.blockedBy?.no) {
-                    const d = String(facts.blockedBy.no).replace(/^#/, '').trim()
-                    if (d) deps.push(d)
-                  }
-                  const rawUrl = row && typeof (row as { url?: unknown }).url === 'string'
-                    ? (row as { url: string }).url.trim()
-                    : ''
-                  openNodes.push({
-                    ticketKey: key,
-                    title: facts.title || facts.noText || `#${key}`,
-                    ...(deps.length > 0 ? { deps } : {}),
-                    ...(rawUrl ? { url: rawUrl } : {}),
-                  })
-                }
-                if (openNodes.length === 0) return null
-                return (
-                  <MapOrchestrationSheet
-                    rpc={rpc}
-                    activeCwd={activeCwd}
-                    defaultObjective={adapted.model.profile.title || `#${selectedContainer.key}`}
-                    tickets={openNodes}
-                    locale={locale}
-                    onClose={() => setOrchSheetOpen(false)}
-                    onLaunched={(msg) => {
-                      setOrchSheetOpen(false)
-                      flashToast(msg)
-                      ;(globalThis as Record<string, unknown>).__msDeckPendingWorkRouteSubTab = 'orchestration'
-                      if (typeof CustomEvent === 'function') {
-                        globalThis.dispatchEvent?.(new CustomEvent('ms-deck:open-orchestration'))
-                      }
-                      navigateTab('workroute')
-                    }}
-                  />
-                )
-              })()}
 
               <TicketCardWall
                 model={adapted.model}
                 locale={locale}
                 tr={tr}
                 liveTicketStates={liveTicketStates}
+                liveTicketRuntimeMap={liveTicketRuntimeMap}
+                onTakeoverTicketRuntime={onTakeoverTicketRuntime}
                 hasDispatchDraft={hasDispatchDraft}
                 worktreeMeta={worktreeMeta}
                 workspaceOverride={workspaceOverride}
-                onSaveWorkspaceOverride={onSaveWorkspaceOverride}
-                onResetWorkspaceOverride={onResetWorkspaceOverride}
                 agentCatalog={agentCatalog}
               />
             </>
           )
         )}
       </div>
+
+      {activeOrchSheet && selectedContainer && adapted && (
+        <MapOrchestrationSheet
+          rpc={rpc}
+          activeCwd={activeCwd}
+          defaultObjective={adapted.model.profile.title || `#${selectedContainer.key}`}
+          tickets={openOrchNodes}
+          locale={locale}
+          onClose={() => setOrchSheetOpen(false)}
+          onLaunched={(msg) => {
+            setOrchSheetOpen(false)
+            flashToast(msg)
+            navigateTab('workroute', { filter: 'orchestration' })
+          }}
+        />
+      )}
 
       {activeDetail && (
         <MapTicketDetailDrawer
@@ -867,12 +930,25 @@ export function MapV2Feature({
           locale={locale}
           tr={tr}
           promptText={activeDetail.promptText}
+          actionId={activeDetail.actionId}
           actionLabel={activeDetail.actionLabel}
           actionDisabled={activeDetail.actionDisabled}
           onClose={() => setDrawerTarget(null)}
           onTicketMutated={handleTicketMutated}
           onDeliverPrompt={deliverPrompt}
           flashToast={flashToast}
+          liveState={lookupKeyed(liveTicketStates, activeDetail.ticketKey)}
+          runtimeInfo={lookupKeyed(liveTicketRuntimeMap, activeDetail.ticketKey)}
+          onTakeoverRuntime={onTakeoverTicketRuntime}
+          hasDispatchDraft={hasDispatchDraft}
+          worktreeMeta={worktreeMeta}
+          onTicketWorktree={onTicketWorktree}
+          workspaceOverride={workspaceOverride}
+          agentCatalog={agentCatalog}
+          linkedPR={detailWorkRouteTicket?.linkedPR ?? null}
+          onOpenOrcaChecks={detailWorkRouteTicket?.linkedPR
+            ? () => handleOpenOrcaChecks(detailWorkRouteTicket.workspaceIds[0])
+            : undefined}
         />
       )}
     </section>

@@ -485,7 +485,14 @@ export function buildTicketPromptPayload(params: {
   }
 }
 
-/** 构造容器级（探索地图 / 规格容器）的推荐推进提示词。 */
+export type ContainerActionId =
+  | 'spec-split'
+  | 'spec-complete'
+  | 'spec-execute'
+  | 'map-complete'
+  | 'map-execute'
+
+/** 构造容器级（探索地图 / 规格容器）的推荐推进提示词与稳定动作 ID（FS-11）。 */
 export function buildContainerPromptPayload(params: {
   readonly container: MapContainerOption
   readonly total: number
@@ -493,6 +500,7 @@ export function buildContainerPromptPayload(params: {
   readonly locale: 'zh' | 'en'
   readonly renderPrompt: RenderPromptFn
 }): {
+  readonly id: ContainerActionId
   readonly label: string
   readonly prompt: string
   readonly title: string
@@ -504,6 +512,7 @@ export function buildContainerPromptPayload(params: {
   if (container.kind === 'spec') {
     if (total === 0) {
       return {
+        id: 'spec-split',
         label: locale === 'zh' ? '拆票' : 'Split',
         prompt: renderPrompt('specSplit', { url: itemRef }),
         title,
@@ -511,12 +520,14 @@ export function buildContainerPromptPayload(params: {
     }
     if (closed >= total) {
       return {
+        id: 'spec-complete',
         label: locale === 'zh' ? '核对完成' : 'Verify & Complete',
         prompt: renderPrompt('specComplete', { url: itemRef, closed, total }),
         title,
       }
     }
     return {
+      id: 'spec-execute',
       label: locale === 'zh' ? '推进规格' : 'Execute Spec',
       prompt: renderPrompt('specExecute', { url: itemRef }),
       title,
@@ -525,6 +536,7 @@ export function buildContainerPromptPayload(params: {
 
   if (total > 0 && closed >= total) {
     return {
+      id: 'map-complete',
       label: locale === 'zh' ? '核对收尾' : 'Complete Map',
       prompt: renderPrompt('complete', { url: itemRef, closed, total }),
       title,
@@ -532,6 +544,7 @@ export function buildContainerPromptPayload(params: {
   }
 
   return {
+    id: 'map-execute',
     label: locale === 'zh' ? '推进地图' : 'Advance Map',
     prompt: `/wayfinder ${itemRef}\n\n${renderPrompt('mapExecute')}`,
     title,

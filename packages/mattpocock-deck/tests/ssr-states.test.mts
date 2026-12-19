@@ -257,8 +257,8 @@ test('panel states render in zh and en', async (t) => {
     const html = fixture(p, locale).render();
     assert.ok(hasId(html, 'board-empty'));
     assert.ok(!hasId(html, 'board-loading') && !hasId(html, 'board-ticket-list'));
-    // 3-20i: the title says what is empty instead of a generic 「暂无」.
-    expectCopy(html, ...(zh ? ['工作区还没有工单', '工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。', '+ 新建工单'] : ['No tickets in this workspace yet', 'Create an issue, bug, spec, or map to get started.', '+ New Ticket']));
+    // FS-14: empty workspace offers Start New Demand + Manual ticket; primary action stays outline.
+    expectCopy(html, ...(zh ? ['工作区还没有工单', '工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。', '发起新需求', '手动建票'] : ['No tickets in this workspace yet', 'Create an issue, bug, spec, or map to get started.', 'Start New Demand', 'Manual ticket']));
     expectNoCopy(html, copy('list.none'));
     expectNoCopy(html, copy('list.filterClear'));
     assert.ok(/data-testid="board-empty"[\s\S]*?class="ms-btn is-outline"/.test(html), 'the empty-state action is an outline button; the solid primary stays in the toolbar');
@@ -360,9 +360,9 @@ test('panel states render in zh and en', async (t) => {
       assert.ok(hasId(html, 'map-v2-empty-containers'));
       assert.ok(!hasId(html, 'map-v2-profile-header') && !hasId(html, 'map-v2-wall'));
       expectCopy(html, ...(zh ? ['暂无进行中的地图/规格'] : ['No active maps or specs']));
-      // 3-21j：14/600 标题 + 实心「新建地图」，说明里不再出现 /wayfinder
+      // FS-14: empty map offers "New Explore Map" primary CTA without referencing skill names.
       assert.ok(hasId(html, 'map-v2-create-btn'), 'map empty state offers the create entry');
-      expectCopy(html, ...(zh ? ['没有进行中的地图', '新建地图'] : ['No maps in progress', 'New map']));
+      expectCopy(html, ...(zh ? ['没有进行中的地图', '新建探索地图'] : ['No maps in progress', 'New Explore Map']));
       assert.ok(!/wayfinder|to-spec/.test(html), 'map empty copy speaks UI words, not skill names');
       const createTag = /<button[^>]*data-testid="map-v2-create-btn"[^>]*>/.exec(html)?.[0] ?? '';
       assert.ok(/\bis-primary\b/.test(createTag), 'map empty create button is the page primary');
@@ -378,8 +378,9 @@ test('panel states render in zh and en', async (t) => {
     assert.ok(/data-testid="map-v2-profile-header"[^>]*data-container-kind="map"|data-container-kind="map"[^>]*data-testid="map-v2-profile-header"/.test(html));
     assert.ok(/data-card-count="1"/.test(html));
     expectCopy(html, 'Login map', 'Fix login', ...(zh ? ['地图', '推进地图'] : ['Map', 'Advance Map']));
-    expectCopy(html, ...(zh ? ['总计 1', '– 张子票'] : ['Total 1', '– sub-issues']));
-    assert.ok(html.includes('data-testid="map-v2-destination-empty"'), 'a map without a destination says so');
+    expectCopy(html, ...(zh ? ['总计 1'] : ['Total 1']));
+    assert.ok(!html.includes('data-testid="map-v2-destination-empty"'), 'FS-14 C5: empty destination takes no vertical space');
+    assert.ok(!html.includes('data-testid="map-v2-feed-details"'), 'FS-14 C5: sync details hidden when feed is healthy');
     assert.ok(html.includes('data-testid="map-v2-progress-percent"'), 'progress is shown');
     const selector = html.slice(html.indexOf('data-testid="map-v2-selector"'), html.indexOf('data-testid="map-v2-selector"') + 600);
     assert.ok(selector.includes('Login map') && selector.includes('Spec'), 'both containers can be picked');
@@ -407,7 +408,7 @@ test('panel states render in zh and en', async (t) => {
     const loadingFeed = { state: 'loading', source: 'snapshot', rows: mapRow.tickets, stats: null, total: null, capped: false, missing: 0, failedMessage: '', empty: false };
     const loading = header(loadingFeed);
     assert.ok(hasId(loading, 'map-v2-feed-status') && hasId(loading, 'map-v2-progress-track'));
-    expectCopy(loading, ...(zh ? ['– 张子票'] : ['– sub-issues']));
+    assert.ok(!hasId(loading, 'map-v2-feed-details'), 'FS-14 C5: sync details only render on feed alert or live syncing');
     assert.ok(!hasId(loading, 'map-v2-retry-btn') && !hasId(loading, 'map-v2-feed-error'));
 
     // A failed fetch is announced by the alert badge on the "sync details" summary (3-27b); the details
@@ -622,11 +623,12 @@ test('panel states render in zh and en', async (t) => {
       'orca-delivery-placeholder-count',
       'orca-delivery-text',
       'orca-delivery-mode-launch',
-      'orca-delivery-mode-type',
+      'orca-delivery-mode-worktree',
       'orca-delivery-auto-focus',
       'orca-delivery-cancel',
       'orca-delivery-send',
     ]) assert.ok(hasId(delivery, id), `missing ${id}`);
+    assert.ok(!hasId(delivery, 'orca-delivery-mode-type'), 'FS-13 G3: prompts with placeholders hide single-line existing terminal option');
     assert.ok(delivery.includes('aria-labelledby="orca-delivery-title"'));
     assert.ok(delivery.includes('Diagnose the login failure for'), 'the prompt is shown in the editor');
     // 2-17c：「▶ 确认派发」的字符已换 Lucide play（DOM 无「▶」），只断言文字

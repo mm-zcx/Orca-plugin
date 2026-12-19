@@ -1,21 +1,31 @@
 /**
- * src/panel/features/map-v2/MapTicketDetailDrawer.tsx —— 全页子票 / 容器档案详情视图（DetailShell + SafeMarkdown + 完整编辑闭环）
- *
- * 按需调用 `POST /api/v1/tickets.detail` 加载完整正文与评论，支持 Markdown 安全渲染、
- * 7px 标签色点与增删、关闭/重开、按容器类型切换阶段/triage（`spec` 5 枚 triage，`map` 仅 wayfinder 类型与分诊回退、绝不叠加 `ready-for-agent`）、
- * 附上下文/直发/新会话送达、依赖胶囊展示及 `Ctrl/Cmd+Enter` 评论提交，写操作后即时通知刷新卡片墙。
+ * src/panel/features/map-v2/MapTicketDetailDrawer.tsx —— 全页子票 / 容器档案详情视图（FS-11 吸底 32px SplitDispatchButton + 全链路 5 回调元数据补齐 + FS-22 PR/Checks 上下文头）
  */
 
 import * as React from 'react'
 
+import type {
+  AgentCatalogData,
+  WorkRouteState,
+  WorkspaceDispatchOverride,
+  WorktreeLinkedRef,
+} from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
 import { normalizeColor } from '../../../shared/label-color/src/colors.js'
 import { isStaleOrAbortedResult, type DeckApiClient } from '../../rpc/DeckApiClient.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import { DetailShell } from '../../shared/DetailShell.js'
 import { SafeMarkdown } from '../../shared/safe-markdown.js'
-import type { DeliverPromptOptions, PromptDeliveryOutcome } from '../../shell/feature-props.js'
+import { SplitDispatchButton } from '../../shared/SplitDispatchButton.js'
+import type {
+  CardRuntimeInfo,
+  DeliverPromptOptions,
+  DeliverWorktreeMeta,
+  PromptDeliveryOutcome,
+  TicketWorktreeActionInput,
+} from '../../shell/feature-props.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import type { DeckToastTone } from '../../shell/ToastBar.js'
+import { remoteIssueUrlOf } from '../../shell/uri-utils.js'
 import type { PanelHost } from '../../bridge/PanelHost.js'
 import type { SyncController } from '../../state/sync-controller.js'
 import type { ContainerKind } from './model/index.js'
@@ -49,12 +59,23 @@ export interface MapTicketDetailDrawerProps {
   readonly locale: LocaleCode
   readonly tr: TranslateFn
   readonly promptText: string
+  readonly actionId?: string
   readonly actionLabel: string
   readonly actionDisabled: boolean
   readonly onClose: () => void
   readonly onTicketMutated?: () => void
   readonly onDeliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
   readonly flashToast: (msg: string, tone?: DeckToastTone) => void
+  readonly liveState?: WorkRouteState | null
+  readonly runtimeInfo?: CardRuntimeInfo | null
+  readonly onTakeoverRuntime?: (info: CardRuntimeInfo) => Promise<void>
+  readonly hasDispatchDraft?: (actionKey: string) => boolean
+  readonly worktreeMeta?: DeliverWorktreeMeta | null
+  readonly onTicketWorktree?: (input: TicketWorktreeActionInput) => Promise<PromptDeliveryOutcome>
+  readonly workspaceOverride?: WorkspaceDispatchOverride | null
+  readonly agentCatalog?: AgentCatalogData | null
+  readonly linkedPR?: WorktreeLinkedRef | null
+  readonly onOpenOrcaChecks?: () => void | Promise<void>
 }
 
 const SPEC_TRIAGE_LABELS = [
@@ -175,12 +196,23 @@ export function MapTicketDetailDrawer({
   locale,
   tr,
   promptText,
+  actionId = 'execute',
   actionLabel,
   actionDisabled,
   onClose,
   onTicketMutated,
   onDeliverPrompt,
   flashToast,
+  liveState = null,
+  runtimeInfo = null,
+  onTakeoverRuntime,
+  hasDispatchDraft,
+  worktreeMeta = null,
+  onTicketWorktree,
+  workspaceOverride = null,
+  agentCatalog = null,
+  linkedPR = null,
+  onOpenOrcaChecks,
 }: MapTicketDetailDrawerProps) {
   const [loading, setLoading] = React.useState(true)
   const [errorMsg, setErrorMsg] = React.useState('')
@@ -240,8 +272,14 @@ export function MapTicketDetailDrawer({
   )
   const stateRaw = ticket && typeof ticket.state === 'string' ? ticket.state.trim().toUpperCase() : ''
   const isClosed = stateRaw === 'CLOSED' || stateRaw === 'MERGED'
-  const isRemoteUrl = /^https?:\/\//i.test(urlText)
+  const remoteIssueUrl = remoteIssueUrlOf(urlText)
+  const linkedPrUrl = remoteIssueUrlOf(linkedPR?.url)
   const semanticTitle = `[#${ticketKey}] ${titleText}`
+  const normalizedActionId = actionId.trim() || 'execute'
+  const actionKey = isContainerSelf
+    ? `map-container:${ticketKey}:${normalizedActionId}`
+    : `map:${ticketKey}:${normalizedActionId}`
+  const hasDraft = Boolean(hasDispatchDraft?.(actionKey))
 
   const handleOpenExternal = React.useCallback((url: string) => {
     host.openExternal(url)
@@ -343,6 +381,111 @@ export function MapTicketDetailDrawer({
     }
   }
 
+  // FS-11：归档且无提示词的地图抽屉不渲染 footer；其余统一使用 DetailShell.footer 吸底 32px 主 SplitDispatchButton
+  const hideFooter = archived && !promptText.trim()
+  const dispatchDisabled = actionDisabled || !promptText.trim()
+  const footerNode = !hideFooter ? (
+    <SplitDispatchButton
+      variant="primary"
+      label={actionLabel}
+      locale={locale}
+      primaryTestId="map-v2-detail-action-auto"
+      caretTestId="map-v2-detail-action-caret"
+      menuTestId="map-v2-detail-action-menu"
+      ticketKey={ticketKey}
+      disabled={dispatchDisabled}
+      worktreeMeta={worktreeMeta}
+      liveState={liveState}
+      runtimeInfo={runtimeInfo}
+      onTakeoverRuntime={onTakeoverRuntime}
+      hasDraft={hasDraft}
+      workspaceOverride={workspaceOverride}
+      installedAgents={agentCatalog?.available ? agentCatalog.agents : []}
+      defaultAgent={agentCatalog?.defaultAgent}
+      effectiveAgent={agentCatalog?.effectiveAgent}
+      effectiveSource={agentCatalog?.effectiveSource}
+      onQuickDispatch={() => {
+        if (dispatchDisabled) return
+        void onDeliverPrompt(promptText, {
+          mode: 'auto',
+          label: `[#${ticketKey}] ${actionLabel}`,
+          title: semanticTitle,
+          cwd: activeCwd,
+          ticketKey,
+          actionKey,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+        })
+      }}
+      onForceNewTerminal={() => {
+        if (dispatchDisabled) return
+        void onDeliverPrompt(promptText, {
+          mode: 'new-session',
+          label: `[#${ticketKey}] ${actionLabel}`,
+          title: semanticTitle,
+          cwd: activeCwd,
+          ticketKey,
+          actionKey,
+          forceNewTerminal: true,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+        })
+      }}
+      onConfirmDispatch={() => {
+        if (dispatchDisabled) return
+        void onDeliverPrompt(promptText, {
+          mode: 'auto',
+          label: `[#${ticketKey}] ${actionLabel}`,
+          title: semanticTitle,
+          cwd: activeCwd,
+          ticketKey,
+          actionKey,
+          forceConfirm: true,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+        })
+      }}
+      onDispatchWithAgent={(chosenAgent) => {
+        if (dispatchDisabled) return
+        void onDeliverPrompt(promptText, {
+          mode: 'new-session',
+          strategy: 'new-terminal',
+          agent: chosenAgent,
+          label: `[#${ticketKey}] ${actionLabel}`,
+          title: semanticTitle,
+          cwd: activeCwd,
+          ticketKey,
+          actionKey,
+          forceNewTerminal: true,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+        })
+      }}
+      onTicketWorktree={(wtOpts) => {
+        if (dispatchDisabled) return
+        if (onTicketWorktree) {
+          void onTicketWorktree({
+            ticketKey,
+            title: titleText,
+            prompt: promptText,
+            cwd: activeCwd,
+            actionKey,
+            ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+            ...(wtOpts?.createCopy ? { createCopy: true } : {}),
+          })
+          return
+        }
+        void onDeliverPrompt(promptText, {
+          strategy: 'ticket-worktree',
+          mode: 'new-session',
+          label: `[#${ticketKey}] ${actionLabel}`,
+          title: titleText,
+          cwd: activeCwd,
+          ticketKey,
+          actionKey,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+          ...(wtOpts?.createCopy ? { createCopy: true } : {}),
+        })
+      }}
+    />
+  ) : undefined
+
   return (
     <DetailShell
       as="aside"
@@ -354,6 +497,7 @@ export function MapTicketDetailDrawer({
       backTestId="map-v2-detail-close-btn"
       backLabel={`← ${tr('list.back')}`}
       onBack={onClose}
+      footer={footerNode}
       headerLeading={
         <>
           <span className={`ms-pixel-badge ${containerKind === 'spec' ? 'is-spec' : 'is-map'}`}>
@@ -364,10 +508,37 @@ export function MapTicketDetailDrawer({
               {isClosed ? tr('card.closedSeal') : tr('card.openState')}
             </span>
           )}
+          {linkedPR && (
+            linkedPrUrl ? (
+              <button
+                type="button"
+                className="ms-detail-pr-badge"
+                data-testid="map-v2-detail-linked-pr"
+                title={linkedPrUrl}
+                onClick={() => host.openExternal(linkedPrUrl)}
+              >
+                {linkedPR.label}
+              </button>
+            ) : (
+              <span className="ms-detail-pr-badge" data-testid="map-v2-detail-linked-pr" title={linkedPR.url || linkedPR.label}>
+                {linkedPR.label}
+              </span>
+            )
+          )}
         </>
       }
       headerTrailing={
         <>
+          {linkedPR && onOpenOrcaChecks && (
+            <button
+              type="button"
+              className="ms-btn is-outline ms-detail-checks-btn"
+              data-testid="map-v2-detail-orca-checks-btn"
+              onClick={() => void onOpenOrcaChecks()}
+            >
+              Orca Checks
+            </button>
+          )}
           {!archived && (
             <button
               type="button"
@@ -390,7 +561,7 @@ export function MapTicketDetailDrawer({
               className="ms-btn is-ghost"
               data-testid="map-v2-detail-open-source"
               onClick={() => {
-                if (isRemoteUrl) host.openExternal(urlText)
+                if (remoteIssueUrl) host.openExternal(remoteIssueUrl)
                 else host.openFile(urlText)
               }}
             >
@@ -429,51 +600,6 @@ export function MapTicketDetailDrawer({
         ) : (
           <span className="ms-muted-text">{tr('detail.noBody')}</span>
         )}
-      </div>
-
-      <div className="ms-detail-actions-bar">
-        <button
-          type="button"
-          className="ms-btn is-primary"
-          data-testid="map-v2-detail-action-auto"
-          disabled={actionDisabled || !promptText}
-          onClick={() => void onDeliverPrompt(promptText, {
-            mode: 'auto',
-            label: `[#${ticketKey}] ${actionLabel}`,
-            title: semanticTitle,
-            cwd: activeCwd,
-          })}
-        >
-          {actionLabel}
-        </button>
-        <button
-          type="button"
-          className="ms-btn"
-          data-testid="map-v2-detail-action-context"
-          disabled={actionDisabled || !promptText}
-          onClick={() => void onDeliverPrompt(promptText, {
-            mode: 'context',
-            label: `[#${ticketKey}] ${actionLabel}`,
-            title: semanticTitle,
-            cwd: activeCwd,
-          })}
-        >
-          {tr('card.context')}
-        </button>
-        <button
-          type="button"
-          className="ms-btn"
-          data-testid="map-v2-detail-action-new"
-          disabled={actionDisabled || !promptText}
-          onClick={() => void onDeliverPrompt(promptText, {
-            mode: 'new-session',
-            label: `[#${ticketKey}] ${actionLabel}`,
-            title: semanticTitle,
-            cwd: activeCwd,
-          })}
-        >
-          {tr('card.newSession')}
-        </button>
       </div>
 
       {(labels.length > 0 || !archived) && (

@@ -8,7 +8,7 @@
 import * as React from 'react'
 
 import type { AgentCatalogData, WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
-import type { DeliverWorktreeMeta } from '../../shell/feature-props.js'
+import type { CardRuntimeInfo, DeliverWorktreeMeta } from '../../shell/feature-props.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import { MapTicketCard } from './MapTicketCard.js'
@@ -19,12 +19,22 @@ export interface TicketCardWallProps {
   readonly locale: LocaleCode
   readonly tr: TranslateFn
   readonly liveTicketStates?: ReadonlyMap<string, WorkRouteState>
+  readonly liveTicketRuntimeMap?: ReadonlyMap<string, CardRuntimeInfo>
+  readonly onTakeoverTicketRuntime?: (info: CardRuntimeInfo) => Promise<void>
   readonly hasDispatchDraft?: (actionKey: string) => boolean
   readonly worktreeMeta?: DeliverWorktreeMeta | null
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
-  readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => Promise<void>
-  readonly onResetWorkspaceOverride?: () => Promise<void>
   readonly agentCatalog?: AgentCatalogData | null
+}
+
+function lookupKeyed<T>(map: ReadonlyMap<string, T> | undefined, rawKey: string): T | null {
+  if (!map || !rawKey) return null
+  const direct = map.get(rawKey)
+  if (direct !== undefined) return direct
+  const stripped = rawKey.trim().replace(/^#/, '')
+  if (!stripped) return null
+  const normalized = /^\d+$/.test(stripped) ? String(Number(stripped)) : stripped.toLowerCase()
+  return map.get(stripped) ?? map.get(normalized) ?? null
 }
 
 export function TicketCardWall({
@@ -32,11 +42,11 @@ export function TicketCardWall({
   locale,
   tr,
   liveTicketStates,
+  liveTicketRuntimeMap,
+  onTakeoverTicketRuntime,
   hasDispatchDraft,
   worktreeMeta = null,
   workspaceOverride,
-  onSaveWorkspaceOverride,
-  onResetWorkspaceOverride,
   agentCatalog = null,
 }: TicketCardWallProps) {
   const [litCardId, setLitCardId] = React.useState<string | null>(null)
@@ -91,18 +101,12 @@ export function TicketCardWall({
             tr={tr}
             lit={Boolean(card.cardId && litCardId === card.cardId)}
             onFocusBlocker={handleFocusBlocker}
-            liveState={ticketKey
-              ? (() => {
-                  const stripped = ticketKey.trim().replace(/^#/, '')
-                  const normalized = /^\d+$/.test(stripped) ? String(Number(stripped)) : stripped.toLowerCase()
-                  return liveTicketStates?.get(ticketKey) ?? (normalized ? liveTicketStates?.get(normalized) : undefined) ?? null
-                })()
-              : null}
+            liveState={lookupKeyed(liveTicketStates, ticketKey)}
+            runtimeInfo={lookupKeyed(liveTicketRuntimeMap, ticketKey)}
+            onTakeoverRuntime={onTakeoverTicketRuntime}
             hasDraft={Boolean(hasDispatchDraft?.(actionKey))}
             worktreeMeta={worktreeMeta}
             workspaceOverride={workspaceOverride}
-            onSaveWorkspaceOverride={onSaveWorkspaceOverride}
-            onResetWorkspaceOverride={onResetWorkspaceOverride}
             agentCatalog={agentCatalog}
           />
         )

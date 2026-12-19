@@ -7,7 +7,7 @@
  *   - 链路按 `.ms-chain-step`（`display: inline-block; white-space: nowrap`）不可切断渲染，换行只发生在箭头边界，绝不词内折断；
  *   - `@container ms-shell (max-width: 359px)` 单列堆叠（卡高 ≤ 78px），`>= 360px` 双列并排；
  *   - 文本框自动增高（`resize: none; overflow: hidden`），零嵌套纵向滚动；
- *   - 底栏主按钮 + `[▾]` 菜单（Portal 至 `#dropdown-layer`，6px 钳制与 Esc 归还焦点）。
+ *   - 底栏主按钮 + 下拉菜单（Portal 至 `#dropdown-layer`，6px 钳制与 Esc 归还焦点）。
  */
 
 import * as React from 'react'
@@ -16,7 +16,7 @@ import { createPortal } from 'react-dom'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { DeliverPromptOptions, DeliverWorktreeMeta, PromptDeliveryOutcome } from '../../shell/feature-props.js'
 import type { PromptTemplateId, RenderPromptFn } from '../../shell/i18n.js'
-import { clampDropdownPosition, type DropdownCoords } from '../../shared/SplitDispatchButton.js'
+import { clampDropdownPosition, DROPDOWN_MAX_HEIGHT, type DropdownCoords } from '../../shared/SplitDispatchButton.js'
 import { Icon } from '../../shared/icons.js'
 
 export type DemandFlowId = 'explore' | 'implement' | 'bug'
@@ -107,6 +107,7 @@ export interface NewDemandCardsProps {
   readonly renderPrompt: RenderPromptFn
   readonly onDeliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
   readonly onClose: () => void
+  readonly onOpenCreate?: () => void
   readonly defaultFlow?: DemandFlowId | null
   readonly worktreeMeta?: DeliverWorktreeMeta | null
 }
@@ -126,6 +127,7 @@ export function NewDemandCards({
   renderPrompt,
   onDeliverPrompt,
   onClose,
+  onOpenCreate,
   defaultFlow = 'explore',
   worktreeMeta = null,
 }: NewDemandCardsProps): React.ReactElement {
@@ -134,7 +136,7 @@ export function NewDemandCards({
   const [description, setDescription] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [menuOpen, setMenuOpen] = React.useState(false)
-  const [menuCoords, setMenuCoords] = React.useState<DropdownCoords>({ top: -9999, left: -9999, flipped: false })
+  const [menuCoords, setMenuCoords] = React.useState<DropdownCoords>({ top: -9999, left: -9999, flipped: false, maxHeight: DROPDOWN_MAX_HEIGHT })
 
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null)
   const caretRef = React.useRef<HTMLButtonElement | null>(null)
@@ -302,15 +304,28 @@ export function NewDemandCards({
         <span className="ms-demand-heading">
           {isZh ? '新建需求 · 选路直发' : 'New Demand · Pick a Flow'}
         </span>
-        <button
-          type="button"
-          className="ms-btn is-ghost is-sm"
-          data-testid="new-demand-close-btn"
-          aria-label={isZh ? '收起新建需求' : 'Close New Demand'}
-          onClick={onClose}
-        >
-          {isZh ? '收起' : 'Close'}
-        </button>
+        <div className="ms-demand-header-actions">
+          {onOpenCreate && (
+            <button
+              type="button"
+              className="ms-btn is-ghost is-sm ms-demand-manual-btn"
+              data-testid="board-open-create-btn"
+              onClick={onOpenCreate}
+            >
+              {isZh ? '手动建票' : 'Manual ticket'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="ms-btn is-ghost is-icon is-sm ms-demand-close-btn"
+            data-testid="new-demand-close-btn"
+            aria-label={isZh ? '收起新建需求' : 'Close New Demand'}
+            title={isZh ? '收起新建需求' : 'Close New Demand'}
+            onClick={onClose}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
       </div>
 
       <div
@@ -434,7 +449,7 @@ export function NewDemandCards({
           className="ms-dropdown-menu"
           role="menu"
           data-testid="demand-dispatch-menu"
-          style={{ top: `${menuCoords.top}px`, left: `${menuCoords.left}px` }}
+          style={{ top: `${menuCoords.top}px`, left: `${menuCoords.left}px`, maxHeight: `${menuCoords.maxHeight}px` }}
           onKeyDown={handleMenuKeyDown}
         >
           <button
@@ -472,7 +487,7 @@ export function NewDemandCards({
               void dispatchWith('confirm')
             }}
           >
-            <span>{isZh ? '编辑完整提示词 (Confirm Dispatch)' : 'Edit full prompt (Confirm Dispatch)'}</span>
+            <span>{isZh ? '编辑提示词 / 选择目标…' : 'Edit prompt / choose target…'}</span>
           </button>
         </div>,
         dropdownPortalTarget,
