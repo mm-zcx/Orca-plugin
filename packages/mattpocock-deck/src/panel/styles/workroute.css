@@ -1,4 +1,233 @@
-/*
- * src/panel/styles/workroute.css —— 运行态 WorkRoute 单流与卡片样式（波次 3 Flow-5 独占）
- * 由波次 2 Flow-2 预置空壳，供 Flow-5 零冲突实装。
- */
+/* src/panel/styles/workroute.css —— WorkRoute 统一单流样式（FS-14 / FS-19 / FS-22） */
+
+.ms-wr-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: var(--ms-space-6);
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+  min-width: 0;
+}
+
+.ms-wr-filter-bar {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 34px);
+}
+
+.ms-wr-filter-bar .ms-seg-btn {
+  gap: var(--ms-space-4);
+  padding: 0 var(--ms-space-8);
+  font-size: var(--ms-text-xs);
+  min-width: 0;
+}
+
+.ms-wr-filter-bar .ms-tab-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.ms-wr-refresh-btn {
+  width: var(--ms-control-h-sm);
+  min-width: var(--ms-control-h-sm);
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.ms-wr-row {
+  gap: var(--ms-space-2);
+  padding: var(--ms-space-4) var(--ms-space-8);
+}
+
+.ms-wr-row.is-focused {
+  border-color: var(--ms-link-fg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ms-link-fg) 35%, transparent);
+}
+
+.ms-wr-gate-card {
+  border-color: color-mix(in srgb, var(--orca-destructive) 30%, var(--orca-border));
+}
+
+.ms-wr-run-strip {
+  background: color-mix(in srgb, var(--orca-secondary) 55%, var(--orca-card));
+}
+
+.ms-wr-history-run {
+  opacity: 0.88;
+}
+
+.ms-wr-pill.is-meta {
+  color: var(--orca-secondary-foreground);
+  font-weight: 500;
+}
+
+.ms-wr-meta {
+  flex-wrap: nowrap;
+  gap: var(--ms-space-6);
+  height: 16px;
+  line-height: 16px;
+  overflow: hidden;
+}
+
+.ms-wr-meta-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--orca-secondary-foreground);
+  font-weight: 500;
+}
+
+.ms-wr-meta-danger {
+  flex-shrink: 0;
+  color: var(--ms-danger-fg);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ms-wr-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: var(--ms-space-4);
+  min-height: var(--ms-control-h-sm);
+  min-width: 0;
+}
+
+.ms-wr-actions .ms-wr-btn {
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+  padding: 0 var(--ms-space-8);
+  font-size: var(--ms-text-xs);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 微调 4：Gate 与常规卡片动作行 ··· 右缘齐线 */
+.ms-wr-actions .ms-more-menu,
+.ms-wr-gate-card .ms-wr-actions .ms-more-menu {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.ms-wr-gate-actions {
+  flex-wrap: wrap;
+}
+
+.ms-wr-gate-actions .ms-wr-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ms-wr-accordion {
+  margin-top: var(--ms-space-4);
+  min-width: 0;
+}
+
+.ms-wr-accordion.ms-chat-reply-box,
+.ms-wr-accordion.ms-orch-steer-box,
+.ms-wr-accordion.ms-orch-read-box {
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--orca-border) 60%, transparent);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: var(--ms-space-6) 0 var(--ms-space-2);
+  gap: var(--ms-space-6);
+}
+
+.ms-wr-accordion-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-6);
+  min-width: 0;
+}
+
+.ms-wr-accordion-title {
+  font-size: var(--ms-text-xs);
+  font-weight: 600;
+  color: var(--orca-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ms-wr-accordion-note {
+  margin: 0;
+  font-size: var(--ms-text-xs);
+}
+
+/* worker-read 严禁内部滚动盒 */
+.ms-orch-read-box,
+.ms-orch-read-list {
+  max-height: none;
+  overflow: visible;
+}
+
+.ms-wr-read-pager {
+  display: flex;
+  align-items: center;
+}
+
+.ms-wr-read-role {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orca-muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.ms-wr-accordion.ms-orch-confirm {
+  margin-top: var(--ms-space-4);
+}
+
+.ms-wr-collapsible-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+  min-width: 0;
+}
+
+.ms-wr-section-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+  padding: 0 var(--ms-space-6);
+  color: var(--orca-muted-foreground);
+  font-size: var(--ms-text-xs);
+}
+
+.ms-wr-section-toggle:hover {
+  color: var(--orca-foreground);
+}
+
+.ms-wr-empty.is-compact {
+  padding: var(--ms-space-8) var(--ms-space-10);
+}
+
+@container ms-shell (max-width: 359px) {
+  .ms-wr-toolbar {
+    gap: var(--ms-space-4);
+  }
+  .ms-wr-filter-bar .ms-seg-btn {
+    padding: 0 var(--ms-space-6);
+    gap: 3px;
+  }
+  .ms-wr-actions .ms-wr-btn {
+    padding: 0 var(--ms-space-6);
+  }
+}

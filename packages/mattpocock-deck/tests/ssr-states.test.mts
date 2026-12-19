@@ -765,7 +765,11 @@ test('panel states render in zh and en', async (t) => {
     assert.ok(shellHtml.includes('data-tab-id="workroute"'), 'AppShell renders WorkRoute tab');
     assert.ok(hasId(shellHtml, 'tab-count-workroute'), 'AppShell renders active WorkRoute count badge');
     assert.ok(hasId(shellHtml, 'workroute-root'));
-    assert.ok(hasId(shellHtml, 'workroute-summary'));
+    assert.ok(hasId(shellHtml, 'workroute-toolbar'), 'FS-19 renders 28px single-row filter toolbar');
+    assert.ok(hasId(shellHtml, 'workroute-filter-all'));
+    assert.ok(hasId(shellHtml, 'workroute-filter-attention'));
+    assert.ok(hasId(shellHtml, 'workroute-filter-orchestration'));
+    assert.ok(!hasId(shellHtml, 'workroute-summary') && !hasId(shellHtml, 'workroute-subtabs'), 'C6 summary and legacy subtabs removed');
 
     // Priority ordering: blocked (#41) -> waiting (#42) -> working (#44) -> done (#43, #45)
     const idx41 = shellHtml.indexOf('data-testid="wr-row-41"');
@@ -774,29 +778,28 @@ test('panel states render in zh and en', async (t) => {
     const idx43 = shellHtml.indexOf('data-testid="wr-row-43"');
     assert.ok(idx41 > 0 && idx41 < idx42 && idx42 < idx44 && idx44 < idx43, 'rows strictly ordered blocked > waiting > working > done');
 
-    // Failure sub-badge on outcome=failure row
+    // Failure indicator on outcome=failure row
     assert.ok(hasId(shellHtml, 'wr-failure-43'));
-    // Releasable exited row offers openWorkspace + newSession + release
+    // Releasable exited row offers openWorkspace + newSession + release (overflowed in CardMoreMenu)
     assert.ok(hasId(shellHtml, 'wr-open-ws-43'));
     assert.ok(hasId(shellHtml, 'wr-new-session-43'));
     assert.ok(hasId(shellHtml, 'wr-release-43'));
     // Non-releasable worktree-only row omits release
     assert.ok(!hasId(shellHtml, 'wr-release-45'));
-    // Stale row (#46) collapsed by default behind toggle
-    assert.ok(hasId(shellHtml, 'workroute-stale-toggle'));
+    // Stale row (#46) collapsed by default behind unified history section
+    assert.ok(hasId(shellHtml, 'workroute-history-section'));
+    assert.ok(hasId(shellHtml, 'workroute-history-toggle'));
     assert.ok(!hasId(shellHtml, 'wr-row-46'), 'stale rows must be collapsed by default');
-    // 3-22l：陈旧区开关 = chevron + 文字 + Badge 计数（不再带括号），aria-expanded 同步
-    const staleToggleTag = /<button[^>]*data-testid="workroute-stale-toggle"[^>]*>/.exec(shellHtml)?.[0] ?? '';
-    assert.ok(/aria-expanded="false"/.test(staleToggleTag), 'stale toggle must expose aria-expanded');
-    assert.ok(/ms-btn ms-wr-btn ms-wr-stale-toggle/.test(shellHtml), 'stale toggle uses the toolbar button classes');
-    assert.ok(/class="ms-tab-count">1</.test(shellHtml), 'stale count is a neutral badge');
+    const historyToggleTag = /<button[^>]*data-testid="workroute-history-toggle"[^>]*>/.exec(shellHtml)?.[0] ?? '';
+    assert.ok(/aria-expanded="false"/.test(historyToggleTag), 'history toggle must expose aria-expanded');
+    assert.ok(/class="ms-tab-count">1</.test(shellHtml), 'history count is a neutral badge');
     expectCopy(
       shellHtml,
       ...(zh
-        ? ['阻塞', '待输入', '运行中', '已完成', '存活', '已退出', '仅 worktree', '切到终端', '打开工作区', '新开会话', '释放误报', '展开陈旧']
-        : ['Blocked', 'Waiting', 'Working', 'Done', 'Live', 'Exited', 'Worktree only', 'Focus Terminal', 'Open Workspace', 'New Session', 'Release', 'Show stale']),
+        ? ['阻塞', '待输入', '运行中', '已完成', '终端进行中', '会话已结束', '工作树已就绪', '切到终端', '打开工作区', '新开会话', '释放误报', '历史与陈旧']
+        : ['Blocked', 'Waiting', 'Working', 'Done', 'Terminal active', 'Session ended', 'Worktree ready', 'Focus', 'Workspace', 'New Session', 'Release', 'History & Stale']),
     );
-    assert.ok(!shellHtml.includes('展开陈旧 (') && !shellHtml.includes('Show stale ('), 'stale toggle drops the parenthesised count');
+    assert.ok(!shellHtml.includes('存活') && !shellHtml.includes('仅 worktree'), 'legacy raw presence wording removed');
 
     // liveStatusAvailable === false shows honest banner (3-22k: Callout warning, API name only in the title tooltip)
     const degradedHtml = p.renderToStaticMarkup(
