@@ -33,6 +33,7 @@ import { applyHostTheme, readHostTheme } from './bridge/host-theme.ts';
 import type { PanelHost } from './bridge/PanelHost.ts';
 import type { DeckPanelBridge } from './bridge/orca-frame.ts';
 import { AppShell } from './shell/AppShell.tsx';
+import { Icon, type IconName } from './shared/icons.js';
 import {
   canonicalizeWorkspaceCwd,
   createClientStore,
@@ -162,6 +163,9 @@ function createChangeRefresher(store: WebClientStore, sync: SyncController): { p
   };
 }
 
+/** 2-16b：宿主通知按级别取 Lucide 图标（info / alert-triangle / circle-alert），颜色由 `.orca-notice-icon` 按 data-level 落。 */
+const NOTICE_LEVEL_ICON: Record<PanelNotice['level'], IconName> = { info: 'info', warning: 'alert-triangle', error: 'circle-alert' };
+
 function NoticeToast({ hub, store, copyText }: { readonly hub: NoticeHub; readonly store: WebClientStore; readonly copyText?: (text: string) => Promise<boolean> }) {
   const notice = React.useSyncExternalStore(hub.subscribe, hub.getSnapshot);
   const locale = useClientStore(store, (state) => state.view.prefs.locale);
@@ -183,6 +187,9 @@ function NoticeToast({ hub, store, copyText }: { readonly hub: NoticeHub; readon
       data-testid="orca-notice-toast"
       data-level={notice.level}
     >
+      <span className="orca-notice-icon" aria-hidden="true">
+        <Icon name={NOTICE_LEVEL_ICON[notice.level] ?? 'info'} />
+      </span>
       <span className="orca-notice-text">{notice.message}</span>
       {tabAction && (
         <button
@@ -211,8 +218,9 @@ function NoticeToast({ hub, store, copyText }: { readonly hub: NoticeHub; readon
           {isZh ? (copyAction.what === 'path' ? '复制路径' : '复制链接') : 'Copy'}
         </button>
       )}
-      <button type="button" className="ms-btn is-ghost" data-testid="orca-notice-dismiss" aria-label={isZh ? '关闭提示' : 'Dismiss'} onClick={() => hub.dismiss()}>
-        ×
+      {/* 宿主 IconButton 24：`is-ghost is-icon is-sm`，Lucide x 16 */}
+      <button type="button" className="ms-btn is-ghost is-icon is-sm orca-notice-dismiss" data-testid="orca-notice-dismiss" aria-label={isZh ? '关闭提示' : 'Dismiss'} onClick={() => hub.dismiss()}>
+        <Icon name="x" />
       </button>
     </div>
   );

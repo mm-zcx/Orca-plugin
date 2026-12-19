@@ -651,7 +651,8 @@ test('panel states render in zh and en', async (t) => {
     ]) assert.ok(hasId(delivery, id), `missing ${id}`);
     assert.ok(delivery.includes('aria-labelledby="orca-delivery-title"'));
     assert.ok(delivery.includes('Diagnose the login failure for'), 'the prompt is shown in the editor');
-    expectCopy(delivery, ...(zh ? ['确认派发', '共 1 处【待填】', '▶ 确认派发'] : ['Confirm Dispatch', '1 slot(s) to fill in', '▶ Confirm Dispatch']));
+    // 2-17c：「▶ 确认派发」的字符已换 Lucide play（DOM 无「▶」），只断言文字
+    expectCopy(delivery, ...(zh ? ['确认派发', '共 1 处【待填】'] : ['Confirm Dispatch', '1 slot(s) to fill in']));
 
     const emptyDelivery = p.renderToStaticMarkup(p.createElement(p.DeliveryModal, { rpc: f.props('board').rpc, request: { text: '   ' }, locale, onDone: () => {} }));
     assert.ok(new RegExp('data-testid="orca-delivery-send"[^>]*disabled').test(emptyDelivery), 'an empty prompt cannot be sent');

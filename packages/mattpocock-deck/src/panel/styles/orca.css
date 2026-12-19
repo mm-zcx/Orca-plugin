@@ -987,18 +987,6 @@
   margin-bottom: var(--ms-space-8);
 }
 
-/* 2-16c：占位横幅与行内错误改成 Callout 形（r8、1px 语义色 50%、--orca-secondary 底）；DOM 换 <Callout> 在 delivery-modal.tsx */
-.ms-placeholder-banner {
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
-  border-radius: var(--ms-radius-sm);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-size: var(--ms-text-xs);
-  font-weight: 400;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
 
 /* 2-16a：toast 套宿主 Toast——fit-content、1px --orca-border、popover 95% + blur 8 + shadow-notice；左 3 px 语气条保留 */
 .ms-toast-layer {

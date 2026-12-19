@@ -406,7 +406,7 @@ export function NewDemandCards({
                 onClick={handlePrimaryClick}
                 onContextMenu={handlePrimaryContextMenu}
               >
-                <Icon name="play" size={16} />
+                <span className="ms-split-icon" aria-hidden="true"><Icon name="play" size={16} /></span>
                 <span>{primaryLabel}</span>
               </button>
               <button

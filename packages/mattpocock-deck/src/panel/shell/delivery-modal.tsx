@@ -6,6 +6,8 @@
 //   - Supports saving / resetting per-workspace dispatch override (`matt-deck:dispatch:ws:<wsHash16>`, LRU-64).
 import * as React from 'react';
 
+import { Callout } from '../shared/Callout.js';
+import { Icon } from '../shared/icons.js';
 import type {
   AgentCatalogData,
   ConfirmRequiredReason,
@@ -524,15 +526,18 @@ export function DeliveryModal({
       aria-labelledby="orca-delivery-title"
     >
       <header className="orca-subview-header">
+        {/* 2-17c：「返回」是 IconButton 24（Lucide arrow-left 16），文字留在 aria-label / title */}
         <button
           ref={backRef}
           type="button"
-          className="ms-btn orca-subview-back"
+          className="ms-btn is-outline is-icon is-sm orca-subview-back"
           data-testid="orca-delivery-back"
+          aria-label={t('返回', 'Back')}
+          title={t('返回', 'Back')}
           onClick={cancel}
           disabled={sending}
         >
-          {t('返回', 'Back')}
+          <Icon name="arrow-left" />
         </button>
         <h2 id="orca-delivery-title" className="orca-subview-title">
           {request.title ? `${t('确认派发', 'Confirm Dispatch')} · ${request.title}` : t('确认派发提示词', 'Confirm Dispatch')}
@@ -552,9 +557,9 @@ export function DeliveryModal({
 
       <div className="orca-subview-body">
         {banner && (
-          <div className="ms-placeholder-banner" role="status" data-testid="orca-delivery-reason">
+          <Callout tone="info" compact testId="orca-delivery-reason">
             {banner}
-          </div>
+          </Callout>
         )}
 
         {isRelayFailed && (
@@ -623,14 +628,14 @@ export function DeliveryModal({
         <div className="orca-field">
           <span className="orca-field-label">{t('派发目标', 'Dispatch Target')}</span>
           {targetsError && (
-            <p className="orca-inline-error" role="alert" data-testid="orca-delivery-targets-error">
+            <Callout tone="danger" compact testId="orca-delivery-targets-error">
               {t('无法读取可用目标：', 'Could not load targets: ')}{targetsError}
-            </p>
+            </Callout>
           )}
           {noTarget && (
-            <p className="orca-inline-error" role="alert" data-testid="orca-delivery-targets-error">
+            <Callout tone="danger" compact testId="orca-delivery-targets-error">
               {t('当前工作区没有可用的送达目标。', 'The current workspace has no delivery target.')}
-            </p>
+            </Callout>
           )}
 
           <div className="orca-choice-list" role="radiogroup" aria-label={t('送达方式', 'Delivery mode')}>
@@ -770,14 +775,13 @@ export function DeliveryModal({
             {mode === 'ticket-worktree' && canWorktree && (
               <div className="orca-choice-detail">
                 {concurrencyWarning && (
-                  <div
-                    className="ms-placeholder-banner"
-                    role="status"
-                    data-testid="orca-delivery-concurrency-warning"
-                    data-concurrency-level={concurrencyLevel}
+                  <Callout
+                    tone={concurrencyLevel === 'high' ? 'danger' : 'warning'}
+                    compact
+                    testId="orca-delivery-concurrency-warning"
                   >
                     {concurrencyWarning}
-                  </div>
+                  </Callout>
                 )}
                 <label className="orca-field-label" htmlFor="orca-delivery-wt-agent">
                   {t('Agent', 'Agent')}
@@ -803,9 +807,9 @@ export function DeliveryModal({
                   spellCheck={false}
                 />
                 {!baseBranchCheck.ok && (
-                  <p className="orca-inline-error" role="alert" data-testid="orca-delivery-base-branch-error">
+                  <Callout tone="danger" compact testId="orca-delivery-base-branch-error">
                     {baseBranchCheck.reason}
-                  </p>
+                  </Callout>
                 )}
               </div>
             )}
@@ -898,9 +902,9 @@ export function DeliveryModal({
         )}
 
         {sendError && (
-          <p className="orca-inline-error" role="alert" data-testid="orca-delivery-error">
+          <Callout tone="danger" compact testId="orca-delivery-error">
             {t('未送达：', 'Not delivered: ')}{sendError}
-          </p>
+          </Callout>
         )}
 
         <div className="orca-subview-actions">
@@ -922,7 +926,12 @@ export function DeliveryModal({
             }
             onClick={() => void send()}
           >
-            {sending ? t('派发中…', 'Dispatching…') : t('▶ 确认派发', '▶ Confirm Dispatch')}
+            {sending ? t('派发中…', 'Dispatching…') : (
+              <>
+                <Icon name="play" />
+                <span>{t('确认派发', 'Confirm Dispatch')}</span>
+              </>
+            )}
           </button>
         </div>
       </div>
