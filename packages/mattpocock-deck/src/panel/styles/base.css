@@ -49,17 +49,23 @@ body {
   container-name: ms-shell;
 }
 
-/* ── 顶栏（单行 5+1 瘦身结构） ────────────────────────────────────────── */
+/* ── 顶栏（单行 5+1 瘦身结构；2-09a：总高 36 含 1 px 下边线） ───────────── */
 .ms-topbar {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: var(--ms-space-4);
+  gap: var(--ms-space-6);
   padding: var(--ms-space-4) var(--ms-space-8);
-  border-bottom: 1px solid var(--ms-border);
+  height: 36px;
+  border-bottom: 1px solid var(--orca-border);
   background: var(--ms-card);
   flex-shrink: 0;
   min-width: 0;
+}
+
+/* 2-10：「···」只在 <360 px 出现（narrow-pane.css），≥360 隐藏 */
+.ms-topbar-more {
+  display: none;
 }
 
 .ms-pathbar {
@@ -74,19 +80,22 @@ body {
   min-width: 0;
 }
 
+/* 输入框族（2-13a）与顶栏工作区选择（2-09g，宿主 Select sm 32）：透明底 + 1 px --input + shadow-xs */
 .ms-ws-select,
 .ms-path-input {
   flex: 1 1 0;
   min-width: 84px;
-  height: 26px;
-  padding: 0 var(--ms-space-8);
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
   border-radius: var(--ms-radius-sm);
-  border: 1px solid var(--ms-control-border, var(--ms-card-border));
-  background: var(--ms-bg);
+  border: 1px solid var(--input);
+  background-color: transparent;
+  box-shadow: var(--ms-shadow-xs);
   color: var(--ms-fg);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
   text-overflow: ellipsis;
+  transition: border-color var(--ms-motion), background-color var(--ms-motion), color var(--ms-motion);
 }
 
 .ms-ws-select:hover,
@@ -94,29 +103,43 @@ body {
   border-color: var(--ms-secondary-fg);
 }
 
-/* ── 五级按钮体系：Secondary / Primary / Ghost / Icon / Segmented ─────── */
+/* 选择器：去原生箭头，右端 16 px chevron-down；标签以工作区名为主，≤180 px 省略 */
+.ms-ws-select {
+  flex: 0 1 auto;
+  max-width: 180px;
+  appearance: none;
+  padding-right: calc(16px + var(--ms-space-12));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23737373' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right var(--ms-space-8) center;
+  background-size: 16px 16px;
+  cursor: pointer;
+}
+
+/* ── 五级按钮体系：默认 = 工具条钮（2-09b，宿主 h-7 ghost） / Primary / Outline / Ghost / Icon / Segmented ── */
 .ms-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--ms-space-4);
-  height: 26px;
+  height: var(--ms-control-h-sm);
   padding: 0 var(--ms-space-8);
   border-radius: var(--ms-radius-sm);
-  border: 1px solid var(--ms-control-border, var(--ms-card-border));
-  background: var(--ms-bg);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--ms-fg);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
+  font-weight: 500;
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color var(--ms-motion), border-color var(--ms-motion), color var(--ms-motion), opacity var(--ms-motion);
 }
 
 .ms-btn:hover {
-  background: var(--ms-interactive-hover);
+  background: var(--orca-accent);
 }
 
 .ms-btn:disabled {
@@ -124,17 +147,35 @@ body {
   cursor: not-allowed;
 }
 
-/* Primary 按钮（主行动） */
+/* Primary 按钮（主行动，2-12a）：独立钮 32；工具条档容器内 28；Confirm Dispatch 动作条 36；hover 只降 opacity */
 .ms-btn.is-primary {
-  border-color: var(--ms-primary);
-  background: var(--ms-primary);
-  color: var(--ms-primary-fg);
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
+  border-color: transparent;
+  background: var(--orca-primary);
+  color: var(--orca-primary-foreground);
   font-weight: 500;
 }
 
 .ms-btn.is-primary:hover {
-  border-color: var(--ms-primary-hover);
-  background: var(--ms-primary-hover);
+  background: var(--orca-primary);
+  opacity: 0.9;
+}
+
+/* 工具条档（2.4 例外 2）：这些容器里的主钮 / 小钮一律 28 */
+.ms-topbar .ms-btn.is-primary,
+.ms-topbar .ms-btn.is-sm,
+.ms-pane-bar .ms-btn.is-primary,
+.ms-pane-bar .ms-btn.is-sm,
+.ms-capsule-row .ms-btn.is-primary,
+.ms-capsule-row .ms-btn.is-sm,
+.ms-toast .ms-btn.is-primary,
+.ms-toast .ms-btn.is-sm,
+.ms-pixel-card-hd .ms-btn.is-primary,
+.ms-pixel-card-hd .ms-btn.is-sm,
+.ms-quick-skill-header .ms-btn.is-primary,
+.ms-quick-skill-header .ms-btn.is-sm {
+  height: var(--ms-control-h-sm);
 }
 
 /* Outline 按钮（描边变体，2-09b）：宿主 secondary button —— 1px 宿主边框 + 宿主底色 + shadow-xs，hover 走 accent */
@@ -164,41 +205,67 @@ body {
   color: var(--ms-fg);
 }
 
-/* Icon 按钮（等宽正方形图标钮） */
+/* Icon 按钮（2-09e：28×28 透明无边框；.is-sm 为宿主 IconButton 24） */
 .ms-btn.is-icon {
-  width: 26px;
+  width: var(--ms-control-h-sm);
   padding: 0;
 }
 
-/* 激活与语义强调状态 */
+.ms-btn.is-icon.is-sm {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+/* 激活与语义强调状态（2-12b）：打开态走宿主 accent，不再用规格蓝 */
 .ms-btn.is-active {
-  border-color: var(--ms-spec-border);
-  background: var(--ms-spec-bg);
-  color: var(--ms-spec-fg);
+  border-color: transparent;
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
   font-weight: 500;
 }
 
+/* 工作区跟随钮（2-09c）：跟随 = 中性描边 + 6 px 主色点；固定 = muted 字 + Lucide lock */
 .ms-btn.is-pinned {
-  border-color: var(--ms-warning-border);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
+  border-color: transparent;
+  background: transparent;
+  color: var(--orca-muted-foreground);
+}
+
+.ms-btn.is-pinned:hover {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
 }
 
 .ms-btn.is-follow {
-  border-color: var(--ms-success-border);
-  background: var(--ms-success-bg);
-  color: var(--ms-success-fg);
+  border-color: var(--orca-border);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
 }
 
-/* Segmented 切换组 */
+.ms-btn.is-follow:hover {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+}
+
+.ms-follow-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ms-radius-pill);
+  background: var(--orca-primary);
+  flex-shrink: 0;
+}
+
+/* Segmented 切换组（2-13c，宿主 Tabs）：组 28 = 3 + 段 22 + 3，组底 --orca-muted，激活段宿主底 + 1 px 边 */
 .ms-segmented-group {
   display: inline-flex;
   align-items: center;
-  padding: var(--ms-space-2);
+  height: var(--ms-control-h-sm);
+  padding: 3px;
   gap: var(--ms-space-2);
-  border-radius: var(--ms-radius-sm);
-  border: 1px solid var(--ms-control-border, var(--ms-border));
-  background: var(--ms-muted);
+  border-radius: var(--ms-radius-lg);
+  border: 0;
+  background: var(--orca-muted);
 }
 
 .ms-seg-btn {
@@ -206,16 +273,18 @@ body {
   align-items: center;
   justify-content: center;
   height: 22px;
-  padding: 0 var(--ms-space-8);
-  border-radius: var(--ms-radius-xs);
+  padding: var(--ms-space-4) var(--ms-space-8);
+  border-radius: var(--ms-radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ms-muted-fg);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-xs);
+  font-size: var(--ms-text-control);
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--ms-motion), color var(--ms-motion), border-color var(--ms-motion);
 }
 
 .ms-seg-btn:hover {
@@ -223,25 +292,27 @@ body {
 }
 
 .ms-seg-btn.is-active {
-  border-color: var(--ms-control-border, var(--ms-card-border));
-  background: var(--ms-bg);
+  border-color: var(--orca-border);
+  background: var(--orca-background);
   color: var(--ms-fg);
-  font-weight: 600;
-  box-shadow: var(--ms-shadow-xs);
+  font-weight: 500;
+  box-shadow: none;
 }
 
 /* ── 同步状态徽章（圆点 + 文字分离，便于窄屏折叠文字） ────────────────── */
+/* 同步徽章（2-09f，宿主 Badge）：透明边、22 高、--orca-secondary 底；状态只落在 6 px 点与文字色 */
 .ms-sync-badge {
   display: inline-flex;
   align-items: center;
   gap: var(--ms-space-4);
-  height: 24px;
+  height: 22px;
   padding: 0 var(--ms-space-8);
   border-radius: var(--ms-radius-pill);
   font-size: var(--ms-text-xs);
-  border: 1px solid var(--ms-control-border, var(--ms-border));
-  background: var(--ms-muted);
-  color: var(--ms-muted-fg);
+  font-weight: 500;
+  border: 1px solid transparent;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -250,7 +321,7 @@ body {
   width: 6px;
   height: 6px;
   border-radius: var(--ms-radius-pill);
-  background: var(--ms-success-accent);
+  background: var(--ms-success);
   flex-shrink: 0;
 }
 
@@ -260,8 +331,6 @@ body {
 
 .ms-sync-badge.is-reconnecting,
 .ms-sync-badge.is-disconnected {
-  border-color: var(--ms-warning-border);
-  background: var(--ms-warning-bg);
   color: var(--ms-warning-fg);
 }
 
@@ -271,8 +340,6 @@ body {
 }
 
 .ms-sync-badge.is-degraded {
-  border-color: var(--ms-danger-border);
-  background: var(--ms-danger-bg);
   color: var(--ms-danger-fg);
 }
 
@@ -288,21 +355,24 @@ body {
   flex-shrink: 0;
 }
 
+/* 偏好浮层（2-17b）：套菜单容器规则——1 px --orca-border、padding 4px 0、圆角 8、floating 阴影 + 模糊、popover 95% */
 .ms-prefs-popover {
   position: absolute;
   top: calc(100% + var(--ms-space-4));
   right: 0;
   z-index: 150;
   min-width: 212px;
-  padding: var(--ms-space-8);
-  border-radius: var(--ms-radius-md);
-  border: 1px solid var(--ms-control-border, var(--ms-card-border));
-  background: var(--ms-card);
-  color: var(--ms-card-fg);
-  box-shadow: var(--ms-shadow-md);
+  padding: var(--ms-space-4) 0;
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid var(--orca-border);
+  background: color-mix(in srgb, var(--orca-popover) 95%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--orca-popover-foreground);
+  box-shadow: var(--ms-shadow-floating);
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-6);
+  gap: 0;
 }
 
 .ms-prefs-popover[hidden] {
@@ -311,20 +381,38 @@ body {
 
 .ms-prefs-popover-title {
   font-size: var(--ms-text-xs);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ms-muted-fg);
-  padding: 0 var(--ms-space-2);
+  padding: var(--ms-space-4) var(--ms-space-8);
 }
 
 .ms-prefs-popover-list {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-4);
+  gap: 0;
+}
+
+.ms-prefs-popover-list .ms-btn,
+.ms-prefs-popover-footer .ms-btn {
+  height: var(--ms-control-h);
+  border-radius: var(--ms-radius-sm);
+  font-weight: 400;
 }
 
 .ms-prefs-popover-list .ms-btn {
   width: 100%;
   justify-content: space-between;
+}
+
+.ms-prefs-popover-list .ms-btn:hover,
+.ms-prefs-popover-footer .ms-btn:hover {
+  background: rgba(0, 0, 0, 0.08);
+  color: var(--ms-fg);
+}
+
+:root[data-theme="dark"] .ms-prefs-popover-list .ms-btn:hover,
+:root[data-theme="dark"] .ms-prefs-popover-footer .ms-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .ms-prefs-popover-divider {
@@ -338,15 +426,18 @@ body {
   justify-content: flex-end;
 }
 
-/* ── Underline 页签栏（单行不换行） ──────────────────────────────────── */
+/* ── 页签行（2-11a，宿主 Tabs：凹槽 36 = 3 + tab 30 + 3，圆角 10；激活 tab 宿主底 + 1 px 边，无下划线） ── */
 .ms-tabbar {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
   gap: var(--ms-space-2);
-  padding: var(--ms-space-4) var(--ms-space-8) 0;
-  border-bottom: 1px solid var(--ms-border);
-  background: var(--ms-card);
+  height: 36px;
+  margin: var(--ms-space-6) var(--ms-space-8) 0;
+  padding: 3px;
+  border-radius: var(--ms-radius-lg);
+  border-bottom: 0;
+  background: var(--orca-muted);
   overflow-x: auto;
   scrollbar-width: none;
   flex-shrink: 0;
@@ -357,27 +448,36 @@ body {
 }
 
 .ms-tab {
-  padding: var(--ms-space-6) var(--ms-space-10);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ms-space-4);
+  height: 30px;
+  padding: var(--ms-space-4) var(--ms-space-8);
   border: 1px solid transparent;
-  border-bottom: 2px solid transparent;
+  border-radius: var(--ms-radius-sm);
   background: transparent;
-  color: var(--ms-muted-fg);
+  color: var(--orca-muted-foreground);
   font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-control);
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 120ms ease, border-color 120ms ease;
+  transition: color var(--ms-motion), border-color var(--ms-motion), background-color var(--ms-motion);
 }
 
 .ms-tab:hover {
-  color: var(--ms-fg);
+  color: var(--orca-foreground);
+  background: color-mix(in srgb, var(--orca-background) 50%, transparent);
 }
 
 .ms-tab.is-active {
-  color: var(--ms-fg);
-  font-weight: 600;
-  border-bottom-color: var(--ms-primary);
+  color: var(--orca-foreground);
+  font-weight: 500;
+  background: var(--orca-background);
+  border-color: var(--orca-border);
 }
 
 /* ── 主内容区 ────────────────────────────────────────────────────────── */
@@ -387,7 +487,7 @@ body {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--ms-space-10) var(--ms-space-10) var(--ms-space-16);
+  padding: var(--ms-space-6);
   background: var(--ms-bg);
 }
 
@@ -420,27 +520,37 @@ body {
   display: none;
 }
 
+/* 标签 chip（2-14a，宿主 Badge 形）：22 高、透明边、--orca-secondary 底；选中 = 宿主底 + 1 px 边 */
 .ms-capsule-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--ms-space-4);
-  height: 24px;
+  height: 22px;
   padding: 0 var(--ms-space-8);
   border-radius: var(--ms-radius-pill);
-  border: 1px solid var(--ms-control-border, var(--ms-border));
-  background: var(--ms-bg);
-  color: var(--ms-fg);
+  border: 1px solid transparent;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
   font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--ms-motion), border-color var(--ms-motion), color var(--ms-motion);
 }
 
 .ms-capsule-chip:hover {
-  background: var(--ms-interactive-hover);
-  border-color: var(--ms-card-border);
+  color: var(--orca-accent-foreground);
+  background: var(--orca-accent);
+}
+
+.ms-capsule-chip.is-active {
+  border-color: var(--orca-border);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  font-weight: 500;
 }
 
 .ms-capsule-chip.is-ready strong {

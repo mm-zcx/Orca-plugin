@@ -2,47 +2,47 @@
  * src/panel/styles/narrow-pane.css —— Orca 窄侧栏响应式排版（全量基于 @container ms-shell）
  *
  * 全量改用容器查询（淘汰视口媒体查询），严格围绕 ms-shell 容器宽度分两档收紧：
- *   1. max-width: 460px —— 折叠同步状态文字（保留状态圆点）与底栏刷新文字，收紧边距与按钮高度；
+ *   1. max-width: 460px —— 折叠同步状态文字（保留状态圆点）与刷新钮文字（只留图标），收紧边距；
  *   2. max-width: 359px —— 极窄侧栏模式，进一步压缩顶栏选择器、页签与胶囊内边距，确保零溢出。
+ * 控件高度两档一致（2.4 例外 2）：按钮 28、选择器 32，窄屏不再缩到 24。
  */
 
 @container ms-shell (max-width: 460px) {
+  /* 380 px 下顶栏七件按 28 档刚好单行：间距收到宿主工具条的 gap-1，文字钮内边距 6 */
   .ms-topbar {
-    padding: var(--ms-space-4) var(--ms-space-6);
     gap: var(--ms-space-4);
+    padding: var(--ms-space-4) var(--ms-space-6);
+  }
+
+  .ms-topbar .ms-btn:not(.is-icon) {
+    padding: 0 var(--ms-space-6);
   }
 
   .ms-sync-badge {
+    padding: 0 var(--ms-space-4);
+  }
+
+  .ms-topbar .ms-guide-pill {
+    gap: var(--ms-space-4);
     padding: 0 var(--ms-space-6);
   }
 
-  .ms-sync-label,
-  .ms-capsule-refresh-label {
+  .ms-sync-label {
     display: none;
   }
 
-  .ms-btn {
-    height: 24px;
-    padding: 0 var(--ms-space-6);
-    font-size: var(--ms-text-xs);
+  /* 2-09h：<460 px 刷新钮只留图标 */
+  .ms-refresh-label {
+    display: none;
   }
 
-  .ms-btn.is-icon {
-    width: 24px;
+  .ms-refresh-btn {
+    width: var(--ms-control-h-sm);
     padding: 0;
   }
 
   .ms-tabbar {
-    padding: var(--ms-space-4) var(--ms-space-6) 0;
-  }
-
-  .ms-tab {
-    padding: var(--ms-space-4) var(--ms-space-8);
-    font-size: var(--ms-text-sm);
-  }
-
-  .ms-main {
-    padding: var(--ms-space-8);
+    margin: var(--ms-space-4) var(--ms-space-4) 0;
   }
 }
 
@@ -52,33 +52,50 @@
     padding: var(--ms-space-4);
   }
 
+  /* 2-10：引导胶囊与 QuickSkill 钮收进「···」（IconButton 24） */
+  .ms-topbar .ms-guide-pill,
+  .ms-topbar .ms-quick-skill-trigger {
+    display: none;
+  }
+
+  .ms-topbar-more {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+
+  .ms-topbar .ms-more-menu {
+    margin-left: 0;
+  }
+
+  .ms-topbar .ms-more-trigger {
+    width: 24px;
+    height: 24px;
+  }
+
   .ms-topbar .ms-btn:not(.is-icon) {
     padding: 0 5px;
   }
 
   .ms-ws-select {
     min-width: 44px;
-    height: 24px;
-    padding: 0 var(--ms-space-4);
-    font-size: var(--ms-text-xs);
+    max-width: 120px;
+    padding: 0 var(--ms-space-8);
+    padding-right: calc(16px + var(--ms-space-8));
   }
 
   .ms-sync-badge {
     padding: 0 5px;
   }
 
+  /* 320 px：页签行贴边、去间距，保证「配置」留在可视区 */
   .ms-tabbar {
-    padding: var(--ms-space-4) var(--ms-space-4) 0;
-    gap: 1px;
+    margin: var(--ms-space-4) 0 0;
+    gap: 0;
+    padding: 2px;
   }
 
   .ms-tab {
-    padding: var(--ms-space-4) 5px;
-    font-size: var(--ms-text-xs);
-  }
-
-  .ms-main {
-    padding: 6px;
+    padding: var(--ms-space-4);
   }
 
   .ms-diff-box {
@@ -86,13 +103,7 @@
     padding: 6px;
   }
 
-  .ms-pane-bar {
-    padding: var(--ms-space-4) var(--ms-space-6);
-  }
-
   .ms-capsule-chip {
-    height: 22px;
     padding: 0 var(--ms-space-6);
-    font-size: var(--ms-text-xs);
   }
 }

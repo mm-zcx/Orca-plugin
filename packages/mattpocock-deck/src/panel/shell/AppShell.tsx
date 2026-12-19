@@ -19,6 +19,8 @@ import {
   serializeWorkspaceDispatchOverride,
 } from '../../shared/dispatch-override.js'
 import { dispatchOverridePrefKey } from '../../shared/pref-keys.js'
+import { Icon } from '../shared/icons.js'
+import { CardMoreMenu } from '../shared/CardMoreMenu.js'
 import { classifyPrompt } from '../../shared/prompt-classifier.js'
 import { ONBOARDING_STEPS } from '../../shared/tracker/guide-steps.js'
 import type { DeckApiClient } from '../rpc/DeckApiClient.js'
@@ -1096,6 +1098,7 @@ export function AppShell({
         <select
           className="ms-ws-select"
           aria-label={locale === 'zh' ? '工作区' : 'Workspace'}
+          title={activeCwd || undefined}
           value={activeCwd}
           onChange={(e) => void sync.switchWorkspace(e.target.value)}
         >
@@ -1104,11 +1107,14 @@ export function AppShell({
           )}
           {activeCwd && !hasActiveInList && <option value={activeCwd}>{activeCwd}</option>}
           {view.workspaces.map((ws) => (
-            <option key={ws.cwd} value={ws.cwd}>{ws.name} — {ws.cwd}</option>
+            <option key={ws.cwd} value={ws.cwd} title={ws.cwd}>{ws.name || ws.cwd}</option>
           ))}
         </select>
 
         <button type="button" className={`ms-btn ${view.mode === 'pinned' ? 'is-pinned' : 'is-follow'}`} data-testid="follow-toggle" onClick={() => void sync.syncToHostWorkspace()}>
+          {view.mode === 'pinned'
+            ? <Icon name="lock" />
+            : <span className="ms-follow-dot" aria-hidden="true" />}
           {view.mode === 'pinned' ? (locale === 'zh' ? '已固定 · 恢复跟随' : 'Pinned · Follow') : (locale === 'zh' ? '跟随当前' : 'Following')}
         </button>
         {onboardingState && onboardingState.dismissed && !onboardingState.allPassed && (
@@ -1122,7 +1128,11 @@ export function AppShell({
               : (locale === 'zh' ? '点击重新打开新手引导' : 'Click to reopen onboarding guide')}
             onClick={() => void handleReopenOnboarding()}
           >
-            {onboardingState.regressed && <span className="ms-guide-dot" aria-hidden="true" />}
+            <span className="ms-guide-steps" aria-hidden="true">
+              {ONBOARDING_STEPS.map((step, index) => (
+                <span key={step.id} className={`ms-guide-seg${index < onboardingState.passedCount ? ' is-done' : ''}`} />
+              ))}
+            </span>
             <span>
               {locale === 'zh'
                 ? `引导 ${onboardingState.currentStepOrder}/${ONBOARDING_STEPS.length}`
@@ -1139,8 +1149,9 @@ export function AppShell({
           <span className="ms-sync-dot" aria-hidden="true" />
           <span className="ms-sync-label">{syncStatusLabel}</span>
         </span>
-        <button type="button" className="ms-btn" data-testid="refresh-btn" onClick={() => void sync.refreshCurrent(true)}>
-          {tr(locale, 'nav.refresh')}
+        <button type="button" className="ms-btn ms-refresh-btn" data-testid="refresh-btn" aria-label={tr(locale, 'nav.refresh')} onClick={() => void sync.refreshCurrent(true)}>
+          <Icon name="refresh-cw" />
+          <span className="ms-refresh-label">{tr(locale, 'nav.refresh')}</span>
         </button>
 
         <button
@@ -1152,8 +1163,34 @@ export function AppShell({
           title={locale === 'zh' ? '运行技能 (Quick Skill)' : 'Run Skill Quick-Pick'}
           onClick={() => store.setQuickSkillOpen(!view.quickSkillOpen)}
         >
-          /
+          <Icon name="sparkles" />
         </button>
+
+        {/* 2-10：<360 px 时引导胶囊与 QuickSkill 钮收进这颗「···」（narrow-pane.css 控制显隐） */}
+        <div className="ms-topbar-more">
+          <CardMoreMenu
+            testId="topbar-more-trigger"
+            ariaLabel={locale === 'zh' ? '更多' : 'More'}
+            items={[
+              ...(onboardingState && onboardingState.dismissed && !onboardingState.allPassed
+                ? [{
+                    id: 'onboarding-guide',
+                    label: locale === 'zh'
+                      ? `引导 ${onboardingState.currentStepOrder}/${ONBOARDING_STEPS.length}`
+                      : `Guide ${onboardingState.currentStepOrder}/${ONBOARDING_STEPS.length}`,
+                    testId: 'topbar-more-onboarding',
+                    onClick: () => void handleReopenOnboarding(),
+                  }]
+                : []),
+              {
+                id: 'quick-skill',
+                label: locale === 'zh' ? '快捷技能' : 'Quick Skill',
+                testId: 'topbar-more-quick-skill',
+                onClick: () => store.setQuickSkillOpen(true),
+              },
+            ]}
+          />
+        </div>
 
         <div className="ms-prefs-anchor" ref={prefsAnchorRef}>
           <button
@@ -1167,14 +1204,7 @@ export function AppShell({
             title={tr(locale, 'shell.prefsOpen')}
             onClick={() => setPrefsOpen((prev) => !prev)}
           >
-            <svg className="ms-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-              <line x1="2.5" y1="4.5" x2="13.5" y2="4.5" />
-              <circle cx="5.5" cy="4.5" r="1.5" fill="currentColor" />
-              <line x1="2.5" y1="8" x2="13.5" y2="8" />
-              <circle cx="10.5" cy="8" r="1.5" fill="currentColor" />
-              <line x1="2.5" y1="11.5" x2="13.5" y2="11.5" />
-              <circle cx="6.5" cy="11.5" r="1.5" fill="currentColor" />
-            </svg>
+            <Icon name="sliders-horizontal" />
           </button>
 
           <div

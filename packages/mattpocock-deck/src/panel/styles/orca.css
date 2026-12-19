@@ -1136,19 +1136,20 @@
   gap: 4px;
 }
 
+/* 2-11b：页签计数 = 16 px 中性 Badge（只在 > 0 时渲染，字用链接蓝） */
 .ms-tab-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 var(--ms-space-4);
   border-radius: var(--ms-radius-pill);
-  border: 1px solid var(--ms-spec-border);
-  background: var(--ms-spec-bg);
-  color: var(--ms-spec-fg);
+  border: 1px solid transparent;
+  background: var(--orca-secondary);
+  color: var(--ms-link-fg);
   font-size: var(--ms-text-xs);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
 }
 
@@ -1395,41 +1396,52 @@
 }
 
 /* ── 9. Onboarding Card & topbar guide capsule (v0.2 §5.1–§5.3 / §7.5 #6 / §7.7) ─────────────── */
+/* ── 9. Onboarding Card & topbar guide capsule (v0.2 §5.1–§5.3 / §7.5 #6 / §7.7) ─────────────── */
+/* 2-09d：宿主胶囊 26 高、无边框、--orca-secondary 底；进度 = 4 段小条；回退只改文字色 */
 .ms-guide-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  border: 1px solid var(--ms-control-border);
-  background: var(--ms-secondary);
-  color: var(--ms-fg);
+  gap: var(--ms-space-6);
+  height: 26px;
+  padding: 0 var(--ms-space-8);
+  border-radius: var(--ms-radius-pill);
+  border: 1px solid transparent;
+  background: var(--orca-secondary);
+  color: var(--orca-secondary-foreground);
   font-family: var(--ms-font-sans);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
+  transition: background-color var(--ms-motion), color var(--ms-motion);
 }
 
 .ms-guide-pill:hover {
-  border-color: var(--ms-ring);
+  color: var(--orca-accent-foreground);
+  background: var(--orca-accent);
 }
 
 .ms-guide-pill.is-regressed {
-  border-color: var(--ms-warning-border);
-  background: var(--ms-warning-bg);
   color: var(--ms-warning-fg);
 }
 
-.ms-guide-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ms-warning-accent);
-  flex-shrink: 0;
+.ms-guide-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ms-guide-seg {
+  width: 3px;
+  height: 10px;
+  border-radius: var(--ms-radius-pill);
+  background: color-mix(in srgb, var(--orca-muted-foreground) 35%, transparent);
+}
+
+.ms-guide-seg.is-done {
+  background: var(--orca-primary);
 }
 
 /* Hide Onboarding Card while a detail/create subview occupies `.ms-main`. */
@@ -2002,11 +2014,7 @@
   }
 }
 
-.ms-quick-skill-trigger {
-  font-family: var(--ms-font-mono);
-  font-weight: 700;
-}
-
+/* 2-09e：触发钮已换成 Lucide sparkles（icons.tsx），不再有 "/" 等宽字形 */
 .ms-quick-skill-float {
   display: flex;
   flex-direction: column;

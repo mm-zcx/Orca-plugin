@@ -8,6 +8,7 @@
  */
 
 import * as React from 'react'
+import { Icon } from './icons.js'
 
 export interface CardMoreMenuItem {
   readonly id: string
@@ -88,7 +89,7 @@ export function CardMoreMenu({
         aria-label={ariaLabel}
         title={title ?? ariaLabel}
       >
-        <span aria-hidden="true">···</span>
+        <Icon name="more-horizontal" />
       </summary>
       <div className="ms-more-popover" role="menu">
         {items.map((item) => (
