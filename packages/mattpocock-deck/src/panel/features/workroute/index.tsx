@@ -397,12 +397,14 @@ export function WorkRouteFeature({
   const orchAlertCount = (orchSnapshot?.totalPendingGates ?? 0) + (orchSnapshot?.totalActiveWorkers ?? 0)
 
   const subTabsBar = (
-    <div className="ms-wr-subtabs" role="tablist" aria-label={isZh ? 'WorkRoute 分区' : 'WorkRoute sections'} data-testid="workroute-subtabs">
+    // 3-22a：子页签改分段控件（2-11c 的 .ms-segmented-group / .ms-seg-btn），激活项是灰底里的白块；
+    // 计数走 .ms-tab-count（16 px 中性徽章，WorkRoute 页签是 C2 之后唯一保留计数的例外），不再带括号
+    <div className="ms-wr-subtabs ms-segmented-group" role="tablist" aria-label={isZh ? 'WorkRoute 分区' : 'WorkRoute sections'} data-testid="workroute-subtabs">
       <button
         type="button"
         role="tab"
         aria-selected={subTab === 'tickets'}
-        className={`ms-btn ms-wr-subtab${subTab === 'tickets' ? ' is-primary' : ''}`}
+        className={`ms-seg-btn${subTab === 'tickets' ? ' is-active' : ''}`}
         data-testid="workroute-tab-tickets"
         onClick={() => setSubTab('tickets')}
       >
@@ -412,16 +414,15 @@ export function WorkRouteFeature({
         type="button"
         role="tab"
         aria-selected={subTab === 'orchestration'}
-        className={`ms-btn ms-wr-subtab${subTab === 'orchestration' ? ' is-primary' : ''}`}
+        className={`ms-seg-btn${subTab === 'orchestration' ? ' is-active' : ''}`}
         data-testid="workroute-tab-orchestration"
         onClick={() => {
           setSubTab('orchestration')
           void loadOrchestration()
         }}
       >
-        {orchRunsCount > 0
-          ? (isZh ? `编排运行 (${orchRunsCount})` : `Orchestration (${orchRunsCount})`)
-          : (isZh ? '编排运行' : 'Orchestration')}
+        {isZh ? '编排运行' : 'Orchestration'}
+        {orchRunsCount > 0 && <span className="ms-tab-count">{orchRunsCount}</span>}
         {orchAlertCount > 0 && <span className="ms-wr-dot" aria-hidden="true" />}
       </button>
     </div>
@@ -438,6 +439,8 @@ export function WorkRouteFeature({
           locale={locale}
           onRefresh={() => void loadOrchestration()}
           flashToast={flashToast}
+          onGoMap={() => navigateTab('map-v2')}
+          tr={tr}
         />
       </section>
     )
@@ -462,6 +465,11 @@ export function WorkRouteFeature({
         setFailedResume(null)
         void loadSnapshot()
         void loadOrchestration()
+      }}
+      onGoDispatch={() => {
+        // 3-22h：「去派发」接现有的 Quick Dispatch 入口 —— 列表页的「新建需求」卡（每张卡的 ▾ 即 Quick Dispatch）
+        store.setNewDemandOpen(true)
+        navigateTab('board')
       }}
       onFocusTerminal={(ticket) => void handleFocusTerminal(ticket)}
       onOpenWorkspace={(ticket) => void handleOpenWorkspace(ticket)}

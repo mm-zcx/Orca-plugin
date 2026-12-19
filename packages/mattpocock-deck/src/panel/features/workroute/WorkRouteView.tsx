@@ -19,6 +19,7 @@ import { formatConcurrencyWarning, worktreeConcurrencyLevel } from '../../../sha
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import { Callout } from '../../shared/Callout.js'
+import { Icon } from '../../shared/icons.js'
 
 export interface WorkRouteViewProps {
   readonly snapshot: WorkRouteSnapshotData | null
@@ -28,6 +29,8 @@ export interface WorkRouteViewProps {
   readonly locale: LocaleCode
   /** 文案函数；测试直渲染组件时不传，退回内联中英文 */
   readonly tr?: TranslateFn
+  /** 3-22h：空态主按钮「去派发」——接 Quick Dispatch（列表页新建需求卡）。 */
+  readonly onGoDispatch?: () => void
   readonly ticketTitles?: Readonly<Record<string, string>>
   readonly busyTicketKey?: string | null
   readonly preemptedTicketKey?: string | null
@@ -102,6 +105,7 @@ export function WorkRouteView({
   loadError = null,
   locale,
   tr,
+  onGoDispatch,
   ticketTitles,
   busyTicketKey = null,
   preemptedTicketKey = null,
@@ -260,7 +264,7 @@ export function WorkRouteView({
             <div className="ms-wr-actions">
               <button
                 type="button"
-                className="ms-btn is-primary ms-wr-btn"
+                className="ms-btn is-outline ms-wr-btn"
                 data-testid={`wr-resume-fallback-new-session-${key}`}
                 disabled={isBusy}
                 onClick={(e) => {
@@ -292,7 +296,7 @@ export function WorkRouteView({
               {canReplyChat && (
                 <button
                   type="button"
-                  className="ms-btn is-primary ms-wr-btn"
+                  className="ms-btn is-outline ms-wr-btn"
                   data-testid={`wr-chat-reply-toggle-${key}`}
                   disabled={isBusy}
                   onClick={(e) => {
@@ -307,7 +311,7 @@ export function WorkRouteView({
               {canFocus && (
                 <button
                   type="button"
-                  className="ms-btn is-primary ms-wr-btn"
+                  className="ms-btn is-outline ms-wr-btn"
                   data-testid={`wr-focus-${key}`}
                   disabled={isBusy}
                   onClick={(e) => {
@@ -367,7 +371,7 @@ export function WorkRouteView({
               {canReplyChat && (
                 <button
                   type="button"
-                  className="ms-btn is-primary ms-wr-btn"
+                  className="ms-btn is-outline ms-wr-btn"
                   data-testid={`wr-chat-reply-toggle-${key}`}
                   disabled={isBusy}
                   onClick={(e) => {
@@ -382,7 +386,7 @@ export function WorkRouteView({
               {ticket.resumable === true && onResumeSession && (
                 <button
                   type="button"
-                  className="ms-btn is-primary ms-wr-btn"
+                  className="ms-btn is-outline ms-wr-btn"
                   data-testid={`wr-resume-${key}`}
                   disabled={isBusy}
                   onClick={(e) => {
@@ -395,7 +399,7 @@ export function WorkRouteView({
               )}
               <button
                 type="button"
-                className={`ms-btn${canReplyChat || (ticket.resumable === true && onResumeSession) ? '' : ' is-primary'} ms-wr-btn`}
+                className="ms-btn is-outline ms-wr-btn"
                 data-testid={`wr-open-ws-${key}`}
                 disabled={isBusy}
                 onClick={(e) => {
@@ -461,7 +465,7 @@ export function WorkRouteView({
               {ticket.state === 'stale' && (
                 <button
                   type="button"
-                  className="ms-btn is-ghost ms-wr-btn"
+                  className="ms-btn is-outline ms-wr-btn"
                   data-testid={`wr-dismiss-${key}`}
                   disabled={isBusy}
                   onClick={(e) => {
@@ -479,7 +483,7 @@ export function WorkRouteView({
             <>
               <button
                 type="button"
-                className="ms-btn ms-wr-btn"
+                className="ms-btn is-outline ms-wr-btn"
                 data-testid={`wr-dismiss-${key}`}
                 disabled={isBusy}
                 onClick={(e) => {
@@ -537,7 +541,7 @@ export function WorkRouteView({
             <div className="ms-wr-actions">
               <button
                 type="button"
-                className="ms-btn is-primary ms-wr-btn"
+                className="ms-btn is-outline ms-wr-btn"
                 disabled={sendingReply || !replyText.trim()}
                 onClick={async () => {
                   setSendingReply(true)
@@ -604,25 +608,28 @@ export function WorkRouteView({
         {onRefresh && (
           <button
             type="button"
-            className="ms-btn ms-wr-btn"
+            className="ms-btn is-icon ms-wr-btn"
             data-testid="workroute-refresh-btn"
+            aria-label={t('wr.refresh', '刷新', 'Refresh')}
+            title={t('wr.refresh', '刷新', 'Refresh')}
+            aria-busy={loading}
             disabled={loading}
             onClick={onRefresh}
           >
-            {loading ? (isZh ? '刷新中…' : 'Refreshing…') : (isZh ? '刷新' : 'Refresh')}
+            {loading ? <span className="ms-spinner" aria-hidden="true" /> : <Icon name="refresh-cw" size={16} />}
           </button>
         )}
       </div>
 
       {concurrencyMessage && (
         <div
-          className="ms-wr-banner is-warning"
-          role="status"
-          data-testid="workroute-concurrency-banner"
+          className="ms-wr-banner-host"
           data-concurrency-level={concurrencyLevel}
           data-concurrent-count={String(effectiveConcurrent)}
         >
-          {concurrencyMessage}
+          <Callout tone="warning" compact testId="workroute-concurrency-banner">
+            {concurrencyMessage}
+          </Callout>
         </div>
       )}
 
@@ -642,22 +649,66 @@ export function WorkRouteView({
       )}
 
       {snapshot && snapshot.liveStatusAvailable === false && (
-        <div className="ms-wr-banner is-warning" role="status" data-testid="workroute-live-unavailable">
-          {isZh
-            ? '实时会话状态暂不可用（agents.list 未就绪或离线），当前仅展示账本与 Worktree 记录，不代表无人运行。'
-            : 'Live session status is currently unavailable (agents.list offline or failed); showing ledger and worktree records only, not idle.'}
+        <div
+          className="ms-wr-banner-host"
+          title={isZh ? 'agents.list 未就绪或离线' : 'agents.list offline or failed'}
+        >
+          <Callout
+            tone="warning"
+            compact
+            testId="workroute-live-unavailable"
+            title={t('wr.liveUnavailableTitle', '实时会话状态暂不可用', 'Live session status unavailable')}
+          >
+            {t(
+              'wr.liveUnavailableDesc',
+              '当前仅展示账本与 Worktree 记录，不代表无人运行。',
+              'Showing ledger and worktree records only; this does not mean nothing is running.',
+            )}
+          </Callout>
         </div>
       )}
 
       {!snapshot && loading ? (
-        <div className="ms-wr-empty" role="status" data-testid="workroute-loading">
-          {isZh ? '正在读取 WorkRoute 实时状态…' : 'Loading live WorkRoute status…'}
+        // 3-22j：三条骨架行（外形同 .ms-skeleton），不再显示虚线文字框；刷新钮内同步转圈
+        <div
+          className="ms-wr-list"
+          role="status"
+          aria-label={t('wr.loading', '正在读取 WorkRoute 实时状态…', 'Loading live WorkRoute status…')}
+          data-testid="workroute-loading"
+        >
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="ms-skeleton ms-wr-skeleton-row" aria-hidden="true">
+              <span className="ms-skeleton-line is-w25" />
+              <span className="ms-skeleton-line is-title is-w50" />
+              <span className="ms-skeleton-line is-w75" />
+            </div>
+          ))}
         </div>
       ) : loadError && !snapshot ? null : tickets.length === 0 ? (
+        // 3-22h：空态 = 14/600 标题 + 12 说明 + 主按钮「去派发」（接 Quick Dispatch）；文案不再出现 deck_issue_report
         <div className="ms-wr-empty" data-testid="workroute-empty">
-          {isZh
-            ? '当前工作区暂无 WorkRoute 在办记录。派发工单或调用 deck_issue_report 后会在此实时显示。'
-            : 'No tracked WorkRoute tickets in this workspace yet. Dispatched tickets or deck_issue_report updates appear here in real time.'}
+          <strong className="ms-wr-empty-title">
+            {t('wr.emptyTitle', '还没有在办的工单', 'No WorkRoute tickets yet')}
+          </strong>
+          <p className="ms-muted-text ms-wr-empty-text">
+            {t(
+              'wr.emptyDesc',
+              '派发工单后，会话、Worktree 与检查状态会在这里实时显示。',
+              'Dispatch a ticket and its session, worktree and checks appear here in real time.',
+            )}
+          </p>
+          {onGoDispatch && (
+            <div className="ms-action-row">
+              <button
+                type="button"
+                className="ms-btn is-primary"
+                data-testid="workroute-go-dispatch-btn"
+                onClick={onGoDispatch}
+              >
+                {t('wr.goDispatch', '去派发', 'Go to Dispatch')}
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -671,14 +722,18 @@ export function WorkRouteView({
             <div className="ms-wr-stale-section" data-testid="workroute-stale-section">
               <button
                 type="button"
-                className="ms-btn ms-wr-stale-toggle"
+                className="ms-btn ms-wr-btn ms-wr-stale-toggle"
                 data-testid="workroute-stale-toggle"
                 aria-expanded={staleExpanded}
                 onClick={() => setStaleExpanded((prev) => !prev)}
               >
-                {staleExpanded
-                  ? (isZh ? `收起陈旧 (${staleTickets.length})` : `Hide stale (${staleTickets.length})`)
-                  : (isZh ? `展开陈旧 (${staleTickets.length})` : `Show stale (${staleTickets.length})`)}
+                <Icon name={staleExpanded ? 'chevron-down' : 'chevron-right'} size={16} />
+                <span>
+                  {staleExpanded
+                    ? t('wr.staleHide', '收起陈旧', 'Hide stale')
+                    : t('wr.staleShow', '展开陈旧', 'Show stale')}
+                </span>
+                <span className="ms-tab-count">{staleTickets.length}</span>
               </button>
               {staleExpanded && (
                 <div className="ms-wr-list ms-wr-stale-list" data-testid="workroute-stale-list">

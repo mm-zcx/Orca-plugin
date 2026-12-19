@@ -22,6 +22,28 @@ zh:
   map.feedErrorTitle: 读取失败
   wr.loadErrorTitle: 读取失败
   wr.retry: 重试
+  wr.refresh: 刷新
+  wr.loading: 正在读取 WorkRoute 实时状态…
+  wr.emptyTitle: 还没有在办的工单
+  wr.emptyDesc: 派发工单后，会话、Worktree 与检查状态会在这里实时显示。
+  wr.goDispatch: 去派发
+  wr.staleShow: 展开陈旧
+  wr.staleHide: 收起陈旧
+  wr.liveUnavailableTitle: 实时会话状态暂不可用
+  wr.liveUnavailableDesc: 当前仅展示账本与 Worktree 记录，不代表无人运行。
+  orch.unavailableTitle: 编排服务不可用
+  orch.unavailableDesc: 无法读取本机 Orca 编排状态，请确认本机 Orca CLI 可用后重试。
+  orch.emptyTitle: 还没有编排运行
+  orch.emptyDesc: 可在「地图 V2」页点击「编排此图」拉起领队 Chat 并行推进多张工单。
+  orch.goMap: 去地图 V2 编排
+  orch.refresh: 刷新
+  orch.loading: 正在读取 Orca 编排状态…
+  orch.gateTitle: 待裁决 Gate
+  orch.customVerdict: 自定义裁决…
+  orch.stopTitle: 确认停机
+  orch.stopConfirm: 确认停止该受监管 Worker？（不删除 worktree）
+  orch.sendToCoordinator: 发送给领队
+  orch.historyShow: 历史已完结 Run
   skills.staleResult: 上次结果
   skills.loadErrorTitle: 读取失败
   skills.errorDetails: 详情
@@ -32,6 +54,11 @@ zh:
   cfg.retry: 重试
   cfg.errorDetails: 详情
   cfg.unsynced: 未同步
+  map.emptyTitle: 没有进行中的地图
+  map.emptyDesc: 在列表页点「新建需求」，即可创建探索地图或规格容器。
+  map.emptyCreate: 新建地图
+  map.emptyActiveTitle: 没有进行中的地图
+  map.emptyArchivedTitle: 没有已归档的地图
 
 en:
   list.loadErrorTitle: Failed to load
@@ -45,6 +72,28 @@ en:
   map.feedErrorTitle: Failed to load
   wr.loadErrorTitle: Failed to load
   wr.retry: Retry
+  wr.refresh: Refresh
+  wr.loading: Loading live WorkRoute status…
+  wr.emptyTitle: No WorkRoute tickets yet
+  wr.emptyDesc: Dispatch a ticket and its session, worktree and checks appear here in real time.
+  wr.goDispatch: Go to Dispatch
+  wr.staleShow: Show stale
+  wr.staleHide: Hide stale
+  wr.liveUnavailableTitle: Live session status unavailable
+  wr.liveUnavailableDesc: Showing ledger and worktree records only; this does not mean nothing is running.
+  orch.unavailableTitle: Orchestration service unavailable
+  orch.unavailableDesc: Cannot read local Orca orchestration status. Confirm the Orca CLI is available and retry.
+  orch.emptyTitle: No orchestration runs yet
+  orch.emptyDesc: Use "Orchestrate Map" in Map V2 to launch a Coordinator Chat.
+  orch.goMap: Go to Map V2
+  orch.refresh: Refresh
+  orch.loading: Loading Orca orchestration runs…
+  orch.gateTitle: Pending Gate
+  orch.customVerdict: Custom…
+  orch.stopTitle: Confirm Stop
+  orch.stopConfirm: Stop this supervised worker? (Worktree is kept)
+  orch.sendToCoordinator: Send to Coordinator
+  orch.historyShow: Completed Runs
   skills.staleResult: Last result
   skills.loadErrorTitle: Failed to load
   skills.errorDetails: Details
@@ -54,11 +103,6 @@ en:
   cfg.loadErrorTitle: Failed to load
   cfg.retry: Retry
   cfg.errorDetails: Details
-  map.emptyTitle: 没有进行中的地图
-  map.emptyDesc: 在列表页点「新建需求」，即可创建探索地图或规格容器。
-  map.emptyCreate: 新建地图
-  map.emptyActiveTitle: 没有进行中的地图
-  map.emptyArchivedTitle: 没有已归档的地图
   cfg.unsynced: Not synced
   map.emptyTitle: No maps in progress
   map.emptyDesc: Open the board and choose “New demand” to create a map or spec container.

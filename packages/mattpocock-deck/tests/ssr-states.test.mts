@@ -776,14 +776,20 @@ test('panel states render in zh and en', async (t) => {
     // Stale row (#46) collapsed by default behind toggle
     assert.ok(hasId(shellHtml, 'workroute-stale-toggle'));
     assert.ok(!hasId(shellHtml, 'wr-row-46'), 'stale rows must be collapsed by default');
+    // 3-22l：陈旧区开关 = chevron + 文字 + Badge 计数（不再带括号），aria-expanded 同步
+    const staleToggleTag = /<button[^>]*data-testid="workroute-stale-toggle"[^>]*>/.exec(shellHtml)?.[0] ?? '';
+    assert.ok(/aria-expanded="false"/.test(staleToggleTag), 'stale toggle must expose aria-expanded');
+    assert.ok(/ms-btn ms-wr-btn ms-wr-stale-toggle/.test(shellHtml), 'stale toggle uses the toolbar button classes');
+    assert.ok(/class="ms-tab-count">1</.test(shellHtml), 'stale count is a neutral badge');
     expectCopy(
       shellHtml,
       ...(zh
-        ? ['阻塞', '待输入', '运行中', '已完成', '存活', '已退出', '仅 worktree', '切到终端', '打开工作区', '新开会话', '释放误报', '展开陈旧 (1)']
-        : ['Blocked', 'Waiting', 'Working', 'Done', 'Live', 'Exited', 'Worktree only', 'Focus Terminal', 'Open Workspace', 'New Session', 'Release', 'Show stale (1)']),
+        ? ['阻塞', '待输入', '运行中', '已完成', '存活', '已退出', '仅 worktree', '切到终端', '打开工作区', '新开会话', '释放误报', '展开陈旧']
+        : ['Blocked', 'Waiting', 'Working', 'Done', 'Live', 'Exited', 'Worktree only', 'Focus Terminal', 'Open Workspace', 'New Session', 'Release', 'Show stale']),
     );
+    assert.ok(!shellHtml.includes('展开陈旧 (') && !shellHtml.includes('Show stale ('), 'stale toggle drops the parenthesised count');
 
-    // liveStatusAvailable === false shows honest banner
+    // liveStatusAvailable === false shows honest banner (3-22k: Callout warning, API name only in the title tooltip)
     const degradedHtml = p.renderToStaticMarkup(
       p.createElement(p.WorkRouteView, {
         snapshot: { ...wrSnapshot, liveStatusAvailable: false },
@@ -791,6 +797,19 @@ test('panel states render in zh and en', async (t) => {
       }),
     );
     assert.ok(hasId(degradedHtml, 'workroute-live-unavailable'));
+    assert.ok(/class="ms-callout is-warning/.test(degradedHtml), 'live-unavailable banner is a warning callout');
+    assert.ok(degradedHtml.includes(zh ? '实时会话状态暂不可用' : 'Live session status unavailable'));
+    assert.ok(!/ms-callout-text">[^<]*agents\.list/.test(degradedHtml), 'visible banner copy must not name the agents.list API');
     assert.deepEqual(f.bridgeCalls, []);
+
+    // 3-22j: first load renders three skeleton rows, not a dashed text card; 3-22f: no solid primary in rows
+    const loadingHtml = p.renderToStaticMarkup(
+      p.createElement(p.WorkRouteView, { snapshot: null, loading: true, locale, onRefresh: () => {} }),
+    );
+    assert.ok(hasId(loadingHtml, 'workroute-loading'));
+    assert.equal((loadingHtml.match(/class="ms-skeleton ms-wr-skeleton-row"/g) ?? []).length, 3);
+    assert.ok(!/class="ms-wr-empty/.test(loadingHtml), 'loading must not render the empty card');
+    assert.ok(/aria-busy="true"/.test(loadingHtml) && /class="ms-spinner"/.test(loadingHtml), 'refresh shows a spinner while loading');
+    assert.ok(!shellHtml.includes('is-primary ms-wr-btn'), 'WorkRoute rows must not carry solid primary buttons');
   });
 });

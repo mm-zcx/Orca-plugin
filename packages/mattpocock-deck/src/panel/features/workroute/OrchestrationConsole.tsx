@@ -18,6 +18,9 @@ import type {
 } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { OrcaRpcClient } from '../../rpc/OrcaRpcClient.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
+import { Callout } from '../../shared/Callout.js'
+import { Icon } from '../../shared/icons.js'
+import type { TranslateFn } from '../../shell/i18n.js'
 
 export interface OrchestrationConsoleProps {
   readonly rpc: OrcaRpcClient
@@ -27,6 +30,10 @@ export interface OrchestrationConsoleProps {
   readonly onRefresh: () => void
   readonly flashToast: (msg: string) => void
   readonly defaultShowHistory?: boolean
+  /** 3-22m：空态主按钮「去地图 V2 编排」——接现有的地图页「编排此图」入口（切页）。 */
+  readonly onGoMap?: () => void
+  /** 文案函数；测试直渲染组件时不传，退回内联中英文 */
+  readonly tr?: TranslateFn
 }
 
 const PENDING_COORDINATOR_RUN_PREFIX = 'pending-coordinator:'
@@ -74,9 +81,12 @@ export function OrchestrationConsole({
   onRefresh,
   flashToast,
   defaultShowHistory = false,
+  onGoMap,
+  tr,
 }: OrchestrationConsoleProps) {
   const isZh = locale !== 'en'
   const t = (zh: string, en: string): string => (isZh ? zh : en)
+  const tk = (key: string, zh: string, en: string): string => (tr ? tr(key) : isZh ? zh : en)
 
   const [busyId, setBusyId] = React.useState<string | null>(null)
   const [confirmStopId, setConfirmStopId] = React.useState<string | null>(null)
@@ -164,47 +174,57 @@ export function OrchestrationConsole({
   const renderGate = (run: OrchestrationRunSummary, gate: OrchestrationGateSummary) => {
     const isBusy = busyId === gate.id
     return (
-      <div key={gate.id} className="ms-orch-gate" role="alert" data-testid={`orch-gate-${gate.id}`}>
-        <div className="ms-orch-gate-hd">
-          <span className="ms-wr-pill is-warning">{t('待裁决 Gate', 'Pending Gate')}</span>
-          <span className="ms-pixel-num">{gate.id}</span>
-        </div>
-        <p className="ms-orch-gate-q">{gate.question}</p>
-        <div className="ms-wr-actions">
-          {Array.isArray(gate.options) && gate.options.slice(0, 3).map((opt) => (
+      <Callout
+        key={gate.id}
+        tone="warning"
+        compact
+        className="ms-orch-gate"
+        testId={`orch-gate-${gate.id}`}
+        title={(
+          <>
+            {tk('orch.gateTitle', '待裁决 Gate', 'Pending Gate')}
+            <span className="ms-pixel-num ms-orch-gate-id">{gate.id}</span>
+          </>
+        )}
+        actions={(
+          <>
+            {Array.isArray(gate.options) && gate.options.slice(0, 3).map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                className="ms-btn is-outline ms-wr-btn"
+                disabled={isBusy}
+                onClick={() => void handleSendSteer(opt, {
+                  runId: run.runId,
+                  kind: 'gate_resolution',
+                  gateId: gate.id,
+                  label: gate.question,
+                })}
+              >
+                {opt}
+              </button>
+            ))}
             <button
-              key={opt}
               type="button"
-              className="ms-btn is-primary ms-wr-btn"
+              className="ms-btn is-ghost ms-wr-btn"
               disabled={isBusy}
-              onClick={() => void handleSendSteer(opt, {
-                runId: run.runId,
-                kind: 'gate_resolution',
-                gateId: gate.id,
-                label: gate.question,
-              })}
+              onClick={() => {
+                setSteerTarget({
+                  runId: run.runId,
+                  kind: 'gate_resolution',
+                  gateId: gate.id,
+                  label: gate.question,
+                })
+                setSteerText('')
+              }}
             >
-              {opt}
+              {tk('orch.customVerdict', '自定义裁决…', 'Custom…')}
             </button>
-          ))}
-          <button
-            type="button"
-            className="ms-btn ms-wr-btn"
-            disabled={isBusy}
-            onClick={() => {
-              setSteerTarget({
-                runId: run.runId,
-                kind: 'gate_resolution',
-                gateId: gate.id,
-                label: gate.question,
-              })
-              setSteerText('')
-            }}
-          >
-            {t('自定义裁决…', 'Custom…')}
-          </button>
-        </div>
-      </div>
+          </>
+        )}
+      >
+        <p className="ms-orch-gate-q">{gate.question}</p>
+      </Callout>
     )
   }
 
@@ -286,16 +306,24 @@ export function OrchestrationConsole({
           )}
         </div>
         {confirmStopId === worker.dispatchId && (
-          <div className="ms-orch-confirm" role="alertdialog" aria-label={t('确认停机', 'Confirm Stop')}>
-            <span>{t('确认停止该受监管 Worker？（不删除 worktree）', 'Stop this supervised worker? (Worktree is kept)')}</span>
-            <div className="ms-wr-actions">
+          <div
+            className="ms-orch-confirm ms-callout is-danger is-compact"
+            data-tone="danger"
+            role="alertdialog"
+            aria-label={tk('orch.stopTitle', '确认停机', 'Confirm Stop')}
+          >
+            <div className="ms-callout-body">
+              <div className="ms-callout-title">{tk('orch.stopTitle', '确认停机', 'Confirm Stop')}</div>
+              <div className="ms-callout-text">{tk('orch.stopConfirm', '确认停止该受监管 Worker？（不删除 worktree）', 'Stop this supervised worker? (Worktree is kept)')}</div>
+            </div>
+            <div className="ms-callout-actions">
               <button
                 type="button"
-                className="ms-btn is-primary ms-wr-btn"
+                className="ms-btn is-outline ms-wr-btn"
                 disabled={isBusy}
                 onClick={() => void handleWorkerStop(worker.dispatchId)}
               >
-                {t('确认停机', 'Confirm Stop')}
+                {tk('orch.stopTitle', '确认停机', 'Confirm Stop')}
               </button>
               <button
                 type="button"
@@ -381,18 +409,30 @@ export function OrchestrationConsole({
         </div>
         <button
           type="button"
-          className="ms-btn ms-wr-btn"
+          className="ms-btn is-icon ms-wr-btn"
           data-testid="orch-refresh-btn"
+          aria-label={tk('orch.refresh', '刷新', 'Refresh')}
+          title={tk('orch.refresh', '刷新', 'Refresh')}
+          aria-busy={loading}
           disabled={loading}
           onClick={onRefresh}
         >
-          {loading ? t('刷新中…', 'Refreshing…') : t('刷新', 'Refresh')}
+          {loading ? <span className="ms-spinner" aria-hidden="true" /> : <Icon name="refresh-cw" size={16} />}
         </button>
       </div>
 
       {snapshot && !snapshot.available && (
-        <div className="ms-wr-banner is-warning" role="status" data-testid="orch-unavailable">
-          {snapshot.detail || t('当前无法读取本机 Orca 编排状态（请确认本机 Orca CLI 可用）。', 'Local Orca orchestration status is currently unavailable.')}
+        <div className="ms-wr-banner-host" title={snapshot.detail || undefined}>
+          <Callout
+            tone="warning"
+            compact
+            testId="orch-unavailable"
+            title={tk('orch.unavailableTitle', '编排服务不可用', 'Orchestration service unavailable')}
+          >
+            {isZh || !snapshot.detail
+              ? tk('orch.unavailableDesc', '无法读取本机 Orca 编排状态，请确认本机 Orca CLI 可用后重试。', 'Cannot read local Orca orchestration status. Confirm the Orca CLI is available and retry.')
+              : snapshot.detail}
+          </Callout>
         </div>
       )}
 
@@ -418,11 +458,11 @@ export function OrchestrationConsole({
           <div className="ms-wr-actions">
             <button
               type="button"
-              className="ms-btn is-primary ms-wr-btn"
+              className="ms-btn is-outline ms-wr-btn"
               disabled={!steerText.trim() || busyId !== null}
               onClick={() => void handleSendSteer()}
             >
-              {t('发送给领队', 'Send to Coordinator')}
+              {tk('orch.sendToCoordinator', '发送给领队', 'Send to Coordinator')}
             </button>
           </div>
         </div>
@@ -455,12 +495,48 @@ export function OrchestrationConsole({
       )}
 
       {!snapshot && loading ? (
-        <div className="ms-wr-empty" role="status">{t('正在读取 Orca 编排状态…', 'Loading Orca orchestration runs…')}</div>
+        // 3-22n：骨架 —— 一张 Run 卡（含两张 Worker 卡），不再显示虚线文字框
+        <div
+          className="ms-wr-list ms-orch-skeleton"
+          role="status"
+          aria-label={tk('orch.loading', '正在读取 Orca 编排状态…', 'Loading Orca orchestration runs…')}
+          data-testid="orch-loading"
+        >
+          <div className="ms-skeleton ms-orch-skeleton-run" aria-hidden="true">
+            <span className="ms-skeleton-line is-title is-w50" />
+            <span className="ms-skeleton-line is-w25" />
+            <div className="ms-orch-workers">
+              {[0, 1].map((i) => (
+                <div key={i} className="ms-skeleton ms-orch-skeleton-worker">
+                  <span className="ms-skeleton-line is-title is-w75" />
+                  <span className="ms-skeleton-line is-w25" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       ) : !snapshot || snapshot.runs.length === 0 ? (
+        // 3-22m：空态 = 14/600 标题 + 说明 + 主按钮「去地图 V2 编排」（接现有切页）
         <div className="ms-wr-empty" data-testid="orch-empty">
-          {t(
-            '当前没有活跃的 Orca 编排 Run。可在「地图 V2」页点击「编排此图」拉起领队 Chat 并行推进多张工单。',
-            'No active Orca orchestration runs yet. Use "Orchestrate Map" in Map V2 to launch a Coordinator Chat.',
+          <strong className="ms-wr-empty-title">{tk('orch.emptyTitle', '还没有编排运行', 'No orchestration runs yet')}</strong>
+          <p className="ms-muted-text ms-wr-empty-text">
+            {tk(
+              'orch.emptyDesc',
+              '可在「地图 V2」页点击「编排此图」拉起领队 Chat 并行推进多张工单。',
+              'Use "Orchestrate Map" in Map V2 to launch a Coordinator Chat.',
+            )}
+          </p>
+          {onGoMap && (
+            <div className="ms-action-row">
+              <button
+                type="button"
+                className="ms-btn is-primary"
+                data-testid="orch-go-map-btn"
+                onClick={onGoMap}
+              >
+                {tk('orch.goMap', '去地图 V2 编排', 'Go to Map V2')}
+              </button>
+            </div>
           )}
         </div>
       ) : (
@@ -483,8 +559,9 @@ export function OrchestrationConsole({
                   data-testid="orch-history-toggle"
                   onClick={() => setHistoryExpanded((prev) => !prev)}
                 >
-                  {historyExpanded ? '▾ ' : '▸ '}
-                  {t(`历史已完结 Run (${historyRuns.length})`, `Completed Runs (${historyRuns.length})`)}
+                  <Icon name={historyExpanded ? 'chevron-down' : 'chevron-right'} size={16} />
+                  {tk('orch.historyShow', '历史已完结 Run', 'Completed Runs')}
+                  <span className="ms-tab-count">{historyRuns.length}</span>
                 </button>
               </div>
               {historyExpanded && (
