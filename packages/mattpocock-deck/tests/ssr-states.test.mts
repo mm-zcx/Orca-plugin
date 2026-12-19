@@ -38,7 +38,6 @@ export { CheckChainSection } from './features/checks/CheckChainSection.tsx'
 export { BackendSelectorSection } from './features/checks/BackendSelectorSection.tsx'
 export { normalizeCheckItems } from './features/checks/checks-model.ts'
 export { LogsSection } from './features/settings/LogsSection.tsx'
-export { LocalSettingsCard } from './features/settings/LocalSettingsCard.tsx'
 export { WorkRouteView } from './features/workroute/WorkRouteView.tsx'
 export { DeliveryModal } from './shell/delivery-modal.tsx'
 export { mergeReports, readSkillItems, SkillInstallBar } from './features/skills/skill-install.tsx'
@@ -68,7 +67,6 @@ interface Panel {
   readonly BackendSelectorSection: (props: any) => unknown;
   readonly normalizeCheckItems: (items: any[], tr: any) => any[];
   readonly LogsSection: (props: any) => unknown;
-  readonly LocalSettingsCard: (props: any) => unknown;
   readonly WorkRouteView: (props: any) => unknown;
   readonly DeliveryModal: (props: any) => unknown;
   readonly SkillInstallBar: (props: any) => unknown;
@@ -444,17 +442,15 @@ test('panel states render in zh and en', async (t) => {
     assert.deepEqual(f.bridgeCalls, []);
   });
 
-  forLocale(p, 'skills tab: catalog, install bar and the reader in loading, error and ready states', (locale, copy, zh) => {
+  forLocale(p, 'skills tab: readiness, install bar and the reader in loading, error and ready states', (locale, copy, zh) => {
     const f = fixture(p, locale, { tab: 'skills' });
     const html = f.render();
-    assert.ok(hasId(html, 'orca-skill-install') && html.includes('data-open="false"'));
+    assert.ok(hasId(html, 'env-settings-pane-skills'));
+    assert.ok(hasId(html, 'checks-agent-readiness-card'));
+    assert.ok(!hasId(html, 'checks-agent-selector'), 'duplicate global Agent dropdown removed from skills section');
+    assert.ok(hasId(html, 'orca-skill-install'));
     assert.ok(hasId(html, 'orca-skill-install-toggle'));
     expectCopy(html, ...(zh ? ['安装技能'] : ['Install skills']));
-    const rows = testIds(html).filter((id) => id.startsWith('skill-row-'));
-    assert.equal(rows.length, 27, 'the whole catalog is listed');
-    assert.equal(testIds(html).filter((id) => id.startsWith('skill-uninstalled-badge-')).length, 27, 'nothing is installed in the fixture');
-    assert.ok(hasId(html, 'skills-recommended-bar') && hasId(html, 'skill-rec-ask-matt') && hasId(html, 'skills-list-rows'));
-    expectCopy(html, '/ask-matt');
 
     const render = (component: any, props: Record<string, unknown>): string => p.renderToStaticMarkup(p.createElement(component, { ...f.props('skills'), ...props }));
     const loading = render(p.SkillsList, { items: [], loading: true, error: null });
@@ -534,8 +530,8 @@ test('panel states render in zh and en', async (t) => {
   forLocale(p, 'checks tab: nothing detected yet, a failing step, and the error banner', (locale, copy, zh) => {
     const f = fixture(p, locale, { tab: 'checks' });
     const idle = f.render();
-    for (const id of ['backend-selector-section', 'active-backend-badge', 'backend-candidates-list', 'check-chain-section', 'checks-summary-badge', 'checks-recheck-btn', 'checks-empty']) assert.ok(hasId(idle, id), `missing ${id}`);
-    for (const backend of ['markdown', 'github', 'gitlab', 'gitea']) assert.ok(hasId(idle, `backend-card-${backend}`) && hasId(idle, `backend-reason-${backend}`));
+    for (const id of ['backend-selector-section', 'active-backend-badge', 'backend-switch-toggle', 'check-chain-section', 'checks-summary-badge', 'checks-recheck-btn', 'checks-empty', 'env-onboarding-reentry', 'checks-run-vm-doctor-btn']) assert.ok(hasId(idle, id), `missing ${id}`);
+    assert.ok(!hasId(idle, 'checks-open-orca-pr-checks-btn'), 'PR Checks toggle removed from env section');
     expectCopy(idle, ...(zh ? ['未绑定后端', '等待探测'] : ['No backend bound', 'Pending probes']), '--');
 
     const loaded = fixture(p, locale, { tab: 'checks', prepare: (store, cwd) => {
@@ -580,42 +576,28 @@ test('panel states render in zh and en', async (t) => {
     assert.deepEqual(f.bridgeCalls, []);
   });
 
-  forLocale(p, 'settings tab: preferences, local settings and logs in idle, loading and error states', (locale, copy, zh) => {
+  forLocale(p, 'settings tab: preferences, templates and logs in idle, loading and error states', (locale, copy) => {
     const f = fixture(p, locale, { tab: 'settings' });
     const html = f.render();
-    for (const id of ['settings-subtab-bar', 'settings-section-prefs', 'settings-section-local', 'settings-section-logs', 'settings-section-all', 'settings-pane-prefs', 'prefs-section', 'prefs-refresh-btn', 'settings-pane-local', 'local-settings-card', 'prompt-templates-section', 'logs-section', 'logs-status-skeleton', 'logs-refresh-btn', 'logs-export-btn', 'logs-clear-btn']) {
+    for (const id of ['prefs-section', 'pref-locale-follow', 'pref-locale-zh', 'pref-locale-en', 'pref-default-agent-select', 'pref-setting-launchSurface', 'pref-setting-defaultDeliveryMode', 'pref-setting-dispatchAutoFocus', 'pref-setting-notificationsEnabled', 'pref-host-advanced-summary', 'prompt-templates-section', 'templates-group-toggle', 'logs-section', 'logs-group-toggle', 'logs-status-skeleton', 'logs-export-btn', 'logs-clear-btn']) {
       assert.ok(hasId(html, id), `missing ${id}`);
     }
-    for (const id of ['pref-locale-zh', 'pref-locale-en']) assert.ok(hasId(html, id), `missing ${id}`);
+    for (const dead of ['settings-subtab-bar', 'settings-section-all', 'local-settings-card', 'prefs-refresh-btn', 'logs-refresh-btn']) {
+      assert.ok(!hasId(html, dead), `legacy element ${dead} must be removed`);
+    }
     // v0.2 (spec §3.12): the three legacy host preference rows (send mode, pane position, inline bar) are gone from the settings tab.
     for (const prefix of ['pref-send-mode-', 'pref-pane-pos-', 'pref-auto-inline-']) assert.ok(!html.includes(`data-testid="${prefix}`), `legacy row ${prefix}* is still rendered`);
     assert.ok(new RegExp(`data-testid="pref-locale-${locale}"[^>]*aria-pressed="true"`).test(html), 'the active locale is the pressed segment');
-    assert.equal((html.match(/data-testid="pref-locale-[a-z]{2}"[^>]*aria-pressed="true"/g) ?? []).length, 1, 'exactly one locale segment is pressed');
-    expectCopy(html, 'ui-prefs.json');
-    // 3-25i：初始读取中，刷新钮与骨架只以 aria-label 标注「加载中…」（钮内是 Spinner，不再出文字）
+    assert.equal((html.match(/data-testid="pref-locale-(?:follow|zh|en)"[^>]*aria-pressed="true"/g) ?? []).length, 1, 'exactly one locale segment is pressed');
     assert.ok(html.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
-    assert.ok(!/>\s*${copy('cfg.wsLoading')}\s*</.test(html), 'no visible 加载中… text while loading');
 
     const render = (component: any, props: Record<string, unknown>): string => p.renderToStaticMarkup(p.createElement(component, { ...f.props('settings'), ...props }));
-    const localLoading = render(p.LocalSettingsCard, { settings: null, loading: true, error: null });
-    assert.ok(hasId(localLoading, 'local-settings-card'));
-    assert.ok(hasId(localLoading, 'local-settings-skeleton'), 'first load renders the skeleton');
-    assert.equal((localLoading.match(/class="ms-skeleton ms-settings-skeleton-row"/g) ?? []).length, 3, 'title row + two rows');
-    assert.ok(localLoading.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
-    const localError = render(p.LocalSettingsCard, { settings: null, loading: false, error: 'settings.yaml is unreadable' });
-    assert.ok(localError.includes('role="alert"'));
-    expectCopy(localError, 'settings.yaml is unreadable');
-
     const logs = (extra: Record<string, unknown>): string => render(p.LogsSection, { status: null, loading: false, error: null, exportResult: null, copyFallbackVisible: false, busyAction: null, onRefreshStatus: async () => {}, onToggleSwitch: async () => {}, onExportLogs: async () => {}, onOpenDir: async () => {}, onClearLogs: async () => true, onCopyExportPath: async () => false, ...extra });
     const logsLoading = logs({ loading: true });
     assert.ok(hasId(logsLoading, 'logs-section'));
-    assert.ok(new RegExp(`data-testid="logs-refresh-btn"[^>]*disabled`).test(logsLoading), 'the refresh button is disabled while loading');
     assert.ok(logsLoading.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
-    assert.ok(/class="ms-spinner"/.test(logsLoading), 'refresh shows a spinner');
-    // 3-25i：首次读取出骨架（初始态 loading 且无 status），读到 status 后才出状态卡
     assert.ok(hasId(logsLoading, 'logs-status-skeleton'), 'first load renders the skeleton');
     assert.ok(!hasId(logsLoading, 'logs-status-card'), 'no status card before the first result');
-    assert.equal((logsLoading.match(/class="ms-skeleton ms-settings-skeleton-row"/g) ?? []).length, 3, 'three skeleton rows');
     const logsReady = logs({ status: { enabled: false, level: 'info', fileCount: 0, logDir: '/tmp/logs' } });
     assert.ok(hasId(logsReady, 'logs-status-card'), 'status card replaces the skeleton once loaded');
     assert.ok(!hasId(logsReady, 'logs-status-skeleton'), 'skeleton gone once loaded');

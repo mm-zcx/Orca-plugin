@@ -43,6 +43,8 @@ export interface SkillInstallBarProps {
   readonly onInstalled?: () => void
   /** Gives the bar the persisted skill language; without it the language is inferred from the installed skills. */
   readonly store?: WebClientStore
+  /** Opens the install/sync panel by default (used in EnvSettingsView skills section; standalone tests default collapsed). */
+  readonly defaultOpen?: boolean
 }
 
 type Phase = 'pick' | 'confirm' | 'installing' | 'report'
@@ -81,8 +83,18 @@ export function readSkillItems(raw: unknown): SkillInstallItem[] {
   return items
 }
 
-function formatAgentStatusBadge(agent: AgentSyncSummary, isZh: boolean): { text: string; tone: 'is-ready' | 'is-pending' | 'is-info' } {
+export function formatAgentStatusBadge(agent: AgentSyncSummary, isZh: boolean): { text: string; tone: 'is-ready' | 'is-pending' | 'is-info' } {
   if (agent.strategy === 'manual-config') {
+    if (agent.hermesConfigState === 'configured') {
+      if (agent.readyCount >= agent.totalCount && agent.missingCount === 0) {
+        return { text: `${agent.agentId} · ${agent.readyCount}/${agent.totalCount}`, tone: 'is-ready' }
+      }
+      const pending = Math.max(agent.missingCount, agent.totalCount - agent.readyCount)
+      return {
+        text: `${agent.agentId} · ${isZh ? `待同步 ${pending}` : `${pending} to sync`}`,
+        tone: 'is-pending',
+      }
+    }
     return { text: `${agent.agentId} · ${isZh ? '需手动配置' : 'Manual config'}`, tone: 'is-info' }
   }
   if (agent.strategy === 'reads-canonical') {
@@ -175,11 +187,14 @@ export function countReportSyncedActions(report: SkillsInstallResult): number {
   )
 }
 
-export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onInstalled, store }: SkillInstallBarProps) {
+export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onInstalled, store, defaultOpen = false }: SkillInstallBarProps) {
   const isZh = locale !== 'en'
   const t = (zh: string, en: string): string => (isZh ? zh : en)
 
-  const [open, setOpen] = React.useState<boolean>(false)
+  const [open, setOpen] = React.useState<boolean>(defaultOpen)
+  React.useEffect(() => {
+    if (defaultOpen) setOpen(true)
+  }, [defaultOpen])
   const [items, setItems] = React.useState<SkillInstallItem[]>([])
   // The skill language is independent of `locale` (spec §5.6): persisted on its own, inferred from what is installed when unset.
   const prefLang = usePrefSkillLang(store)
