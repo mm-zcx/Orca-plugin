@@ -143,6 +143,8 @@ export interface SplitDispatchButtonProps {
   readonly disabled?: boolean
   readonly title?: string
   readonly busy?: boolean
+  /** `outline` renders both segments as the bordered secondary variant (2-12d); default `primary`. */
+  readonly variant?: 'primary' | 'outline'
   readonly hasDraft?: boolean
   readonly liveState?: WorkRouteState | null
   readonly ticketKey?: string
@@ -181,6 +183,7 @@ export function SplitDispatchButton({
   disabled = false,
   title,
   busy = false,
+  variant = 'primary',
   hasDraft = false,
   liveState = null,
   ticketKey,
@@ -518,7 +521,7 @@ export function SplitDispatchButton({
     >
       <button
         type="button"
-        className={`ms-btn is-primary ms-split-primary${busy ? ' is-busy' : ''}`}
+        className={`ms-btn ${variant === 'outline' ? 'is-outline' : 'is-primary'} ms-split-primary${busy ? ' is-busy' : ''}`}
         data-testid={primaryTestId}
         data-prompt-template={promptTemplate}
         data-live-state={liveState ?? undefined}
@@ -557,7 +560,7 @@ export function SplitDispatchButton({
       <button
         ref={caretRef}
         type="button"
-        className="ms-btn ms-split-caret"
+        className={variant === 'outline' ? 'ms-btn is-outline ms-split-caret' : 'ms-btn ms-split-caret'}
         data-testid={caretTestId}
         disabled={disabled || busy}
         aria-haspopup="menu"

@@ -56,7 +56,7 @@ import { deliveryFailureText, deliveryOutcomeOf, failureText, focusOutcomeMessag
 import { dispatchDraftStore } from './dispatch-drafts.js'
 import { OnboardingCard } from './OnboardingCard.js'
 import { QuickSkillFloat } from './QuickSkillFloat.js'
-import { createToastHub, ToastBar, type DeckToastAction } from './ToastBar.js'
+import { createToastHub, ToastBar, type DeckToastAction, type DeckToastTone } from './ToastBar.js'
 
 const QUICK_DISPATCH_TIMEOUT_MS = 60_000
 const WORKTREE_DISPATCH_TIMEOUT_MS = 120_000
@@ -446,9 +446,9 @@ export function AppShell({
     }
   }, [delivery, view.quickSkillOpen])
 
-  const flashToast = React.useCallback((message: string) => {
+  const flashToast = React.useCallback((message: string, tone: DeckToastTone = 'success') => {
     if (!message) return
-    toastHub.push({ tone: 'success', message })
+    toastHub.push({ tone, message })
   }, [toastHub])
 
   const trFn = React.useCallback(

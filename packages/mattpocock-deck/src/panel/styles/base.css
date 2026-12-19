@@ -137,6 +137,21 @@ body {
   background: var(--ms-primary-hover);
 }
 
+/* Outline 按钮（描边变体，2-09b）：宿主 secondary button —— 1px 宿主边框 + 宿主底色 + shadow-xs，hover 走 accent */
+.ms-btn.is-outline,
+.ms-btn.ms-split-caret.is-outline {
+  border-color: var(--orca-border);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  box-shadow: var(--ms-shadow-xs);
+}
+
+.ms-btn.is-outline:hover,
+.ms-btn.ms-split-caret.is-outline:hover {
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+}
+
 /* Ghost 按钮（低侵入动作） */
 .ms-btn.is-ghost {
   border-color: transparent;
@@ -897,4 +912,123 @@ body {
   color: var(--ms-link-fg, var(--ms-spec-fg));
   text-decoration: underline;
   word-break: break-all;
+}
+
+/* ── Callout 提示族（2-16c）：语义色只落在 1px 50% 边框和 16px 图标上，底色统一 --orca-secondary ── */
+.ms-callout {
+  --ms-callout-tone: var(--ms-link-fg);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ms-space-8);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid color-mix(in srgb, var(--ms-callout-tone) 50%, transparent);
+  border-radius: var(--ms-radius-sm);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-xs);
+  font-weight: 400;
+  line-height: 16px;
+}
+
+.ms-callout.is-info { --ms-callout-tone: var(--ms-link-fg); }
+.ms-callout.is-warning { --ms-callout-tone: var(--ms-warning); }
+.ms-callout.is-danger { --ms-callout-tone: var(--orca-destructive); }
+.ms-callout.is-success { --ms-callout-tone: var(--ms-success); }
+
+.ms-callout.is-compact {
+  padding-block: calc(var(--ms-space-6) / 2);
+}
+
+.ms-callout-icon {
+  display: inline-flex;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  color: var(--ms-callout-tone);
+}
+
+.ms-callout-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--ms-space-4);
+  min-width: 0;
+}
+
+.ms-callout-title {
+  font-weight: 500;
+}
+
+.ms-callout-text {
+  overflow-wrap: anywhere;
+}
+
+.ms-callout-actions {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  flex-shrink: 0;
+  gap: var(--ms-space-8);
+}
+
+/* ── 骨架屏与加载环：卡片外形同 2-15a，动画尊重 prefers-reduced-motion ── */
+.ms-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
+  border-radius: var(--ms-radius-xl);
+  background: var(--orca-card);
+  box-shadow: var(--ms-shadow-sm);
+  animation: ms-skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.ms-skeleton-line {
+  width: 100%;
+  height: 12px;
+  border-radius: var(--ms-radius-pill);
+  background: var(--orca-muted);
+}
+
+.ms-skeleton-line.is-title { height: 14px; }
+.ms-skeleton-line.is-w25 { width: 25%; }
+.ms-skeleton-line.is-w50 { width: 50%; }
+.ms-skeleton-line.is-w75 { width: 75%; }
+
+.ms-skeleton-circle {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--orca-muted);
+}
+
+.ms-spinner {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--orca-muted-foreground);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: ms-spinner-rotate 0.8s linear infinite;
+}
+
+@keyframes ms-skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+@keyframes ms-spinner-rotate {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ms-skeleton,
+  .ms-skeleton-line,
+  .ms-skeleton-circle,
+  .ms-spinner {
+    animation: none;
+  }
 }
