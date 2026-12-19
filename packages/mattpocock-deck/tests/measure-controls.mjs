@@ -101,8 +101,11 @@ async function driver() {
     { name: 'seg-btn', selector: '.ms-board-filters .ms-seg-btn', index: 0 },
     { name: 'seg-btn-active', selector: '.ms-board-filters .ms-seg-btn.is-active' },
     { name: 'btn-primary', selector: '[data-testid="new-demand-toggle-btn"]' },
-    { name: 'btn-secondary', selector: '.ms-board-filter-actions .ms-btn:not(.is-primary):not(.is-active)', index: 0 },
-    { name: 'btn-ghost', selector: '.ms-board-filter-actions .ms-btn.is-ghost', index: 0 },
+    // C1 (#50 3-20a): the button row is gone; the secondary is the palette icon button, the caret is the split's second segment.
+    { name: 'btn-secondary', selector: '.ms-board-chip-rail .ms-btn.is-icon', index: 0 },
+    { name: 'btn-ghost', selector: '.ms-board-new-split .ms-split-caret', index: 0 },
+    { name: 'toolbar-split-primary', selector: '.ms-board-new-split .ms-split-primary', index: 0 },
+    { name: 'chip-rail', selector: '.ms-board-chip-track', index: 0 },
     { name: 'capsule-chip', selector: '.ms-board-quick-group .ms-capsule-chip', index: 0 },
     { name: 'capsule-chip-active', selector: '.ms-board-quick-group .ms-capsule-chip.is-active' },
     { name: 'pixel-chip', selector: '.ms-board-label-chip', index: 0 },
@@ -127,8 +130,9 @@ async function driver() {
     { name: 'subtab-active', selector: '.ms-subtab.is-active' },
   ];
   const WORKROUTE = [
-    { name: 'wr-subtab-primary', selector: '.ms-wr-subtab.is-primary' },
-    { name: 'wr-subtab-other', selector: '.ms-wr-subtab:not(.is-primary)' },
+    // 3-22a：WorkRoute 子页签改为 segmented（.ms-seg-btn），按 testid 取
+    { name: 'wr-subtab-primary', selector: '[data-testid="workroute-tab-tickets"]' },
+    { name: 'wr-subtab-other', selector: '[data-testid="workroute-tab-orchestration"]' },
     { name: 'wr-pill', selector: '.ms-wr-pill', all: true },
     { name: 'wr-row', selector: '.ms-wr-row', index: 0 },
     { name: 'wr-row-title', selector: '.ms-wr-title', index: 0 },

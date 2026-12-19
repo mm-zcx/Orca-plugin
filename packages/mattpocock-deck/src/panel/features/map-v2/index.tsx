@@ -519,13 +519,13 @@ export function MapV2Feature({
             const row = findRow(facts)
             const target = rowUrlOf(row) || `${facts.noText || `#${facts.rowKey}`}`
             void copyTextSafe(target).then((ok) => {
-              flashToast(ok ? tr('toast.copied') : target)
+              flashToast(ok ? tr('toast.copied') : target, ok ? 'success' : 'warning') // 复制失败时弹出目标文本供手动复制
             })
           },
           onOpen: (facts) => {
             const targetUrl = rowUrlOf(findRow(facts))
             if (!targetUrl) {
-              flashToast(locale === 'zh' ? '该工单暂无来源路径' : 'No source path for this ticket')
+              flashToast(locale === 'zh' ? '该工单暂无来源路径' : 'No source path for this ticket', 'info')
               return
             }
             if (/^https?:\/\//i.test(targetUrl)) {
@@ -606,20 +606,62 @@ export function MapV2Feature({
         />
 
         {!bucket || (!bucket.snapshot && isSnapshotLoading) ? (
-          <div className="ms-loading" data-testid="map-v2-loading-snapshot">
-            {tr('list.loading')}
+          // 3-21l：首屏骨架（档案头一块 + 两张子票卡），不再是一张「加载中…」文字卡
+          <div className="ms-map-skeleton" data-testid="map-v2-loading-snapshot" role="status" aria-label={tr('list.loading')}>
+            <div className="ms-skeleton ms-map-skeleton-head" aria-hidden="true">
+              <div className="ms-skeleton-row">
+                <span className="ms-skeleton-line is-w25" />
+                <span className="ms-skeleton-line is-w25" />
+              </div>
+              <span className="ms-skeleton-line is-title is-w50" />
+              <span className="ms-skeleton-line is-w75" />
+              <div className="ms-skeleton-row">
+                <span className="ms-skeleton-line is-w25" />
+                <span className="ms-skeleton-line is-w25" />
+                <span className="ms-skeleton-line is-w25" />
+              </div>
+              <span className="ms-skeleton-line" />
+            </div>
+            <div className="ms-skeleton ms-map-skeleton-card" aria-hidden="true">
+              <div className="ms-skeleton-row">
+                <span className="ms-skeleton-line is-w25" />
+                <span className="ms-skeleton-line is-w25" />
+              </div>
+              <span className="ms-skeleton-line is-title is-w75" />
+              <span className="ms-skeleton-line is-w50" />
+            </div>
+            <div className="ms-skeleton ms-map-skeleton-card" aria-hidden="true">
+              <div className="ms-skeleton-row">
+                <span className="ms-skeleton-line is-w25" />
+                <span className="ms-skeleton-line is-w25" />
+              </div>
+              <span className="ms-skeleton-line is-title is-w50" />
+              <span className="ms-skeleton-line is-w75" />
+            </div>
           </div>
         ) : containers.length === 0 ? (
+          // 3-21j：14/600 标题 + 12 px 说明 + 实心「新建地图」（走列表页现有的「新建需求」入口）
           <div className="ms-empty-state ms-map-no-containers" data-testid="map-v2-empty-containers">
-            <p className="ms-muted-text ms-map-empty-text">
-              {locale === 'zh'
-                ? '当前工作区暂无探索地图或规格容器。可在任务板创建探索地图或通过 /wayfinder / /to-spec 生成。'
-                : 'No exploration maps or spec containers in this workspace yet. Create one from the board or via /wayfinder / /to-spec.'}
-            </p>
+            <strong className="ms-map-empty-title">{tr('map.emptyTitle')}</strong>
+            <p className="ms-muted-text ms-map-empty-text">{tr('map.emptyDesc')}</p>
+            <div className="ms-map-empty-action">
+              <button
+                type="button"
+                className="ms-btn is-primary"
+                data-testid="map-v2-create-btn"
+                onClick={() => {
+                  store.setNewDemandOpen(true)
+                  navigateTab('board')
+                }}
+              >
+                {tr('map.emptyCreate')}
+              </button>
+            </div>
           </div>
         ) : visibleContainers.length === 0 ? (
           archiveMode === 'active' ? (
             <div className="ms-empty-state ms-map-empty-active" data-testid="map-v2-empty-active">
+              <strong className="ms-map-empty-title">{tr('map.emptyActiveTitle')}</strong>
               <p className="ms-muted-text ms-map-empty-text">
                 {locale === 'zh'
                   ? '当前工作区暂无进行中的探索地图或规格容器。'
@@ -642,6 +684,7 @@ export function MapV2Feature({
             </div>
           ) : (
             <div className="ms-empty-state ms-map-empty-archived" data-testid="map-v2-empty-archived">
+              <strong className="ms-map-empty-title">{tr('map.emptyArchivedTitle')}</strong>
               <p className="ms-muted-text ms-map-empty-text">
                 {locale === 'zh'
                   ? '当前工作区暂无已完成归档的探索地图或规格容器。'

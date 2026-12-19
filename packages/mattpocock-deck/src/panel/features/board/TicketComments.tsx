@@ -93,7 +93,7 @@ export function TicketComments({
       if (!res.ok) {
         if (!isStaleOrAbortedBoardResult(res)) {
           onError(res.error.message)
-          flashToast(res.error.message)
+          flashToast(res.error.message, 'danger')
         }
         return
       }

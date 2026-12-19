@@ -1,11 +1,14 @@
 /**
- * src/panel/styles/board.css —— 任务板页签紧凑两行筛选、全页子视图替换与卡片动作样式
+ * src/panel/styles/board.css —— 任务板页签三行筛选（C1：搜索行 / 分段行 / chip 行）、卡片列表与全页子视图
+ *
+ * #50 切片 3：工具栏高度走 tokens（搜索框 32 表单档，其余钮 28 工具条档）；chip 轨不换行、不横向滚动；
+ * 票卡去内联类型色与左色条，类型只留 6 px 点；卡间距 6。
  */
 
 [data-feature-tab="board"] {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-10);
+  gap: var(--ms-space-6);
   min-width: 0;
 }
 
@@ -17,7 +20,7 @@
 .ms-board-list-stage {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-10);
+  gap: var(--ms-space-6);
   min-width: 0;
 }
 
@@ -25,15 +28,31 @@
   display: none;
 }
 
-/* ── 紧凑两行筛选栏 ──────────────────────────────────────────────────── */
+/* ── 三行筛选栏（C1，#50 3-20a/b/d） ─────────────────────────────────── */
 .ms-board-filters {
-  padding: var(--ms-space-8) var(--ms-space-10);
+  position: relative;
+  padding: var(--ms-space-6) var(--ms-space-8);
   gap: var(--ms-space-6);
 }
 
+/* 工具条档：工具栏里的钮一律 28（「清除筛选」、拆分钮两段、「标签配色」）；搜索框 32 属表单档。
+   三类选择器都压过 orca.css 的 `.ms-btn.is-icon`（26）与 ≥380 容器查询里的拆分钮 30。 */
+.ms-board-filters .ms-btn {
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+}
+
+.ms-board-filters .ms-btn.is-icon,
+.ms-board-filters .ms-btn.ms-split-primary,
+.ms-board-filters .ms-btn.ms-split-caret {
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+}
+
+/* 第 1 行：搜索框 + 右端拆分钮；320 下也不换行，搜索框让位 */
 .ms-board-filter-row1 {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--ms-space-6);
   min-width: 0;
@@ -43,53 +62,85 @@
   display: flex;
   align-items: center;
   gap: var(--ms-space-4);
-  flex: 1 1 160px;
+  flex: 1 1 0;
   min-width: 0;
 }
 
 .ms-board-search-input {
-  flex: 1 1 120px;
+  flex: 1 1 0;
   min-width: 0;
+  height: var(--ms-control-h);
+  font-size: var(--ms-text-control);
 }
 
 .ms-board-clear-btn {
   padding: 0 var(--ms-space-6);
-  font-size: var(--ms-text-xs);
+  font-size: var(--ms-text-control);
 }
 
-.ms-board-row1-controls {
+.ms-board-new-split {
+  margin-left: auto;
+  gap: 0;
+}
+
+/* 拆分钮两段相连（与 orca.css 2-12d 同值；切片 2 落地后本段可删） */
+.ms-board-new-split .ms-split-primary {
+  padding: 0 10px;
+  border-radius: var(--ms-radius-sm) 0 0 var(--ms-radius-sm);
+}
+
+.ms-board-new-split .ms-btn.ms-split-caret {
+  width: var(--ms-control-h-sm);
+  min-width: var(--ms-control-h-sm);
+  padding: 0;
+  margin-left: -1px;
+  border-color: var(--ms-primary);
+  background: var(--ms-primary);
+  color: var(--ms-primary-fg);
+  border-radius: 0 var(--ms-radius-sm) var(--ms-radius-sm) 0;
+}
+
+.ms-board-new-split .ms-btn.ms-split-caret:hover:not(:disabled) {
+  border-color: var(--ms-primary-hover);
+  background: var(--ms-primary-hover);
+}
+
+/* 第 2 行：状态分段 */
+.ms-board-filter-row2 {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--ms-space-6);
-  flex: 1 1 auto;
   min-width: 0;
 }
 
-.ms-board-filter-actions {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
+.ms-board-filters .ms-seg-btn {
   gap: var(--ms-space-4);
-  margin-left: auto;
-  flex-shrink: 0;
-  max-width: 100%;
+  font-size: var(--ms-text-control);
+  font-weight: 500;
 }
 
-/* 第 2 行：单行横向滚动轨（快捷筛选 + 分隔线 + 标签） */
+/* 第 3 行：chip 轨（快捷筛选 + 标签）+ 行尾「标签配色」图标钮；轨道不换行、不横向滚动 */
 .ms-board-chip-rail {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
   gap: var(--ms-space-6);
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: var(--ms-space-2);
+  min-width: 0;
 }
 
-.ms-board-chip-rail::-webkit-scrollbar {
-  display: none;
+.ms-board-chip-track {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--ms-space-6);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* 点开「+N」后允许换行，把全部标签摊开 */
+.ms-board-chip-track.is-expanded {
+  flex-wrap: wrap;
+  overflow: visible;
 }
 
 .ms-board-quick-group,
@@ -101,11 +152,29 @@
   flex-shrink: 0;
 }
 
-.ms-board-rail-sep {
-  width: 1px;
-  height: 14px;
-  background: var(--ms-border);
+.ms-board-label-group.is-expanded {
+  flex-wrap: wrap;
+}
+
+.ms-board-filters .ms-btn.ms-board-palette-btn {
   flex-shrink: 0;
+  width: var(--ms-control-h-sm);
+  min-width: var(--ms-control-h-sm);
+  padding: 0;
+}
+
+/* 量尺：同款 chip 的隐藏副本（BoardFilters 量宽用），不参与布局 */
+.ms-board-measure {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: var(--ms-space-4);
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 /* 2-14a：快筛选中态与通用 chip 一致——宿主底 + 1px 边、500，去规格蓝 */
@@ -126,17 +195,29 @@
   background: var(--ms-interactive-hover);
 }
 
+/* 「+N」披露钮与标签 chip 同形同高 */
 .ms-board-more-labels-btn {
   height: 22px;
-  padding: 0 var(--ms-space-6);
+  padding: 0 var(--ms-space-8);
   font-size: var(--ms-text-xs);
+}
+
+/* 紧凑态（320：快捷 chip 之后连常规「+N」都放不下） */
+.ms-board-more-labels-btn.is-compact {
+  padding: 0 var(--ms-space-4);
+}
+
+/* 兜底：连紧凑「+N」都放不下时轨道换行，「+N」落到第二行（仍不横向滚动、不裁切） */
+.ms-board-chip-track.is-wrap {
+  flex-wrap: wrap;
+  overflow: visible;
 }
 
 /* ── 任务板卡片列表 ──────────────────────────────────────────────────── */
 .ms-board-ticket-list {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-8);
+  gap: var(--ms-space-6);
   min-width: 0;
 }
 
@@ -148,13 +229,23 @@
   opacity: 0.82;
 }
 
-[data-feature-tab="board"] .ms-pixel-card[data-container-kind="map"] {
-  border-left: 3px solid var(--ms-map-accent);
+/* 类型徽章里的 6 px 点（2-14c 的 DOM 由切片 3 加；这里只给票卡范围内的兜底尺寸，颜色由类型类定） */
+.ms-badge-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
-[data-feature-tab="board"] .ms-pixel-card[data-container-kind="spec"] {
-  border-left: 3px solid var(--ms-spec-accent);
-}
+.ms-badge-dot.is-map { background: #8b5cf6; }
+.ms-badge-dot.is-spec { background: var(--ms-link-fg); }
+.ms-badge-dot.is-ready { background: var(--ms-success); }
+.ms-badge-dot.is-doing { background: var(--ms-link-fg); }
+.ms-badge-dot.is-blocked { background: var(--ms-blocked-accent); }
+.ms-badge-dot.is-closed { background: var(--orca-muted-foreground); }
+.ms-badge-dot.is-bug { background: var(--orca-destructive); }
+.ms-badge-dot.is-pending { background: var(--ms-warning-accent); }
 
 .ms-board-card-meta,
 .ms-board-card-stats {
@@ -162,6 +253,51 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--ms-space-4);
+}
+
+.ms-pixel-badge.is-kind {
+  gap: var(--ms-space-4);
+}
+
+/* 票卡动作行的拆分钮两段 28（3-20l；压过 orca.css ≥380 的 30） */
+.ms-board-card .ms-btn.ms-split-primary,
+.ms-board-card .ms-btn.ms-split-caret {
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+}
+
+/* 「被 N 挡住」：文字 + 6 px 橙点，不再是一个描边 chip */
+.ms-board-blocked-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  font-size: var(--ms-text-sm);
+  font-weight: 400;
+  color: var(--ms-blocked-fg);
+  white-space: nowrap;
+}
+
+.ms-board-comment-count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-2);
+  white-space: nowrap;
+}
+
+/* 窄屏（容器 <360 px）：票卡元信息徽章去底色与内边距，只剩点 + 文字；元信息行单行不换行 */
+@container ms-shell (max-width: 359px) {
+  .ms-board-card .ms-board-card-meta .ms-pixel-badge,
+  .ms-board-card .ms-board-card-stats .ms-pixel-badge {
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+  }
+
+  .ms-board-card-meta,
+  .ms-board-card-stats {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
 }
 
 .ms-board-card-title-btn {
@@ -198,6 +334,26 @@
 
 .ms-pixel-badge.is-muted-state {
   opacity: 0.72;
+}
+
+/* ── 空态（3-20i）：标题 14/600 写具体，说明 12，主按钮 32（描边） ───── */
+.ms-board-empty {
+  gap: var(--ms-space-4);
+}
+
+.ms-board-empty-title {
+  font-size: var(--ms-text-base);
+  font-weight: 600;
+}
+
+.ms-board-empty .ms-muted-text {
+  font-size: var(--ms-text-sm);
+}
+
+.ms-board-empty .ms-btn {
+  height: var(--ms-control-h);
+  min-height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
 }
 
 /* ── 全页新建工单与标签配色子视图 ────────────────────────────────────── */

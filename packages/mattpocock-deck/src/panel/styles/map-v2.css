@@ -5,7 +5,7 @@
 .ms-map-v2-root {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-10);
+  gap: var(--ms-space-6);
   min-width: 0;
   container-type: inline-size;
   container-name: ms-map-pane;
@@ -19,7 +19,7 @@
 .ms-map-wall-pane {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-10);
+  gap: var(--ms-space-6);
   min-width: 0;
 }
 
@@ -49,15 +49,63 @@
   min-width: 0;
 }
 
-.ms-map-selector {
+/* 3-21a：选择器套 2-09g —— 28 工具条档、圆角 8、边线 var(--input)、去掉系统外观，右侧 Lucide chevron */
+.ms-map-selector-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.ms-map-selector-row2 .ms-map-selector {
   width: 100%;
   flex: 1 1 auto;
   min-width: 0;
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+  padding: 0 28px 0 var(--ms-space-10);
+  border-radius: var(--ms-radius-sm);
+  border-color: var(--input, var(--orca-input));
+  background-color: var(--ms-bg);
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-control);
+  appearance: none;
+  -webkit-appearance: none;
+  text-overflow: ellipsis;
+}
+
+.ms-map-selector-row2 .ms-map-selector:hover:not(:disabled) {
+  border-color: var(--orca-muted-foreground);
+}
+
+.ms-map-selector-row2 .ms-map-selector:focus-visible {
+  border-color: var(--orca-ring);
+  outline: 3px solid color-mix(in srgb, var(--orca-ring) 50%, transparent);
+  outline-offset: 0;
+}
+
+.ms-map-selector-row2 .ms-map-selector:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ms-map-selector-chevron {
+  position: absolute;
+  right: var(--ms-space-8);
+  top: 50%;
+  display: inline-flex;
+  transform: translateY(-50%);
+  color: var(--orca-muted-foreground);
+  pointer-events: none;
 }
 
 .ms-map-refresh-btn {
   margin-left: auto;
   flex-shrink: 0;
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+  gap: var(--ms-space-4);
 }
 
 .ms-map-no-containers,
@@ -68,33 +116,47 @@
   padding: var(--ms-space-16) var(--ms-space-12);
 }
 
+.ms-map-empty-title {
+  display: block;
+  margin: 0 0 var(--ms-space-4);
+  font-size: var(--ms-text-base);
+  font-weight: 600;
+  color: var(--orca-foreground);
+}
+
 .ms-map-empty-text {
   margin: 0;
+  font-size: var(--ms-text-sm);
 }
 
 .ms-map-empty-action {
   margin-top: var(--ms-space-8);
 }
 
-/* ── 档案头（双模语义色阶 [data-container-kind] 驱动） ───────────────── */
+.ms-map-empty-action .ms-btn {
+  height: var(--ms-control-h);
+  min-height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
+}
+
+/* ── 档案头（[data-container-kind] 只驱动 6 px 圆点，四边统一半透明 --orca-border、无左条） ── */
 .ms-map-header {
-  gap: var(--ms-space-8);
+  gap: var(--ms-space-6);
 }
 
 .ms-map-header[data-container-kind="map"],
-.ms-map-header.is-map {
-  border-color: var(--ms-map-border);
-  border-left: 3px solid var(--ms-map-accent);
-}
-
+.ms-map-header.is-map,
 .ms-map-header[data-container-kind="spec"],
-.ms-map-header.is-spec {
-  border-color: var(--ms-spec-border);
-  border-left: 3px solid var(--ms-spec-accent);
+.ms-map-header.is-spec,
+.ms-map-header.is-archived {
+  border-color: color-mix(in srgb, var(--orca-border) 70%, transparent);
 }
 
-.ms-map-header.is-archived {
-  border-color: var(--ms-border);
+/* 页级按钮 32：「推进地图」是本页唯一实心主钮，同排的次级钮同高 */
+.ms-map-header-actions .ms-btn {
+  height: var(--ms-control-h);
+  min-height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
 }
 
 .ms-map-header-top {
@@ -110,13 +172,28 @@
   min-width: 0;
 }
 
-.ms-map-badge-key {
-  font-weight: 600;
+/* #root .ms-pixel-num（tokens.css）是等宽；编号不是代码，按 §3.3 改回 sans（保留 tabular-nums） */
+#root .ms-map-header .ms-pixel-num.ms-map-badge-key {
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-sm);
+  font-weight: 500;
+  color: var(--orca-muted-foreground);
+}
+
+/* 3-21c：类型徽章中性（--orca-secondary 底、--orca-border 边、500），类型色只在 6 px 圆点上 */
+.ms-map-header .ms-map-kind-badge {
+  gap: var(--ms-space-4);
+  border-color: var(--orca-border);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  font-weight: 500;
+  border-radius: var(--ms-radius-pill);
 }
 
 .ms-map-header-title {
   margin: 0;
-  font-size: var(--ms-text-md);
+  font-size: var(--ms-text-lg);
+  font-weight: 600;
   line-height: 1.35;
 }
 
@@ -143,31 +220,41 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--ms-space-6);
+  gap: var(--ms-space-4);
+}
+
+/* 3-21d：五枚统计 → Badge（22、12/500、pill、--orca-secondary 底、无边框、sans）；可接/被阻塞只留圆点 */
+.ms-map-counts .ms-pixel-badge {
+  height: 22px;
+  padding: 0 var(--ms-space-8);
+  border: 0;
+  border-radius: var(--ms-radius-pill);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
+  gap: var(--ms-space-4);
 }
 
 .ms-map-progress-track {
   flex: 1 1 80px;
-  height: 6px;
+  height: 4px;
   min-width: 64px;
   border-radius: var(--ms-radius-pill);
-  background: var(--ms-muted);
+  background: var(--orca-secondary);
   overflow: hidden;
 }
 
 .ms-map-progress-fill {
   height: 100%;
   border-radius: var(--ms-radius-pill);
-  background: var(--ms-map-accent);
-  transition: width 200ms ease;
-}
-
-.ms-map-header[data-container-kind="spec"] .ms-map-progress-fill {
-  background: var(--ms-spec-accent);
+  background: var(--orca-primary);
+  transition: width var(--ms-motion);
 }
 
 .ms-map-feed-details {
-  border-top: 1px solid var(--ms-border);
+  border-top: 1px solid var(--orca-border);
   padding-top: var(--ms-space-4);
 }
 
@@ -194,41 +281,52 @@
   word-break: break-word;
 }
 
-.ms-map-profile-error {
-  padding: var(--ms-space-6) var(--ms-space-8);
+/* 3-27b：读取失败的 Callout 独占「同步详情」正文一行；错误串 12px、 destructive 色，不用等宽 */
+.ms-map-feed-callout {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.ms-map-feed-callout .ms-callout-text {
+  color: var(--orca-destructive);
+  font-family: var(--ms-font-sans);
+  word-break: break-word;
 }
 
 /* ── 卡片墙纯 CSS Grid 零抖动网格 ────────────────────────────────────── */
 .ms-map-wall {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: var(--ms-space-10);
+  gap: var(--ms-space-6);
   min-width: 0;
   align-items: stretch;
 }
 
 .ms-map-card {
   min-width: 0;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color var(--ms-motion), box-shadow var(--ms-motion), background-color var(--ms-motion);
 }
 
-.ms-map-card.is-ready {
-  border-color: var(--ms-success-border);
-}
-
-.ms-map-card.is-blocked {
-  border-color: var(--ms-blocked-border);
-  background: var(--ms-blocked-bg);
+/* 3-21f：四态边线统一半透明 --orca-border，状态只靠徽章 + 圆点；关闭靠文字变灰而不是降透明度；高亮用 --orca-accent 底 */
+.ms-map-card.is-ready,
+.ms-map-card.is-blocked,
+.ms-map-card.is-closed,
+.ms-map-card.is-lit {
+  border-color: color-mix(in srgb, var(--orca-border) 70%, transparent);
 }
 
 .ms-map-card.is-closed {
-  border-color: var(--ms-border);
-  opacity: 0.78;
+  color: var(--orca-muted-foreground);
+  opacity: 1;
+}
+
+.ms-map-card.is-closed .ms-map-card-title-btn {
+  color: inherit;
 }
 
 .ms-map-card.is-lit {
-  border-color: var(--ms-warning-border);
-  box-shadow: 0 0 0 2px var(--ms-warning-accent);
+  background: var(--orca-accent);
+  box-shadow: none;
 }
 
 .ms-map-card-hd {
@@ -243,8 +341,29 @@
   gap: var(--ms-space-4);
 }
 
-.ms-map-card-no {
-  font-weight: 600;
+#root .ms-map-card .ms-pixel-num.ms-map-card-no {
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
+  color: var(--orca-muted-foreground);
+}
+
+/* 3-21f：子票卡状态徽章同档案头类型徽章——中性底 + 边，状态色只在圆点上 */
+.ms-map-card .ms-pixel-badge {
+  gap: var(--ms-space-4);
+  border-color: var(--orca-border);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  font-weight: 500;
+  border-radius: var(--ms-radius-pill);
+}
+
+/* 3-21g：卡片动作行一律 28（拆分钮两段压过 orca.css ≥380 的 30；「详情」同排同高） */
+.ms-map-card-actions .ms-btn,
+.ms-map-card-actions .ms-btn.ms-split-primary,
+.ms-map-card-actions .ms-btn.ms-split-caret {
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
 }
 
 .ms-map-card-title-btn {
@@ -262,7 +381,7 @@
 }
 
 .ms-map-card-title-btn:hover {
-  color: var(--ms-spec-fg);
+  color: var(--orca-primary);
 }
 
 .ms-map-card-tags {
@@ -275,7 +394,6 @@
   max-width: 100%;
 }
 
-.ms-map-blocked-seal,
 .ms-map-blocks-chip {
   width: 100%;
   min-width: 0;
@@ -284,11 +402,68 @@
   text-align: left;
 }
 
-.ms-map-blocked-seal {
+/* 3-21e：被阻塞标记 → Callout warning 变体：无外框、左侧 2 px --ms-warning-accent 竖条、12 px、允许两行；
+   整段文字仍是钮（点一下定位阻塞票），不再截断 */
+.ms-map-blocked-seal.ms-callout {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-left: 2px solid var(--ms-warning-accent);
+  border-radius: 0 var(--ms-radius-sm) var(--ms-radius-sm) 0;
+  background: transparent;
+  padding: var(--ms-space-4) var(--ms-space-8);
+  font-size: var(--ms-text-xs);
+}
+
+.ms-map-blocked-seal .ms-callout-body {
+  min-width: 0;
+}
+
+.ms-map-blocked-seal-btn {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--orca-foreground);
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-xs);
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
-  border-color: var(--ms-blocked-border);
-  background: var(--ms-blocked-bg);
-  color: var(--ms-blocked-fg);
+}
+
+.ms-map-blocked-seal-btn:hover {
+  color: var(--orca-primary);
+}
+
+.ms-map-blocked-seal-btn .ms-map-seal-title {
+  color: var(--orca-muted-foreground);
+}
+
+/* 3-21l：首屏骨架 —— 档案头一块 + 两张子票卡，卡片外形同 .ms-skeleton */
+.ms-map-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-6);
+}
+
+.ms-map-skeleton-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ms-space-4);
+}
+
+.ms-map-skeleton-head {
+  min-height: 168px;
+}
+
+.ms-map-skeleton-card {
+  min-height: 104px;
 }
 
 .ms-map-ellipsis-text {
@@ -319,7 +494,7 @@
 @container ms-map-pane (max-width: 440px) {
   .ms-map-wall {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--ms-space-8);
+    gap: var(--ms-space-6);
   }
 
   .ms-map-card {

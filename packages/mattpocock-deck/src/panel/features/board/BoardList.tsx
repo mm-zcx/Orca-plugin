@@ -1,8 +1,9 @@
 /**
- * src/panel/features/board/BoardList.tsx —— 任务板卡片列表（区分探索地图紫、规格容器蓝与普通工单，动作收敛）
+ * src/panel/features/board/BoardList.tsx —— 任务板卡片列表（类型只留 6 px 点，动作收敛；三态：骨架 / 空态 / 卡片）
  */
 
 import type { WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
+import { Icon } from '../../shared/icons.js'
 import { SplitDispatchButton } from '../../shared/SplitDispatchButton.js'
 import type { DeliverPromptOptions, DeliverWorktreeMeta, TicketWorktreeActionInput } from '../../shell/feature-props.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
@@ -17,6 +18,8 @@ export interface BoardListProps {
   readonly items: readonly BoardItem[]
   readonly hasSnapshot: boolean
   readonly loading: boolean
+  /** 读取失败时的错误串；有值且列表为空时不画空态（错误由页面顶部的 Callout 说明） */
+  readonly loadError?: string | null
   readonly locale: LocaleCode
   readonly tr: TranslateFn
   readonly renderPrompt: RenderPromptFn
@@ -39,6 +42,7 @@ export function BoardList({
   items,
   hasSnapshot,
   loading,
+  loadError = null,
   locale,
   tr,
   renderPrompt,
@@ -56,26 +60,38 @@ export function BoardList({
   onSaveWorkspaceOverride,
   onResetWorkspaceOverride,
 }: BoardListProps) {
+  // 3-20k：首屏加载画三张骨架卡（外形同票卡），不再是「加载中…」文字卡
   if (!hasSnapshot && loading) {
     return (
-      <div className="ms-loading" data-testid="board-loading">
-        {tr('list.loading')}
+      <div className="ms-board-ticket-list ms-board-skeleton-list" data-testid="board-loading" role="status" aria-label={tr('list.loading')}>
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="ms-skeleton ms-board-card" aria-hidden="true">
+            <div className="ms-board-card-meta">
+              <span className="ms-skeleton-line is-w25" />
+              <span className="ms-skeleton-line is-w25" />
+            </div>
+            <span className="ms-skeleton-line is-title is-w75" />
+            <div className="ms-board-card-meta">
+              <span className="ms-skeleton-line is-w25" />
+            </div>
+          </div>
+        ))}
       </div>
     )
   }
 
+  // 3-20i：空态标题写具体——筛选无匹配 vs 工作区真空；主按钮 32（描边，实心只留工具栏「新建」那一颗）
   if (items.length === 0) {
+    if (loadError) return null
+    const emptyTitle = hasSnapshot ? tr('list.emptyFilteredTitle') : tr('list.emptyWorkspaceTitle')
+    const emptyDesc = hasSnapshot ? tr('list.emptyFilteredDesc') : tr('list.emptyWorkspaceDesc')
     return (
-      <div className="ms-empty-state" data-testid="board-empty">
-        <strong>{tr('list.none')}</strong>
-        <p className="ms-muted-text">
-          {hasSnapshot
-            ? (locale === 'zh' ? '当前筛选条件下没有匹配的工单或地图。' : 'No tickets or maps match the current filters.')
-            : (locale === 'zh' ? '工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。' : 'No tickets in this workspace yet. Create an issue, bug, spec, or map.')}
-        </p>
+      <div className="ms-empty-state ms-board-empty" data-testid="board-empty">
+        <strong className="ms-board-empty-title">{emptyTitle}</strong>
+        <p className="ms-muted-text">{emptyDesc}</p>
         <div className="ms-action-row">
-          <button type="button" className="ms-btn is-primary" onClick={onOpenCreate}>
-            + {locale === 'zh' ? '新建工单' : 'New Ticket'}
+          <button type="button" className="ms-btn is-outline" onClick={onOpenCreate}>
+            {tr('list.emptyCreate')}
           </button>
           {hasSnapshot && (
             <button type="button" className="ms-btn" onClick={onClearFilters}>
@@ -92,15 +108,11 @@ export function BoardList({
       {items.map((item) => {
         const actions = buildTicketPromptActions(item, locale, renderPrompt)
         const primary = actions[0]
-        const borderColor = item.kind === 'map'
-          ? 'var(--ms-map-purple)'
-          : item.kind === 'spec'
-            ? 'var(--ms-spec-blue)'
-            : 'var(--ms-card-border)'
+        // 3-20e：类型色只留在 6 px 点上，卡片四边与左边条都不再着色
         const kindBadgeCls = item.kind === 'map'
-          ? 'ms-pixel-badge is-map'
+          ? 'ms-pixel-badge is-kind is-map'
           : item.kind === 'spec'
-            ? 'ms-pixel-badge is-spec'
+            ? 'ms-pixel-badge is-kind is-spec'
             : 'ms-pixel-badge'
         const kindLabel = item.kind === 'map'
           ? tr('card.map')
@@ -130,12 +142,14 @@ export function BoardList({
             data-item-kind={item.kind}
             data-container-kind={isContainer ? item.kind : undefined}
             data-item-state={item.state}
-            style={{ borderColor }}
             onClick={() => onSelectTicket(item)}
           >
             <div className="ms-pixel-card-hd">
               <div className="ms-board-card-meta">
-                <span className={kindBadgeCls}>{kindLabel}</span>
+                <span className={kindBadgeCls}>
+                  {isContainer && <span className={`ms-badge-dot is-${item.kind}`} aria-hidden="true" />}
+                  {kindLabel}
+                </span>
                 {isContainer && (
                   <span className="ms-pixel-num">#{item.key}</span>
                 )}
@@ -154,7 +168,8 @@ export function BoardList({
                   </span>
                 )}
                 {item.isBlocked && (
-                  <span className="ms-pixel-chip is-blocked">
+                  <span className="ms-board-blocked-note" data-testid={`ticket-blocked-${item.key}`}>
+                    <span className="ms-badge-dot is-blocked" aria-hidden="true" />
                     {tr('card.blockedBy', { n: item.blockedBy.length })}
                   </span>
                 )}
@@ -162,7 +177,10 @@ export function BoardList({
                   <span className="ms-pixel-num">{item.progressPercent}%</span>
                 )}
                 {item.commentCount > 0 && (
-                  <span className="ms-pixel-num">💬 {item.commentCount}</span>
+                  <span className="ms-pixel-num ms-board-comment-count" data-testid={`ticket-comments-${item.key}`}>
+                    <Icon name="message-circle" size={16} />
+                    <span>{item.commentCount}</span>
+                  </span>
                 )}
               </div>
             </div>
@@ -211,6 +229,7 @@ export function BoardList({
                   <SplitDispatchButton
                     label={primary.label}
                     locale={locale}
+                    variant="outline"
                     primaryTestId={`ticket-action-auto-${item.key}`}
                     caretTestId={`ticket-action-caret-${item.key}`}
                     menuTestId={`ticket-action-menu-${item.key}`}

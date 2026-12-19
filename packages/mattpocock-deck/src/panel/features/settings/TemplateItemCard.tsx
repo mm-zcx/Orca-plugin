@@ -54,9 +54,47 @@ export function TemplateItemCard({
             {id} · v{entry.version}
           </span>
         </div>
-        <span className={`ms-pixel-chip ${overrideText ? 'is-triage' : 'is-ready'}`}>
-          {overrideText ? (isZh ? '已覆盖' : 'Custom') : (isZh ? '默认' : 'Default')}
-        </span>
+        {/* 3-25f：动作与标题同行（ghost 文字钮）；「默认」只留 6 px 点，已覆盖才给中性徽章 */}
+        <div className="ms-tpl-actions">
+          {overrideText ? (
+            <span className="ms-pixel-badge" data-testid={`tpl-state-${id}`}>
+              <span className="ms-badge-dot is-pending" aria-hidden="true" />
+              {isZh ? '已覆盖' : 'Custom'}
+            </span>
+          ) : (
+            <span className="ms-badge-dot is-ready" title={isZh ? '默认' : 'Default'} aria-label={isZh ? '默认' : 'Default'} data-testid={`tpl-state-${id}`} />
+          )}
+          <button
+            type="button"
+            className="ms-btn is-ghost"
+            aria-expanded={isExpanded}
+            data-testid={`tpl-preview-${id}`}
+            onClick={() => {
+              setShowDefaultOnly(false)
+              onToggleExpand()
+            }}
+          >
+            {isExpanded ? (isZh ? '收起预览' : 'Hide') : (isZh ? '查看文案' : 'Preview')}
+          </button>
+          <button
+            type="button"
+            className="ms-btn is-ghost"
+            data-testid={`tpl-edit-${id}`}
+            onClick={onStartEdit}
+          >
+            {isZh ? '编辑覆盖' : 'Edit'}
+          </button>
+          {overrideText && (
+            <button
+              type="button"
+              className="ms-btn is-ghost"
+              data-testid={`tpl-reset-${id}`}
+              onClick={onReset}
+            >
+              {isZh ? '恢复默认' : 'Reset'}
+            </button>
+          )}
+        </div>
       </div>
 
       {entry.placeholders.length > 0 && (
@@ -65,40 +103,6 @@ export function TemplateItemCard({
           {entry.placeholders.map((p) => `{${p}}`).join(', ')}
         </div>
       )}
-
-      <div className="ms-action-row">
-        <button
-          type="button"
-          className="ms-btn is-ghost"
-          data-testid={`tpl-preview-${id}`}
-          aria-expanded={isExpanded}
-          onClick={() => {
-            setShowDefaultOnly(false)
-            onToggleExpand()
-          }}
-        >
-          {isExpanded ? (isZh ? '收起预览' : 'Hide') : (isZh ? '查看文案' : 'Preview')}
-        </button>
-        <button
-          type="button"
-          className="ms-btn"
-          data-testid={`tpl-edit-${id}`}
-          onClick={onStartEdit}
-        >
-          {isZh ? '编辑覆盖' : 'Edit'}
-        </button>
-        {overrideText && (
-          <button
-            type="button"
-            className="ms-btn is-ghost"
-            data-testid={`tpl-reset-${id}`}
-            disabled={isSaving}
-            onClick={() => void onReset()}
-          >
-            {isZh ? '恢复默认' : 'Reset'}
-          </button>
-        )}
-      </div>
 
       {isExpanded && !isEditing && (
         <div className="ms-tpl-preview-wrap">

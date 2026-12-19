@@ -44,7 +44,7 @@ export function SettingsFeature(props: FeatureTabProps) {
       aria-label={tr('cfg.status')}
     >
       <nav
-        className="ms-subtab-bar"
+        className="ms-subtab-bar ms-segmented-group"
         role="tablist"
         aria-label={tr('cfg.tabNavLabel')}
         data-testid="settings-subtab-bar"
@@ -74,7 +74,7 @@ export function SettingsFeature(props: FeatureTabProps) {
               type="button"
               role="tab"
               aria-selected={selected}
-              className={`ms-subtab ${selected ? 'is-active' : ''}`}
+              className={`ms-subtab ms-seg-btn ${selected ? 'is-active' : ''}`}
               data-testid={`settings-section-${item.id}`}
               onClick={() => setSection(item.id)}
             >
@@ -91,12 +91,15 @@ export function SettingsFeature(props: FeatureTabProps) {
         data-testid="settings-pane-prefs"
         hidden={!showPrefs}
       >
+        {/* 3-25b：「全部」页只留一枚刷新（本机设置卡的那枚），其余两枚在 all 下隐藏 */}
         <PrefsSection
           locale={locale}
           tr={tr}
+          hideRefresh={section === 'all'}
           prefs={prefs}
           busyKey={ctrl.busyPrefKey}
           refreshing={ctrl.refreshingPrefs}
+          error={ctrl.prefsError}
           workspaceOverride={props.workspaceOverride}
           onResetWorkspaceOverride={props.onResetWorkspaceOverride}
           onReopenOnboarding={props.onReopenOnboarding}
@@ -142,6 +145,7 @@ export function SettingsFeature(props: FeatureTabProps) {
         <LogsSection
           locale={locale}
           tr={tr}
+          hideRefresh={section === 'all'}
           status={ctrl.logsStatus}
           loading={ctrl.logsLoading}
           error={ctrl.logsError}

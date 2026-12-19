@@ -15,6 +15,7 @@ import {
   type SharedPrefsSnapshot,
 } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import { Callout } from '../../shared/Callout.js'
 
 export interface PrefsSectionProps {
   readonly locale: LocaleCode
@@ -22,6 +23,10 @@ export interface PrefsSectionProps {
   readonly prefs: SharedPrefsSnapshot
   readonly busyKey: string | null
   readonly refreshing: boolean
+  /** 3-27f：共享偏好读取失败串；有值时页面内画 Callout + 重试，表单值标「未同步」 */
+  readonly error?: string | null
+  /** 3-25b：「全部」页只留一枚刷新 —— 为 true 时不画本卡的刷新钮 */
+  readonly hideRefresh?: boolean
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
   readonly onResetWorkspaceOverride?: () => Promise<void>
   readonly onReopenOnboarding?: () => Promise<void>
@@ -37,6 +42,8 @@ export function PrefsSection({
   prefs,
   busyKey,
   refreshing,
+  error = null,
+  hideRefresh = false,
   workspaceOverride = null,
   onResetWorkspaceOverride,
   onReopenOnboarding,
@@ -79,20 +86,45 @@ export function PrefsSection({
       aria-label={tr('cfg.prefsTitle')}
       data-testid="prefs-section"
     >
+      {/* 3-25b：卡头改文字标题 14/600；徽章只留状态（未同步） */}
       <div className="ms-pixel-card-hd">
-        <span className="ms-pixel-badge is-spec">{tr('cfg.tabPrefs')}</span>
-        <button
-          type="button"
-          className="ms-btn"
-          data-testid="prefs-refresh-btn"
-          disabled={refreshing || busyKey !== null}
-          onClick={() => void onRefreshPrefs()}
-        >
-          {refreshing ? tr('cfg.prefsSyncing') : tr('cfg.prefsReload')}
-        </button>
+        <span className="ms-settings-card-title">{tr('cfg.tabPrefs')}</span>
+        {error && (
+          <span className="ms-pixel-badge is-unsynced" data-testid="prefs-unsynced-badge">
+            {tr('cfg.unsynced')}
+          </span>
+        )}
+        {/* 3-25i：刷新用按钮内 Spinner，「同步中…」保留为 aria-label */}
+        {!hideRefresh && (
+          <button
+            type="button"
+            className="ms-btn"
+            data-testid="prefs-refresh-btn"
+            aria-label={refreshing ? tr('cfg.prefsSyncing') : undefined}
+            disabled={refreshing || busyKey !== null}
+            onClick={() => void onRefreshPrefs()}
+          >
+            {refreshing ? <span className="ms-spinner" aria-hidden="true" /> : tr('cfg.prefsReload')}
+          </button>
+        )}
       </div>
 
       <p className="ms-muted-text ms-settings-desc">{tr('cfg.prefsDesc')}</p>
+
+      {error && (
+        <Callout
+          tone="danger"
+          title={tr('cfg.loadErrorTitle')}
+          className="ms-settings-error"
+          testId="prefs-error"
+          action={{ label: tr('cfg.retry'), onAction: () => void onRefreshPrefs(), testId: 'prefs-retry-btn' }}
+        >
+          <details className="ms-settings-error-details" data-testid="prefs-error-details">
+            <summary>{tr('cfg.errorDetails')}</summary>
+            <span className="ms-settings-error-text">{error}</span>
+          </details>
+        </Callout>
+      )}
 
       <div className="ms-pref-row">
         <div className="ms-pref-row-head">

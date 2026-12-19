@@ -1731,7 +1731,7 @@ async function browserDriver() {
       await ensureTab(tab.workroute);
       await shootOne('workroute.tickets', 'loading', width, theme, { expect: '[data-testid="workroute-loading"]', held: true });
       await clickFast('[data-testid="workroute-tab-orchestration"]', 'open the orchestration sub-tab');
-      await shootOne('workroute.orchestration', 'loading', width, theme, { expect: '.ms-wr-empty[role="status"]', held: true });
+      await shootOne('workroute.orchestration', 'loading', width, theme, { expect: '[data-testid="orch-loading"]', held: true });
       await releaseAll();
       // deck.prefs.get gates sync.start(): workspaces are resolved only after prefs load, so holding it across a
       // reload would leave the shell without a workspace. Settings panes are staged by holding their own routes,

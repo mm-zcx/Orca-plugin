@@ -260,7 +260,7 @@ export function MapTicketDetailDrawer({
       if (!mountedRef.current || epoch !== api.getSwitchEpoch() || isStaleOrAbortedResult(res)) return
       if (!res.ok) {
         setErrorMsg(res.error.message)
-        flashToast(res.error.message)
+        flashToast(res.error.message, 'danger')
         return
       }
       const patchTicket = res.data?.ticket
@@ -324,7 +324,7 @@ export function MapTicketDetailDrawer({
       if (!mountedRef.current || epoch !== api.getSwitchEpoch() || isStaleOrAbortedResult(res)) return
       if (!res.ok) {
         setErrorMsg(res.error.message)
-        flashToast(res.error.message)
+        flashToast(res.error.message, 'danger')
         return
       }
       const next = normalizeDrawerComments(res.data?.comments)

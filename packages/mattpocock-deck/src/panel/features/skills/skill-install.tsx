@@ -16,6 +16,7 @@ import { PREF_KEY_SKILL_LANG, parseSkillLangPref } from '../../state/shared-pref
 import type { DeckApiClient } from '../../rpc/DeckApiClient.ts'
 import type { OrcaRpcClient } from '../../rpc/OrcaRpcClient.ts'
 import { copyTextSafely, readSkillState, type SkillCatalogItem } from './skills-model.js'
+import { Callout } from '../../shared/Callout.js'
 
 const INSTALL_TIMEOUT_MS = 60_000
 const MAX_NAMES_SHOWN = 3
@@ -315,10 +316,10 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
       if (res.ok) {
         flashToast(isZh ? '已新开智能体会话并切焦' : 'Opened a new agent session')
       } else {
-        flashToast(`${isZh ? '未能启动会话：' : 'Could not open session: '}${res.detail ?? ''}`.trim())
+        flashToast(`${isZh ? '未能启动会话：' : 'Could not open session: '}${res.detail ?? ''}`.trim(), 'danger')
       }
     } catch (err) {
-      flashToast(`${isZh ? '未能启动会话：' : 'Could not open session: '}${failureText(err)}`)
+      flashToast(`${isZh ? '未能启动会话：' : 'Could not open session: '}${failureText(err)}`, 'danger')
     } finally {
       setLaunchingSession(false)
     }
@@ -344,15 +345,25 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
     setSelected(allPendingSelected ? new Set() : new Set(pending))
   }
 
+  // 3-23a：安装条改成 Callout info 一行 —— 正文是状态短句（「27 个未安装」），动作是链接样式的「安装 / 更新」
   const toggleSummary = missingCount > 0
-    ? (isZh ? ` · ${missingCount} 个未安装` : ` · ${missingCount} not installed`)
+    ? (isZh ? `${missingCount} 个未安装` : `${missingCount} not installed`)
     : outdatedCount > 0
-      ? (isZh ? ` · ${outdatedCount} 个待更新` : ` · ${outdatedCount} to update`)
+      ? (isZh ? `${outdatedCount} 个待更新` : `${outdatedCount} to update`)
       : conflicts.length > 0
-        ? (isZh ? ` · ${conflicts.length} 个本地已修改` : ` · ${conflicts.length} locally modified`)
+        ? (isZh ? `${conflicts.length} 个本地已修改` : `${conflicts.length} locally modified`)
         : items.length > 0
-          ? t(' · 已全部安装', ' · all installed')
+          ? t('已全部安装', 'all installed')
           : ''
+  const installActionLabel = open
+    ? t('收起', 'Collapse')
+    : missingCount === 0 && outdatedCount > 0
+      ? t('更新', 'Update')
+      : t('安装', 'Install')
+  // 一行正文：「安装技能 · 27 个未安装」（没有条目时只剩「安装技能」）
+  const installText = toggleSummary
+    ? `${t('安装技能', 'Install skills')} · ${toggleSummary}`
+    : t('安装技能', 'Install skills')
 
   const workspaceHint = target?.scope === 'workspace'
     ? t('写入工作区目录会产生 Git 未跟踪文件，建议优先全局安装或按需加入 .gitignore。', 'Writing into the workspace creates untracked Git files; prefer a global install or add the folder to .gitignore.')
@@ -415,16 +426,24 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
 
   return (
     <div className="orca-skill-install" data-testid="orca-skill-install" data-open={open ? 'true' : 'false'}>
-      <button
-        type="button"
-        className="ms-capsule-chip orca-skill-install-toggle"
-        data-testid="orca-skill-install-toggle"
-        aria-expanded={open}
-        onClick={() => (open ? close(false) : setOpen(true))}
+      <Callout
+        tone="info"
+        compact
+        className="orca-skill-install-callout"
+        actions={(
+          <button
+            type="button"
+            className="ms-btn is-ghost orca-skill-install-link"
+            data-testid="orca-skill-install-toggle"
+            aria-expanded={open}
+            onClick={() => (open ? close(false) : setOpen(true))}
+          >
+            {installActionLabel}
+          </button>
+        )}
       >
-        {t('安装技能', 'Install skills')}
-        {toggleSummary}
-      </button>
+        {installText}
+      </Callout>
 
       {open && (
         <div className="orca-skill-install-panel" data-testid="orca-skill-install-panel">
@@ -697,6 +716,7 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
                         : written > 0
                           ? (isZh ? `已处理 ${written} 个技能` : `Updated ${written} skill(s)`)
                           : (isZh ? '没有技能需要安装' : 'Nothing to install'),
+                      report.failed.length > 0 ? 'danger' : written > 0 ? 'success' : 'info',
                     )
                     close(written > 0)
                   }}

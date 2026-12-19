@@ -1,11 +1,14 @@
 /**
  * src/panel/styles/skills.css —— 原生双语技能页签、搜索过滤、未安装降权与全高阅读器样式
+ *
+ * UI-fit（spec §5 W-23）：卡片间距 6、行距 4、行内边距 6/8；类型色只留在 6 px 圆点；
+ * 技能名 sans 14/600；去虚线与三色状态徽章；行内「运行」描边；搜索框 32（2-13a）。
  */
 
 .ms-skills-root {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-8);
+  gap: var(--ms-space-6);
   min-width: 0;
   container-type: inline-size;
   container-name: ms-skills-pane;
@@ -16,39 +19,27 @@
   min-height: 0;
 }
 
-.ms-skills-rec-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ms-space-6);
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border-radius: var(--ms-radius-md);
-  border: 1px solid var(--ms-border);
-  background: var(--ms-card);
+/* 3-23a：通用建议卡 → 中性 Callout（边线 --orca-border、底 --orca-secondary），不再是描边卡 */
+.ms-skills-rec-callout {
   flex-shrink: 0;
+  border-color: var(--orca-border);
 }
 
-.ms-skills-rec-bar[hidden] {
-  display: none;
+.ms-skills-rec-callout .ms-callout-text {
+  font-weight: 500;
 }
 
-.ms-skills-rec-title {
-  font-size: var(--ms-text-sm);
-  font-weight: 600;
-  color: var(--ms-muted-fg);
-}
-
-.ms-skills-rec-pill {
-  border-color: var(--ms-spec-border);
-  background: var(--ms-spec-bg);
-  color: var(--ms-spec-fg);
+.ms-skills-rec-link {
   font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-sm);
+  padding: 0 var(--ms-space-6);
+  color: var(--orca-primary);
 }
 
 .ms-skills-list-wrap {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-8);
+  gap: var(--ms-space-6);
   min-width: 0;
 }
 
@@ -80,38 +71,41 @@
   color: var(--ms-muted-fg);
 }
 
+/* 3-23b：推荐星 → Lucide star 12（字形在 TSX），中性色 */
 .ms-skills-star {
+  display: inline-flex;
   margin-left: var(--ms-space-2);
-  color: var(--ms-warning-accent);
+  color: var(--orca-muted-foreground);
 }
 
+/* 3-23b：重要度点 6 px 圆；核心 --orca-primary 实心、常用 --orca-muted-foreground 实心、备用空心 --orca-border */
 .ms-skills-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   display: inline-block;
   flex-shrink: 0;
 }
 
 .ms-skills-row-dot {
-  width: 9px;
-  height: 9px;
-  margin-top: 4px;
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
 }
 
 .ms-skills-dot[data-importance="core"] {
-  background-color: var(--ms-warning-accent);
-  border: 1.5px solid var(--ms-warning-accent);
+  background-color: var(--orca-primary);
+  border: 1px solid var(--orca-primary);
 }
 
 .ms-skills-dot[data-importance="common"] {
-  background-color: var(--ms-success-accent);
-  border: 1.5px solid var(--ms-success-accent);
+  background-color: var(--orca-muted-foreground);
+  border: 1px solid var(--orca-muted-foreground);
 }
 
 .ms-skills-dot[data-importance="rare"] {
   background-color: transparent;
-  border: 1.5px solid var(--ms-card-border);
+  border: 1px solid var(--orca-border);
 }
 
 /* ── 轻搜索框 + 重要度分段过滤工具条 ─────────────────────────────────── */
@@ -123,26 +117,69 @@
   min-width: 0;
 }
 
+/* 2-13a：页面内搜索框是表单控件档 —— 32、圆角 8、边线 var(--input)、字号 --ms-text-control */
 .ms-skills-search-input {
   flex: 1 1 150px;
   min-width: 0;
+  height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
+  border-radius: var(--ms-radius-sm);
+  border-color: var(--input, var(--orca-input));
+  font-size: var(--ms-text-control);
 }
 
 .ms-skills-imp-filter {
   flex-shrink: 0;
 }
 
-.ms-skills-list-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ms-space-8);
-  padding: var(--ms-space-8) var(--ms-space-10);
-}
-
 .ms-skills-error-text,
 .ms-skills-empty-text {
   margin: 0;
+}
+
+/* 读取失败串折叠「详情」（3-27d） */
+.ms-skills-error-details {
+  font-size: var(--ms-text-sm);
+}
+
+.ms-skills-error-details summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--orca-muted-foreground);
+}
+
+.ms-skills-error-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.ms-skills-error-details[open] summary {
+  margin-bottom: var(--ms-space-4);
+}
+
+.ms-skills-error-text {
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-xs);
+  word-break: break-word;
+}
+
+.ms-skills-empty-title {
+  display: block;
+  margin: 0;
+  font-size: var(--ms-text-base);
+  font-weight: 600;
+  color: var(--orca-foreground);
+}
+
+.ms-skills-empty-icon {
+  display: inline-flex;
+  color: var(--orca-muted-foreground);
+}
+
+/* 3-23g：「重置筛选」是页级主按钮 32 */
+.ms-skills-empty-filter .ms-btn {
+  height: var(--ms-control-h);
+  min-height: var(--ms-control-h);
+  padding: 0 var(--ms-space-12);
 }
 
 .ms-skills-error-desc {
@@ -157,10 +194,11 @@
   text-align: center;
 }
 
+/* 3-23c：行距 4；行内边距 6/8、主区与动作区之间 4（§3.5） */
 .ms-skills-rows {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-6);
+  gap: var(--ms-space-4);
   min-width: 0;
 }
 
@@ -169,27 +207,19 @@
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: var(--ms-space-8);
-  padding: var(--ms-space-8) var(--ms-space-10);
+  gap: var(--ms-space-4);
+  padding: var(--ms-space-6) var(--ms-space-8);
   border-radius: var(--ms-radius-md);
   border: 1px solid var(--ms-card-border);
   background: var(--ms-card);
   min-width: 0;
 }
 
-.ms-skills-row.is-recommended {
-  border-color: var(--ms-spec-border);
-}
-
-.ms-skills-row[data-installed="false"] {
-  border-style: dashed;
-  opacity: 0.78;
-}
-
+/* §3.4：推荐行不再套蓝色描边，推荐只靠名字后的星标 */
 .ms-skills-row-main {
   display: flex;
   align-items: flex-start;
-  gap: var(--ms-space-8);
+  gap: var(--ms-space-6);
   flex: 1 1 180px;
   min-width: 0;
 }
@@ -199,50 +229,61 @@
   min-width: 0;
 }
 
+/* 3-23d：技能名 sans 14/600（不再是等宽） */
 .ms-skills-row-name {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--ms-space-4);
-  font-family: var(--ms-font-mono);
-  font-size: var(--ms-text-sm);
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-base);
   font-weight: 600;
+  line-height: 1.35;
   word-break: break-word;
 }
 
-.ms-skills-uninstalled-badge {
+/* 3-23c：行内「运行」是卡片动作行按钮 —— 固定 28（覆盖 orca.css 里 ≥380 的 30） */
+.ms-skills-row .ms-btn.ms-skill-trigger-btn {
+  height: var(--ms-control-h-sm);
+  min-height: var(--ms-control-h-sm);
+}
+
+/* 3-23e：「未安装」中性徽章，实线边、不降透明度（行本身的虚线已在上面去掉） */
+.ms-skills-row .ms-pixel-badge.ms-skills-uninstalled-badge {
   font-family: var(--ms-font-sans);
   font-weight: 500;
-  color: var(--ms-muted-fg);
-  border-style: dashed;
+  border-style: solid;
+  border-color: var(--orca-border);
+  background: var(--orca-secondary);
+  color: var(--orca-muted-foreground);
 }
 
-/* The other install states (spec §5.5); each colour has its own text so the badge is not colour-only. */
-.ms-skills-state-badge {
+/* 3-23f：其它安装状态徽章去三色 —— --orca-secondary 底、12/500、颜色只在 6 px 点上（点由 TSX 放入） */
+.ms-skills-row .ms-pixel-badge.ms-skills-state-badge {
   font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-xs);
   font-weight: 500;
+  border-style: solid;
+  border-color: var(--orca-border);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  gap: var(--ms-space-4);
 }
 
-.ms-skills-state-badge.is-outdated {
-  border-color: var(--ms-info-border);
-  background: var(--ms-info-bg);
-  color: var(--ms-info-fg);
+.ms-skills-state-badge .ms-badge-dot.is-outdated {
+  background: var(--orca-muted-foreground);
 }
 
-.ms-skills-state-badge.is-conflict {
-  border-color: var(--ms-warning-border);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
+.ms-skills-state-badge .ms-badge-dot.is-conflict {
+  background: var(--ms-warning-accent);
 }
 
-.ms-skills-state-badge.is-symlink-blocked {
-  border-color: var(--ms-danger-border);
-  background: var(--ms-danger-bg);
-  color: var(--ms-danger-fg);
+.ms-skills-state-badge .ms-badge-dot.is-symlink-blocked {
+  background: var(--orca-destructive);
 }
 
 .ms-skills-row-desc {
-  margin: var(--ms-space-2) 0 0;
+  margin: 0;
   font-size: var(--ms-text-sm);
   line-height: 1.45;
 }
@@ -287,7 +328,8 @@
 }
 
 .ms-skills-reader-title {
-  font-family: var(--ms-font-mono);
+  /* 3-23d：阅读器标题 sans */
+  font-family: var(--ms-font-sans);
   font-size: var(--ms-text-base);
   min-width: 0;
   word-break: break-word;
@@ -377,8 +419,8 @@
 
 @container ms-skills-pane (max-width: 380px) {
   .ms-skills-row {
-    padding: var(--ms-space-8);
-    gap: var(--ms-space-6);
+    padding: var(--ms-space-6) var(--ms-space-8);
+    gap: var(--ms-space-4);
   }
 
   .ms-skills-row-actions {

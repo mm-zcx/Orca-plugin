@@ -247,7 +247,11 @@ test('panel states render in zh and en', async (t) => {
     const html = fixture(p, locale, { prepare: (store, cwd) => store.setWorkspaceSyncState(cwd, 'loading') }).render();
     assert.ok(hasId(html, 'board-loading'));
     assert.ok(!hasId(html, 'board-empty') && !hasId(html, 'board-ticket-list'));
-    expectCopy(html, copy('list.loading'));
+    // 3-20k: three skeleton cards, the "loading" words only as the container's accessible name.
+    assert.equal((html.match(/class="ms-skeleton ms-board-card"/g) ?? []).length, 3, 'three skeleton cards');
+    assert.ok(html.includes(`aria-label="${copy('list.loading')}"`) && /data-testid="board-loading"[^>]*role="status"/.test(html));
+    const escaped = copy('list.loading').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.ok(!new RegExp('>\\s*' + escaped + '\\s*<').test(html), 'no loading text card');
     expectCopy(html, copy('nav.takeable'), copy('nav.bug'), copy('nav.triage'));
     assert.ok(/data-sync-state="loading"/.test(html));
   });
@@ -256,8 +260,11 @@ test('panel states render in zh and en', async (t) => {
     const html = fixture(p, locale).render();
     assert.ok(hasId(html, 'board-empty'));
     assert.ok(!hasId(html, 'board-loading') && !hasId(html, 'board-ticket-list'));
-    expectCopy(html, copy('list.none'), ...(zh ? ['工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。', '+ 新建工单'] : ['No tickets in this workspace yet. Create an issue, bug, spec, or map.', '+ New Ticket']));
+    // 3-20i: the title says what is empty instead of a generic 「暂无」.
+    expectCopy(html, ...(zh ? ['工作区还没有工单', '工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。', '+ 新建工单'] : ['No tickets in this workspace yet', 'Create an issue, bug, spec, or map to get started.', '+ New Ticket']));
+    expectNoCopy(html, copy('list.none'));
     expectNoCopy(html, copy('list.filterClear'));
+    assert.ok(/data-testid="board-empty"[\s\S]*?class="ms-btn is-outline"/.test(html), 'the empty-state action is an outline button; the solid primary stays in the toolbar');
   });
 
   forLocale(p, 'list tab: refreshing over an older snapshot keeps the old tickets visible', (locale, copy) => {
@@ -278,7 +285,8 @@ test('panel states render in zh and en', async (t) => {
       store.updateWorkspaceDraft(cwd, { filterState: 'closed' });
     } }).render();
     assert.ok(hasId(html, 'board-empty'));
-    expectCopy(html, copy('list.none'), ...(zh ? ['当前筛选条件下没有匹配的工单或地图。'] : ['No tickets or maps match the current filters.']), copy('list.filterClear'));
+    expectCopy(html, ...(zh ? ['没有匹配的工单', '当前筛选条件下没有匹配的工单或地图。'] : ['No matching tickets', 'No tickets or maps match the current filters.']), copy('list.filterClear'));
+    expectNoCopy(html, copy('list.none'));
   });
 
   forLocale(p, 'list tab: tickets, no bottom status capsule', (locale, copy, zh) => {
@@ -358,6 +366,12 @@ test('panel states render in zh and en', async (t) => {
       assert.ok(hasId(html, 'map-v2-empty-containers'));
       assert.ok(!hasId(html, 'map-v2-profile-header') && !hasId(html, 'map-v2-wall'));
       expectCopy(html, ...(zh ? ['暂无进行中的地图/规格'] : ['No active maps or specs']));
+      // 3-21j：14/600 标题 + 实心「新建地图」，说明里不再出现 /wayfinder
+      assert.ok(hasId(html, 'map-v2-create-btn'), 'map empty state offers the create entry');
+      expectCopy(html, ...(zh ? ['没有进行中的地图', '新建地图'] : ['No maps in progress', 'New map']));
+      assert.ok(!/wayfinder|to-spec/.test(html), 'map empty copy speaks UI words, not skill names');
+      const createTag = /<button[^>]*data-testid="map-v2-create-btn"[^>]*>/.exec(html)?.[0] ?? '';
+      assert.ok(/\bis-primary\b/.test(createTag), 'map empty create button is the page primary');
       assert.deepEqual(f.bridgeCalls, []);
     }
   });
@@ -402,12 +416,14 @@ test('panel states render in zh and en', async (t) => {
     expectCopy(loading, ...(zh ? ['– 张子票'] : ['– sub-issues']));
     assert.ok(!hasId(loading, 'map-v2-retry-btn') && !hasId(loading, 'map-v2-feed-error'));
 
-    // A failed fetch is reported in the open "sync details" block, with a retry button.
+    // A failed fetch is announced by the alert badge on the "sync details" summary (3-27b); the details
+    // block itself stays closed so the head card does not grow, and the retry sits in a Callout inside it.
     const failedFeed = { ...loadingFeed, state: 'failed', failedMessage: 'tracker offline' };
     const failed = header(failedFeed);
     assert.ok(/data-testid="map-v2-feed-status"[^>]*data-feed-state="failed"/.test(failed));
-    assert.ok(hasId(failed, 'map-v2-feed-details') && /<details[^>]*open=""|<details[^>]*open(="")?[ >]/.test(failed), 'the details block is opened by an alert');
-    assert.ok(hasId(failed, 'map-v2-feed-segments') && hasId(failed, 'map-v2-retry-btn'));
+    assert.ok(hasId(failed, 'map-v2-feed-details') && !/<details[^>]*\sopen/.test(failed), 'the details block stays closed');
+    assert.ok(hasId(failed, 'map-v2-feed-error') && /data-testid="map-v2-feed-error"[^>]*role="alert"/.test(failed), 'the summary badge announces the failure');
+    assert.ok(hasId(failed, 'map-v2-feed-error-callout') && hasId(failed, 'map-v2-feed-segments') && hasId(failed, 'map-v2-retry-btn'));
     expectCopy(failed, 'tracker offline', copy('map.subCountRetry'));
     assert.ok(!hasId(failed, 'map-v2-profile-error'), 'a failed fetch is not a failed snapshot');
     assert.ok(!hasId(loading, 'map-v2-retry-btn'), 'nothing to retry while the first fetch is still running');
@@ -571,7 +587,7 @@ test('panel states render in zh and en', async (t) => {
   forLocale(p, 'settings tab: preferences, local settings and logs in idle, loading and error states', (locale, copy, zh) => {
     const f = fixture(p, locale, { tab: 'settings' });
     const html = f.render();
-    for (const id of ['settings-subtab-bar', 'settings-section-prefs', 'settings-section-local', 'settings-section-logs', 'settings-section-all', 'settings-pane-prefs', 'prefs-section', 'prefs-refresh-btn', 'settings-pane-local', 'local-settings-card', 'prompt-templates-section', 'logs-section', 'logs-status-card', 'logs-refresh-btn', 'logs-export-btn', 'logs-clear-btn']) {
+    for (const id of ['settings-subtab-bar', 'settings-section-prefs', 'settings-section-local', 'settings-section-logs', 'settings-section-all', 'settings-pane-prefs', 'prefs-section', 'prefs-refresh-btn', 'settings-pane-local', 'local-settings-card', 'prompt-templates-section', 'logs-section', 'logs-status-skeleton', 'logs-refresh-btn', 'logs-export-btn', 'logs-clear-btn']) {
       assert.ok(hasId(html, id), `missing ${id}`);
     }
     for (const id of ['pref-locale-zh', 'pref-locale-en']) assert.ok(hasId(html, id), `missing ${id}`);
@@ -579,12 +595,17 @@ test('panel states render in zh and en', async (t) => {
     for (const prefix of ['pref-send-mode-', 'pref-pane-pos-', 'pref-auto-inline-']) assert.ok(!html.includes(`data-testid="${prefix}`), `legacy row ${prefix}* is still rendered`);
     assert.ok(new RegExp(`data-testid="pref-locale-${locale}"[^>]*aria-pressed="true"`).test(html), 'the active locale is the pressed segment');
     assert.equal((html.match(/data-testid="pref-locale-[a-z]{2}"[^>]*aria-pressed="true"/g) ?? []).length, 1, 'exactly one locale segment is pressed');
-    expectCopy(html, copy('cfg.wsLoading'), 'ui-prefs.json');
+    expectCopy(html, 'ui-prefs.json');
+    // 3-25i：初始读取中，刷新钮与骨架只以 aria-label 标注「加载中…」（钮内是 Spinner，不再出文字）
+    assert.ok(html.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
+    assert.ok(!/>\s*${copy('cfg.wsLoading')}\s*</.test(html), 'no visible 加载中… text while loading');
 
     const render = (component: any, props: Record<string, unknown>): string => p.renderToStaticMarkup(p.createElement(component, { ...f.props('settings'), ...props }));
     const localLoading = render(p.LocalSettingsCard, { settings: null, loading: true, error: null });
     assert.ok(hasId(localLoading, 'local-settings-card'));
-    expectCopy(localLoading, copy('cfg.wsLoading'));
+    assert.ok(hasId(localLoading, 'local-settings-skeleton'), 'first load renders the skeleton');
+    assert.equal((localLoading.match(/class="ms-skeleton ms-settings-skeleton-row"/g) ?? []).length, 3, 'title row + two rows');
+    assert.ok(localLoading.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
     const localError = render(p.LocalSettingsCard, { settings: null, loading: false, error: 'settings.yaml is unreadable' });
     assert.ok(localError.includes('role="alert"'));
     expectCopy(localError, 'settings.yaml is unreadable');
@@ -593,7 +614,15 @@ test('panel states render in zh and en', async (t) => {
     const logsLoading = logs({ loading: true });
     assert.ok(hasId(logsLoading, 'logs-section'));
     assert.ok(new RegExp(`data-testid="logs-refresh-btn"[^>]*disabled`).test(logsLoading), 'the refresh button is disabled while loading');
-    expectCopy(logsLoading, copy('cfg.wsLoading'));
+    assert.ok(logsLoading.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
+    assert.ok(/class="ms-spinner"/.test(logsLoading), 'refresh shows a spinner');
+    // 3-25i：首次读取出骨架（初始态 loading 且无 status），读到 status 后才出状态卡
+    assert.ok(hasId(logsLoading, 'logs-status-skeleton'), 'first load renders the skeleton');
+    assert.ok(!hasId(logsLoading, 'logs-status-card'), 'no status card before the first result');
+    assert.equal((logsLoading.match(/class="ms-skeleton ms-settings-skeleton-row"/g) ?? []).length, 3, 'three skeleton rows');
+    const logsReady = logs({ status: { enabled: false, level: 'info', fileCount: 0, logDir: '/tmp/logs' } });
+    assert.ok(hasId(logsReady, 'logs-status-card'), 'status card replaces the skeleton once loaded');
+    assert.ok(!hasId(logsReady, 'logs-status-skeleton'), 'skeleton gone once loaded');
     const logsError = logs({ error: 'log directory vanished' });
     assert.ok(logsError.includes('role="alert"'));
     expectCopy(logsError, 'log directory vanished');
@@ -759,14 +788,20 @@ test('panel states render in zh and en', async (t) => {
     // Stale row (#46) collapsed by default behind toggle
     assert.ok(hasId(shellHtml, 'workroute-stale-toggle'));
     assert.ok(!hasId(shellHtml, 'wr-row-46'), 'stale rows must be collapsed by default');
+    // 3-22l：陈旧区开关 = chevron + 文字 + Badge 计数（不再带括号），aria-expanded 同步
+    const staleToggleTag = /<button[^>]*data-testid="workroute-stale-toggle"[^>]*>/.exec(shellHtml)?.[0] ?? '';
+    assert.ok(/aria-expanded="false"/.test(staleToggleTag), 'stale toggle must expose aria-expanded');
+    assert.ok(/ms-btn ms-wr-btn ms-wr-stale-toggle/.test(shellHtml), 'stale toggle uses the toolbar button classes');
+    assert.ok(/class="ms-tab-count">1</.test(shellHtml), 'stale count is a neutral badge');
     expectCopy(
       shellHtml,
       ...(zh
-        ? ['阻塞', '待输入', '运行中', '已完成', '存活', '已退出', '仅 worktree', '切到终端', '打开工作区', '新开会话', '释放误报', '展开陈旧 (1)']
-        : ['Blocked', 'Waiting', 'Working', 'Done', 'Live', 'Exited', 'Worktree only', 'Focus Terminal', 'Open Workspace', 'New Session', 'Release', 'Show stale (1)']),
+        ? ['阻塞', '待输入', '运行中', '已完成', '存活', '已退出', '仅 worktree', '切到终端', '打开工作区', '新开会话', '释放误报', '展开陈旧']
+        : ['Blocked', 'Waiting', 'Working', 'Done', 'Live', 'Exited', 'Worktree only', 'Focus Terminal', 'Open Workspace', 'New Session', 'Release', 'Show stale']),
     );
+    assert.ok(!shellHtml.includes('展开陈旧 (') && !shellHtml.includes('Show stale ('), 'stale toggle drops the parenthesised count');
 
-    // liveStatusAvailable === false shows honest banner
+    // liveStatusAvailable === false shows honest banner (3-22k: Callout warning, API name only in the title tooltip)
     const degradedHtml = p.renderToStaticMarkup(
       p.createElement(p.WorkRouteView, {
         snapshot: { ...wrSnapshot, liveStatusAvailable: false },
@@ -774,6 +809,19 @@ test('panel states render in zh and en', async (t) => {
       }),
     );
     assert.ok(hasId(degradedHtml, 'workroute-live-unavailable'));
+    assert.ok(/class="ms-callout is-warning/.test(degradedHtml), 'live-unavailable banner is a warning callout');
+    assert.ok(degradedHtml.includes(zh ? '实时会话状态暂不可用' : 'Live session status unavailable'));
+    assert.ok(!/ms-callout-text">[^<]*agents\.list/.test(degradedHtml), 'visible banner copy must not name the agents.list API');
     assert.deepEqual(f.bridgeCalls, []);
+
+    // 3-22j: first load renders three skeleton rows, not a dashed text card; 3-22f: no solid primary in rows
+    const loadingHtml = p.renderToStaticMarkup(
+      p.createElement(p.WorkRouteView, { snapshot: null, loading: true, locale, onRefresh: () => {} }),
+    );
+    assert.ok(hasId(loadingHtml, 'workroute-loading'));
+    assert.equal((loadingHtml.match(/class="ms-skeleton ms-wr-skeleton-row"/g) ?? []).length, 3);
+    assert.ok(!/class="ms-wr-empty/.test(loadingHtml), 'loading must not render the empty card');
+    assert.ok(/aria-busy="true"/.test(loadingHtml) && /class="ms-spinner"/.test(loadingHtml), 'refresh shows a spinner while loading');
+    assert.ok(!shellHtml.includes('is-primary ms-wr-btn'), 'WorkRoute rows must not carry solid primary buttons');
   });
 });

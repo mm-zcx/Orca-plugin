@@ -57,6 +57,8 @@ export function ChecksFeature({
   const [checksLoading, setChecksLoading] = React.useState<boolean>(false)
   const [checksRunning, setChecksRunning] = React.useState<boolean>(false)
   const [checksError, setChecksError] = React.useState<string | null>(null)
+  // 3-27e：最近一次读取成功的时刻；读取失败时后端列表标「上次结果 · 时间」
+  const [checksOkAt, setChecksOkAt] = React.useState<number | null>(null)
   const [assisting, setAssisting] = React.useState<boolean>(false)
   const [vmDoctorRunning, setVmDoctorRunning] = React.useState<boolean>(false)
   const [vmDoctorSummary, setVmDoctorSummary] = React.useState<string | null>(null)
@@ -124,6 +126,7 @@ export function ChecksFeature({
       return
     }
     store.applyChecks(reqCwd, res.data)
+    setChecksOkAt(Date.now())
   }, [activeCwd, api, locale, store])
 
   React.useEffect(() => {
@@ -162,6 +165,7 @@ export function ChecksFeature({
           trSafe(tr, locale, 'switch.bindFail', '切换失败：{err}', 'Switch failed: {err}', {
             err: res.error.message,
           }),
+          'danger',
         )
         return
       }
@@ -214,6 +218,7 @@ export function ChecksFeature({
         trSafe(tr, locale, 'env.failFull', '环境检查失败：{err}', 'Environment check failed: {err}', {
           err: res.error.message,
         }),
+        'danger',
       )
       return
     }
@@ -222,7 +227,7 @@ export function ChecksFeature({
     if (res.data.total > 0 && res.data.passed >= res.data.total) {
       flashToast(trSafe(tr, locale, 'env.chainDone', '✓ 链条已全部通过', '✓ All checks passed'))
     } else {
-      flashToast(trSafe(tr, locale, 'env.partial', '部分就绪', 'Partial'))
+      flashToast(trSafe(tr, locale, 'env.partial', '部分就绪', 'Partial'), 'warning')
     }
   }, [activeCwd, api, checksRunning, flashToast, locale, store, tr])
 
@@ -291,6 +296,7 @@ export function ChecksFeature({
         copied
           ? trSafe(tr, locale, 'env.stepCopied', '已复制该项诊断信息', 'Step diagnostic copied')
           : trSafe(tr, locale, 'env.stepCopyFail', '复制失败，请检查剪贴板权限', 'Copy failed — check clipboard permissions'),
+        copied ? 'success' : 'danger',
       )
     },
     [activeBackendId, activeCwd, flashToast, host, locale, tr],
@@ -326,10 +332,10 @@ export function ChecksFeature({
     <section className="ms-checks-tab" data-feature-tab="checks">
       <div className="ms-pixel-card ms-onb-reentry-card" data-testid="checks-onboarding-reentry">
         <div className="ms-onb-reentry-row">
+          {/* 3-24b：括号计数改 Badge，文字 12，按钮 28 */}
           <span className="ms-onb-reentry-label">
-            {locale === 'zh'
-              ? `新手引导 (${passedStagesCount}/${ONBOARDING_STEPS.length})`
-              : `Onboarding (${passedStagesCount}/${ONBOARDING_STEPS.length})`}
+            {locale === 'zh' ? '新手引导' : 'Onboarding'}
+            <span className="ms-tab-count">{`${passedStagesCount}/${ONBOARDING_STEPS.length}`}</span>
           </span>
           <div className="ms-onb-reentry-actions">
             <button
@@ -361,6 +367,7 @@ export function ChecksFeature({
         detecting={detectLoading}
         switchingBackendId={switchingBackendId}
         detectError={detectError}
+        lastResultAt={checksError ? checksOkAt : null}
         onRedetect={() => void loadDetect(true)}
         onSelectBackend={(id) => void handleSelectBackend(id)}
       />
@@ -384,8 +391,14 @@ export function ChecksFeature({
 
       <div className="ms-pixel-card ms-orca-checks-card" data-testid="checks-orca-linkage">
         <div className="ms-onb-reentry-row">
-          <span className="ms-onb-reentry-label">
-            {locale === 'zh' ? 'Orca 宿主联动（PR Checks & 环境体检）' : 'Orca Linkage (PR Checks & Env Doctor)'}
+          {/* 3-24j：标题 14/600，括号里的英文/说明进描述 */}
+          <span className="ms-checks-card-heading">
+            <span className="ms-checks-card-title">
+              {locale === 'zh' ? 'Orca 宿主联动' : 'Orca host linkage'}
+            </span>
+            <span className="ms-muted-text ms-checks-card-desc">
+              {locale === 'zh' ? 'PR Checks & 环境体检' : 'PR Checks & environment doctor'}
+            </span>
           </span>
           <div className="ms-onb-reentry-actions">
             <button
@@ -398,9 +411,9 @@ export function ChecksFeature({
                   const res = await rpc.invoke('deck.desktop.openChecks', { cwd: activeCwd })
                   flashToast(res.message || (res.ok
                     ? (locale === 'zh' ? '已切换 Orca PR Checks 面板' : 'Toggled Orca PR Checks')
-                    : (locale === 'zh' ? '无法打开 Orca PR Checks' : 'Could not open Orca PR Checks')))
+                    : (locale === 'zh' ? '无法打开 Orca PR Checks' : 'Could not open Orca PR Checks')), res.ok ? 'success' : 'danger')
                 } catch (err) {
-                  flashToast(err instanceof Error ? err.message : String(err))
+                  flashToast(err instanceof Error ? err.message : String(err), 'danger')
                 }
               }}
             >
@@ -432,12 +445,12 @@ export function ChecksFeature({
                       : res.summary
                   setVmDoctorSummary(summary)
                   setVmDoctorChecks(parsedChecks)
-                  flashToast(summary)
+                  flashToast(summary, /失败|fail/i.test(summary) ? 'danger' : undefined) // 摘要是服务层原话，含「失败」才标红
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err)
                   setVmDoctorSummary(msg)
                   setVmDoctorChecks([])
-                  flashToast(msg)
+                  flashToast(msg, 'danger')
                 } finally {
                   setVmDoctorRunning(false)
                 }

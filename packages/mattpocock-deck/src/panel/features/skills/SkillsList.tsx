@@ -12,6 +12,8 @@ import * as React from 'react'
 import type { MattSkillImportance } from '../../../shared/matt-skills.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import { Callout } from '../../shared/Callout.js'
+import { Icon } from '../../shared/icons.js'
 import type { SkillCatalogItem } from './skills-model.js'
 
 export interface SkillsListProps {
@@ -81,6 +83,11 @@ export function SkillsList({
       <div className="ms-skills-list-header">
         <span className="ms-skills-list-title">
           {tr('sd.listTitle')}
+          {error && (
+            <span className="ms-pixel-badge ms-skills-stale-badge" data-testid="skills-stale-badge">
+              {tr('skills.staleResult')}
+            </span>
+          )}
         </span>
 
         <div
@@ -100,7 +107,7 @@ export function SkillsList({
             <span>{tr('sd.imp.rare')}</span>
           </span>
           <span className="ms-skills-legend-item" title={tr('sd.imp.starTip')}>
-            <span className="ms-skills-star" aria-hidden="true">★</span>
+            <span className="ms-skills-star" aria-hidden="true"><Icon name="star" size={12} /></span>
             <span>{tr('sd.imp.star')}</span>
           </span>
         </div>
@@ -143,26 +150,30 @@ export function SkillsList({
       </div>
 
       {error && (
-        <div className="ms-error-card ms-skills-list-error" role="alert">
-          <span className="ms-muted-text ms-skills-error-text">{error}</span>
-          <button
-            type="button"
-            className="ms-btn"
-            data-testid="skills-list-retry"
-            disabled={loading}
-            onClick={onReload}
-          >
-            {tr('sd.retry')}
-          </button>
-        </div>
+        <Callout
+          tone="danger"
+          title={tr('skills.loadErrorTitle')}
+          className="ms-skills-list-error"
+          testId="skills-list-error"
+          action={{ label: tr('sd.retry'), onAction: onReload, testId: 'skills-list-retry' }}
+        >
+          {/* 3-27d：原始错误串收进折叠「详情」，正文不露服务层方法名 */}
+          <details className="ms-skills-error-details" data-testid="skills-error-details">
+            <summary>{tr('skills.errorDetails')}</summary>
+            <span className="ms-skills-error-text">{error}</span>
+          </details>
+        </Callout>
       )}
 
       {filteredItems.length === 0 ? (
         <div className="ms-empty-state ms-skills-empty-filter" data-testid="skills-empty-filter">
-          <p className="ms-muted-text ms-skills-empty-text">{tr('sd.emptyFilter')}</p>
+          {/* 3-23g：空态 = 图标 + 14/600 标题 + 说明 + 主按钮 32 */}
+          <span className="ms-skills-empty-icon" aria-hidden="true"><Icon name="search-x" size={16} /></span>
+          <strong className="ms-skills-empty-title">{tr('skills.emptyFilterTitle')}</strong>
+          <p className="ms-muted-text ms-skills-empty-text">{tr('skills.emptyFilterDesc')}</p>
           <button
             type="button"
-            className="ms-btn"
+            className="ms-btn is-primary"
             data-testid="skills-reset-filter-btn"
             onClick={resetFilters}
           >
@@ -196,7 +207,7 @@ export function SkillsList({
                   <div className="ms-skills-row-name">
                     <span>/{item.name}</span>
                     {item.recommended && (
-                      <span className="ms-skills-star" aria-hidden="true">★</span>
+                      <span className="ms-skills-star" aria-hidden="true"><Icon name="star" size={12} /></span>
                     )}
                     {item.status === 'missing' && (
                       <span
@@ -212,6 +223,7 @@ export function SkillsList({
                         data-testid={`skill-state-badge-${item.name}`}
                         title={item.status === 'conflict' && item.diffFiles.length > 0 ? item.diffFiles.join(', ') : undefined}
                       >
+                        <span className={`ms-badge-dot is-${item.status}`} aria-hidden="true" />
                         {tr(STATE_BADGE_KEY[item.status])}
                       </span>
                     )}
@@ -233,13 +245,15 @@ export function SkillsList({
                 </button>
                 <button
                   type="button"
-                  className="ms-btn is-primary ms-skill-trigger-btn"
+                  className="ms-btn is-outline ms-skill-trigger-btn"
                   data-testid={`skill-trigger-btn-${item.name}`}
                   title={locale === 'zh' ? `运行 /${item.name}` : `Run /${item.name}`}
+                  disabled={Boolean(error)}
                   onClick={() => onTrigger(item.name)}
                 >
-                  <span className="ms-skill-short">{locale === 'zh' ? '▶ 运行' : '▶ Run'}</span>
-                  <span className="ms-skill-long">{`▶ /${item.name}`}</span>
+                  <Icon name="play" size={16} />
+                  <span className="ms-skill-short">{locale === 'zh' ? '运行' : 'Run'}</span>
+                  <span className="ms-skill-long">{`/${item.name}`}</span>
                 </button>
               </div>
             </div>

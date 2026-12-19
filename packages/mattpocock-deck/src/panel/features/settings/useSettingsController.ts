@@ -27,6 +27,8 @@ export function useSettingsController({
   const isZh = locale === 'zh'
   const [busyPrefKey, setBusyPrefKey] = React.useState<string | null>(null)
   const [refreshingPrefs, setRefreshingPrefs] = React.useState(false)
+  // 3-27f：共享偏好读取失败串，页面内 Callout + 重试；toast 仍只做提醒
+  const [prefsError, setPrefsError] = React.useState<string | null>(null)
 
   const [settings, setSettings] = React.useState<Record<string, unknown> | null>(null)
   const [settingsLoading, setSettingsLoading] = React.useState(true)
@@ -90,7 +92,7 @@ export function useSettingsController({
       const nextZh = key === PREF_KEY_LOCALE ? value === 'zh' : isZh
       flashToast(nextZh ? '共享偏好已保存' : 'Preference saved')
     } else {
-      flashToast(isZh ? '偏好保存失败，请重试' : 'Failed to save preference')
+      flashToast(isZh ? '偏好保存失败，请重试' : 'Failed to save preference', 'danger')
     }
   }
 
@@ -101,9 +103,11 @@ export function useSettingsController({
     setRefreshingPrefs(false)
     if (res.ok) {
       store.applyPrefsEntries(res.data.prefs)
+      setPrefsError(null)
       flashToast(isZh ? '已刷新共享偏好' : 'Preferences reloaded')
     } else {
-      flashToast(res.error.message)
+      setPrefsError(res.error.message)
+      flashToast(res.error.message, 'danger')
     }
   }
 
@@ -123,7 +127,7 @@ export function useSettingsController({
       return true
     }
     setSettingsError(res.error.message)
-    flashToast(res.error.message)
+    flashToast(res.error.message, 'danger')
     return false
   }
 
@@ -144,7 +148,7 @@ export function useSettingsController({
       return true
     }
     setSettingsError(res.error.message)
-    flashToast(res.error.message)
+    flashToast(res.error.message, 'danger')
     return false
   }
 
@@ -165,7 +169,7 @@ export function useSettingsController({
       void loadSettings()
     } else {
       setLogsError(res.error.message)
-      flashToast(tr('cfg.dbgSwitchFail'))
+      flashToast(tr('cfg.dbgSwitchFail'), 'danger')
     }
   }
 
@@ -182,7 +186,7 @@ export function useSettingsController({
       void loadLogsStatus()
     } else {
       setLogsError(res.error.message)
-      flashToast(tr('cfg.dbgExportFail'))
+      flashToast(tr('cfg.dbgExportFail'), 'danger')
     }
   }
 
@@ -196,7 +200,7 @@ export function useSettingsController({
       flashToast(res.data.opened ? tr('cfg.dbgOpenedDir') : (isZh ? `目录路径：${res.data.dirPath}` : `Directory: ${res.data.dirPath}`))
     } else {
       setLogsError(res.error.message)
-      flashToast(tr('cfg.dbgOpenDirFail'))
+      flashToast(tr('cfg.dbgOpenDirFail'), 'danger')
     }
   }
 
@@ -218,7 +222,7 @@ export function useSettingsController({
       return true
     }
     setLogsError(res.error.message)
-    flashToast(tr('cfg.dbgClearFail'))
+    flashToast(tr('cfg.dbgClearFail'), 'danger')
     return false
   }
 
@@ -230,13 +234,14 @@ export function useSettingsController({
       flashToast(tr('cfg.dbgCopied'))
     } else {
       setCopyFallbackVisible(true)
-      flashToast(isZh ? '请手动从下方输入框复制路径' : 'Copy path from the input field below')
+      flashToast(isZh ? '请手动从下方输入框复制路径' : 'Copy path from the input field below', 'warning') // 剪贴板不可用，改提示手动复制
     }
   }
 
   return {
     busyPrefKey,
     refreshingPrefs,
+    prefsError,
     settings,
     settingsLoading,
     settingsError,

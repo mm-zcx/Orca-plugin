@@ -306,7 +306,10 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
     assert.ok(collapsedHtml.includes('等待创建 Run'))
     assert.ok(collapsedHtml.includes('data-testid="orch-run-run-unreleased"'), 'unreleased worker run must stay top-level')
     assert.ok(collapsedHtml.includes('data-testid="orch-history-toggle"'))
-    assert.ok(collapsedHtml.includes('历史已完结 Run (2)'))
+    // 3-22l/3-22o: history toggle = Lucide chevron + label + neutral badge count (no parenthesised count)
+    assert.ok(collapsedHtml.includes('历史已完结 Run'))
+    assert.ok(/class="ms-tab-count">2</.test(collapsedHtml), 'history count is a neutral badge')
+    assert.ok(!collapsedHtml.includes('历史已完结 Run ('), 'history toggle drops the parenthesised count')
     assert.equal(collapsedHtml.includes('data-testid="orch-run-run-old-1"'), false, 'settled historical run must be collapsed by default')
     assert.equal(collapsedHtml.includes('data-testid="orch-worker-d-old-1"'), false, 'released historical workers must not flood narrow pane')
 

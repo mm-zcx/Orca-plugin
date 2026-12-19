@@ -87,7 +87,7 @@ export function LabelColorsDrawer({
     if (saving) return
     if (pendingChanges.length === 0) {
       setStatusMsg(tr('lc.saveNone'))
-      flashToast(tr('lc.saveNone'))
+      flashToast(tr('lc.saveNone'), 'info')
       return
     }
     if (hasInvalidDraft) {
@@ -107,7 +107,7 @@ export function LabelColorsDrawer({
       if (!res.ok) {
         if (!isStaleOrAbortedBoardResult(res)) {
           setErrorMsg(res.error.message)
-          flashToast(res.error.message)
+          flashToast(res.error.message, 'danger')
         }
         return
       }
@@ -119,7 +119,8 @@ export function LabelColorsDrawer({
           ? tr('lc.savedSome', { a: updated, f: skipped })
           : tr('lc.savedNone', { f: skipped })
       setStatusMsg(summary)
-      flashToast(summary)
+      // 3-26b：有未保存的行 → warning；全部未保存（文案含「保存失败」）→ danger
+      flashToast(summary, skipped === 0 ? 'success' : updated > 0 ? 'warning' : 'danger')
       setDraftColors({})
       await loadRows()
     } finally {

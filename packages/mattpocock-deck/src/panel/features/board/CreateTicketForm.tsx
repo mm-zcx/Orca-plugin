@@ -112,7 +112,7 @@ export function CreateTicketForm({
       if (!res.ok) {
         if (!isStaleOrAbortedBoardResult(res)) {
           setErrorMsg(res.error.message)
-          flashToast(res.error.message)
+          flashToast(res.error.message, 'danger')
         }
         return
       }
