@@ -1428,7 +1428,7 @@ export function AppShell({
         )}
       </main>
 
-      <ToastBar hub={toastHub} locale={locale} />
+      <ToastBar hub={toastHub} locale={locale} tr={trFn} />
       <div id="dropdown-layer" className="ms-dropdown-layer" />
     </div>
   )

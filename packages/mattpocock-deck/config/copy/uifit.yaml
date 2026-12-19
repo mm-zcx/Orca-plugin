@@ -62,6 +62,9 @@ zh:
   map.emptyCreate: 新建地图
   map.emptyActiveTitle: 没有进行中的地图
   map.emptyArchivedTitle: 没有已归档的地图
+  shell.quickSkill.close: 关闭
+  shell.quickSkill.closeTitle: 关闭 (Esc)
+  shell.toast.dismiss: 关闭提示
 
 en:
   list.loadErrorTitle: Failed to load
@@ -115,3 +118,6 @@ en:
   map.emptyCreate: New map
   map.emptyActiveTitle: No maps in progress
   map.emptyArchivedTitle: No archived maps
+  shell.quickSkill.close: Close
+  shell.quickSkill.closeTitle: Close (Esc)
+  shell.toast.dismiss: Dismiss

@@ -9,6 +9,7 @@
 import * as React from 'react'
 import type { LocaleCode } from '../state/shared-prefs.js'
 import { Icon } from '../shared/icons.js'
+import type { TranslateFn } from './i18n.js'
 
 export const TOAST_SUCCESS_MS = 3_500
 export const TOAST_QUEUE_CAP = 3
@@ -123,9 +124,11 @@ export function createToastHub(): ToastHub {
 export interface ToastBarProps {
   readonly hub: ToastHub
   readonly locale: LocaleCode
+  /** 词表翻译（shell.toast.dismiss）；不传则按 locale 取内置字面量。 */
+  readonly tr?: TranslateFn
 }
 
-export function ToastBar({ hub, locale }: ToastBarProps): React.ReactElement | null {
+export function ToastBar({ hub, locale, tr }: ToastBarProps): React.ReactElement | null {
   const toast = React.useSyncExternalStore(hub.subscribe, hub.getCurrent, hub.getCurrent)
   const [paused, setPaused] = React.useState(false)
   const remainingRef = React.useRef<number>(TOAST_SUCCESS_MS)
@@ -152,6 +155,7 @@ export function ToastBar({ hub, locale }: ToastBarProps): React.ReactElement | n
 
   if (!toast) return null
   const isZh = locale !== 'en'
+  const tk = (key: string, zh: string, en: string): string => (tr ? tr(key) : isZh ? zh : en)
 
   return (
     <div className="ms-toast-layer" data-testid="shell-toast-layer">
@@ -175,7 +179,7 @@ export function ToastBar({ hub, locale }: ToastBarProps): React.ReactElement | n
             type="button"
             className="ms-btn is-ghost is-icon is-sm ms-toast-close"
             data-testid="shell-toast-dismiss"
-            aria-label={isZh ? '关闭提示' : 'Dismiss'}
+            aria-label={tk('shell.toast.dismiss', '关闭提示', 'Dismiss')}
             onClick={() => hub.dismiss(toast.id)}
           >
             <Icon name="x" />

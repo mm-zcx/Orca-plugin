@@ -60,6 +60,8 @@ export function QuickSkillFloat({
   onClose,
 }: QuickSkillFloatProps): React.ReactElement {
   const isZh = locale !== 'en'
+  // 文案走词表（config/copy/uifit.yaml 的 shell.quickSkill.*），没有 tr 时退回中英内置字面量
+  const tk = (key: string, zh: string, en: string): string => (tr ? tr(key) : isZh ? zh : en)
   const [query, setQuery] = React.useState('')
   const [activeIndex, setActiveIndex] = React.useState(0)
   const inputRef = React.useRef<HTMLInputElement | null>(null)
@@ -135,8 +137,8 @@ export function QuickSkillFloat({
             type="button"
             className="ms-btn is-ghost is-icon is-sm"
             data-testid="quick-skill-close-btn"
-            aria-label={isZh ? '关闭' : 'Close'}
-            title={isZh ? '关闭 (Esc)' : 'Close (Esc)'}
+            aria-label={tk('shell.quickSkill.close', '关闭', 'Close')}
+            title={tk('shell.quickSkill.closeTitle', '关闭 (Esc)', 'Close (Esc)')}
             onClick={onClose}
           >
             <Icon name="x" />
