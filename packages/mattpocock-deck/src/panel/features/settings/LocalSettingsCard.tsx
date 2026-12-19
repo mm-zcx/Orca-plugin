@@ -47,18 +47,20 @@ export function LocalSettingsCard({
       aria-label={tr('cfg.localTitle')}
       data-testid="local-settings-card"
     >
+      {/* 3-25b：卡头改文字标题 14/600；3-25i：刷新用按钮内 Spinner */}
       <div className="ms-pixel-card-hd">
-        <span className="ms-pixel-badge is-ready">{tr('cfg.localTitle')}</span>
+        <span className="ms-settings-card-title">{tr('cfg.localTitle')}</span>
         <div className="ms-settings-hd-trailing">
           <span className="ms-pixel-num">v{version}</span>
           <button
             type="button"
             className="ms-btn"
             data-testid="settings-refresh-btn"
+            aria-label={loading ? tr('cfg.wsLoading') : undefined}
             disabled={loading}
             onClick={() => void onRefresh()}
           >
-            {loading ? tr('cfg.wsLoading') : tr('cfg.wsRefresh')}
+            {loading ? <span className="ms-spinner" aria-hidden="true" /> : tr('cfg.wsRefresh')}
           </button>
         </div>
       </div>
@@ -78,20 +80,55 @@ export function LocalSettingsCard({
         </Callout>
       )}
 
-      <div className="ms-chip-row ms-settings-chips" data-testid="local-settings-summary">
-        <span className={`ms-pixel-chip ${debugEnabled ? 'is-ready' : ''}`}>
-          {isZh ? '调试开关' : 'Debug'}: {debugEnabled ? 'ON' : 'OFF'}
-        </span>
-        <span className="ms-pixel-chip">
-          {isZh ? '采样率' : 'Sample'}: {sampleRate}
-        </span>
-        <span className="ms-pixel-chip">
-          {isZh ? '工作区记录' : 'Workspaces'}: {wsEntries.length}
-        </span>
-        <span className="ms-pixel-chip is-triage">
-          {isZh ? '模板覆盖' : 'Overrides'}: {templateCount}
-        </span>
-      </div>
+      {/* 3-25i：首次加载（尚无数据）画骨架 —— 标题行 + 两行 */}
+      {loading && !settings ? (
+        <div
+          className="ms-settings-skeleton"
+          role="status"
+          aria-label={tr('cfg.wsLoading')}
+          data-testid="local-settings-skeleton"
+        >
+          <div className="ms-skeleton ms-settings-skeleton-row" aria-hidden="true">
+            <span className="ms-skeleton-line is-w25" />
+            <span className="ms-skeleton-line is-w50" />
+          </div>
+          {[0, 1].map((i) => (
+            <div key={i} className="ms-skeleton ms-settings-skeleton-row" aria-hidden="true">
+              <span className="ms-skeleton-line is-w25" />
+              <span className="ms-skeleton-line is-w75" />
+            </div>
+          ))}
+        </div>
+      ) : (
+      /* 3-25e：键值改两列文字（键 12 灰、值 14），非零覆盖计数用带点的 warning Badge */
+      <dl className="ms-settings-kv" data-testid="local-settings-summary">
+        <div className="ms-settings-kv-item">
+          <dt className="ms-settings-kv-key">{isZh ? '调试开关' : 'Debug'}</dt>
+          <dd className="ms-settings-kv-val">{debugEnabled ? 'ON' : 'OFF'}</dd>
+        </div>
+        <div className="ms-settings-kv-item">
+          <dt className="ms-settings-kv-key">{isZh ? '采样率' : 'Sample rate'}</dt>
+          <dd className="ms-settings-kv-val">{sampleRate}</dd>
+        </div>
+        <div className="ms-settings-kv-item">
+          <dt className="ms-settings-kv-key">{isZh ? '工作区记录' : 'Workspaces'}</dt>
+          <dd className="ms-settings-kv-val">{wsEntries.length}</dd>
+        </div>
+        <div className="ms-settings-kv-item">
+          <dt className="ms-settings-kv-key">{isZh ? '模板覆盖' : 'Overrides'}</dt>
+          <dd className="ms-settings-kv-val">
+            {templateCount > 0 ? (
+              <span className="ms-settings-kv-badge" data-testid="local-overrides-badge">
+                <span className="ms-badge-dot is-pending" aria-hidden="true" />
+                {templateCount}
+              </span>
+            ) : (
+              String(templateCount)
+            )}
+          </dd>
+        </div>
+      </dl>
+      )}
 
       {wsEntries.length > 0 && (
         <div className="ms-local-ws-list">

@@ -84,7 +84,7 @@ export function TemplatesSection({
       data-testid="prompt-templates-section"
     >
       <div className="ms-pixel-card-hd">
-        <span className="ms-pixel-badge is-map">{tr('cfg.templatesTitle')}</span>
+        <span className="ms-settings-card-title">{tr('cfg.templatesTitle')}</span>
         <span className="ms-pixel-num">{visibleIds.length}/{allIds.length}</span>
       </div>
 

@@ -31,6 +31,8 @@ export interface LogsSectionProps {
   readonly onOpenDir: () => Promise<void>
   readonly onClearLogs: () => Promise<boolean>
   readonly onCopyExportPath: (targetPath: string) => Promise<void>
+  /** 3-25b：「全部」页只留一个刷新钮时为 true */
+  readonly hideRefresh?: boolean
 }
 
 export function LogsSection({
@@ -48,8 +50,14 @@ export function LogsSection({
   onOpenDir,
   onClearLogs,
   onCopyExportPath,
+  hideRefresh = false,
 }: LogsSectionProps) {
   const isZh = locale === 'zh'
+  // 3-25g：说明折成一句 + 「详情」（cfg.dbgDesc 以第一处句号切分）
+  const descText = tr('cfg.dbgDesc')
+  const descCut = descText.search(/[。]|\.(?:\s|$)/)
+  const descLead = descCut >= 0 ? descText.slice(0, descCut + 1) : descText
+  const descMore = descCut >= 0 ? descText.slice(descCut + 1).trim() : ''
   const clearBtnRef = React.useRef<HTMLButtonElement | null>(null)
   const [confirmingClear, setConfirmingClear] = React.useState(false)
   const isBusy = busyAction !== null
@@ -67,21 +75,32 @@ export function LogsSection({
       data-testid="logs-section"
     >
       <div className="ms-pixel-card-hd">
-        <span className={`ms-pixel-badge ${enabled ? 'is-ready' : ''}`}>
-          {tr('cfg.dbgTitle')}
-        </span>
-        <button
-          type="button"
-          className="ms-btn"
-          data-testid="logs-refresh-btn"
-          disabled={loading || isBusy}
-          onClick={() => void onRefreshStatus()}
-        >
-          {loading ? tr('cfg.wsLoading') : tr('cfg.wsRefresh')}
-        </button>
+        {/* 3-25b：卡头用文字标题，徽章只表达状态 */}
+        <span className="ms-settings-card-title">{tr('cfg.dbgTitle')}</span>
+        {/* 3-25b：「全部」页只保留一个刷新钮（见 settings/index.tsx） */}
+        {!hideRefresh && (
+          <button
+            type="button"
+            className="ms-btn"
+            data-testid="logs-refresh-btn"
+            disabled={loading || isBusy}
+            aria-label={loading ? tr('cfg.wsLoading') : undefined}
+            onClick={() => void onRefreshStatus()}
+          >
+            {loading ? <span className="ms-spinner" aria-hidden="true" /> : tr('cfg.wsRefresh')}
+          </button>
+        )}
       </div>
 
-      <p className="ms-muted-text ms-settings-desc">{tr('cfg.dbgDesc')}</p>
+      <div className="ms-muted-text ms-settings-desc">
+        {descLead}
+        {descMore && (
+          <details className="ms-settings-more" data-testid="logs-desc-more">
+            <summary>{tr('cfg.more')}</summary>
+            <span>{descMore}</span>
+          </details>
+        )}
+      </div>
 
       {error && (
         <Callout
@@ -98,6 +117,23 @@ export function LogsSection({
         </Callout>
       )}
 
+      {loading && !status ? (
+        // 3-25i：首次读取用骨架，不再出文字卡
+        <div className="ms-settings-skeleton" role="status" aria-label={tr('cfg.wsLoading')} data-testid="logs-status-skeleton">
+          <div className="ms-skeleton ms-settings-skeleton-row" aria-hidden="true">
+            <span className="ms-skeleton-line is-w25" />
+            <span className="ms-skeleton-line is-w50" />
+          </div>
+          <div className="ms-skeleton ms-settings-skeleton-row" aria-hidden="true">
+            <span className="ms-skeleton-line is-w25" />
+            <span className="ms-skeleton-line is-w75" />
+          </div>
+          <div className="ms-skeleton ms-settings-skeleton-row" aria-hidden="true">
+            <span className="ms-skeleton-line is-w25" />
+            <span className="ms-skeleton-line is-w75" />
+          </div>
+        </div>
+      ) : (
       <div className="ms-logs-box" data-testid="logs-status-card">
         <div className="ms-chip-row ms-settings-chips">
           <span className={`ms-pixel-chip ${enabled ? 'is-ready' : ''}`} data-testid="logs-switch-state">
@@ -119,8 +155,9 @@ export function LogsSection({
           </span>
         </div>
       </div>
+      )}
 
-      <div className="ms-action-row">
+      <div className="ms-action-row ms-logs-actions">
         <button
           type="button"
           role="switch"
@@ -137,7 +174,7 @@ export function LogsSection({
 
         <button
           type="button"
-          className="ms-btn is-primary"
+          className="ms-btn is-outline"
           data-testid="logs-export-btn"
           disabled={isBusy}
           onClick={() => void onExportLogs()}
@@ -160,7 +197,7 @@ export function LogsSection({
         <button
           ref={clearBtnRef}
           type="button"
-          className="ms-btn is-ghost"
+          className="ms-btn is-danger"
           data-testid="logs-clear-btn"
           disabled={isBusy}
           onClick={() => setConfirmingClear((prev) => !prev)}
@@ -191,7 +228,7 @@ export function LogsSection({
           <div className="ms-action-row ms-logs-confirm-actions">
             <button
               type="button"
-              className="ms-btn is-danger"
+              className="ms-btn is-danger is-solid"
               data-testid="logs-clear-confirm-btn"
               disabled={busyAction === 'clear'}
               onClick={() => void handleConfirmClear()}

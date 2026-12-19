@@ -588,7 +588,7 @@ test('panel states render in zh and en', async (t) => {
   forLocale(p, 'settings tab: preferences, local settings and logs in idle, loading and error states', (locale, copy, zh) => {
     const f = fixture(p, locale, { tab: 'settings' });
     const html = f.render();
-    for (const id of ['settings-subtab-bar', 'settings-section-prefs', 'settings-section-local', 'settings-section-logs', 'settings-section-all', 'settings-pane-prefs', 'prefs-section', 'prefs-refresh-btn', 'settings-pane-local', 'local-settings-card', 'prompt-templates-section', 'logs-section', 'logs-status-card', 'logs-refresh-btn', 'logs-export-btn', 'logs-clear-btn']) {
+    for (const id of ['settings-subtab-bar', 'settings-section-prefs', 'settings-section-local', 'settings-section-logs', 'settings-section-all', 'settings-pane-prefs', 'prefs-section', 'prefs-refresh-btn', 'settings-pane-local', 'local-settings-card', 'prompt-templates-section', 'logs-section', 'logs-status-skeleton', 'logs-refresh-btn', 'logs-export-btn', 'logs-clear-btn']) {
       assert.ok(hasId(html, id), `missing ${id}`);
     }
     for (const id of ['pref-locale-zh', 'pref-locale-en']) assert.ok(hasId(html, id), `missing ${id}`);
@@ -596,12 +596,17 @@ test('panel states render in zh and en', async (t) => {
     for (const prefix of ['pref-send-mode-', 'pref-pane-pos-', 'pref-auto-inline-']) assert.ok(!html.includes(`data-testid="${prefix}`), `legacy row ${prefix}* is still rendered`);
     assert.ok(new RegExp(`data-testid="pref-locale-${locale}"[^>]*aria-pressed="true"`).test(html), 'the active locale is the pressed segment');
     assert.equal((html.match(/data-testid="pref-locale-[a-z]{2}"[^>]*aria-pressed="true"/g) ?? []).length, 1, 'exactly one locale segment is pressed');
-    expectCopy(html, copy('cfg.wsLoading'), 'ui-prefs.json');
+    expectCopy(html, 'ui-prefs.json');
+    // 3-25i：初始读取中，刷新钮与骨架只以 aria-label 标注「加载中…」（钮内是 Spinner，不再出文字）
+    assert.ok(html.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
+    assert.ok(!/>\s*${copy('cfg.wsLoading')}\s*</.test(html), 'no visible 加载中… text while loading');
 
     const render = (component: any, props: Record<string, unknown>): string => p.renderToStaticMarkup(p.createElement(component, { ...f.props('settings'), ...props }));
     const localLoading = render(p.LocalSettingsCard, { settings: null, loading: true, error: null });
     assert.ok(hasId(localLoading, 'local-settings-card'));
-    expectCopy(localLoading, copy('cfg.wsLoading'));
+    assert.ok(hasId(localLoading, 'local-settings-skeleton'), 'first load renders the skeleton');
+    assert.equal((localLoading.match(/class="ms-skeleton ms-settings-skeleton-row"/g) ?? []).length, 3, 'title row + two rows');
+    assert.ok(localLoading.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
     const localError = render(p.LocalSettingsCard, { settings: null, loading: false, error: 'settings.yaml is unreadable' });
     assert.ok(localError.includes('role="alert"'));
     expectCopy(localError, 'settings.yaml is unreadable');
@@ -610,7 +615,15 @@ test('panel states render in zh and en', async (t) => {
     const logsLoading = logs({ loading: true });
     assert.ok(hasId(logsLoading, 'logs-section'));
     assert.ok(new RegExp(`data-testid="logs-refresh-btn"[^>]*disabled`).test(logsLoading), 'the refresh button is disabled while loading');
-    expectCopy(logsLoading, copy('cfg.wsLoading'));
+    assert.ok(logsLoading.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
+    assert.ok(/class="ms-spinner"/.test(logsLoading), 'refresh shows a spinner');
+    // 3-25i：首次读取出骨架（初始态 loading 且无 status），读到 status 后才出状态卡
+    assert.ok(hasId(logsLoading, 'logs-status-skeleton'), 'first load renders the skeleton');
+    assert.ok(!hasId(logsLoading, 'logs-status-card'), 'no status card before the first result');
+    assert.equal((logsLoading.match(/class="ms-skeleton ms-settings-skeleton-row"/g) ?? []).length, 3, 'three skeleton rows');
+    const logsReady = logs({ status: { enabled: false, level: 'info', fileCount: 0, logDir: '/tmp/logs' } });
+    assert.ok(hasId(logsReady, 'logs-status-card'), 'status card replaces the skeleton once loaded');
+    assert.ok(!hasId(logsReady, 'logs-status-skeleton'), 'skeleton gone once loaded');
     const logsError = logs({ error: 'log directory vanished' });
     assert.ok(logsError.includes('role="alert"'));
     expectCopy(logsError, 'log directory vanished');

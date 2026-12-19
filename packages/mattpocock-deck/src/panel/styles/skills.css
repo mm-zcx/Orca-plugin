@@ -137,6 +137,31 @@
   margin: 0;
 }
 
+/* 读取失败串折叠「详情」（3-27d） */
+.ms-skills-error-details {
+  font-size: var(--ms-text-sm);
+}
+
+.ms-skills-error-details summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--orca-muted-foreground);
+}
+
+.ms-skills-error-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.ms-skills-error-details[open] summary {
+  margin-bottom: var(--ms-space-4);
+}
+
+.ms-skills-error-text {
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-xs);
+  word-break: break-word;
+}
+
 .ms-skills-empty-title {
   display: block;
   margin: 0;

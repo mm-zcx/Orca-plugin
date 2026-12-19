@@ -56,6 +56,7 @@ zh:
   cfg.retry: 重试
   cfg.errorDetails: 详情
   cfg.unsynced: 未同步
+  cfg.more: 详情
   map.emptyTitle: 没有进行中的地图
   map.emptyDesc: 在列表页点「新建需求」，即可创建探索地图或规格容器。
   map.emptyCreate: 新建地图
@@ -108,6 +109,7 @@ en:
   cfg.retry: Retry
   cfg.errorDetails: Details
   cfg.unsynced: Not synced
+  cfg.more: Details
   map.emptyTitle: No maps in progress
   map.emptyDesc: Open the board and choose “New demand” to create a map or spec container.
   map.emptyCreate: New map
