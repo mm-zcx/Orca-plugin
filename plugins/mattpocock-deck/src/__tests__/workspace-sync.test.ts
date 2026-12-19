@@ -695,11 +695,11 @@ describe('status bar', () => {
     const lastPlain = 999_999_999_999;
     assert.deepEqual(shape(formatStatusBarItems(counts(lastPlain, lastPlain, lastPlain, lastPlain, lastPlain), 'zh')), [
       { id: 'deck-workroute', text: '可接 999999999999 · 故障 999999999999 · 诊断 999999999999', icon: 'layers', tone: 'danger' },
-      { id: 'deck-env', text: '✓ Markdown', icon: 'check', tone: 'success' },
+      { id: 'deck-env', text: 'Markdown', icon: 'check', tone: 'neutral' },
     ]);
     assert.deepEqual(shape(formatStatusBarItems(counts(1e12, 5, 2e12, 1e12, 3), 'zh')), [
       { id: 'deck-workroute', text: '可接 ∞ · 故障 5 · 诊断 ∞', icon: 'layers', tone: 'danger' },
-      { id: 'deck-env', text: '✓ Markdown', icon: 'check', tone: 'success' },
+      { id: 'deck-env', text: 'Markdown', icon: 'check', tone: 'neutral' },
     ]);
     assert.deepEqual(shape(formatStatusBarItems(counts(3, 0, 2, 4, 9), 'en')), [
       { id: 'deck-workroute', text: 'Ready 3 · Bug 0 · Triage 2', icon: 'layers', tone: 'warning' },
@@ -707,7 +707,7 @@ describe('status bar', () => {
     ]);
     assert.deepEqual(shape(formatStatusBarItems(counts(Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE), 'en')), [
       { id: 'deck-workroute', text: 'Ready ∞ · Bug ∞ · Triage ∞', icon: 'layers', tone: 'danger' },
-      { id: 'deck-env', text: '✓ Markdown', icon: 'check', tone: 'success' },
+      { id: 'deck-env', text: 'Markdown', icon: 'check', tone: 'neutral' },
     ]);
     assert.deepEqual(shape(formatStatusBarItems(counts(12, 0, 0, 0, 0), 'zh')), [
       { id: 'deck-workroute', text: '可接 12 · 故障 0 · 诊断 0', icon: 'layers', tone: 'neutral' },
@@ -738,7 +738,7 @@ describe('status bar', () => {
     ]);
     assert.deepEqual(shape(formatStatusBarItems({ ...odd, backendId: null, checksPassed: 2.9, checksTotal: 2 } as never, 'en')), [
       { id: 'deck-workroute', text: 'Ready 0 · Bug 0 · Triage 0', tone: 'neutral' },
-      { id: 'deck-env', text: 'Env 2/2', tone: 'success' },
+      { id: 'deck-env', text: 'Env 2/2', tone: 'neutral' },
     ]);
     for (const snapshot of [{ ...base, cwd: null }, { ...base, cwd: '' }, { ...base, cwd: '   ' }, {}, undefined]) {
       for (const locale of ['zh', 'en'] as const) {
@@ -750,7 +750,7 @@ describe('status bar', () => {
     }
     // Diagnostics only warn once no bug is open, and a failed check only warns once every count is calm.
     assert.deepEqual(formatStatusBarItems({ ...base, ready: 1, bugs: 0, diagnostics: 4, checksPassed: 0, checksTotal: 5 }, 'zh').map((item) => item.tone), ['warning', 'warning']);
-    assert.deepEqual(formatStatusBarItems({ ...base, ready: 1, bugs: 0, diagnostics: 0, checksPassed: 5, checksTotal: 5 }, 'zh').map((item) => item.tone), ['neutral', 'success']);
+    assert.deepEqual(formatStatusBarItems({ ...base, ready: 1, bugs: 0, diagnostics: 0, checksPassed: 5, checksTotal: 5 }, 'zh').map((item) => item.tone), ['neutral', 'neutral']);
   });
 
   test('cuts a text to 64 characters on a character boundary and marks the cut', () => {
@@ -947,7 +947,7 @@ describe('workspace sync: through the worker', () => {
     await settle(current);
     assert.deepEqual(lastStatusBar(host)['deck-workroute'], '可接 0 · 故障 1 · 诊断 1');
     const envBefore = lastStatusBar(host)['deck-env'] ?? '';
-    const beforeChecks = /^(环境 (\d+)\/(\d+)|✓ Markdown)$/.exec(envBefore);
+    const beforeChecks = /^(环境 (\d+)\/(\d+)|Markdown)$/.exec(envBefore);
     assert.ok(beforeChecks, envBefore || 'deck-env was never painted');
 
     const updatesBefore = host.callsOf('statusBar.update').length;
@@ -956,7 +956,7 @@ describe('workspace sync: through the worker', () => {
     assert.equal(host.callsOf('statusBar.update').length > updatesBefore, true);
     assert.deepEqual(postsOf(worker, 'deck.notice'), [{ level: 'info', message: 'Deck repo-a：可接 0 · 故障 1 · 诊断 1', action: { kind: 'switchTab', tab: 'board' } }]);
     const tones = (host.callsOf('statusBar.update') as Array<{ id: string; tone: string }>).slice(-2);
-    const expectedEnvTone = envBefore === '✓ Markdown' || (beforeChecks && beforeChecks[2] !== undefined && Number(beforeChecks[2]) >= Number(beforeChecks[3])) ? 'success' : 'warning';
+    const expectedEnvTone = envBefore === 'Markdown' || (beforeChecks && beforeChecks[2] !== undefined && Number(beforeChecks[2]) >= Number(beforeChecks[3])) ? 'neutral' : 'warning';
     assert.deepEqual(tones.map((entry) => [entry.id, entry.tone]), [['deck-workroute', 'danger'], ['deck-env', expectedEnvTone]]);
 
     const checksAnswer = await worker.command('mattpocock-deck.runChecks');
@@ -965,8 +965,8 @@ describe('workspace sync: through the worker', () => {
     const passed = Number(match[1]);
     const total = Number(match[2]);
     assert.ok(total > 0 && passed <= total);
-    const expectedEnvZh = passed >= total ? '✓ Markdown' : `环境 ${passed}/${total}`;
-    const expectedEnvEn = passed >= total ? '✓ Markdown' : `Env ${passed}/${total}`;
+    const expectedEnvZh = passed >= total ? 'Markdown' : `环境 ${passed}/${total}`;
+    const expectedEnvEn = passed >= total ? 'Markdown' : `Env ${passed}/${total}`;
     assert.deepEqual(lastStatusBar(host), { 'deck-workroute': '可接 0 · 故障 1 · 诊断 1', 'deck-env': expectedEnvZh });
     assert.deepEqual(postsOf(worker, 'deck.notice').at(-1), { level: passed >= total ? 'info' : 'warning', message: `环境检查 ${passed}/${total} 通过`, action: { kind: 'switchTab', tab: 'checks' } });
     assert.equal(postsOf(worker, 'deck.notice').length, 2);

@@ -519,7 +519,7 @@ describe('WorkRoute: M7 hook purity & M8 agent.tool.after binding', () => {
     assert.deepEqual(ticket42.terminalIds, ['term-42']);
 
     await waitUntil(() => (lastStatusBarEntries(host)['deck-workroute']?.text ?? '').includes('#42'), 'status bar shows live #42');
-    assert.match(lastStatusBarEntries(host)['deck-workroute']?.text ?? '', /^Deck #42 运行中 · 可接\d+$/);
+    assert.match(lastStatusBarEntries(host)['deck-workroute']?.text ?? '', /^Deck #42 运行中 · 可接 \d+$/);
     assert.equal(lastStatusBarEntries(host)['deck-workroute']?.icon, 'activity');
     assert.equal(lastStatusBarEntries(host)['deck-workroute']?.tone, 'accent');
 
@@ -1055,17 +1055,17 @@ describe('WorkRoute: M20 status bar states, length budget & zero deck-counts ref
       expectEnvIcon: StatusBarIcon;
       expectEnvTone: StatusBarTone;
     }> = [
-      { label: 'wr-hint', counts, options: { workRouteHint: { label: '打开 WorkRoute', view: 'workroute' } }, expectWrIcon: 'layers', expectWrTone: 'accent', expectEnvIcon: 'check', expectEnvTone: 'success' },
-      { label: 'blocked', counts, options: { workRoute: mkWorkRoute('blocked') }, expectWrIcon: 'error', expectWrTone: 'danger', expectEnvIcon: 'check', expectEnvTone: 'success' },
-      { label: 'waiting', counts, options: { workRoute: mkWorkRoute('waiting') }, expectWrIcon: 'warning', expectWrTone: 'warning', expectEnvIcon: 'check', expectEnvTone: 'success' },
-      { label: 'working', counts, options: { workRoute: mkWorkRoute('working') }, expectWrIcon: 'activity', expectWrTone: 'accent', expectEnvIcon: 'check', expectEnvTone: 'success' },
-      { label: 'idle-bug', counts, options: {}, expectWrIcon: 'layers', expectWrTone: 'danger', expectEnvIcon: 'check', expectEnvTone: 'success' },
+      { label: 'wr-hint', counts, options: { workRouteHint: { label: '打开 WorkRoute', view: 'workroute' } }, expectWrIcon: 'layers', expectWrTone: 'accent', expectEnvIcon: 'check', expectEnvTone: 'neutral' },
+      { label: 'blocked', counts, options: { workRoute: mkWorkRoute('blocked') }, expectWrIcon: 'error', expectWrTone: 'danger', expectEnvIcon: 'check', expectEnvTone: 'neutral' },
+      { label: 'waiting', counts, options: { workRoute: mkWorkRoute('waiting') }, expectWrIcon: 'warning', expectWrTone: 'warning', expectEnvIcon: 'check', expectEnvTone: 'neutral' },
+      { label: 'working', counts, options: { workRoute: mkWorkRoute('working') }, expectWrIcon: 'activity', expectWrTone: 'accent', expectEnvIcon: 'check', expectEnvTone: 'neutral' },
+      { label: 'idle-bug', counts, options: {}, expectWrIcon: 'layers', expectWrTone: 'danger', expectEnvIcon: 'check', expectEnvTone: 'neutral' },
       { label: 'idle-triage', counts: { ...counts, bugs: 0, checksPassed: 4 }, options: {}, expectWrIcon: 'layers', expectWrTone: 'warning', expectEnvIcon: 'warning', expectEnvTone: 'warning' },
       { label: 'idle-clean', counts: { ...counts, bugs: 0, diagnostics: 0, degraded: true }, options: {}, expectWrIcon: 'layers', expectWrTone: 'neutral', expectEnvIcon: 'error', expectEnvTone: 'danger' },
       { label: 'refreshing', counts, options: { refreshing: true, envHint: { reason: '无存活终端' } }, expectWrIcon: 'layers', expectWrTone: 'danger', expectEnvIcon: 'refresh', expectEnvTone: 'neutral' },
       { label: 'env-hint', counts, options: { envHint: { reason: '无存活终端' } }, expectWrIcon: 'layers', expectWrTone: 'danger', expectEnvIcon: 'error', expectEnvTone: 'danger' },
       { label: 'no-ws', counts: { ...counts, cwd: null }, options: {}, expectWrIcon: 'layers', expectWrTone: 'neutral', expectEnvIcon: 'check', expectEnvTone: 'neutral' },
-      { label: 'long-key', counts, options: { workRoute: mkWorkRoute('blocked', 'very-long-ticket-identifier-123456789012345678901234567890') }, expectWrIcon: 'error', expectWrTone: 'danger', expectEnvIcon: 'check', expectEnvTone: 'success' },
+      { label: 'long-key', counts, options: { workRoute: mkWorkRoute('blocked', 'very-long-ticket-identifier-123456789012345678901234567890') }, expectWrIcon: 'error', expectWrTone: 'danger', expectEnvIcon: 'check', expectEnvTone: 'neutral' },
     ];
 
     for (const locale of ['zh', 'en'] as const) {
@@ -1097,7 +1097,7 @@ describe('WorkRoute: M20 status bar states, length budget & zero deck-counts ref
     assert.equal(waitingEn.text, 'Deck #42 waiting · 2 active');
     const [workingZh] = formatStatusBarItems(counts, 'zh', { workRoute: mkWorkRoute('working') });
     const [workingEn] = formatStatusBarItems(counts, 'en', { workRoute: mkWorkRoute('working') });
-    assert.equal(workingZh.text, 'Deck #42 运行中 · 可接3');
+    assert.equal(workingZh.text, 'Deck #42 运行中 · 可接 3');
     assert.equal(workingEn.text, 'Deck #42 working · 3 ready');
   });
 
