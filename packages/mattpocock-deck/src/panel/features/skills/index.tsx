@@ -10,6 +10,7 @@
 import * as React from 'react'
 
 import type { FeatureTabProps } from '../../shell/feature-props.js'
+import { Callout } from '../../shared/Callout.js'
 import { SkillDetailReader } from './SkillDetailReader.js'
 import { RECOMMENDED_SKILL_NAME, workspaceSkillDocRelativePath } from './skills-model.js'
 import { SkillsList } from './SkillsList.js'
@@ -56,27 +57,28 @@ export function SkillsFeature({
       data-feature-tab="skills"
       aria-label={tr('panel.tabSkills')}
     >
-      <div
-        className="ms-skills-rec-bar"
-        data-testid="skills-recommended-bar"
-        hidden={detailOpen}
-      >
-        <span
-          className="ms-skills-rec-title"
-          data-testid="skills-recommended-title"
+      {/* 3-23a：通用建议卡 → 中性 Callout（不再是描边卡），动作是链接样式的 /ask-matt */}
+      {!detailOpen && (
+        <Callout
+          tone="info"
+          icon={null}
+          compact
+          className="ms-skills-rec-callout"
+          testId="skills-recommended-bar"
+          actions={(
+            <button
+              type="button"
+              className="ms-btn is-ghost ms-skills-rec-link"
+              data-testid="skill-rec-ask-matt"
+              onClick={() => ctrl.openSkill(RECOMMENDED_SKILL_NAME)}
+            >
+              /{RECOMMENDED_SKILL_NAME}
+            </button>
+          )}
         >
-          {tr('skill.generic')}
-        </span>
-
-        <button
-          type="button"
-          className="ms-capsule-chip ms-skills-rec-pill"
-          data-testid="skill-rec-ask-matt"
-          onClick={() => ctrl.openSkill(RECOMMENDED_SKILL_NAME)}
-        >
-          /{RECOMMENDED_SKILL_NAME}
-        </button>
-      </div>
+          <span data-testid="skills-recommended-title">{tr('skill.generic')}</span>
+        </Callout>
+      )}
 
       {ctrl.activeLayer ? (
         <SkillDetailReader

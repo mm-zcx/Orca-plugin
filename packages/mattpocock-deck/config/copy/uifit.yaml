@@ -47,6 +47,8 @@ zh:
   skills.staleResult: 上次结果
   skills.loadErrorTitle: 读取失败
   skills.errorDetails: 详情
+  skills.emptyFilterTitle: 没有匹配的技能
+  skills.emptyFilterDesc: 换个关键词，或清除重要度筛选再试。
   checks.loadErrorTitle: 读取失败
   checks.errorDetails: 详情
   checks.lastResultAt: 上次结果 · {time}
@@ -97,6 +99,8 @@ en:
   skills.staleResult: Last result
   skills.loadErrorTitle: Failed to load
   skills.errorDetails: Details
+  skills.emptyFilterTitle: No matching skills
+  skills.emptyFilterDesc: Try another keyword or clear the importance filter.
   checks.loadErrorTitle: Failed to load
   checks.errorDetails: Details
   checks.lastResultAt: Last result · {time}
