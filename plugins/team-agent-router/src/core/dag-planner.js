@@ -1,11 +1,11 @@
 import { performance } from 'node:perf_hooks';
-import { VALID_WORKSPACES } from './brief-builder.js';
 
 export const MAX_TASKS_PER_BATCH = 20;
 export const HIGH_WRITE_CONCURRENCY_THRESHOLD = 4;
+export const VALID_WORKSPACE_ISOLATIONS = Object.freeze(['current', 'new-child']);
 
 const IS_WINDOWS = process.platform === 'win32';
-const VALID_WORKSPACE_SET = new Set(VALID_WORKSPACES);
+const VALID_ISOLATION_SET = new Set(VALID_WORKSPACE_ISOLATIONS);
 
 /**
  * Normalize a task file/directory path hint into a canonical POSIX-like form
@@ -153,17 +153,17 @@ function validateAndNormalizeTasks(tasks) {
       }
     }
 
-    let explicitWorkspaceMode = null;
-    if (raw.workspaceMode !== undefined && raw.workspaceMode !== null && raw.workspaceMode !== '') {
-      if (typeof raw.workspaceMode !== 'string' || !VALID_WORKSPACE_SET.has(raw.workspaceMode.trim())) {
+    let explicitIsolation = null;
+    if (raw.workspaceIsolation !== undefined && raw.workspaceIsolation !== null && raw.workspaceIsolation !== '') {
+      if (typeof raw.workspaceIsolation !== 'string' || !VALID_ISOLATION_SET.has(raw.workspaceIsolation.trim())) {
         return {
           ok: false,
           statusCode: 400,
           code: 'INVALID_TASKS_BATCH',
-          error: `tasks[${i}].workspaceMode "${String(raw.workspaceMode)}" is invalid; expected ${VALID_WORKSPACES.join(' | ')}.`,
+          error: `tasks[${i}].workspaceIsolation "${String(raw.workspaceIsolation)}" is invalid; expected ${VALID_WORKSPACE_ISOLATIONS.join(' | ')}.`,
         };
       }
-      explicitWorkspaceMode = raw.workspaceMode.trim();
+      explicitIsolation = raw.workspaceIsolation.trim();
     }
 
     const rawBackend = typeof raw.backend === 'string' && raw.backend.trim()
@@ -172,11 +172,11 @@ function validateAndNormalizeTasks(tasks) {
     const entry = {
       index: i,
       id,
-      agent: typeof raw.agent === 'string' ? raw.agent.trim() : '',
+      roleKey: typeof raw.roleKey === 'string' ? raw.roleKey.trim() : (typeof raw.agent === 'string' ? raw.agent.trim() : ''),
       backend: rawBackend,
       enableWriteTools: raw.enableWriteTools === true,
       files: normalizeTaskFiles(raw.files),
-      explicitWorkspaceMode,
+      explicitIsolation,
       dependsOn: deps,
     };
 
@@ -281,7 +281,8 @@ function detectWaveWriteConflicts(waveIndex, writeTasks) {
           severity: 'medium',
           reason: 'unspecified_write_scope',
           overlappingFiles: [],
-          suggestion: '存在未声明 files[] 的并发写任务，建议补充精确文件范围或通过 dependsOn 拆分为前后波次，默认已推荐 branch 隔离。',
+          recommendation: 'isolate_new_child',
+          suggestion: '存在未声明 files[] 的并发写任务，建议补充精确文件范围、使用 --worktree new-child 隔离，或通过 --deps 拆分为前后波次。',
         });
         continue;
       }
@@ -309,7 +310,8 @@ function detectWaveWriteConflicts(waveIndex, writeTasks) {
           severity: 'high',
           reason: 'overlapping_files',
           overlappingFiles: overlapping,
-          suggestion: '检测到同波次并发写路径交集，建议将冲突任务通过 dependsOn 拆为前后波次串行执行，避免合并冲突。',
+          recommendation: 'serialize_via_deps',
+          suggestion: '检测到同波次并发写路径交集，建议通过 orca orchestration task-create --deps 拆为前后波次串行执行，或使用 --worktree new-child 隔离后人工合入。',
         });
       }
     }
@@ -319,8 +321,8 @@ function detectWaveWriteConflicts(waveIndex, writeTasks) {
 }
 
 /**
- * Deterministically plan a batch of 1..20 tasks into topological execution waves,
- * detect cross-dual-engine write conflicts, and decide workspace isolation modes.
+ * Deterministically compile a batch of 1..20 tasks into Orca Orchestration Run topological waves,
+ * compute the Write Conflict Matrix, and recommend Workspace Isolation (`current` | `new-child`).
  */
 export function planTaskDag(tasks) {
   const t0 = performance.now();
@@ -365,36 +367,32 @@ export function planTaskDag(tasks) {
       const hasHigh = Boolean(severities?.has('high'));
       const hasMedium = Boolean(severities?.has('medium'));
 
-      let recommendedWorkspace;
-      let workspaceDecisionSource;
+      let recommendedIsolation;
+      let isolationDecisionSource;
 
       if (!task.enableWriteTools) {
-        recommendedWorkspace = 'inherit';
-        workspaceDecisionSource = task.explicitWorkspaceMode === 'inherit'
+        recommendedIsolation = 'current';
+        isolationDecisionSource = task.explicitIsolation === 'current'
           ? 'explicit'
           : 'readonly_enforced';
-      } else if (task.explicitWorkspaceMode) {
-        recommendedWorkspace = task.explicitWorkspaceMode;
-        workspaceDecisionSource = 'explicit';
+      } else if (task.explicitIsolation) {
+        recommendedIsolation = task.explicitIsolation;
+        isolationDecisionSource = 'explicit';
       } else if (writeTasks.length === 1) {
-        recommendedWorkspace = 'inherit';
-        workspaceDecisionSource = 'dag_single_writer';
+        recommendedIsolation = 'current';
+        isolationDecisionSource = 'dag_single_writer';
       } else if (hasHigh) {
-        recommendedWorkspace = 'branch';
-        workspaceDecisionSource = 'dag_write_conflict_high';
+        recommendedIsolation = 'new-child';
+        isolationDecisionSource = 'dag_write_conflict_high';
       } else if (hasMedium) {
-        recommendedWorkspace = 'branch';
-        workspaceDecisionSource = 'dag_write_conflict_medium';
+        recommendedIsolation = 'new-child';
+        isolationDecisionSource = 'dag_write_conflict_medium';
       } else {
-        recommendedWorkspace = 'share';
-        workspaceDecisionSource = 'dag_disjoint_writers';
+        recommendedIsolation = 'new-child';
+        isolationDecisionSource = 'dag_disjoint_writers';
       }
 
-      const isIsolatedWrite = task.enableWriteTools && (
-        recommendedWorkspace === 'share'
-        || recommendedWorkspace === 'branch'
-        || task.backend === 'claude-code'
-      );
+      const isIsolatedWrite = task.enableWriteTools && recommendedIsolation === 'new-child';
       if (isIsolatedWrite) {
         isolatedWriteTaskIds.push(task.id);
       }
@@ -402,8 +400,8 @@ export function planTaskDag(tasks) {
       decisions[task.id] = {
         taskId: task.id,
         waveIndex,
-        recommendedWorkspace,
-        workspaceDecisionSource,
+        recommendedIsolation,
+        isolationDecisionSource,
         enableWriteTools: task.enableWriteTools,
         backend: task.backend,
         hasWriteConflict: hasHigh || hasMedium,
@@ -419,7 +417,7 @@ export function planTaskDag(tasks) {
         isolatedWriteCount: isolatedWriteTaskIds.length,
         threshold: HIGH_WRITE_CONCURRENCY_THRESHOLD,
         taskIds: isolatedWriteTaskIds,
-        message: `Wave ${waveIndex} schedules ${isolatedWriteTaskIds.length} concurrent isolated write tasks (> ${HIGH_WRITE_CONCURRENCY_THRESHOLD}); consider staggering via dependsOn to avoid Git worktree/index lock contention.`,
+        message: `Wave ${waveIndex} schedules ${isolatedWriteTaskIds.length} concurrent isolated write tasks (> ${HIGH_WRITE_CONCURRENCY_THRESHOLD}); consider staggering via --deps to avoid Git worktree/index lock contention.`,
       });
     }
 
@@ -440,6 +438,7 @@ export function planTaskDag(tasks) {
     waveCount: waves.length,
     maxWaveParallelism,
     waves,
+    writeConflictMatrix: allWriteConflicts,
     writeConflicts: allWriteConflicts,
     warnings,
     decisions,

@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -8,10 +7,16 @@ import { execOrcaCliCommand, resolveOrcaCliCommand } from './orca-catalog.js';
 const execFileAsync = promisify(execFile);
 
 export const DEFAULT_DISPATCH_TIMEOUT_MS = 120_000;
+export const DEFAULT_ORCHESTRATION_QUERY_TIMEOUT_MS = 15_000;
 
 const DELIVERED_PROMPT_OUTCOMES = new Set(['journaled', 'handed-to-terminal', 'delivered']);
 const CHAT_OUTCOME_KINDS = new Set(['structured', 'chat']);
 const CHAT_HANDLE_PREFIXES = ['orca_session_id:', 'structworker_'];
+const WSL_PATH_RE = /^(?:\\\\|\/\/)wsl(?:\$|\.localhost)(?:\\|\/)/i;
+const PAIRED_SERVER_PREFIX_RE = /^(?:paired|server|env|environment|orca-server):/i;
+const WSL_HOST_PREFIX_RE = /^wsl(?::|$)/i;
+const SSH_HOST_PREFIX_RE = /^ssh(?::|$)/i;
+
 // The runtime refused the request before any worker, terminal or workspace was created
 const PRE_LAUNCH_ERROR_CODES = new Set([
   'invalid_argument',
@@ -66,95 +71,357 @@ function isChatHandle(handle, outcomeKind) {
   return typeof handle === 'string' && CHAT_HANDLE_PREFIXES.some((prefix) => handle.startsWith(prefix));
 }
 
-export function buildOrcaDispatchCommand({
+function parseCliOutput(stdout, stderr) {
+  for (const stream of [stdout, stderr]) {
+    const direct = safeJsonParse(stream);
+    if (direct) return direct;
+  }
+  return safeJsonParse(`${stdout || ''}\n${stderr || ''}`);
+}
+
+/**
+ * Check whether a local directory (or one of its ancestors) contains a `.git` directory or worktree `.git` file.
+ */
+export async function isGitRepository(workspacePath) {
+  const clean = nonEmptyString(workspacePath);
+  if (!clean) return false;
+  let current = path.resolve(clean);
+  // Walk up boundedly to support sub-paths inside a git repo without infinite loops
+  for (let depth = 0; depth < 32; depth += 1) {
+    try {
+      const st = await fs.lstat(path.join(current, '.git'));
+      if (st.isDirectory() || st.isFile()) return true;
+    } catch {
+      // keep walking
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return false;
+}
+
+/**
+ * Classify target workspace into the 4-tier ADR-0004 §4.1 `environmentCapability` contract:
+ * `local` | `paired-server` | `ssh` | `wsl`.
+ */
+export async function classifyEnvironmentCapability({
+  hostId = null,
+  kind = null,
+  workspacePath = '',
+  targetServer = '',
+  isGitRepo = null,
+  wslFsAccessible = null,
+} = {}) {
+  const cleanTargetServer = nonEmptyString(targetServer);
+  const cleanHostId = nonEmptyString(hostId);
+  const cleanKind = nonEmptyString(kind).toLowerCase();
+  const cleanPath = nonEmptyString(workspacePath);
+
+  let hostKind = 'local';
+  let resolvedHostId = 'local';
+
+  if (cleanTargetServer) {
+    hostKind = 'paired-server';
+    resolvedHostId = cleanTargetServer;
+  } else if (WSL_HOST_PREFIX_RE.test(cleanHostId) || WSL_PATH_RE.test(cleanPath)) {
+    hostKind = 'wsl';
+    resolvedHostId = cleanHostId || 'wsl';
+  } else if (cleanKind === 'environment' || PAIRED_SERVER_PREFIX_RE.test(cleanHostId)) {
+    hostKind = 'paired-server';
+    resolvedHostId = cleanHostId || 'paired-server';
+  } else if (cleanHostId && cleanHostId.toLowerCase() !== 'local') {
+    hostKind = SSH_HOST_PREFIX_RE.test(cleanHostId) ? 'ssh' : 'ssh';
+    resolvedHostId = cleanHostId;
+  }
+
+  let resolvedIsGitRepo = false;
+  let resolvedWslFsAccessible = false;
+
+  if (hostKind === 'local') {
+    if (typeof isGitRepo === 'boolean') {
+      resolvedIsGitRepo = isGitRepo;
+    } else if (cleanPath) {
+      resolvedIsGitRepo = await isGitRepository(cleanPath);
+    }
+  } else if (hostKind === 'wsl') {
+    if (typeof wslFsAccessible === 'boolean') {
+      resolvedWslFsAccessible = wslFsAccessible;
+    } else if (cleanPath) {
+      try {
+        const st = await fs.lstat(cleanPath);
+        resolvedWslFsAccessible = st.isDirectory();
+      } catch {
+        resolvedWslFsAccessible = false;
+      }
+    }
+    if (typeof isGitRepo === 'boolean') {
+      resolvedIsGitRepo = isGitRepo;
+    } else if (resolvedWslFsAccessible && cleanPath) {
+      resolvedIsGitRepo = await isGitRepository(cleanPath);
+    }
+  }
+
+  const degradedCapabilities = [];
+  const prohibitedClaims = [];
+
+  if (hostKind === 'local') {
+    if (cleanPath && !resolvedIsGitRepo) {
+      degradedCapabilities.push('new_child_worktree_requires_git');
+    }
+  } else if (hostKind === 'paired-server') {
+    degradedCapabilities.push(
+      'readonly_workspace_manifest',
+      'local_l3_prompt_scan',
+      'worktree_current_forbidden_with_on',
+      'remote_model_probe_unverified',
+      'panel_quick_dispatch_disabled',
+    );
+    prohibitedClaims.push(
+      'local_agent_tool_after_hook_observes_remote_workers',
+      'local_filesystem_visible_to_remote_worker',
+    );
+  } else if (hostKind === 'ssh') {
+    degradedCapabilities.push(
+      'readonly_workspace_manifest',
+      'local_l3_prompt_scan',
+      'ssh_new_worktree_forbidden',
+      'remote_model_probe_unverified',
+      'local_session_history_unavailable',
+      'panel_quick_dispatch_disabled',
+    );
+    prohibitedClaims.push(
+      'local_agent_tool_after_hook_observes_ssh_workers',
+      'ssh_supports_new_child_worktree',
+      'local_cli_routing_on_ssh',
+    );
+  } else if (hostKind === 'wsl') {
+    degradedCapabilities.push(
+      'agent_tool_after_hook_unavailable_on_wsl',
+      'panel_quick_dispatch_disabled',
+    );
+    if (!resolvedWslFsAccessible) {
+      degradedCapabilities.push('readonly_workspace_manifest', 'local_l3_prompt_scan');
+    }
+    prohibitedClaims.push('local_agent_tool_after_hook_observes_wsl_workers');
+  }
+
+  const serverName = hostKind === 'paired-server'
+    ? resolvedHostId.replace(PAIRED_SERVER_PREFIX_RE, '') || resolvedHostId
+    : null;
+
+  return {
+    hostKind,
+    hostId: resolvedHostId,
+    serverName,
+    workspacePath: cleanPath || null,
+    isGitRepo: resolvedIsGitRepo,
+    quickDispatchAllowed: hostKind === 'local',
+    canScanLocalManifest: hostKind === 'local' || (hostKind === 'wsl' && resolvedWslFsAccessible),
+    canScanLocalL3Prompts: hostKind === 'local',
+    manifestUnavailableReason: hostKind === 'local'
+      ? null
+      : (hostKind === 'wsl'
+          ? (resolvedWslFsAccessible ? null : 'wsl_fs_unavailable')
+          : 'remote_environment_unavailable'),
+    degradedCapabilities,
+    prohibitedClaims,
+  };
+}
+
+/**
+ * Build local desktop Panel Quick/Confirm Dispatch CLI command (Path B, ADR-0004 §3.3).
+ * - `current`: `orca agent launch --environment local [--worktree path:<ws>] --agent <id> [--model] [--effort] [--surface] [--prompt] --focus --json`
+ * - `new-child`: `orca worktree create --environment local --name <branch> [--parent-worktree path:<ws>] --agent <id> [--model] [--effort] [--surface] [--prompt] --json`
+ * - Preserves full fidelity for `dsh` and Claude `chatEfforts` by automatically appending `--surface chat`.
+ */
+export function buildOrcaQuickDispatchCommand({
   agent,
   model = null,
   effort = null,
+  workspaceIsolation = null,
   worktreeMode = 'current',
   workspacePath = '',
   branchName = '',
   prompt = '',
-  supervised = false,
-  specFile = '',
-  environment = 'local',
-  fromHandle = '',
-  taskTitle = '',
-  dependsOn = [],
+  surface = null,
   effortSurface = null,
+  focus = true,
   cliCommand = null,
 } = {}) {
   const command = nonEmptyString(cliCommand) || resolveOrcaCliCommand();
-  const effectiveModel = nonEmptyString(model) && model.trim() !== 'auto' ? model : null;
-  // Orca rule: --effort requires --model
-  const effectiveEffort = effectiveModel && nonEmptyString(effort) && effort.trim() !== 'auto' ? effort : null;
+  const normalizedIsolation = (workspaceIsolation || worktreeMode) === 'new-child' ? 'new-child' : 'current';
+  const effectiveModel = nonEmptyString(model) && model.trim() !== 'auto' ? model.trim() : null;
+  // Orca rule: --effort strictly requires --model
+  const effectiveEffort = effectiveModel && nonEmptyString(effort) && effort.trim() !== 'auto'
+    ? effort.trim()
+    : null;
   const warnings = [];
-  // Chat-only efforts: dsh honours --effort in Chat mode alone, and chatEfforts apply to a chat session alone
-  const chatOnlyEffort = Boolean(effectiveEffort) && (agent === 'dsh' || effortSurface === 'chat');
 
-  if (supervised) {
-    const args = ['orchestration', 'worker-start'];
-    if (nonEmptyString(environment)) args.push('--environment', environment.trim());
+  // Full fidelity on Panel Quick Dispatch (Q3=B):
+  // dsh model/effort and chatEfforts (e.g. Claude ultracode) auto-append --surface chat
+  const explicitSurface = surface === 'chat' || surface === 'terminal' ? surface : null;
+  const requiresChatSurface = (agent === 'dsh' && Boolean(effectiveModel || effectiveEffort))
+    || (Boolean(effectiveEffort) && effortSurface === 'chat');
+  const resolvedSurface = requiresChatSurface ? 'chat' : explicitSurface;
+
+  if (normalizedIsolation === 'new-child') {
+    const args = ['worktree', 'create', '--environment', 'local', '--name', nonEmptyString(branchName) || `tar-${Date.now()}`];
+    if (nonEmptyString(workspacePath)) {
+      args.push('--parent-worktree', `path:${workspacePath.trim()}`);
+    }
     args.push('--agent', agent);
     if (effectiveModel) args.push('--model', effectiveModel);
     if (effectiveEffort) args.push('--effort', effectiveEffort);
-    if (worktreeMode === 'new-child') {
-      args.push('--worktree', 'new-child');
-      if (branchName) args.push('--name', branchName);
-    } else if (workspacePath) {
-      args.push('--worktree', `path:${workspacePath}`);
-    } else {
-      args.push('--worktree', 'current');
+    if (resolvedSurface) args.push('--surface', resolvedSurface);
+    if (prompt) args.push('--prompt', prompt);
+    args.push('--json');
+    return { command, args, mode: 'worktree', surface: resolvedSurface, warnings };
+  }
+
+  const args = ['agent', 'launch', '--environment', 'local'];
+  if (nonEmptyString(workspacePath)) {
+    args.push('--worktree', `path:${workspacePath.trim()}`);
+  }
+  args.push('--agent', agent);
+  if (effectiveModel) args.push('--model', effectiveModel);
+  if (effectiveEffort) args.push('--effort', effectiveEffort);
+  if (resolvedSurface) args.push('--surface', resolvedSurface);
+  if (prompt) args.push('--prompt', prompt);
+  if (focus !== false) args.push('--focus');
+  args.push('--json');
+  return { command, args, mode: 'launch', surface: resolvedSurface, warnings };
+}
+
+/**
+ * Pure command-template builder for Coordinator-executed `orca orchestration worker-start` (Path A).
+ * NEVER executed by the plugin process itself (ADR-0004 §1.1 / `session_caller_chat_not_declarable`).
+ */
+export function buildOrchestrationWorkerStartCommand({
+  agent,
+  model = null,
+  effort = null,
+  workspaceIsolation = 'current',
+  workspacePath = '',
+  branchName = '',
+  specFile = '',
+  taskId = '',
+  runId = '',
+  taskTitle = '',
+  dependsOn = [],
+  environment = 'local',
+  targetServer = '',
+  repoId = '',
+  cliCommand = null,
+} = {}) {
+  const command = nonEmptyString(cliCommand) || resolveOrcaCliCommand();
+  const effectiveModel = nonEmptyString(model) && model.trim() !== 'auto' ? model.trim() : null;
+  const effectiveEffort = effectiveModel && nonEmptyString(effort) && effort.trim() !== 'auto'
+    ? effort.trim()
+    : null;
+  const cleanServer = nonEmptyString(targetServer);
+  const args = ['orchestration', 'worker-start'];
+
+  if (cleanServer) {
+    args.push('--on', cleanServer);
+  } else if (nonEmptyString(environment)) {
+    args.push('--environment', environment.trim());
+  }
+
+  if (nonEmptyString(runId)) args.push('--run', runId.trim());
+  if (nonEmptyString(taskId)) args.push('--task', taskId.trim());
+
+  args.push('--agent', agent);
+  if (effectiveModel) args.push('--model', effectiveModel);
+  if (effectiveEffort) args.push('--effort', effectiveEffort);
+
+  // Paired-server forbids `--worktree current`
+  const effectiveIsolation = cleanServer && workspaceIsolation === 'current'
+    ? 'new-child'
+    : (workspaceIsolation === 'new-child' ? 'new-child' : 'current');
+
+  if (effectiveIsolation === 'new-child') {
+    args.push('--worktree', 'new-child');
+    if (cleanServer) {
+      args.push('--repo', nonEmptyString(repoId) ? `id:${repoId.trim()}` : 'id:<repoId>');
     }
-    if (nonEmptyString(fromHandle)) args.push('--from', fromHandle.trim());
+    if (nonEmptyString(branchName)) args.push('--name', branchName.trim());
+  } else if (nonEmptyString(workspacePath)) {
+    args.push('--worktree', `path:${workspacePath.trim()}`);
+  } else {
+    args.push('--worktree', 'current');
+  }
+
+  if (!nonEmptyString(taskId)) {
     if (nonEmptyString(taskTitle)) args.push('--task-title', taskTitle.trim());
     if (Array.isArray(dependsOn) && dependsOn.length > 0) {
       args.push('--deps', JSON.stringify(dependsOn.map((d) => (typeof d === 'string' ? d.trim() : d))));
     }
-    if (specFile) {
-      args.push('--spec-file', specFile);
-    } else if (prompt) {
-      args.push('--spec', prompt);
-    }
-    args.push('--json');
-    // worker-start takes no --surface: it follows the user's Chat | CLI setting for the agent
-    if (chatOnlyEffort) {
-      warnings.push('worker-start 不支持 --surface；该 effort 仅在 Chat 模式生效，若 Agent 的 Chat|CLI 偏好不是 Chat，effort 可能被忽略或导致回落。');
-    }
-    return { command, args, mode: 'supervised', warnings };
+    if (nonEmptyString(specFile)) args.push('--spec-file', specFile.trim());
   }
 
-  if (worktreeMode === 'new-child') {
-    const args = ['worktree', 'create', '--environment', 'local', '--name', branchName || `tar-${Date.now()}`];
-    if (workspacePath) {
-      args.push('--parent-worktree', `path:${workspacePath}`);
-    }
-    args.push('--agent', agent);
-    if (effectiveModel) args.push('--model', effectiveModel);
-    if (effectiveEffort) {
-      args.push('--effort', effectiveEffort);
-      if (chatOnlyEffort) args.push('--surface', 'chat');
-    }
-    if (prompt) args.push('--prompt', prompt);
-    args.push('--json');
-    return { command, args, mode: 'worktree', warnings };
-  }
-
-  const args = ['agent', 'launch', '--environment', 'local'];
-  if (workspacePath) {
-    args.push('--worktree', `path:${workspacePath}`);
-  }
-  args.push('--agent', agent);
-  if (effectiveModel) args.push('--model', effectiveModel);
-  if (effectiveEffort) {
-    args.push('--effort', effectiveEffort);
-    if (chatOnlyEffort) args.push('--surface', 'chat');
-  }
-  if (prompt) args.push('--prompt', prompt);
   args.push('--json');
-  return { command, args, mode: 'launch', warnings };
+  return { command, args, mode: 'orchestration-template', warnings: [] };
 }
 
-export const buildOrcaLaunchArgs = buildOrcaDispatchCommand;
+/**
+ * Pure command-template builder for Coordinator-executed `orca orchestration task-create`.
+ */
+export function buildOrchestrationTaskCreateCommand({
+  taskTitle = '',
+  specFile = '',
+  runId = '',
+  dependsOn = [],
+  environment = 'local',
+  targetServer = '',
+  cliCommand = null,
+} = {}) {
+  const command = nonEmptyString(cliCommand) || resolveOrcaCliCommand();
+  const args = ['orchestration', 'task-create'];
+  if (!nonEmptyString(targetServer) && nonEmptyString(environment)) {
+    args.push('--environment', environment.trim());
+  }
+  if (nonEmptyString(runId)) args.push('--run', runId.trim());
+  if (nonEmptyString(taskTitle)) args.push('--task-title', taskTitle.trim());
+  if (Array.isArray(dependsOn) && dependsOn.length > 0) {
+    args.push('--deps', JSON.stringify(dependsOn.map((d) => (typeof d === 'string' ? d.trim() : d))));
+  }
+  if (nonEmptyString(specFile)) args.push('--spec-file', specFile.trim());
+  args.push('--json');
+  return { command, args };
+}
+
+/**
+ * Pure command-template builder for Coordinator-executed `orca orchestration run-create`.
+ */
+export function buildOrchestrationRunCreateCommand({
+  objective = '',
+  environment = 'local',
+  cliCommand = null,
+} = {}) {
+  const command = nonEmptyString(cliCommand) || resolveOrcaCliCommand();
+  const args = ['orchestration', 'run-create'];
+  if (nonEmptyString(environment)) args.push('--environment', environment.trim());
+  if (nonEmptyString(objective)) args.push('--objective', objective.trim());
+  args.push('--json');
+  return { command, args };
+}
+
+/**
+ * Compatibility wrapper: builds Panel Quick Dispatch CLI args (or pure orchestration template when `supervised: true`).
+ * Note: `dispatchViaOrcaCli` strictly refuses `supervised: true` execution.
+ */
+export function buildOrcaDispatchCommand(options = {}) {
+  if (options?.supervised) {
+    return buildOrchestrationWorkerStartCommand({
+      ...options,
+      workspaceIsolation: options.workspaceIsolation || options.worktreeMode || 'current',
+    });
+  }
+  return buildOrcaQuickDispatchCommand(options);
+}
+
+export const buildOrcaLaunchArgs = buildOrcaQuickDispatchCommand;
 
 function firstNonEmpty(...values) {
   for (const value of values) {
@@ -164,7 +431,7 @@ function firstNonEmpty(...values) {
 }
 
 /**
- * Flatten an Orca CLI JSON body (agent launch / worktree create / worker-start receipt, with or without ok) into
+ * Flatten an Orca CLI JSON body (agent launch / worktree create receipt, with or without ok) into
  * the fields callers route on.
  */
 export function parseOrcaDispatchResult(parsed) {
@@ -195,11 +462,10 @@ export function parseOrcaDispatchResult(parsed) {
   const promptOutcome = firstNonEmpty(launch.prompt?.outcome, receipt.prompt?.outcome) || null;
   const promptDelivered = promptOutcome === null ? null : DELIVERED_PROMPT_OUTCOMES.has(promptOutcome);
   const promptWarning = promptOutcome !== null && !promptDelivered
-    ? `Prompt delivery not confirmed (outcome: ${promptOutcome}); the worker may still be live, do not start it again.`
+    ? `Prompt delivery not confirmed (outcome: ${promptOutcome}); the session may still be live, do not start it again.`
     : null;
 
   const terminalId = chatHandle || !handle ? null : handle;
-  // Orchestration verbs address a worker by its dispatch when it has no terminal
   const sessionHandle = chatHandle ? handle : (!terminalId && dispatchId ? dispatchId : null);
 
   return {
@@ -229,8 +495,8 @@ export function parseOrcaDispatchResult(parsed) {
 }
 
 /**
- * Decide whether a failed CLI dispatch may be retried through another path. Anything that may already have
- * started a worker is `uncertain` and never allows a blind fallback.
+ * Decide whether a failed CLI dispatch is pre-launch or uncertain. Anything that may already have
+ * started a session is `uncertain` and never allows an automatic retry or fallback.
  */
 export function classifyOrcaDispatchFailure({ err = null, parsed = null } = {}) {
   const errorCode = nonEmptyString(parsed?.error?.code);
@@ -255,7 +521,7 @@ export function classifyOrcaDispatchFailure({ err = null, parsed = null } = {}) 
   } else if (receipt.state === 'starting' || receipt.state === 'outcome_unknown') {
     errorClass = 'uncertain';
   } else if (receipt.state === 'failed') {
-    // The runtime reports a failed start; retry only when it left no terminal or workspace behind
+    // The runtime reports a failed start; only pre-launch when it left no terminal or workspace behind
     errorClass = receipt.hasResidualResources || receipt.hasLaunchHandle || Boolean(dispatchId) ? 'uncertain' : 'pre-launch';
   } else if (receipt.hasLaunchHandle || dispatchId) {
     errorClass = 'uncertain';
@@ -272,77 +538,137 @@ export function classifyOrcaDispatchFailure({ err = null, parsed = null } = {}) 
     errorClass,
     errorCode: errorCode || (spawnError ? err.code : null),
     uncertain: errorClass !== 'pre-launch',
-    fallbackAllowed: errorClass === 'pre-launch',
+    // v0.4 permanently removed Host API degraded fallback
+    fallbackAllowed: false,
     dispatchId,
   };
 }
 
+/**
+ * Panel-only local desktop Quick/Confirm Dispatch executor (ADR-0004 §3.3 & Q4=B).
+ * - Hard-refuses supervised orchestration execution (plugins must never call `worker-start`).
+ * - Hard-refuses non-local workspaces (`paired-server` / `ssh` / `wsl`).
+ * - Verifies target is a Git repository before running `orca worktree create` for `new-child`.
+ * - For `new-child`, focuses the created session via `focusTerminal` (Terminal) or `openWorkspace` (Chat).
+ * - Never falls back to Host API `agent.launch` / `workspace.create`, and preserves uncertain-failure protection.
+ */
 export async function dispatchViaOrcaCli({
-  dataDir,
   agent,
   model = null,
   effort = null,
+  workspaceIsolation = null,
   worktreeMode = 'current',
   workspacePath = '',
+  hostId = null,
+  workspaceKind = null,
   branchName = '',
   prompt = '',
   supervised = false,
-  environment = 'local',
-  fromHandle = '',
-  taskTitle = '',
-  dependsOn = [],
+  surface = null,
   effortSurface = null,
+  focus = true,
+  skipGitCheck = false,
+  focusTerminal = null,
+  openWorkspace = null,
   cliCommand = resolveOrcaCliCommand(),
   execFileImpl = execFileAsync,
   timeoutMs = DEFAULT_DISPATCH_TIMEOUT_MS,
 } = {}) {
-  let specFile = '';
-  if (supervised && dataDir) {
-    const tmpDir = path.join(dataDir, 'tmp');
-    await fs.mkdir(tmpDir, { recursive: true });
-    specFile = path.join(tmpDir, `spec-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.md`);
-    await fs.writeFile(specFile, prompt || '', 'utf8');
+  if (supervised) {
+    return {
+      via: 'orca-cli',
+      mode: 'supervised',
+      ok: false,
+      errorClass: 'pre-launch',
+      errorCode: 'SUPERVISED_DISPATCH_FORBIDDEN_IN_PLUGIN',
+      uncertain: false,
+      fallbackAllowed: false,
+      dispatchId: null,
+      terminalId: null,
+      workspaceId: null,
+      surfaceKind: null,
+      sessionHandle: null,
+      warnings: [],
+      error: '受监管 Orchestration Run（worker-start）禁止由插件进程代调（session_caller_chat_not_declarable）；请使用 tar_plan_team 生成规格文件后在 Coordinator Chat / Terminal 中亲自执行 orca orchestration 命令。',
+      raw: null,
+    };
   }
 
-  const built = buildOrcaDispatchCommand({
+  const envCap = await classifyEnvironmentCapability({
+    hostId,
+    kind: workspaceKind,
+    workspacePath,
+  });
+
+  if (envCap.hostKind !== 'local') {
+    return {
+      via: 'orca-cli',
+      mode: 'refused',
+      ok: false,
+      errorClass: 'pre-launch',
+      errorCode: 'REMOTE_HOST_DISPATCH_UNSUPPORTED',
+      uncertain: false,
+      fallbackAllowed: false,
+      dispatchId: null,
+      terminalId: null,
+      workspaceId: null,
+      surfaceKind: null,
+      sessionHandle: null,
+      warnings: [],
+      environmentCapability: envCap,
+      error: `非本机工作区（${envCap.hostKind}: ${envCap.hostId}）硬禁面板 Quick Dispatch（Q4=B）；请在本机 Coordinator 使用 tar_plan_team 配合 orca orchestration${envCap.hostKind === 'paired-server' ? ` --on ${envCap.serverName || envCap.hostId}` : ''} 编排。`,
+      raw: null,
+    };
+  }
+
+  const normalizedIsolation = (workspaceIsolation || worktreeMode) === 'new-child' ? 'new-child' : 'current';
+  if (normalizedIsolation === 'new-child' && nonEmptyString(workspacePath) && !skipGitCheck && !envCap.isGitRepo) {
+    return {
+      via: 'orca-cli',
+      mode: 'worktree',
+      ok: false,
+      errorClass: 'pre-launch',
+      errorCode: 'NOT_A_GIT_REPO',
+      uncertain: false,
+      fallbackAllowed: false,
+      dispatchId: null,
+      terminalId: null,
+      workspaceId: null,
+      surfaceKind: null,
+      sessionHandle: null,
+      warnings: [],
+      environmentCapability: envCap,
+      error: `目录 "${workspacePath}" 不是 Git 仓库，无法创建 new-child 子工作树；请改用 current 工作区启动。`,
+      raw: null,
+    };
+  }
+
+  const built = buildOrcaQuickDispatchCommand({
     agent,
     model,
     effort,
-    worktreeMode,
+    workspaceIsolation: normalizedIsolation,
     workspacePath,
     branchName,
     prompt,
-    supervised,
-    specFile,
-    environment,
-    fromHandle,
-    taskTitle,
-    dependsOn,
+    surface,
     effortSurface,
+    focus,
     cliCommand,
   });
-
-  const parseOutput = (stdout, stderr) => {
-    const streams = [stdout, stderr];
-    for (const stream of streams) {
-      const direct = safeJsonParse(stream);
-      if (direct) return direct;
-    }
-    return safeJsonParse(`${stdout || ''}\n${stderr || ''}`);
-  };
 
   try {
     const { stdout, stderr } = await execOrcaCliCommand(built.args, {
       command: built.command,
       execFileImpl,
-      cwd: workspacePath || undefined,
+      cwd: nonEmptyString(workspacePath) || undefined,
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
     });
-    const parsed = parseOutput(stdout, stderr);
+    const parsed = parseCliOutput(stdout, stderr);
     const fields = parseOrcaDispatchResult(parsed);
     // Exit 0 alone is not a success: the receipt must say ok:true, not report a failed start, and name
-    // at least one thing it created. Anything else is a failure, and whether a worker started stays unknown.
+    // at least one thing it created. Anything else is a failure, and whether a session started stays unknown.
     if (!fields.ok || fields.state === 'failed' || !fields.hasLaunchHandle) {
       throw Object.assign(
         new Error(
@@ -353,11 +679,26 @@ export async function dispatchViaOrcaCli({
         { stdout, stderr },
       );
     }
+
+    let focusHint = null;
+    if (normalizedIsolation === 'new-child' && focus !== false) {
+      if (fields.terminalId && typeof focusTerminal === 'function') {
+        await Promise.resolve(focusTerminal({ terminalId: fields.terminalId })).catch(() => {});
+      } else if (fields.workspaceId && typeof openWorkspace === 'function') {
+        await Promise.resolve(openWorkspace({ workspaceId: fields.workspaceId })).catch(() => {});
+        if (!fields.terminalId) {
+          focusHint = '已切换到新子工作区；Orca Host API 1.10 暂不支持直接聚焦纯 Chat 窗格。';
+        }
+      }
+    }
+
     return {
       via: 'orca-cli',
       mode: built.mode,
       command: built.command,
+      surface: built.surface,
       warnings: built.warnings,
+      focusHint,
       ...fields,
       ok: true,
       fallbackAllowed: false,
@@ -365,7 +706,7 @@ export async function dispatchViaOrcaCli({
       raw: parsed?.result || parsed || null,
     };
   } catch (err) {
-    const parsed = parseOutput(err?.stdout, err?.stderr);
+    const parsed = parseCliOutput(err?.stdout, err?.stderr);
     let classification;
     try {
       classification = classifyOrcaDispatchFailure({ err, parsed });
@@ -377,7 +718,6 @@ export async function dispatchViaOrcaCli({
       || classification.warning
       || (typeof err?.message === 'string' && err.message.trim())
       || String(err);
-    // Without a JSON error the only account of the failure is what the CLI printed
     const printed = nonEmptyString(err?.stderr) || nonEmptyString(err?.stdout);
     const error = printed && !printed.includes(message)
       ? `${message}: ${printed.slice(0, 500)}`
@@ -386,15 +726,192 @@ export async function dispatchViaOrcaCli({
       via: 'orca-cli',
       mode: built.mode,
       command: built.command,
+      surface: built.surface,
       warnings: built.warnings,
       ...classification,
       ok: false,
       error,
       raw: parsed || null,
     };
-  } finally {
-    if (specFile) {
-      await fs.rm(specFile, { force: true }).catch(() => {});
-    }
   }
 }
+
+// ---------------------------------------------------------------------------
+// Read-only `orca orchestration` query helpers (shared by tar_status & T4 SkillLens)
+// Strictly read-only: NEVER calls run-create, task-create, worker-start, send, ask, reply, or check.
+// ---------------------------------------------------------------------------
+
+async function runReadOnlyOrchestrationCli(
+  args,
+  {
+    cliCommand = resolveOrcaCliCommand(),
+    execFileImpl = execFileAsync,
+    timeoutMs = DEFAULT_ORCHESTRATION_QUERY_TIMEOUT_MS,
+    workspacePath = '',
+    expectJson = true,
+  } = {},
+) {
+  try {
+    const { stdout, stderr } = await execOrcaCliCommand(args, {
+      command: cliCommand,
+      execFileImpl,
+      cwd: nonEmptyString(workspacePath) || undefined,
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    if (!expectJson) {
+      return { ok: true, text: String(stdout || ''), raw: stdout };
+    }
+    const parsed = parseCliOutput(stdout, stderr);
+    if (!parsed || parsed.ok === false) {
+      return {
+        ok: false,
+        code: nonEmptyString(parsed?.error?.code) || 'ORCHESTRATION_QUERY_FAILED',
+        error: nonEmptyString(parsed?.error?.message) || 'Orca orchestration query returned ok:false',
+        data: parsed,
+      };
+    }
+    return { ok: true, data: parsed.result ?? parsed, raw: parsed };
+  } catch (err) {
+    const parsed = parseCliOutput(err?.stdout, err?.stderr);
+    return {
+      ok: false,
+      code: nonEmptyString(parsed?.error?.code) || (typeof err?.code === 'string' ? err.code : 'ORCHESTRATION_QUERY_ERROR'),
+      error: nonEmptyString(parsed?.error?.message) || (err instanceof Error ? err.message : String(err)),
+      data: parsed,
+    };
+  }
+}
+
+/**
+ * Read-only query: `orca orchestration run-list --json`.
+ */
+export async function listRuns({
+  environment = '',
+  workspacePath = '',
+  limit = null,
+  cliCommand = resolveOrcaCliCommand(),
+  execFileImpl = execFileAsync,
+  timeoutMs = DEFAULT_ORCHESTRATION_QUERY_TIMEOUT_MS,
+} = {}) {
+  const args = ['orchestration', 'run-list'];
+  if (nonEmptyString(environment)) args.push('--environment', environment.trim());
+  if (Number.isInteger(limit) && limit > 0) args.push('--limit', String(limit));
+  args.push('--json');
+  const res = await runReadOnlyOrchestrationCli(args, { cliCommand, execFileImpl, timeoutMs, workspacePath });
+  if (!res.ok) return { ok: false, runs: [], code: res.code, error: res.error };
+  const runs = Array.isArray(res.data?.runs)
+    ? res.data.runs
+    : (Array.isArray(res.data) ? res.data : []);
+  return { ok: true, runs, raw: res.data };
+}
+
+/**
+ * Read-only query: `orca orchestration worker-list --json`.
+ */
+export async function listWorkers({
+  runId = '',
+  environment = '',
+  workspacePath = '',
+  limit = null,
+  cliCommand = resolveOrcaCliCommand(),
+  execFileImpl = execFileAsync,
+  timeoutMs = DEFAULT_ORCHESTRATION_QUERY_TIMEOUT_MS,
+} = {}) {
+  const args = ['orchestration', 'worker-list'];
+  if (nonEmptyString(runId)) args.push('--run', runId.trim());
+  if (nonEmptyString(environment)) args.push('--environment', environment.trim());
+  if (Number.isInteger(limit) && limit > 0) args.push('--limit', String(limit));
+  args.push('--json');
+  const res = await runReadOnlyOrchestrationCli(args, { cliCommand, execFileImpl, timeoutMs, workspacePath });
+  if (!res.ok) return { ok: false, workers: [], code: res.code, error: res.error };
+  const workers = Array.isArray(res.data?.workers)
+    ? res.data.workers
+    : (Array.isArray(res.data?.dispatches)
+        ? res.data.dispatches
+        : (Array.isArray(res.data) ? res.data : []));
+  return { ok: true, workers, raw: res.data };
+}
+
+/**
+ * Read-only query: `orca orchestration worker-read --dispatch <id> [--cursor <c>] [--limit <n>] --json`.
+ */
+export async function readWorker({
+  dispatchId = '',
+  cursor = '',
+  limit = null,
+  environment = '',
+  workspacePath = '',
+  cliCommand = resolveOrcaCliCommand(),
+  execFileImpl = execFileAsync,
+  timeoutMs = DEFAULT_ORCHESTRATION_QUERY_TIMEOUT_MS,
+} = {}) {
+  const cleanDispatch = nonEmptyString(dispatchId);
+  if (!cleanDispatch) {
+    return { ok: false, code: 'INVALID_ARGUMENT', error: 'dispatchId is required', entries: [], nextCursor: null };
+  }
+  const args = ['orchestration', 'worker-read', '--dispatch', cleanDispatch];
+  if (nonEmptyString(cursor)) args.push('--cursor', cursor.trim());
+  if (Number.isInteger(limit) && limit > 0) args.push('--limit', String(limit));
+  if (nonEmptyString(environment)) args.push('--environment', environment.trim());
+  args.push('--json');
+  const res = await runReadOnlyOrchestrationCli(args, { cliCommand, execFileImpl, timeoutMs, workspacePath });
+  if (!res.ok) {
+    return { ok: false, code: res.code, error: res.error, entries: [], nextCursor: null };
+  }
+  const entries = Array.isArray(res.data?.entries)
+    ? res.data.entries
+    : (Array.isArray(res.data?.messages)
+        ? res.data.messages
+        : (Array.isArray(res.data?.events) ? res.data.events : []));
+  const nextCursor = firstNonEmpty(
+    res.data?.nextCursor,
+    res.data?.cursor,
+    typeof res.data?.next_cursor === 'string' ? res.data.next_cursor : null,
+  );
+  return { ok: true, entries, nextCursor, data: res.data };
+}
+
+/**
+ * Read-only query: `orca orchestration brief --dispatch <id>` (or `--task <id>`).
+ */
+export async function getBrief({
+  dispatchId = '',
+  taskId = '',
+  environment = '',
+  workspacePath = '',
+  cliCommand = resolveOrcaCliCommand(),
+  execFileImpl = execFileAsync,
+  timeoutMs = DEFAULT_ORCHESTRATION_QUERY_TIMEOUT_MS,
+} = {}) {
+  const cleanDispatch = nonEmptyString(dispatchId);
+  const cleanTask = nonEmptyString(taskId);
+  if (!cleanDispatch && !cleanTask) {
+    return { ok: false, code: 'INVALID_ARGUMENT', error: 'dispatchId or taskId is required', brief: '' };
+  }
+  const args = ['orchestration', 'brief'];
+  if (cleanDispatch) args.push('--dispatch', cleanDispatch);
+  else args.push('--task', cleanTask);
+  if (nonEmptyString(environment)) args.push('--environment', environment.trim());
+
+  const res = await runReadOnlyOrchestrationCli(args, {
+    cliCommand,
+    execFileImpl,
+    timeoutMs,
+    workspacePath,
+    expectJson: false,
+  });
+  if (!res.ok) return { ok: false, code: res.code, error: res.error, brief: '' };
+  const parsed = safeJsonParse(res.text);
+  const briefText = typeof parsed?.result?.brief === 'string'
+    ? parsed.result.brief
+    : (typeof parsed?.result?.spec === 'string'
+        ? parsed.result.spec
+        : (typeof parsed?.brief === 'string' ? parsed.brief : res.text));
+  return { ok: true, brief: briefText, raw: parsed || res.text };
+}
+
+export const listOrchestrationRuns = listRuns;
+export const listOrchestrationWorkers = listWorkers;
+export const readOrchestrationWorker = readWorker;
+export const getOrchestrationBrief = getBrief;

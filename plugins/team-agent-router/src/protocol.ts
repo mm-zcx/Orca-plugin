@@ -12,6 +12,33 @@ export type OrcaModelInfo = {
   isDefault: boolean
   defaultEffort: string | null
   efforts: Array<{ value: string; label: string }>
+  chatEfforts?: Array<{ value: string; label: string }>
+  effortsKnown?: boolean
+}
+
+export type HostKind = 'local' | 'paired-server' | 'ssh' | 'wsl'
+
+export type EnvironmentCapability = {
+  hostKind: HostKind
+  hostId: string
+  serverName?: string | null
+  workspacePath: string | null
+  isGitRepo: boolean
+  quickDispatchAllowed: boolean
+  canScanLocalManifest: boolean
+  canScanLocalL3Prompts: boolean
+  manifestUnavailableReason: string | null
+  degradedCapabilities: string[]
+  prohibitedClaims: string[]
+}
+
+export type FidelityAdjustment = {
+  taskId?: string
+  field: string
+  requested: string
+  effective: string
+  reason: string
+  actionHint: string
 }
 
 export type OrcaAgentInfo = {
@@ -112,6 +139,7 @@ export type FocusedWorkspaceInfo = {
   workspaceId: string | null
   projectId: string | null
   hostId: string | null
+  kind?: string | null
   name: string
   branch: string | null
   path: string
@@ -245,6 +273,7 @@ export type RouterStatusSnapshot = {
   dataDir: string
   ipcPort: number | null
   focusedWorkspace: FocusedWorkspaceInfo | null
+  environmentCapability?: EnvironmentCapability
   defaultWorkspaceIsolation: WorkspaceIsolation
   migrationState?: MigrationState | null
   catalogSummary: {
@@ -252,12 +281,29 @@ export type RouterStatusSnapshot = {
     divisions: DivisionSummary[]
     sourceCount: number
   }
+  skillProjection?: {
+    status: string
+    readyCount: number
+    totalBundledCount: number
+    issueCount: number
+    installedAgents: string[]
+    retiredSkillCount: number
+    dshShadowedCount: number
+  }
+  orchestration?: {
+    runsOk: boolean
+    workersOk: boolean
+    runCount: number
+    workerCount: number
+    runs: unknown[]
+    workers: unknown[]
+  }
   routing: RouterConfigData['routing']
   agentCatalog?: OrcaAgentCatalog
   manifestCacheSize: number
   recentStats: Record<string, unknown>
   liveAgents: LiveAgentInfo[]
-  dispatches: TrackedDispatch[]
+  dispatches?: TrackedDispatch[]
   skilloptSummary: {
     stagedCount: number
     adoptedCount: number
@@ -265,6 +311,7 @@ export type RouterStatusSnapshot = {
     regressionAlerts: RegressionAlert[]
     modelMismatchSuggestions: ModelMismatchSuggestion[]
     lastHarvestAt: string | null
+    coverageReport?: Record<string, unknown> | null
   }
 }
 
@@ -329,12 +376,15 @@ declare module 'orca' {
     }
     'router.dispatch': {
       input: {
-        agentKey: string
+        roleKey?: string
+        agentKey?: string
+        taskTitle?: string
         taskDescription: string
         track?: TrackKey
         agent?: string
         model?: string
         effort?: string
+        surface?: 'chat' | 'terminal'
         worktreeMode?: WorktreeMode
         workspaceIsolation?: WorkspaceIsolation
         supervised?: boolean
@@ -343,6 +393,7 @@ declare module 'orca' {
       output: {
         ok: boolean
         dispatch?: DispatchRecord
+        fidelityAdjustments?: FidelityAdjustment[]
         resolved?: {
           member?: MemberSummary
           route?: {
@@ -352,11 +403,37 @@ declare module 'orca' {
             effort?: string
             effectiveCliModel?: string
             effectiveCliEffort?: string
+            workspaceIsolation?: WorkspaceIsolation
             worktreeMode?: WorktreeMode
             availabilityWarning?: string | null
           }
           workspaceManifest?: WorkspaceManifestSummary | null
         }
+        code?: string
+        error?: string
+        uncertain?: boolean
+      }
+    }
+    'router.quickDispatch': {
+      input: {
+        roleKey?: string
+        agentKey?: string
+        taskTitle?: string
+        taskDescription: string
+        track?: TrackKey
+        agent?: string
+        model?: string
+        effort?: string
+        surface?: 'chat' | 'terminal'
+        workspaceIsolation?: WorkspaceIsolation
+        worktreeMode?: WorktreeMode
+        files?: string[]
+      }
+      output: {
+        ok: boolean
+        dispatch?: DispatchRecord
+        fidelityAdjustments?: FidelityAdjustment[]
+        resolved?: Record<string, unknown>
         code?: string
         error?: string
         uncertain?: boolean
@@ -399,7 +476,7 @@ declare module 'orca' {
     }
     'router.skillopt': {
       input: {
-        action: 'harvest' | 'list_proposals' | 'get_proposal' | 'stage_proposal' | 'reject_proposal'
+        action: 'harvest' | 'list' | 'list_proposals' | 'get' | 'get_proposal' | 'stage_proposal' | 'reject' | 'reject_proposal' | 'check_drift'
         windowDays?: number
         minTriggers?: number
         maxTargets?: number
@@ -417,13 +494,10 @@ declare module 'orca' {
         availableSuccessCount?: number
         proposalKind?: 'refinement' | 'incubation'
         sourcePath?: string
+        targetPath?: string
         notes?: string
       }
       output: Record<string, unknown>
-    }
-    'router.skilloptApprovalToken': {
-      input: { proposalId: string; action: 'adopt' | 'rollback' }
-      output: { ok: boolean; token?: string; expiresAt?: number; error?: string }
     }
     'router.skilloptApply': {
       input: {
@@ -438,6 +512,10 @@ declare module 'orca' {
     'router.dismissMigrationNotice': {
       input: Record<string, never>
       output: { ok: boolean; migrationState: MigrationState }
+    }
+    'router.focusSession': {
+      input: { terminalId?: string | null; workspaceId?: string | null }
+      output: { ok: boolean; focused: boolean; mode?: 'terminal' | 'workspace'; hint?: string; error?: string }
     }
     'router.focusTerminal': {
       input: { terminalId: string }

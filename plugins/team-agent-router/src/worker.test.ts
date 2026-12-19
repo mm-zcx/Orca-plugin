@@ -5,7 +5,7 @@ import path from 'node:path'
 import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
 import type { MockHost, TestWorker } from 'orca/testing'
 import type { JsonValue } from 'orca/worker'
-import { SPEC_FILE_PLACEHOLDER, buildOrcaDispatchSpec, shellQuoteArg } from './core/brief-builder.js'
+import { buildPlanSpecFile, buildTaskOrchestrationCommands, shellQuoteArg } from './core/brief-builder.js'
 import { loadConfig } from './core/config.js'
 import { createIpcServer, getDataDirPointerPath, getDiscoveryFilePath, resolveEndpointDir } from './core/ipc-server.js'
 import {
@@ -17,7 +17,7 @@ import {
   runV04Migration,
 } from './core/migration.js'
 import { resolveOrcaCliCommand, suggestDefaultTracksFromCatalog } from './core/orca-catalog.js'
-import { buildOrcaDispatchCommand, buildOrcaLaunchArgs } from './core/orca-dispatcher.js'
+import { buildOrcaDispatchCommand, buildOrcaLaunchArgs, buildOrchestrationWorkerStartCommand } from './core/orca-dispatcher.js'
 import { createPromptRegistry } from './core/prompt-registry.js'
 import { createRouterService } from './core/router-service.js'
 import { evaluateProposalGates, generateUnifiedDiff } from './core/skillopt/gate-evaluator.js'
@@ -203,7 +203,7 @@ async function ipcCall(endpointDir: string, tool: string, args: Json): Promise<I
 
 async function withApp(ctx: TestDir, options: AppOptions, fn: (app: App) => Promise<void>): Promise<void> {
   const workspacePath = path.join(ctx.root, 'demo-repo')
-  await fs.mkdir(workspacePath, { recursive: true })
+  await fs.mkdir(path.join(workspacePath, '.git'), { recursive: true })
   const host = mockHost({
     settings: options.settings,
     results: {
@@ -568,6 +568,7 @@ type DispatchCommandOptions = {
   agent: string
   model?: string | null
   effort?: string | null
+  workspaceIsolation?: WorktreeMode
   worktreeMode?: WorktreeMode
   workspacePath?: string
   branchName?: string
@@ -575,7 +576,6 @@ type DispatchCommandOptions = {
   supervised?: boolean
   specFile?: string
   environment?: string
-  fromHandle?: string
   taskTitle?: string
   dependsOn?: string[]
   effortSurface?: string | null
@@ -584,16 +584,7 @@ type DispatchCommandOptions = {
 type DispatchCommand = { command: string; args: string[]; mode: string; warnings: string[] }
 const buildDispatchCommand = buildOrcaDispatchCommand as unknown as (options?: DispatchCommandOptions) => DispatchCommand
 const buildLaunchArgs = buildOrcaLaunchArgs as unknown as (options?: DispatchCommandOptions) => DispatchCommand
-// brief-builder.js is untyped for the same reason
-const buildDispatchSpec = buildOrcaDispatchSpec as unknown as (options: {
-  member: { key: string; name?: string }
-  orcaAgent: string
-  model: string
-  effort: string
-  worktreeMode: WorktreeMode
-  taskDescription?: string
-  cliCommand: string
-}) => { supervisedCommandHint: string; supervisedCommandNotes: string[] }
+const buildWorkerStartTemplate = buildOrchestrationWorkerStartCommand as unknown as (options?: DispatchCommandOptions) => DispatchCommand
 
 test('zero-config catalog discovery derives (agent, model, effort, worktreeMode) tracks and builds CLI args', () => {
   const tracks = suggestDefaultTracksFromCatalog(MOCK_CATALOG)
@@ -608,26 +599,27 @@ test('zero-config catalog discovery derives (agent, model, effort, worktreeMode)
   assert.equal(tracks.execution.effort, 'low')
   assert.equal(tracks.execution.worktreeMode, 'new-child')
 
-  // --effort is omitted when --model is 'auto', preserved when model is explicit
+  // --effort is omitted when --model is 'auto', preserved when model is explicit; Quick Dispatch adds --focus
   const noModelArgs = buildLaunchArgs({ agent: 'claude', model: 'auto', effort: 'high', prompt: 'hi' })
   assert.ok(!noModelArgs.args.includes('--effort'))
+  assert.ok(noModelArgs.args.includes('--focus'))
 
   const dshArgs = buildLaunchArgs({ agent: 'dsh', model: 'deepseek-v4-flash', effort: 'high', prompt: 'hi' })
   assert.ok(dshArgs.args.includes('--model'))
   assert.ok(dshArgs.args.includes('--effort'))
   assert.ok(dshArgs.args.includes('--surface'))
   assert.ok(dshArgs.args.includes('chat'))
+  assert.ok(dshArgs.args.includes('--focus'))
 
-  const supArgs = buildLaunchArgs({
+  const supArgs = buildWorkerStartTemplate({
     agent: 'claude',
     model: 'glm-5.4[1m]',
     effort: 'xhigh',
-    worktreeMode: 'new-child',
+    workspaceIsolation: 'new-child',
     branchName: 'tar-arch',
-    supervised: true,
     specFile: '/tmp/spec.md',
   })
-  assert.equal(supArgs.mode, 'supervised')
+  assert.equal(supArgs.mode, 'orchestration-template')
   assert.equal(supArgs.args[0], 'orchestration')
   assert.equal(supArgs.args[1], 'worker-start')
   assert.ok(supArgs.args.includes('--spec-file'))
@@ -664,19 +656,19 @@ test('router-service auto-initializes 3 tracks from probe and plans dynamic DAG 
       },
     })
 
-    const batch = await service.resolveMember({
+    const batch = await service.planTeam({
       workspace: ctx.root,
       tasks: [
         {
           id: 't1',
-          agentKey: 'builtin/architect',
+          roleKey: 'builtin/architect',
           taskDescription: '评估路由架构',
           files: ['src/core/routing.js'],
           enableWriteTools: false,
         },
         {
           id: 't2',
-          agentKey: 'builtin/implementer',
+          roleKey: 'builtin/implementer',
           taskDescription: '修改路由模块',
           files: ['src/core/routing.js'],
           enableWriteTools: true,
@@ -684,7 +676,7 @@ test('router-service auto-initializes 3 tracks from probe and plans dynamic DAG 
         },
         {
           id: 't3',
-          agentKey: 'builtin/tester',
+          roleKey: 'builtin/tester',
           taskDescription: '补充边界测试',
           files: ['src/core/routing.js'],
           enableWriteTools: true,
@@ -693,20 +685,19 @@ test('router-service auto-initializes 3 tracks from probe and plans dynamic DAG 
       ],
     })
     assert.equal(batch.ok, true)
-    // The JS service returns one wide union; read the success shape after asserting ok
-    const { waves, tasks, writeConflicts } = batch as {
+    const { waves, tasks, writeConflictMatrix } = batch as {
       waves: unknown[]
-      tasks: Array<{ route: { model?: string; effort?: string } }>
-      writeConflicts: Array<{ backends?: string[] }>
+      tasks: Array<{ routing: { model?: string; effort?: string } }>
+      writeConflictMatrix: Array<{ backends?: string[] }>
     }
 
     assert.equal(waves.length, 2)
-    assert.equal(tasks[0].route.model, 'glm-5.4[1m]')
-    assert.equal(tasks[0].route.effort, 'xhigh')
-    assert.equal(tasks[1].route.model, 'glm-5.3-flash[1m]')
-    assert.equal(tasks[1].route.effort, 'low')
-    assert.ok(writeConflicts.length >= 1)
-    assert.deepEqual(writeConflicts[0].backends, ['claude', 'claude'])
+    assert.equal(tasks[0].routing.model, 'glm-5.4[1m]')
+    assert.equal(tasks[0].routing.effort, 'xhigh')
+    assert.equal(tasks[1].routing.model, 'glm-5.3-flash[1m]')
+    assert.equal(tasks[1].routing.effort, 'low')
+    assert.ok(writeConflictMatrix.length >= 1)
+    assert.deepEqual(writeConflictMatrix[0].backends, ['claude', 'claude'])
   })
 })
 
@@ -756,7 +747,7 @@ test('SkillLens $0 harvest, 3-dim AB/BA Gate 3 staging, Tier overlay adopt, and 
   })
 })
 
-test('mcp-server.mjs exposes tar_* tools (without tar_session_mode) including tar_config discover via Worker IPC', async () => {
+test('mcp-server.mjs exposes exactly 6 v0.4 tar_* tools including tar_plan_team and tar_config discover via Worker IPC', async () => {
   await withTempDir(async (ctx) => {
     const service = makeService(ctx)
     const ipcOptions = {
@@ -773,8 +764,10 @@ test('mcp-server.mjs exposes tar_* tools (without tar_session_mode) including ta
         const init = await mcp.send('initialize', { protocolVersion: '2025-06-18' })
         assert.equal(init.result?.protocolVersion, '2025-06-18')
         const tools = (await mcp.send('tools/list')).result?.tools ?? []
-        assert.equal(tools.length, 8)
-        assert.equal(tools.some((t) => t.name === 'tar_session_mode'), false)
+        assert.deepEqual(
+          tools.map((t) => t.name),
+          ['tar_catalog_search', 'tar_plan_team', 'tar_prompt_manage', 'tar_config', 'tar_status', 'tar_skillopt'],
+        )
 
         const search = await mcp.callTool('tar_catalog_search', { query: '架构' })
         assert.equal(search.data.ok, true)
@@ -846,7 +839,7 @@ describe('P0 · MCP endpoint decoupling and discovery file safety', () => {
         // As Orca launches it: the copy in the endpoint dir, finding the worker through its own dir
         const mcp = await startMcpClient(path.join(endpointDir, 'mcp-server.mjs'), endpointDir)
         try {
-          assert.equal((await mcp.send('tools/list')).result?.tools?.length, 8)
+          assert.equal((await mcp.send('tools/list')).result?.tools?.length, 6)
           const statusTool = await mcp.callTool('tar_status')
           assert.equal(statusTool.message.result?.isError, false)
           assert.equal(statusTool.data.ok, true)
@@ -939,53 +932,58 @@ describe('P1 · CLI resolution, brief quoting and workspace manifest', () => {
     assert.equal(resolveOrcaCliCommand({ env: {}, platform: 'darwin' }), 'orca')
   })
 
-  test('shellQuoteArg and the supervised command hint keep bracketed and JSON model ids intact and name the spec file as a path', () => {
+  test('shellQuoteArg and orchestration command templates keep bracketed and JSON model ids intact and reference materialized spec files', () => {
     assert.equal(shellQuoteArg('glm-5.4[1m]'), `'glm-5.4[1m]'`)
     assert.equal(shellQuoteArg('["deepseek-official","deepseek-v4-flash"]'), `'["deepseek-official","deepseek-v4-flash"]'`)
     assert.equal(shellQuoteArg("it's"), `'it'\\''s'`)
     assert.equal(shellQuoteArg('plain-arg_1.2/x:y=a,b@c+d-e'), 'plain-arg_1.2/x:y=a,b@c+d-e')
 
-    const spec = buildDispatchSpec({
-      member: { key: 'custom/worker', name: 'Worker' },
-      orcaAgent: 'dsh',
-      model: '["deepseek-official","deepseek-v4-flash"]',
-      effort: 'high',
-      worktreeMode: 'current',
+    const spec = buildPlanSpecFile({
+      planId: 'plan_1766147000000_abc123',
+      planTaskId: 't1',
+      member: { key: 'builtin/reviewer', name: 'Code Reviewer' },
+      taskTitle: '评审认证边界',
       taskDescription: '实现功能',
-      cliCommand: 'orca',
+      plannedAgent: 'claude',
+      plannedModel: 'glm-5.4[1m]',
+      plannedEffort: 'xhigh',
+      isolation: 'current',
+      writeTools: false,
     })
-    assert.equal(
-      spec.supervisedCommandHint,
-      `orca orchestration worker-start --environment local --agent dsh --model '["deepseek-official","deepseek-v4-flash"]' --effort high --worktree current --spec-file ./task-spec.md --json`,
-    )
-    assert.equal(SPEC_FILE_PLACEHOLDER, './task-spec.md')
-    // The full brief goes into a file: the hint never carries it inline, where a shell could redirect it
-    assert.ok(!spec.supervisedCommandHint.includes('<spec-file>'))
-    assert.ok(!spec.supervisedCommandHint.includes('--spec '))
-    assert.ok(!spec.supervisedCommandHint.includes('实现功能'))
-    assert.ok(spec.supervisedCommandNotes[0].includes(SPEC_FILE_PLACEHOLDER))
+    assert.equal(spec.titleLine, '# [Code Reviewer] 评审认证边界')
+    assert.ok(!spec.markdown.includes('领队'))
+    assert.ok(!spec.markdown.includes('tar_dispatch'))
 
-    assert.equal(
-      buildDispatchSpec({ member: { key: 'custom/worker' }, orcaAgent: 'claude', model: 'glm-5.4[1m]', effort: 'xhigh', worktreeMode: 'current', cliCommand: 'orca' }).supervisedCommandHint,
-      `orca orchestration worker-start --environment local --agent claude --model 'glm-5.4[1m]' --effort xhigh --worktree current --spec-file ./task-spec.md --json`,
-    )
-  })
-
-  test('buildOrcaDispatchCommand passes --from, --task-title, --deps and --environment to worker-start', () => {
-    const supervised = buildDispatchCommand({
+    const cmds = buildTaskOrchestrationCommands({
+      planTaskId: 't1',
+      taskTitle: spec.taskTitle,
+      specFilePath: '/tmp/plans/plan_1/t1.md',
       agent: 'claude',
       model: 'glm-5.4[1m]',
       effort: 'xhigh',
-      worktreeMode: 'current',
-      supervised: true,
-      specFile: './task-spec.md',
+      isolation: 'current',
+      cliCommand: 'orca',
+    })
+    assert.equal(
+      cmds.workerStartStandalone,
+      `orca orchestration worker-start --environment local --agent claude --model 'glm-5.4[1m]' --effort xhigh --worktree current --task-title '[Code Reviewer] 评审认证边界' --spec-file /tmp/plans/plan_1/t1.md --json`,
+    )
+    assert.ok(!String(cmds.workerStartStandalone).includes('--spec '))
+  })
+
+  test('buildOrchestrationWorkerStartCommand and buildOrcaDispatchCommand produce v0.4 templates and local --focus launches', () => {
+    const supervised = buildWorkerStartTemplate({
+      agent: 'claude',
+      model: 'glm-5.4[1m]',
+      effort: 'xhigh',
+      workspaceIsolation: 'current',
+      specFile: '/tmp/plans/p1/t1.md',
       environment: 'local',
-      fromHandle: 'orca_session_id:lead-1',
       taskTitle: '实现功能',
       dependsOn: ['t0', ' t1 '],
       cliCommand: 'orca',
     })
-    assert.equal(supervised.mode, 'supervised')
+    assert.equal(supervised.mode, 'orchestration-template')
     assert.deepEqual(supervised.args, [
       'orchestration', 'worker-start',
       '--environment', 'local',
@@ -993,19 +991,17 @@ describe('P1 · CLI resolution, brief quoting and workspace manifest', () => {
       '--model', 'glm-5.4[1m]',
       '--effort', 'xhigh',
       '--worktree', 'current',
-      '--from', 'orca_session_id:lead-1',
       '--task-title', '实现功能',
       '--deps', '["t0","t1"]',
-      '--spec-file', './task-spec.md',
+      '--spec-file', '/tmp/plans/p1/t1.md',
       '--json',
     ])
 
-    const isolated = buildDispatchCommand({
+    const isolated = buildWorkerStartTemplate({
       agent: 'claude',
-      worktreeMode: 'new-child',
+      workspaceIsolation: 'new-child',
       branchName: 'tar-impl-abc12',
-      supervised: true,
-      specFile: './task-spec.md',
+      specFile: '/tmp/plans/p1/t2.md',
       cliCommand: 'orca',
     })
     assert.deepEqual(isolated.args, [
@@ -1014,23 +1010,20 @@ describe('P1 · CLI resolution, brief quoting and workspace manifest', () => {
       '--agent', 'claude',
       '--worktree', 'new-child',
       '--name', 'tar-impl-abc12',
-      '--spec-file', './task-spec.md',
+      '--spec-file', '/tmp/plans/p1/t2.md',
       '--json',
     ])
 
-    // Only the supervised verb understands these; a plain launch carries the brief as --prompt
+    // Local Panel Quick Dispatch carries --prompt and --focus
     const launch = buildDispatchCommand({
       agent: 'claude',
-      worktreeMode: 'current',
+      workspaceIsolation: 'current',
       workspacePath: '/repo',
       prompt: 'hi',
-      fromHandle: 'orca_session_id:lead-1',
-      taskTitle: '实现功能',
-      dependsOn: ['t0'],
       cliCommand: 'orca',
     })
     assert.equal(launch.mode, 'launch')
-    assert.deepEqual(launch.args, ['agent', 'launch', '--environment', 'local', '--worktree', 'path:/repo', '--agent', 'claude', '--prompt', 'hi', '--json'])
+    assert.deepEqual(launch.args, ['agent', 'launch', '--environment', 'local', '--worktree', 'path:/repo', '--agent', 'claude', '--prompt', 'hi', '--focus', '--json'])
   })
 
   test('workspace-manifest skips .orca/ and .git/ and reports whether its files were verified, scanned, disabled or unavailable', async () => {
@@ -1071,13 +1064,13 @@ describe('P1 · CLI resolution, brief quoting and workspace manifest', () => {
       assert.equal(missing.sourceKind, 'unavailable')
       assert.deepEqual(missing.files, [])
 
-      // tar_resolve_member surfaces the same source to the caller
-      const resolved = await makeService(ctx).resolveMember({
+      // tar_plan_team surfaces the same source to the caller
+      const planned = await makeService(ctx).planTeam({
         workspace: ws,
-        tasks: [{ id: 't1', agentKey: 'builtin/reviewer', taskDescription: '审查', files: ['src/a.js'], enableWriteTools: false }],
+        tasks: [{ id: 't1', roleKey: 'builtin/reviewer', taskDescription: '审查', files: ['src/a.js'], enableWriteTools: false }],
       })
-      assert.equal(resolved.ok, true)
-      assert.equal((resolved as { tasks?: Array<{ workspaceManifest?: { source?: string } | null }> }).tasks?.[0]?.workspaceManifest?.source, 'exact-files')
+      assert.equal(planned.ok, true)
+      assert.equal((planned as { tasks?: Array<{ workspaceManifest?: { source?: string } | null }> }).tasks?.[0]?.workspaceManifest?.source, 'exact-files')
     })
   })
 })
@@ -1110,7 +1103,7 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           assert.equal((await cli.calls()).length, 1)
 
           await settle()
-          const events = (await app.tarEvents()).filter((e) => e.event === 'dispatch_failed')
+          const events = (await app.tarEvents()).filter((e) => e.event === 'quick_dispatch_failed')
           assert.equal(events.length, 1)
           // `reason`, not `error`: a launch that never started says nothing about the member's prompt
           assert.equal(events[0].memberKey, 'builtin/implementer')
@@ -1141,7 +1134,7 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
       })
     })
 
-    test('a CLI dispatch refused before launch never falls back to removed host capabilities', async () => {
+    test('a CLI dispatch refused before launch never falls back to removed host capabilities, and supervised plugin dispatch is forbidden', async () => {
       await withTempDir(async (ctx) => {
         const cli = await installFakeCli(ctx)
         cli.setMode('unknown-flag')
@@ -1153,7 +1146,7 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
             supervised: true,
           })
           assert.equal(refused.ok, false)
-          assert.equal(refused.code, 'unknown_flag')
+          assert.equal(refused.code, 'SUPERVISED_DISPATCH_FORBIDDEN_IN_PLUGIN')
           assert.equal(refused.uncertain, false)
           assert.equal(app.hostCalls('agent.launch').length, 0)
           assert.equal(app.hostCalls('workspace.create').length, 0)
@@ -1186,54 +1179,24 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
       })
     })
 
-    test('a CLI dispatch reports its real handles, and the spec file it was handed carries the whole brief', async () => {
+    test('tar_dispatch is removed from MCP IPC, while Panel local Quick Dispatch invokes local CLI with --focus and reports real handles', async () => {
       await withTempDir(async (ctx) => {
         const cli = await installFakeCli(ctx)
-        cli.setMode('ok-supervised')
+        cli.setMode('ok-terminal')
         ctx.setEnv({ ORCA_TAR_DISABLE_IPC: undefined, ORCA_TAR_ENDPOINT_DIR: ctx.endpointDir })
         await withApp(ctx, { results: LAUNCH_RESULTS }, async (app) => {
-          const reply = await app.ipc('tar_dispatch', {
+          const removed = await app.ipc('tar_dispatch', {
             agentKey: 'builtin/implementer',
             taskDescription: '实现功能',
-            worktreeMode: 'current',
-            supervised: true,
-            fromHandle: 'orca_session_id:lead-1',
-            dependsOn: ['t0'],
-            environment: 'local',
           })
-          assert.equal(reply.ok, true, JSON.stringify(reply))
-          const dispatch = reply.data?.dispatch as Record<string, unknown>
-          assert.equal(reply.data?.ok, true)
-          assert.equal(app.hostCalls('agent.launch').length, 0)
-          assert.equal(dispatch.dispatchId, 'disp-1')
-          assert.equal(dispatch.mode, 'supervised')
-          // A chat handle is not a terminal
-          assert.equal(dispatch.terminalId, null)
-          assert.equal(dispatch.sessionHandle, 'orca_session_id:abc')
-          assert.equal(dispatch.surfaceKind, 'chat')
-          assert.equal(dispatch.promptDelivered, true)
-          assert.equal(dispatch.promptWarning, null)
+          assert.equal(removed.data?.ok, false)
+          assert.equal(removed.data?.code, 'UNKNOWN_TOOL')
+          assert.equal((await cli.calls()).length, 0)
 
-          const [call] = await cli.calls()
-          const argv = call.argv
-          assert.deepEqual(argv.slice(0, 2), ['orchestration', 'worker-start'])
-          const after = (flag: string) => argv[argv.indexOf(flag) + 1]
-          assert.equal(after('--environment'), 'local')
-          assert.equal(after('--agent'), 'claude')
-          assert.equal(after('--from'), 'orca_session_id:lead-1')
-          assert.equal(after('--task-title'), '实现功能')
-          assert.equal(after('--deps'), '["t0"]')
-          assert.ok(argv.includes('--spec-file'))
-          assert.ok(!argv.includes('--spec'))
-          assert.match(String(call.spec), /^# 团队成员身份：/)
-          assert.ok(String(call.spec).includes('实现功能'))
-          assert.equal(await exists(after('--spec-file')), false, 'the spec file is removed after the run')
-
-          cli.setMode('ok-terminal')
-          const terminal = await app.worker.request('router.dispatch', {
-            agentKey: 'builtin/reviewer',
+          const terminal = await app.worker.request('router.quickDispatch', {
+            roleKey: 'builtin/reviewer',
             taskDescription: '审查',
-            worktreeMode: 'current',
+            workspaceIsolation: 'current',
           })
           assert.equal(terminal.ok, true, JSON.stringify(terminal))
           assert.equal(terminal.dispatch?.terminalId, 'term-cli-1')
@@ -1242,6 +1205,9 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           assert.equal(terminal.dispatch?.promptDelivered, false)
           assert.match(String(terminal.dispatch?.promptWarning), /not confirmed/)
           assert.equal(terminal.dispatch?.readOnlyEnforced, false)
+          const [call] = await cli.calls()
+          assert.deepEqual(call.argv.slice(0, 2), ['agent', 'launch'])
+          assert.ok(call.argv.includes('--focus'))
           assert.deepEqual(app.worker.refusals, [])
         })
       })
@@ -1262,87 +1228,6 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           assert.equal((await cli.calls()).length, 0)
           assert.equal(app.hostCalls('agent.launch').length, 0)
           assert.deepEqual(app.worker.refusals, [])
-
-          const supervised = await app.worker.request('router.dispatch', {
-            agentKey: 'builtin/implementer',
-            taskDescription: '实现功能',
-            worktreeMode: 'current',
-            supervised: true,
-          })
-          assert.equal(supervised.ok, false)
-          assert.equal(supervised.code, 'REMOTE_HOST_DISPATCH_UNSUPPORTED')
-          assert.equal(supervised.uncertain, false)
-          assert.equal(app.hostCalls('agent.launch').length, 0)
-        })
-      })
-    })
-
-    test('a terminal-less dispatch is linked to its agent status by sessionId and its status is updated', async () => {
-      await withTempDir(async (ctx) => {
-        const cli = await installFakeCli(ctx)
-        cli.setMode('ok-supervised')
-        await withApp(ctx, { results: LAUNCH_RESULTS }, async (app) => {
-          const res = await app.worker.request('router.dispatch', {
-            agentKey: 'builtin/implementer',
-            taskDescription: '实现功能',
-            worktreeMode: 'current',
-            supervised: true,
-          })
-          assert.equal(res.ok, true, JSON.stringify(res))
-          assert.equal(res.dispatch?.terminalId, null)
-
-          await app.worker.emit('agent.status.changed', {
-            workspaceId: 'ws-1',
-            paneKey: 'pane-3',
-            state: 'done',
-            receivedAt: Date.now(),
-            sessionId: 'orca_session_id:abc',
-            mainAgent: { state: 'done', outcome: 'success', stateStartedAt: Date.now() },
-          })
-          await settle()
-          const events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
-          assert.equal(events.length, 1)
-          assert.equal(events[0].dispatchId, res.dispatch?.id)
-          assert.equal(events[0].memberKey, 'builtin/implementer')
-
-          const snap = await app.worker.request('router.status', {})
-          assert.equal(snap.dispatches.find((d) => d.id === res.dispatch?.id)?.status, 'done')
-        })
-      })
-    })
-
-    test('a terminal-less dispatch reports the last state attributed to it, not the status it launched with', async () => {
-      await withTempDir(async (ctx) => {
-        const cli = await installFakeCli(ctx)
-        cli.setMode('ok-supervised')
-        await withApp(ctx, { results: LAUNCH_RESULTS }, async (app) => {
-          const res = await app.worker.request('router.dispatch', {
-            agentKey: 'builtin/implementer',
-            taskDescription: '实现功能',
-            worktreeMode: 'current',
-            supervised: true,
-          })
-          assert.equal(res.ok, true, JSON.stringify(res))
-          assert.equal(res.dispatch?.terminalId, null)
-          const liveState = async (): Promise<string | undefined> =>
-            (await app.worker.request('router.status', {})).dispatches.find((d) => d.id === res.dispatch?.id)?.liveState
-          assert.equal(await liveState(), 'launched')
-
-          const statusChange = (paneKey: string, state: 'working' | 'blocked') => app.worker.emit('agent.status.changed', {
-            workspaceId: 'ws-1',
-            paneKey,
-            state,
-            receivedAt: Date.now(),
-            sessionId: 'orca_session_id:abc',
-            mainAgent: { state, stateStartedAt: Date.now() },
-          })
-          await statusChange('pane-9', 'working')
-          await settle()
-          assert.equal(await liveState(), 'working')
-          await statusChange('pane-10', 'blocked')
-          await settle()
-          // No terminal means no live agent row to read from, so the stored state is all there is
-          assert.equal(await liveState(), 'blocked')
         })
       })
     })
@@ -1368,16 +1253,16 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
             assert.equal(res.dispatch?.status, 'uncertain', proves)
             assert.equal(res.dispatch?.terminalId, terminalId, proves)
             assert.equal(res.dispatch?.dispatchId, dispatchId, proves)
-            // A second start through the host API could duplicate a worker the CLI did launch
+            // A second start through the host API could duplicate a session the CLI did launch
             assert.equal(app.hostCalls('agent.launch').length, 0, `${proves}: must not fall back to the host API`)
             assert.equal(app.hostCalls('workspace.create').length, 0, proves)
             assert.equal((await cli.calls()).length, 1, proves)
 
             await settle()
-            const failed = (await app.tarEvents()).filter((e) => e.event === 'dispatch_failed')
+            const failed = (await app.tarEvents()).filter((e) => e.event === 'quick_dispatch_failed')
             assert.equal(failed.length, 1, proves)
             assert.equal(failed[0].uncertain, true, proves)
-            assert.equal((await app.tarEvents()).filter((e) => e.event === 'dispatch').length, 0, `${proves}: nothing launched`)
+            assert.equal((await app.tarEvents()).filter((e) => e.event === 'quick_dispatch').length, 0, `${proves}: nothing launched`)
           })
         })
       }
@@ -1414,7 +1299,7 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
       }
     })
 
-    test('agent.status.changed is attributed to the member this plugin dispatched, and never to a terminal it did not', async () => {
+    test('agent.status.changed logs deduplicated status events and tar_status has no volatile dispatches array', async () => {
       await withTempDir(async (ctx) => {
         const cli = await installFakeCli(ctx)
         cli.setMode('ok-terminal')
@@ -1434,8 +1319,7 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           let events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
           assert.equal(events.length, 1)
           assert.equal(events[0].state, 'working')
-          assert.equal(events[0].memberKey, 'builtin/reviewer')
-          assert.equal(events[0].dispatchId, res.dispatch?.id)
+          assert.equal(events[0].terminalId, 'term-cli-1')
           assert.equal(typeof events[0].t, 'string')
 
           // The same state reported again is not logged twice
@@ -1461,10 +1345,8 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
           assert.equal(events.length, 2)
           assert.equal(events[1].terminalId, 'term-human')
-          assert.equal('memberKey' in events[1], false)
-          assert.equal('dispatchId' in events[1], false)
 
-          // A tar_* tool call is logged with the terminal it ran in, so the harvester can link it to a dispatch
+          // A tar_* tool call is logged with the terminal it ran in
           await app.worker.hooks.fire('agent.tool.after', { agent: 'claude', workspaceId: 'ws-1', terminalId: 'term-cli-1', tool: 'tar_status', input: {} })
           await settle()
           const toolEvents = (await app.tarEvents()).filter((e) => e.event === 'tool_after')
@@ -1473,14 +1355,16 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           assert.equal(toolEvents[0].terminalId, 'term-cli-1')
 
           const snap = await app.worker.request('router.status', {})
-          assert.deepEqual(snap.dispatches.map((d) => [d.id, d.memberKey]), [[res.dispatch?.id, 'builtin/reviewer']])
+          assert.equal('dispatches' in snap, false)
+          assert.ok(snap.orchestration)
+          assert.ok(snap.skillProjection)
           assert.deepEqual(app.worker.refusals, [])
         })
       })
     })
   }
 
-  test('with the CLI dispatch unavailable, a supervised request is refused instead of degraded to the host API', async () => {
+  test('with the CLI dispatch unavailable, a supervised request is refused as forbidden in plugin', async () => {
     await withTempDir(async (ctx) => {
       await withApp(ctx, {}, async (app) => {
         const res = await app.worker.request('router.dispatch', {
@@ -1490,7 +1374,7 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           supervised: true,
         })
         assert.equal(res.ok, false)
-        assert.equal(res.code, 'SUPERVISED_DISPATCH_UNAVAILABLE')
+        assert.equal(res.code, 'SUPERVISED_DISPATCH_FORBIDDEN_IN_PLUGIN')
         assert.equal(res.uncertain, false)
         assert.equal(app.hostCalls('agent.launch').length, 0)
         assert.equal(app.hostCalls('workspace.create').length, 0)
@@ -1501,11 +1385,11 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
 })
 
 // ---------------------------------------------------------------------------
-// P1: the privileged gate and the Tier B write boundary
+// P1: physical privilege isolation (MCP cannot adopt/rollback; check_drift is under tar_skillopt)
 // ---------------------------------------------------------------------------
 
 describe('P1 · Privileged gate and Tier B safety boundary', () => {
-  test('adopt and rollback over IPC need a single-use panel token bound to the action and proposal, and force is stripped on the MCP path', async () => {
+  test('tar_skillopt_apply and approvalToken are removed from MCP; check_drift lives in tar_skillopt and adopt/rollback are Panel-only', async () => {
     await withTempDir(async (ctx) => {
       ctx.setEnv({ ORCA_TAR_DISABLE_IPC: undefined, ORCA_TAR_ENDPOINT_DIR: ctx.endpointDir })
       const discoveryPath = getDiscoveryFilePath(ctx.endpointDir)
@@ -1528,177 +1412,54 @@ describe('P1 · Privileged gate and Tier B safety boundary', () => {
           evalJudge: PASSING_JUDGE,
         })
         assert.equal(staged.data?.ok, true, JSON.stringify(staged))
-        // A second, real proposal: a token for it must not fit the first one
-        const otherIds = { runId: 'run-v1', proposalId: 'prop-reviewer-other' }
-        const otherStaged = await app.ipc('tar_skillopt', {
-          action: 'stage_proposal',
-          ...otherIds,
-          targetType: 'prompt',
-          assetClass: 'builtin_prompt',
-          memberKey: 'builtin/reviewer',
-          baseContent,
-          candidateContent: `${baseContent.trimEnd()}\n- other change\n`,
-          sourcePath: REVIEWER_PROMPT,
-          availableSuccessCount: 1,
-          evalJudge: PASSING_JUDGE,
-        })
-        assert.equal(otherStaged.data?.ok, true, JSON.stringify(otherStaged.data))
 
-        const refused = async (args: Json): Promise<Json> => {
-          const reply = await app.ipc('tar_skillopt_apply', args)
-          assert.equal(reply.status, 200, JSON.stringify(reply))
-          assert.equal(reply.data?.code, 'PRIVILEGED_APPROVAL_REQUIRED', JSON.stringify(reply.data))
-          assert.equal(reply.data?.statusCode, 403)
-          assert.match(String(reply.data?.error), /面板/)
-          return reply.data as Json
-        }
-        // Before anything was adopted, every refusal must also leave the target untouched
-        const refusedUntouched = async (args: Json, detail?: RegExp): Promise<void> => {
-          const data = await refused(args)
-          if (detail) assert.match(String(data.detail), detail)
-          assert.equal(await exists(overrideFile), false, 'a refused call must write nothing')
-        }
-        const issueToken = async (action: 'adopt' | 'rollback', proposalId: string): Promise<string> => {
-          const res = await worker.request('router.skilloptApprovalToken', { action, proposalId })
-          assert.equal(res.ok, true)
-          assert.ok(res.token)
-          assert.ok((res.expiresAt ?? 0) - Date.now() > 110_000)
-          return res.token as string
+        // tar_skillopt_apply is completely removed from MCP / IPC
+        const removedApply = await app.ipc('tar_skillopt_apply', { action: 'adopt', ...ids })
+        assert.equal(removedApply.data?.ok, false)
+        assert.equal(removedApply.data?.code, 'UNKNOWN_TOOL')
+        assert.equal(await exists(overrideFile), false)
+
+        // tar_skillopt itself refuses adopt & rollback
+        for (const action of ['adopt', 'rollback']) {
+          const blocked = await app.ipc('tar_skillopt', { action, ...ids })
+          assert.equal(blocked.data?.ok, false)
+          assert.equal(blocked.data?.code, 'PANEL_ONLY_OPERATION')
+          assert.equal(await exists(overrideFile), false)
         }
 
-        // No token, in any casing of the action
-        await refusedUntouched({ action: 'adopt', ...ids })
-        await refusedUntouched({ action: 'rollback', ...ids })
-        for (const action of ['Adopt', ' ADOPT ', 'ROLLBACK', 'AdOpT']) {
-          await refusedUntouched({ action, ...ids })
-        }
-        // Unknown, forged or wrongly typed tokens
-        for (const approvalToken of ['deadbeef', '', 12345, 'ab'.repeat(32)]) {
-          await refusedUntouched({ action: 'adopt', ...ids, approvalToken })
-        }
-        // A token issued for another action does not fit
-        const rollbackToken = await issueToken('rollback', ids.proposalId)
-        await refusedUntouched({ action: 'adopt', ...ids, approvalToken: rollbackToken })
-        // ...nor one issued for another proposal, whichever way round the request names them
-        const otherProposalToken = await issueToken('adopt', otherIds.proposalId)
-        await refusedUntouched({ action: 'adopt', ...ids, approvalToken: otherProposalToken })
-        const thisProposalToken = await issueToken('adopt', ids.proposalId)
-        await refusedUntouched({ action: 'adopt', ...ids, proposalId: 'some-other-proposal', approvalToken: thisProposalToken })
-        // A token is bound to one run as well: naming another run is not the proposal that was approved
-        const sameRunToken = await issueToken('adopt', ids.proposalId)
-        await refusedUntouched({ action: 'adopt', ...ids, runId: 'run-elsewhere', approvalToken: sameRunToken }, /不存在|不匹配/)
-        // An expired token
-        const expiringToken = await issueToken('adopt', ids.proposalId)
-        const realNow = Date.now
-        Date.now = () => realNow() + 130_000
-        try {
-          await refusedUntouched({ action: 'adopt', ...ids, approvalToken: expiringToken }, /过期/)
-        } finally {
-          Date.now = realNow
-        }
-
-        // The token endpoint itself only issues tokens for adopt or rollback of a staged proposal that exists
-        assert.equal((await worker.request('router.skilloptApprovalToken', { action: 'check_drift' as 'adopt', proposalId: ids.proposalId })).ok, false)
-        assert.equal((await worker.request('router.skilloptApprovalToken', { action: 'adopt', proposalId: '' })).ok, false)
-        const unstaged = await worker.request('router.skilloptApprovalToken', { action: 'adopt', proposalId: 'never-staged' })
-        assert.equal(unstaged.ok, false, 'a token for a proposal that does not exist could not be bound to anything')
-        assert.match(String(unstaged.error), /never-staged/)
-
-        // check_drift stays open without a token
-        const drift = await app.ipc('tar_skillopt_apply', { action: 'check_drift', ...ids })
+        // Read-only check_drift is folded into tar_skillopt
+        const drift = await app.ipc('tar_skillopt', { action: 'check_drift', ...ids })
         assert.equal(drift.data?.ok, true, JSON.stringify(drift.data))
 
-        // A matching token lets one adopt through
-        const token = await issueToken('adopt', ids.proposalId)
-        const adopted = await app.ipc('tar_skillopt_apply', { action: 'adopt', ...ids, approvalToken: token })
-        assert.equal(adopted.data?.ok, true, JSON.stringify(adopted.data))
+        // Panel RPC adopts cleanly without any approvalToken ceremony
+        const adopted = await worker.request('router.skilloptApply', { action: 'adopt', ...ids })
+        assert.equal(adopted.ok, true, JSON.stringify(adopted))
         assert.match(await fs.readFile(overrideFile, 'utf8'), /verify before review/)
-        // ...and is then spent
-        const replay = await refused({ action: 'adopt', ...ids, approvalToken: token })
-        assert.match(String(replay.detail), /缺失或无效/)
-        assert.equal(await fs.readFile(overrideFile, 'utf8'), `${baseContent.trimEnd()}\n- verify before review\n`)
 
-        // A rollback token does not carry `force`: a target edited by hand is reported, not overwritten
+        // Hand edit blocks non-forced rollback on the Panel path, then succeeds with force: true
         await fs.appendFile(overrideFile, 'edited by hand\n')
-        const mcp = await startMcpClient(path.join(endpointDir, 'mcp-server.mjs'), endpointDir)
-        try {
-          const forced = await mcp.callTool('tar_skillopt_apply', {
-            action: 'rollback',
-            ...ids,
-            approvalToken: await issueToken('rollback', ids.proposalId),
-            force: true,
-          })
-          assert.equal(forced.message.result?.isError, true)
-          assert.equal(forced.data.ok, false)
-          assert.equal(forced.data.code, 'TARGET_MODIFIED_SINCE_ADOPT')
-          assert.match(await fs.readFile(overrideFile, 'utf8'), /edited by hand/)
+        const blockedRollback = await worker.request('router.skilloptApply', { action: 'rollback', ...ids })
+        assert.equal(blockedRollback.ok, false)
+        assert.equal(blockedRollback.code, 'TARGET_MODIFIED_SINCE_ADOPT')
 
-          const schema = (await mcp.send('tools/list')).result?.tools?.find((tool) => tool.name === 'tar_skillopt_apply')?.inputSchema?.properties
-          assert.ok(schema?.approvalToken, 'the tool must tell MCP clients about approvalToken')
-          assert.equal(schema?.force, undefined, 'MCP clients are not offered force')
-        } finally {
-          await mcp.close()
-        }
-
-        // The panel asks with force, and only then is the hand edit overwritten
         const forced = await worker.request('router.skilloptApply', { action: 'rollback', ...ids, force: true })
         assert.equal(forced.ok, true, JSON.stringify(forced))
         assert.equal(await exists(overrideFile), false)
 
-        // None of the refused calls reached the service
-        await settle()
-        const adopts = (await app.tarEvents()).filter((e) => e.event === 'skillopt_adopt')
-        assert.equal(adopts.length, 1)
-        assert.equal(adopts[0].proposalId, ids.proposalId)
+        // MCP tools/list exposes neither tar_skillopt_apply nor approvalToken
+        const mcp = await startMcpClient(path.join(endpointDir, 'mcp-server.mjs'), endpointDir)
+        try {
+          const tools = (await mcp.send('tools/list')).result?.tools ?? []
+          assert.equal(tools.some((t) => t.name === 'tar_skillopt_apply'), false)
+          const skilloptProps = tools.find((t) => t.name === 'tar_skillopt')?.inputSchema?.properties
+          assert.equal(skilloptProps?.approvalToken, undefined)
+        } finally {
+          await mcp.close()
+        }
+
         assert.deepEqual(worker.refusals, [])
       })
       assert.equal(await exists(discoveryPath), false)
-    })
-  })
-
-  test('an approval token is bound to the proposal text and run it was issued for: restaging the same proposalId voids it', async () => {
-    await withTempDir(async (ctx) => {
-      ctx.setEnv({ ORCA_TAR_DISABLE_IPC: undefined, ORCA_TAR_ENDPOINT_DIR: ctx.endpointDir })
-      await withApp(ctx, {}, async (app) => {
-        const { worker, dataDir } = app
-        const ids = { runId: 'run-rebind', proposalId: 'prop-rebind' }
-        const overrideFile = path.join(dataDir, 'prompts', 'overrides', 'builtin', 'reviewer.md')
-        const baseContent = await fs.readFile(REVIEWER_PROMPT, 'utf8')
-        const stage = (candidateContent: string, runId = ids.runId) => app.ipc('tar_skillopt', {
-          action: 'stage_proposal',
-          ...ids,
-          runId,
-          targetType: 'prompt',
-          assetClass: 'builtin_prompt',
-          memberKey: 'builtin/reviewer',
-          baseContent,
-          candidateContent,
-          sourcePath: REVIEWER_PROMPT,
-          availableSuccessCount: 1,
-          evalJudge: PASSING_JUDGE,
-        })
-        const textA = `${baseContent.trimEnd()}\n- APPROVED CHANGE A\n`
-        const textB = `${baseContent.trimEnd()}\n- SWAPPED CHANGE B, never approved by anyone\n`
-        assert.equal((await stage(textA)).data?.ok, true)
-
-        // The panel approves what is on disk now: A
-        const issued = await worker.request('router.skilloptApprovalToken', { action: 'adopt', proposalId: ids.proposalId })
-        assert.equal(issued.ok, true, JSON.stringify(issued))
-        // ...and the same proposalId is then restaged with B before the token is spent
-        assert.equal((await stage(textB)).data?.ok, true)
-
-        const swapped = await app.ipc('tar_skillopt_apply', { action: 'adopt', ...ids, approvalToken: issued.token })
-        assert.equal(swapped.data?.code, 'PRIVILEGED_APPROVAL_REQUIRED', JSON.stringify(swapped.data))
-        assert.match(String(swapped.data?.detail), /重新暂存/)
-        assert.equal(await exists(overrideFile), false, 'a token for A must never write B')
-
-        // Once re-approved, B is what gets adopted, which shows the refusal above was about the swap
-        const reissued = await worker.request('router.skilloptApprovalToken', { action: 'adopt', proposalId: ids.proposalId })
-        assert.equal(reissued.ok, true, JSON.stringify(reissued))
-        const adopted = await app.ipc('tar_skillopt_apply', { action: 'adopt', ...ids, approvalToken: reissued.token })
-        assert.equal(adopted.data?.ok, true, JSON.stringify(adopted.data))
-        assert.equal(await fs.readFile(overrideFile, 'utf8'), textB)
-      })
     })
   })
 

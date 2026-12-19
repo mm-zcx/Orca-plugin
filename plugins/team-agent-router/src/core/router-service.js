@@ -1,10 +1,17 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  buildOrcaDispatchSpec,
-  recommendWorkspace,
+  atomicWriteJson,
+  atomicWriteText,
+} from './atomic-fs.js';
+import {
+  buildOrchestrationRecipe,
+  buildPlanSpecFile,
+  buildRoleBrief,
+  buildTaskOrchestrationCommands,
   recommendWriteTools,
-  suggestSubagentTypeName,
+  suggestRoleName,
 } from './brief-builder.js';
 import { listDivisions } from './catalog.js';
 import {
@@ -14,22 +21,31 @@ import {
 } from './config.js';
 import {
   MAX_TASKS_PER_BATCH,
+  VALID_WORKSPACE_ISOLATIONS,
   planTaskDag,
 } from './dag-planner.js';
+import { readMigrationState } from './migration.js';
 import {
   createOrcaCatalogCache,
   probeOrcaAgentCatalog,
+  resolveOrcaCliCommand,
   suggestDefaultTracksFromCatalog,
 } from './orca-catalog.js';
+import {
+  classifyEnvironmentCapability,
+  listRuns as cliListRuns,
+  listWorkers as cliListWorkers,
+} from './orca-dispatcher.js';
 import { createPromptRegistry } from './prompt-registry.js';
 import {
   ORCA_AGENT_OPTIONS,
   RESPONSIBILITY_TRACKS,
   TRACK_META,
+  evaluateRouteFidelity,
   normalizeWorktreeMode,
   resolveOrcaRoute,
 } from './routing.js';
-import { readMigrationState } from './migration.js';
+import { inspectSkillProjections } from './skill-projection.js';
 import { harvestOrcaObservations } from './skillopt/harvester.js';
 import {
   adoptProposal,
@@ -45,114 +61,289 @@ import {
 import {
   appendTarEvent,
   readTarEvents,
-  summarizeTarStats,
 } from './tar-log.js';
 import {
   createWorkspaceManifestCache,
   normalizeManifestMode,
 } from './workspace-manifest.js';
 
-const MAX_TRACKED_DISPATCHES = 50;
+export const PLANS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const PLANS_MAX_COUNT = 200;
+export const PLAN_DIR_MODE = 0o700;
+export const PLAN_FILE_MODE = 0o600;
+
 const LOCAL_HOST_ID = 'local';
+const PLAN_ID_EPOCH_RE = /^plan_(\d+)_/;
+
+function resolveRoleLayer(member) {
+  const origin = String(member?.origin || 'builtin').toLowerCase();
+  if (origin === 'workspace-override' || origin === 'l3') return 'L3';
+  if (origin === 'override' || origin === 'global-override' || origin === 'l2') return 'L2';
+  if (origin === 'builtin' || origin === 'l0') return 'L0';
+  return 'L1';
+}
 
 function compactMember(member, config, agentCatalog = null) {
-  const route = resolveOrcaRoute({ member, config, agentCatalog });
+  const route = resolveOrcaRoute({
+    member,
+    config,
+    agentCatalog,
+    executionPath: 'worker-start',
+  });
   return {
     key: member.key,
+    roleKey: member.key,
     slug: member.slug,
     name: member.name,
     division: member.division,
     description: member.description || member.whenToUse || '',
     origin: member.origin || 'builtin',
+    layer: resolveRoleLayer(member),
     implementation: Boolean(member.implementation),
     recommendedTrack: route.track,
     recommendedAgent: route.agent,
     recommendedModel: route.model,
     recommendedEffort: route.effort,
-    worktreeMode: route.worktreeMode,
+    workspaceIsolation: route.workspaceIsolation,
+    worktreeMode: route.workspaceIsolation,
     workspaceStrategy: route.workspaceStrategy,
     writeTools: recommendWriteTools(member),
     availabilityWarning: route.availabilityWarning || null,
   };
 }
 
-function makeSlugForBranch(memberKey, taskDescription) {
-  const base = String(memberKey || 'agent')
+function makeSlugForBranch(roleKey, taskDescription) {
+  const base = String(roleKey || 'agent')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 24) || 'agent';
   const suffix = crypto
     .createHash('sha1')
-    .update(`${memberKey}:${taskDescription}:${Date.now()}`)
+    .update(`${roleKey}:${taskDescription}:${Date.now()}`)
     .digest('hex')
     .slice(0, 5);
   return `tar-${base}-${suffix}`;
 }
 
-/**
- * @typedef {import('../protocol').DispatchRecord & { workspacePath?: string | null, sessionId?: string | null, liveState?: string }} TrackedDispatchRecord
+function sanitizePlanTaskFilename(rawId, fallbackIndex, usedNames) {
+  const base = String(rawId || `task-${fallbackIndex + 1}`)
+    .trim()
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^\.+/, '')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64) || `task-${fallbackIndex + 1}`;
+  let candidate = base;
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    candidate = `${base}-${counter}`;
+    counter += 1;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+async function readJsonOrNull(filePath) {
+  try {
+    const raw = await fs.readFile(filePath, 'utf8');
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
- * @typedef {Object} HostDispatchRequest
- * @property {'launch' | 'worktree'} mode
- * @property {'current' | 'new-child'} worktreeMode
- * @property {boolean} supervised
- * @property {string} workspaceId
- * @property {string} workspacePath
- * @property {string} agent
- * @property {string} model
- * @property {string} effort
- * @property {string} prompt
- * @property {string} branchName
- * @property {string} memberKey
- * @property {string} role
- * @property {boolean} enableWriteTools
- * @property {string} fromHandle
- * @property {string} taskTitle
- * @property {string[]} dependsOn
- * @property {string} environment
+ * Collect plan IDs referenced by `<dataDir>/skillopt/watermark.json` (`referencedPlanIds`)
+ * or any active `<dataDir>/skillopt/origins/<runId>/<proposalId>/origin.json` so lazy GC skips them.
  */
+export async function collectProtectedPlanIds(dataDir) {
+  const protectedIds = new Set();
+  if (!dataDir) return protectedIds;
+
+  const watermark = await readJsonOrNull(path.join(dataDir, 'skillopt', 'watermark.json'));
+  if (Array.isArray(watermark?.referencedPlanIds)) {
+    for (const id of watermark.referencedPlanIds) {
+      if (typeof id === 'string' && id.trim()) protectedIds.add(id.trim());
+    }
+  }
+
+  const originsRoot = path.join(dataDir, 'skillopt', 'origins');
+  let runEntries = [];
+  try {
+    runEntries = await fs.readdir(originsRoot, { withFileTypes: true });
+  } catch {
+    return protectedIds;
+  }
+
+  for (const runEnt of runEntries) {
+    if (!runEnt.isDirectory() || runEnt.isSymbolicLink()) continue;
+    const runDir = path.join(originsRoot, runEnt.name);
+    let propEntries = [];
+    try {
+      propEntries = await fs.readdir(runDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const propEnt of propEntries) {
+      if (!propEnt.isDirectory() || propEnt.isSymbolicLink()) continue;
+      const origin = await readJsonOrNull(path.join(runDir, propEnt.name, 'origin.json'));
+      if (!origin || origin.active === false) continue;
+      for (const field of ['planId', 'sourcePlanId']) {
+        if (typeof origin[field] === 'string' && origin[field].trim()) {
+          protectedIds.add(origin[field].trim());
+        }
+      }
+      if (Array.isArray(origin.referencedPlanIds)) {
+        for (const id of origin.referencedPlanIds) {
+          if (typeof id === 'string' && id.trim()) protectedIds.add(id.trim());
+        }
+      }
+    }
+  }
+
+  return protectedIds;
+}
+
+async function resolvePlanCreatedAtMs(planDir, planId) {
+  const planJson = await readJsonOrNull(path.join(planDir, 'plan.json'));
+  if (typeof planJson?.createdAt === 'string') {
+    const parsed = Date.parse(planJson.createdAt);
+    if (Number.isFinite(parsed)) return parsed;
+  } else if (typeof planJson?.createdAt === 'number' && Number.isFinite(planJson.createdAt)) {
+    return planJson.createdAt;
+  }
+  const match = PLAN_ID_EPOCH_RE.exec(planId);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  try {
+    const st = await fs.lstat(planDir);
+    return st.mtimeMs;
+  } catch {
+    return 0;
+  }
+}
 
 /**
- * @typedef {Object} HostDispatchSuccess
- * @property {true} ok
- * @property {'launch' | 'worktree' | 'supervised'} mode
- * @property {string | null} workspaceId
- * @property {string | null} workspacePath
- * @property {string | null} terminalId
- * @property {string | null} dispatchId
- * @property {string | null} taskId
- * @property {string | null} runId
- * @property {string | null} surfaceKind
- * @property {string | null} sessionHandle
- * @property {boolean | null} promptDelivered
- * @property {string | null} promptWarning
- * @property {string | null} remoteHost
+ * Lazy garbage collection for `<dataDir>/plans/` (ADR-0004 §1.2 & §2.3):
+ * - Deletes plan directories older than 7 days (`ttlMs`)
+ * - Enforces a bounded cap of 200 plan directories (`maxPlans`)
+ * - NEVER deletes any plan referenced by `watermark.json.referencedPlanIds` or an active `origin.json`
  */
+export async function gcPlansDir(
+  dataDir,
+  {
+    now = Date.now(),
+    ttlMs = PLANS_TTL_MS,
+    maxPlans = PLANS_MAX_COUNT,
+  } = {},
+) {
+  const plansRoot = path.join(dataDir, 'plans');
+  let entries;
+  try {
+    entries = await fs.readdir(plansRoot, { withFileTypes: true });
+  } catch {
+    return { scanned: 0, deleted: 0, kept: 0, protectedCount: 0, deletedPlanIds: [] };
+  }
 
-/**
- * @typedef {Object} HostDispatchFailure
- * @property {false} ok
- * @property {string} code
- * @property {boolean} uncertain
- * @property {string | null} dispatchId
- * @property {string} error
- * @property {string | null} [terminalId]
- * @property {string | null} [workspaceId]
- * @property {string | null} [surfaceKind]
- * @property {string | null} [sessionHandle]
- */
+  const protectedIds = await collectProtectedPlanIds(dataDir);
+  const plans = [];
+
+  for (const ent of entries) {
+    if (!ent.isDirectory() || ent.isSymbolicLink()) continue;
+    const planId = ent.name;
+    const dirPath = path.join(plansRoot, planId);
+    const createdAtMs = await resolvePlanCreatedAtMs(dirPath, planId);
+    plans.push({
+      planId,
+      dirPath,
+      createdAtMs,
+      protected: protectedIds.has(planId),
+    });
+  }
+
+  const toDelete = new Set();
+  const kept = [];
+
+  // Phase 1: 7-day TTL pruning (skipping protected plans)
+  for (const plan of plans) {
+    if (!plan.protected && Number.isFinite(ttlMs) && ttlMs >= 0 && (now - plan.createdAtMs) > ttlMs) {
+      toDelete.add(plan);
+    } else {
+      kept.push(plan);
+    }
+  }
+
+  // Phase 2: 200-plan count cap pruning (delete oldest unprotected plans first)
+  if (Number.isInteger(maxPlans) && maxPlans >= 0 && kept.length > maxPlans) {
+    const excess = kept.length - maxPlans;
+    const unprotected = kept
+      .filter((p) => !p.protected)
+      .sort((a, b) => (a.createdAtMs - b.createdAtMs) || (a.planId < b.planId ? -1 : 1));
+    for (let i = 0; i < Math.min(excess, unprotected.length); i += 1) {
+      toDelete.add(unprotected[i]);
+    }
+  }
+
+  const deletedPlanIds = [];
+  for (const plan of toDelete) {
+    try {
+      await fs.rm(plan.dirPath, { recursive: true, force: true });
+      deletedPlanIds.push(plan.planId);
+    } catch {
+      // Fail-open on transient deletion errors
+    }
+  }
+
+  return {
+    scanned: plans.length,
+    deleted: deletedPlanIds.length,
+    kept: plans.length - deletedPlanIds.length,
+    protectedCount: plans.filter((p) => p.protected).length,
+    deletedPlanIds,
+  };
+}
+
+function summarizeV04Events(events = []) {
+  const list = Array.isArray(events) ? events : [];
+  let planCreatedCount = 0;
+  let quickDispatchCount = 0;
+  let quickDispatchFailedCount = 0;
+  let skilloptEventCount = 0;
+
+  for (const ev of list) {
+    if (!ev || typeof ev !== 'object') continue;
+    const type = typeof ev.event === 'string' ? ev.event : '';
+    if (type === 'plan_created') planCreatedCount += 1;
+    else if (type === 'quick_dispatch' || type === 'dispatch') quickDispatchCount += 1;
+    else if (type === 'quick_dispatch_failed' || type === 'dispatch_failed') quickDispatchFailedCount += 1;
+    else if (type.startsWith('skillopt_')) skilloptEventCount += 1;
+  }
+
+  return {
+    planCreatedCount,
+    quickDispatchCount,
+    quickDispatchFailedCount,
+    skilloptEventCount,
+    recentEvents: list,
+  };
+}
 
 /**
  * @typedef {Object} RouterHostBridge
- * @property {() => Promise<{ path?: string, hostId?: string | null } | null>} [getFocusedWorkspace]
+ * @property {() => Promise<{ workspaceId?: string | null, projectId?: string | null, hostId?: string | null, kind?: string | null, name?: string, branch?: string | null, path?: string } | null>} [getFocusedWorkspace]
  * @property {() => Promise<unknown[]>} [listAgents]
  * @property {() => Promise<unknown[]>} [listSessions]
+ * @property {(options?: object) => Promise<{ ok: boolean, runs: unknown[], error?: string }>} [listRuns]
+ * @property {(options?: object) => Promise<{ ok: boolean, workers: unknown[], error?: string }>} [listWorkers]
+ * @property {() => Promise<object>} [getSkillProjectionStatus]
  * @property {(options?: object) => Promise<object>} [probeAgentCatalog]
  * @property {() => ('current' | 'new-child' | string)} [getDefaultWorkspaceIsolation]
  * @property {() => ('launch' | 'worktree' | string)} [getDefaultDispatchMode]
- * @property {(request: HostDispatchRequest) => Promise<HostDispatchSuccess | HostDispatchFailure>} [dispatch]
+ * @property {(request: Record<string, unknown>) => Promise<Record<string, unknown>>} [dispatch]
  */
 
 /**
@@ -187,10 +378,8 @@ export function createRouterService({
     configProvider: () => loadConfig(dataDir),
   });
 
-  const dispatches = [];
   let lastHarvestReport = null;
 
-  // Models can differ per worktree, so the CLI is probed for the focused workspace; only this machine's CLI is reachable
   async function resolveProbeWorkspacePath() {
     if (typeof hostBridge.getFocusedWorkspace !== 'function') return '';
     const focused = await hostBridge.getFocusedWorkspace().catch(() => null);
@@ -228,29 +417,53 @@ export function createRouterService({
     return { config, agentCatalog };
   }
 
+  async function resolveWorkspaceContext(explicitWorkspace = '') {
+    const focused = typeof hostBridge.getFocusedWorkspace === 'function'
+      ? await hostBridge.getFocusedWorkspace().catch(() => null)
+      : null;
+    const explicit = typeof explicitWorkspace === 'string' && explicitWorkspace.trim()
+      ? explicitWorkspace.trim()
+      : '';
+    if (explicit) {
+      const matchesFocused = Boolean(focused?.path && path.resolve(focused.path) === path.resolve(explicit));
+      return {
+        workspacePath: explicit,
+        focused,
+        hostId: matchesFocused ? (focused?.hostId || null) : null,
+        kind: matchesFocused ? (focused?.kind || null) : null,
+      };
+    }
+    return {
+      workspacePath: focused?.path || '',
+      focused,
+      hostId: focused?.hostId || null,
+      kind: focused?.kind || null,
+    };
+  }
+
   async function resolveWorkspacePath(explicitWorkspace = '') {
-    if (typeof explicitWorkspace === 'string' && explicitWorkspace.trim()) {
-      return explicitWorkspace.trim();
-    }
-    if (typeof hostBridge.getFocusedWorkspace === 'function') {
-      const focused = await hostBridge.getFocusedWorkspace().catch(() => null);
-      if (focused?.path) return focused.path;
-    }
-    return '';
+    const ctx = await resolveWorkspaceContext(explicitWorkspace);
+    return ctx.workspacePath;
   }
 
   /** @returns {Promise<import('orca').PluginRequests['router.catalogSearch']['output']>} */
   async function catalogSearch(args = {}) {
     const { config, agentCatalog } = await loadEffectiveConfig();
-    const workspace = await resolveWorkspacePath(args.workspace);
+    const wsCtx = await resolveWorkspaceContext(args.workspace);
+    const envCap = await classifyEnvironmentCapability({
+      hostId: wsCtx.hostId,
+      kind: wsCtx.kind,
+      workspacePath: wsCtx.workspacePath,
+    });
+    const localRosterWorkspace = envCap.canScanLocalL3Prompts ? wsCtx.workspacePath : '';
     const roster = await registry.resolveActiveRoster({
-      workspace,
+      workspace: localRosterWorkspace,
       forceRefresh: Boolean(args.forceReload),
     });
     const divisionsInfo = listDivisions(roster);
 
     if (args.listDivisions === true) {
-      const meta = await registry.getRegistryMeta({ workspace });
+      const meta = await registry.getRegistryMeta({ workspace: localRosterWorkspace });
       return {
         ok: true,
         totalMembers: roster.agents.size,
@@ -270,7 +483,7 @@ export function createRouterService({
         query,
         division,
         limit,
-        workspace,
+        workspace: localRosterWorkspace,
         detail: 'full',
       });
       entries = (hitRes.members || [])
@@ -306,315 +519,683 @@ export function createRouterService({
     };
   }
 
-  async function resolveSingleTask(task, { config, agentCatalog, roster, defaultWorkspacePath }) {
-    let member = null;
-    let selectionSource = 'direct';
-
-    const requestedKey = typeof task.agentKey === 'string' ? task.agentKey.trim() : '';
-    if (requestedKey) {
-      member = roster.agents.get(requestedKey)
-        || [...roster.agents.values()].find((e) => e.key === requestedKey || e.slug === requestedKey)
+  function findRosterMember(roster, requestedKey) {
+    const key = typeof requestedKey === 'string' ? requestedKey.trim() : '';
+    if (key) {
+      const exact = roster.agents.get(key)
+        || [...roster.agents.values()].find((e) => e.key === key || e.slug === key)
         || null;
+      if (exact) return { member: exact, selectionSource: 'direct' };
+      return { member: null, selectionSource: 'missing' };
     }
+    const fallback = roster.agents.get('builtin/implementer')
+      || [...roster.agents.values()][0]
+      || null;
+    return { member: fallback, selectionSource: 'fallback-default' };
+  }
 
-    if (!member) {
-      member = roster.agents.get('builtin/implementer')
-        || [...roster.agents.values()][0]
-        || null;
-      selectionSource = 'fallback-default';
-    }
-
-    if (!member) {
+  /**
+   * Pure Advisor MCP tool `tar_plan_team` (ADR-0004 §1.2, §2.2, §3.2, §4.1):
+   * - Single task or batch DAG (`tasks[1..20]`)
+   * - Unified `workspaceIsolation: "current" | "new-child"` (no legacy 4 aliases)
+   * - Atomic `0600` materialization of `<dataDir>/plans/<planId>/<taskId>.md` + `plan.json` + `tar.ndjson` (`plan_created`)
+   * - 7-day TTL / 200-plan cap lazy GC (skipping watermark/active-origin referenced plans)
+   * - Q3=B fidelity adjustments & 4-tier `environmentCapability` degradation
+   * - NEVER calls `orca orchestration worker-start`
+   */
+  async function planTeam(args = {}) {
+    const isBatch = Array.isArray(args.tasks);
+    if (isBatch && (args.tasks.length < 1 || args.tasks.length > MAX_TASKS_PER_BATCH)) {
       return {
         ok: false,
-        code: 'MEMBER_NOT_FOUND',
-        error: `Member not found: ${requestedKey || '(empty)'}`,
+        code: 'INVALID_TASKS_BATCH',
+        error: `tasks must contain 1..${MAX_TASKS_PER_BATCH} items`,
       };
     }
 
-    const route = resolveOrcaRoute({
-      member,
-      track: task.track,
-      agentOverride: task.agent || task.agentOverride,
-      modelOverride: task.model || task.modelOverride,
-      effortOverride: task.effort || task.effortOverride,
-      worktreeModeOverride: task.worktreeMode || task.workspaceStrategy,
-      config,
-      agentCatalog,
+    const { config, agentCatalog } = await loadEffectiveConfig();
+    const wsCtx = await resolveWorkspaceContext(args.workspace);
+    const envCap = await classifyEnvironmentCapability({
+      hostId: typeof args.hostId === 'string' && args.hostId.trim() ? args.hostId.trim() : wsCtx.hostId,
+      kind: typeof args.workspaceKind === 'string' && args.workspaceKind.trim() ? args.workspaceKind.trim() : wsCtx.kind,
+      workspacePath: wsCtx.workspacePath,
+      targetServer: typeof args.targetServer === 'string' ? args.targetServer.trim() : '',
     });
 
-    const enableWriteTools = recommendWriteTools(member, {
-      enableWriteTools: typeof task.enableWriteTools === 'boolean' ? task.enableWriteTools : undefined,
-    });
-    const workspaceMode = recommendWorkspace(member, {
-      workspaceMode: task.workspaceMode || (route.worktreeMode === 'new-child' && enableWriteTools ? 'branch' : 'inherit'),
-    });
+    const localRosterWorkspace = envCap.canScanLocalL3Prompts ? wsCtx.workspacePath : '';
+    const roster = await registry.resolveActiveRoster({ workspace: localRosterWorkspace });
+    const includeInlineBrief = args.includeInlineBrief === true;
+    const runId = typeof args.runId === 'string' ? args.runId.trim() : '';
+    const cliCommand = resolveOrcaCliCommand();
 
-    const workspacePath = typeof task.workspace === 'string' && task.workspace.trim()
-      ? task.workspace.trim()
-      : defaultWorkspacePath;
+    const rawTasks = isBatch
+      ? args.tasks
+      : [{
+          id: typeof args.id === 'string' && args.id.trim() ? args.id.trim() : 't1',
+          roleKey: args.roleKey,
+          taskTitle: args.taskTitle,
+          taskDescription: args.taskDescription || '',
+          track: args.track,
+          agent: args.agent,
+          model: args.model,
+          effort: args.effort,
+          workspaceIsolation: args.workspaceIsolation,
+          enableWriteTools: args.enableWriteTools,
+          files: args.files,
+          constraints: args.constraints,
+          acceptanceCriteria: args.acceptanceCriteria,
+          dependencyContext: args.dependencyContext,
+          manifestMode: args.manifestMode,
+          dependsOn: [],
+        }];
 
-    const manifestMode = normalizeManifestMode(task.manifestMode || 'auto');
-    let workspaceManifest = null;
-    const shouldInjectManifest = manifestMode === 'force'
-      || (manifestMode === 'auto' && !enableWriteTools && Boolean(workspacePath));
-    if (shouldInjectManifest && workspacePath) {
-      workspaceManifest = await manifestCache.getOrCollect(workspacePath, {
-        files: Array.isArray(task.files) ? task.files : [],
-        manifestMode,
-      }).catch(() => null);
+    const globalFidelityAdjustments = [];
+    const globalWarnings = [];
+    const prelim = [];
+
+    if (envCap.hostKind === 'paired-server') {
+      globalWarnings.push({
+        code: 'REMOTE_PAIRED_SERVER_DEGRADED',
+        severity: 'info',
+        message: `目标为配对服务器（${envCap.serverName || envCap.hostId}）：已禁用 Readonly Workspace Manifest 与本机 L3 扫描，禁止 --worktree current，模型/Effort 可用性在远端未校验（unverified_on_remote）。`,
+      });
+    } else if (envCap.hostKind === 'ssh') {
+      globalWarnings.push({
+        code: 'REMOTE_SSH_DEGRADED',
+        severity: 'info',
+        message: `目标为 SSH 工作区（${envCap.hostId}）：已禁用 Readonly Workspace Manifest 与本机 L3 扫描，禁止生成 new-child/new-top-level worktree，模型/Effort 远端未校验（unverified_on_remote），且本机 agent.tool.after / agent.listSessions 不可观测。`,
+      });
+    } else if (envCap.hostKind === 'wsl') {
+      globalWarnings.push({
+        code: 'WSL_HOOK_UNAVAILABLE',
+        severity: 'info',
+        message: '目标为 WSL 工作区：本机 agent.tool.after Hook 不会在 WSL 中触发，请依赖受监管 worker-read 观测。',
+      });
     }
 
-    const personaRes = await registry.resolvePersona(member.key, { workspace: workspacePath }).catch(() => null);
-    const personaMarkdown = personaRes?.personaMarkdown || '';
+    for (let i = 0; i < rawTasks.length; i += 1) {
+      const raw = rawTasks[i];
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return { ok: false, code: 'INVALID_TASKS_BATCH', error: `tasks[${i}] must be an object.` };
+      }
 
-    const dispatchSpec = buildOrcaDispatchSpec({
-      member,
-      personaMarkdown,
-      taskDescription: task.taskDescription || '',
-      orcaAgent: route.agent,
-      model: route.effectiveCliModel || 'auto',
-      effort: route.effectiveCliEffort || 'auto',
-      worktreeMode: route.worktreeMode,
-      workspaceMode,
-      enableWriteTools,
-      files: Array.isArray(task.files) ? task.files : [],
-      constraints: Array.isArray(task.constraints) ? task.constraints : [],
-      acceptanceCriteria: Array.isArray(task.acceptanceCriteria) ? task.acceptanceCriteria : [],
-      dependencyContext: task.dependencyContext || '',
-      workspaceManifest,
-      typeName: task.typeName || '',
+      const planTaskId = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `t${i + 1}`;
+      const requestedRoleKey = typeof raw.roleKey === 'string' ? raw.roleKey.trim() : '';
+      const found = findRosterMember(roster, requestedRoleKey);
+      if (!found.member) {
+        return {
+          ok: false,
+          code: 'ROLE_NOT_FOUND',
+          error: `Role not found in roster: ${requestedRoleKey || '(empty)'}`,
+        };
+      }
+      const member = found.member;
+
+      // Strict unified workspaceIsolation validation (no legacy 4 aliases accepted in tar_plan_team)
+      let explicitIsolation = null;
+      if (raw.workspaceIsolation !== undefined && raw.workspaceIsolation !== null && raw.workspaceIsolation !== '') {
+        const rawIso = String(raw.workspaceIsolation).trim();
+        if (envCap.hostKind === 'ssh' && (rawIso === 'new-child' || rawIso === 'new-top-level')) {
+          return {
+            ok: false,
+            code: 'SSH_NEW_WORKTREE_FORBIDDEN',
+            error: `Task "${planTaskId}" requested workspaceIsolation="${rawIso}" on SSH target "${envCap.hostId}", which Orca forbids (cannot create new worktrees on SSH). Use "current" or target a paired Orca server.`,
+            taskId: planTaskId,
+            environmentCapability: envCap,
+          };
+        }
+        if (!VALID_WORKSPACE_ISOLATIONS.includes(rawIso)) {
+          return {
+            ok: false,
+            code: 'INVALID_WORKSPACE_ISOLATION',
+            error: `Task "${planTaskId}" has invalid workspaceIsolation "${rawIso}"; expected "current" | "new-child".`,
+            taskId: planTaskId,
+          };
+        }
+        explicitIsolation = rawIso;
+      }
+
+      const enableWriteTools = recommendWriteTools(member, {
+        enableWriteTools: typeof raw.enableWriteTools === 'boolean' ? raw.enableWriteTools : undefined,
+      });
+
+      const initialRoute = resolveOrcaRoute({
+        member,
+        track: raw.track,
+        agentOverride: raw.agent,
+        modelOverride: raw.model,
+        effortOverride: raw.effort,
+        workspaceIsolationOverride: explicitIsolation,
+        executionPath: 'worker-start',
+        taskId: planTaskId,
+        config,
+        agentCatalog,
+      });
+
+      let isolation = explicitIsolation
+        || (enableWriteTools ? initialRoute.workspaceIsolation : 'current');
+
+      if (envCap.hostKind === 'paired-server' && isolation === 'current') {
+        globalFidelityAdjustments.push({
+          taskId: planTaskId,
+          field: 'workspaceIsolation',
+          requested: 'current',
+          effective: 'new-child',
+          reason: 'paired_server_forbids_worktree_current',
+          actionHint: `配对服务器 --on ${envCap.serverName || envCap.hostId} 禁止 --worktree current，已切换为 --worktree new-child --repo id:<repoId>。`,
+        });
+        isolation = 'new-child';
+      } else if (envCap.hostKind === 'ssh' && isolation === 'new-child') {
+        globalFidelityAdjustments.push({
+          taskId: planTaskId,
+          field: 'workspaceIsolation',
+          requested: 'new-child',
+          effective: 'current',
+          reason: 'ssh_new_worktree_forbidden_downgraded_to_current',
+          actionHint: 'SSH 工作区不支持创建 new-child worktree，已自动降级为 current。',
+        });
+        isolation = 'current';
+      }
+
+      prelim.push({
+        index: i,
+        planTaskId,
+        raw,
+        member,
+        enableWriteTools,
+        explicitIsolation,
+        isolation,
+        initialRoute,
+      });
+    }
+
+    // DAG validation, Kahn waves & Write Conflict Matrix
+    let dag = null;
+    if (isBatch) {
+      dag = planTaskDag(
+        prelim.map((item) => ({
+          id: item.planTaskId,
+          roleKey: item.member.key,
+          dependsOn: Array.isArray(item.raw.dependsOn) ? item.raw.dependsOn : [],
+          files: Array.isArray(item.raw.files) ? item.raw.files : [],
+          enableWriteTools: item.enableWriteTools,
+          workspaceIsolation: item.explicitIsolation || undefined,
+          backend: item.initialRoute.agent,
+        })),
+      );
+      if (!dag.ok) return dag;
+      if (Array.isArray(dag.warnings)) {
+        globalWarnings.push(...dag.warnings);
+      }
+    }
+
+    // Generate planId & materialize spec files atomically under <dataDir>/plans/<planId>/
+    const planId = `plan_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const planDir = path.join(dataDir, 'plans', planId);
+    const usedFilenames = new Set();
+    const compiledTasks = [];
+    const ledgerTasks = [];
+
+    for (const item of prelim) {
+      const decision = dag?.decisions?.[item.planTaskId] || null;
+      let finalIsolation = item.isolation;
+      if (decision && !item.explicitIsolation) {
+        if (envCap.hostKind === 'paired-server') {
+          finalIsolation = 'new-child';
+        } else if (envCap.hostKind === 'ssh') {
+          finalIsolation = 'current';
+        } else {
+          finalIsolation = decision.recommendedIsolation;
+        }
+      }
+
+      // Re-run fidelity check against the finalized workspaceIsolation (critical for opencode new-child)
+      const route = resolveOrcaRoute({
+        member: item.member,
+        track: item.raw.track,
+        agentOverride: item.raw.agent,
+        modelOverride: item.raw.model,
+        effortOverride: item.raw.effort,
+        workspaceIsolationOverride: finalIsolation,
+        executionPath: 'worker-start',
+        taskId: item.planTaskId,
+        config,
+        agentCatalog,
+      });
+
+      if (Array.isArray(route.fidelityAdjustments) && route.fidelityAdjustments.length > 0) {
+        globalFidelityAdjustments.push(...route.fidelityAdjustments);
+      }
+
+      if (route.availabilityWarning) {
+        globalWarnings.push({
+          code: 'AGENT_UNAVAILABLE',
+          severity: 'warning',
+          taskId: item.planTaskId,
+          agent: route.agent,
+          message: route.availabilityWarning,
+        });
+      }
+
+      if (
+        (envCap.hostKind === 'paired-server' || envCap.hostKind === 'ssh')
+        && (route.effectiveCliModel || route.effectiveCliEffort)
+      ) {
+        globalWarnings.push({
+          code: 'UNVERIFIED_ON_REMOTE',
+          severity: 'warning',
+          taskId: item.planTaskId,
+          agent: route.agent,
+          message: `远端环境（${envCap.hostKind}）未实时探测模型/Effort 可用性（unverified_on_remote），执行前请确认远端已配置对应模型。`,
+        });
+      }
+
+      // Readonly Workspace Manifest (strictly disabled on remote environments!)
+      const manifestMode = normalizeManifestMode(item.raw.manifestMode || 'auto');
+      let rawManifest = null;
+      let manifestSummary;
+      if (!envCap.canScanLocalManifest) {
+        manifestSummary = {
+          injected: false,
+          fileCount: 0,
+          truncated: false,
+          source: null,
+          reason: envCap.manifestUnavailableReason || 'remote_environment_unavailable',
+        };
+      } else {
+        const shouldCollect = manifestMode === 'force'
+          || (manifestMode === 'auto' && !item.enableWriteTools && Boolean(wsCtx.workspacePath));
+        if (shouldCollect && wsCtx.workspacePath) {
+          rawManifest = await manifestCache.getOrCollect(wsCtx.workspacePath, {
+            files: Array.isArray(item.raw.files) ? item.raw.files : [],
+            manifestMode,
+          }).catch(() => null);
+          manifestSummary = rawManifest
+            ? {
+                injected: Boolean(rawManifest.injected),
+                fileCount: rawManifest.files?.length || 0,
+                truncated: Boolean(rawManifest.truncated),
+                source: rawManifest.source || null,
+                reason: rawManifest.reason || null,
+              }
+            : {
+                injected: false,
+                fileCount: 0,
+                truncated: false,
+                source: 'unavailable',
+                reason: 'manifest_collection_failed',
+              };
+        } else {
+          manifestSummary = {
+            injected: false,
+            fileCount: 0,
+            truncated: false,
+            source: manifestMode === 'off' ? 'off' : null,
+            reason: manifestMode === 'off'
+              ? 'manifestMode=off'
+              : (item.enableWriteTools ? 'write_task_manifest_skipped' : 'workspace_unavailable'),
+          };
+        }
+      }
+
+      const personaRes = await registry.resolvePersona(item.member.key, {
+        workspace: localRosterWorkspace,
+      }).catch(() => null);
+      const personaMarkdown = personaRes?.personaMarkdown || '';
+
+      const spec = buildPlanSpecFile({
+        planId,
+        planTaskId: item.planTaskId,
+        member: item.member,
+        personaMarkdown,
+        taskTitle: item.raw.taskTitle || '',
+        taskDescription: item.raw.taskDescription || '',
+        track: route.track,
+        plannedAgent: route.agent,
+        plannedModel: route.effectiveCliModel || 'auto',
+        plannedEffort: route.effectiveCliEffort || 'auto',
+        isolation: finalIsolation,
+        writeTools: item.enableWriteTools,
+        files: Array.isArray(item.raw.files) ? item.raw.files : [],
+        constraints: Array.isArray(item.raw.constraints) ? item.raw.constraints : [],
+        acceptanceCriteria: Array.isArray(item.raw.acceptanceCriteria) ? item.raw.acceptanceCriteria : [],
+        dependencyContext: typeof item.raw.dependencyContext === 'string' ? item.raw.dependencyContext : '',
+        workspaceManifest: rawManifest,
+      });
+
+      const safeName = sanitizePlanTaskFilename(item.planTaskId, item.index, usedFilenames);
+      const specFilePath = path.join(planDir, `${safeName}.md`);
+      await atomicWriteText(specFilePath, spec.markdown, {
+        mode: PLAN_FILE_MODE,
+        dirMode: PLAN_DIR_MODE,
+      });
+
+      const dependsOn = Array.isArray(item.raw.dependsOn)
+        ? item.raw.dependsOn.filter((d) => typeof d === 'string' && d.trim()).map((d) => d.trim())
+        : [];
+
+      const orchestrationCommands = buildTaskOrchestrationCommands({
+        planTaskId: item.planTaskId,
+        taskTitle: spec.taskTitle,
+        specFilePath,
+        agent: route.agent,
+        model: route.effectiveCliModel,
+        effort: route.effectiveCliEffort,
+        isolation: finalIsolation,
+        runId,
+        dependsOn,
+        environmentCapability: envCap,
+        cliCommand,
+      });
+
+      const roleLayer = resolveRoleLayer(item.member);
+      compiledTasks.push({
+        planTaskId: item.planTaskId,
+        waveIndex: decision?.waveIndex ?? 0,
+        taskTitle: spec.taskTitle,
+        role: {
+          roleKey: item.member.key,
+          name: suggestRoleName(item.member),
+          layer: roleLayer,
+          personaSha256: spec.personaSha256,
+        },
+        routing: {
+          track: route.track,
+          agent: route.agent,
+          model: route.effectiveCliModel || 'auto',
+          effort: route.effectiveCliEffort || 'auto',
+          workspaceIsolation: finalIsolation,
+          enableWriteTools: item.enableWriteTools,
+        },
+        dependsOn,
+        workspaceManifest: manifestSummary,
+        specFilePath,
+        briefSummary: spec.briefSummary,
+        ...(includeInlineBrief ? { briefMarkdown: spec.markdown } : {}),
+        orchestrationCommands,
+      });
+
+      ledgerTasks.push({
+        planTaskId: item.planTaskId,
+        roleKey: item.member.key,
+        roleLayer,
+        personaSha256: spec.personaSha256,
+        track: route.track,
+        plannedAgent: route.agent,
+        plannedModel: route.effectiveCliModel || 'auto',
+        plannedEffort: route.effectiveCliEffort || 'auto',
+        isolation: finalIsolation,
+        writeTools: item.enableWriteTools,
+        specFilePath,
+        specSha256: spec.briefSummary.sha256,
+      });
+    }
+
+    const mode = isBatch ? 'batch-dag' : 'single';
+    const writeConflictMatrix = dag ? dag.writeConflictMatrix : [];
+    const waves = dag
+      ? dag.waves.map((w) => ({
+          waveIndex: w.waveIndex,
+          taskIds: w.taskIds,
+          parallelCount: w.parallelCount,
+          isolatedWriteCount: w.isolatedWriteCount,
+        }))
+      : [{
+          waveIndex: 0,
+          taskIds: compiledTasks.map((t) => t.planTaskId),
+          parallelCount: compiledTasks.length,
+          isolatedWriteCount: compiledTasks.filter((t) => t.routing.enableWriteTools && t.routing.workspaceIsolation === 'new-child').length,
+        }];
+
+    const createdAt = new Date().toISOString();
+    const planLedger = {
+      schemaVersion: 1,
+      planId,
+      createdAt,
+      mode,
+      workspacePath: envCap.workspacePath,
+      hostKind: envCap.hostKind,
+      hostId: envCap.hostId,
+      environmentCapability: envCap,
+      writeConflictMatrix,
+      fidelityAdjustments: globalFidelityAdjustments,
+      tasks: ledgerTasks,
+    };
+
+    await atomicWriteJson(path.join(planDir, 'plan.json'), planLedger, {
+      spaces: 2,
+      mode: PLAN_FILE_MODE,
+      dirMode: PLAN_DIR_MODE,
+    });
+
+    await appendTarEvent(dataDir, {
+      event: 'plan_created',
+      planId,
+      mode,
+      hostKind: envCap.hostKind,
+      taskCount: ledgerTasks.length,
+      conflictCount: writeConflictMatrix.length,
+      fidelityAdjustmentCount: globalFidelityAdjustments.length,
+      tasks: ledgerTasks.map((t) => ({
+        planTaskId: t.planTaskId,
+        roleKey: t.roleKey,
+        track: t.track,
+        personaSha256: t.personaSha256,
+        plannedAgent: t.plannedAgent,
+        plannedModel: t.plannedModel,
+        plannedEffort: t.plannedEffort,
+        isolation: t.isolation,
+        writeTools: t.writeTools,
+      })),
+    }).catch(() => {});
+
+    // Lazy 7-day / 200-plan cap garbage collection (non-blocking fail-open)
+    await gcPlansDir(dataDir).catch(() => {});
+
+    const objective = isBatch
+      ? compiledTasks.map((t) => t.taskTitle).slice(0, 3).join('; ')
+      : (compiledTasks[0]?.taskTitle || 'Planned task');
+
+    const orchestrationRecipe = buildOrchestrationRecipe({
+      objective,
+      mode,
+      runId,
+      environmentCapability: envCap,
+      cliCommand,
     });
 
     return {
       ok: true,
-      id: task.id || member.key,
-      member: compactMember(member, config, agentCatalog),
-      selectionSource,
-      route,
-      enableWriteTools,
-      workspaceMode,
-      workspaceManifest: workspaceManifest
-        ? {
-            injected: Boolean(workspaceManifest.injected),
-            fileCount: workspaceManifest.files?.length || 0,
-            truncated: Boolean(workspaceManifest.truncated),
-            source: workspaceManifest.source || null,
-            ...(workspaceManifest.reason ? { reason: workspaceManifest.reason } : {}),
-          }
-        : null,
-      orcaDispatch: {
-        agent: route.agent,
-        model: route.effectiveCliModel,
-        effort: route.effectiveCliEffort,
-        worktreeMode: dispatchSpec.recommendedWorktreeMode,
-        dispatchMode: dispatchSpec.recommendedDispatchMode,
-        typeName: dispatchSpec.typeName,
-        role: dispatchSpec.role,
-        supervisedCommandHint: dispatchSpec.supervisedCommandHint,
-        prompt: dispatchSpec.combinedPrompt,
-      },
+      planId,
+      planDir,
+      mode,
+      environmentCapability: envCap,
+      writeConflictMatrix,
+      waves,
+      fidelityAdjustments: globalFidelityAdjustments,
+      warnings: globalWarnings,
+      tasks: compiledTasks,
+      orchestrationRecipe,
     };
   }
 
-  async function resolveMember(args = {}) {
-    const { config, agentCatalog } = await loadEffectiveConfig();
-    const defaultWorkspacePath = await resolveWorkspacePath(args.workspace);
-    const roster = await registry.resolveActiveRoster({ workspace: defaultWorkspacePath });
-
-    if (Array.isArray(args.tasks)) {
-      if (args.tasks.length < 1 || args.tasks.length > MAX_TASKS_PER_BATCH) {
-        return {
-          ok: false,
-          code: 'INVALID_TASKS_BATCH',
-          error: `tasks must contain 1..${MAX_TASKS_PER_BATCH} items`,
-        };
-      }
-
-      const prelimResolved = [];
-      for (let i = 0; i < args.tasks.length; i += 1) {
-        const rawTask = args.tasks[i] || {};
-        const item = await resolveSingleTask(rawTask, {
-          config,
-          agentCatalog,
-          roster,
-          defaultWorkspacePath,
-        });
-        if (!item.ok) return item;
-        prelimResolved.push({
-          ...rawTask,
-          id: rawTask.id || `task-${i + 1}`,
-          agentKey: item.member.key,
-          enableWriteTools: item.enableWriteTools,
-          workspaceMode: item.workspaceMode,
-          resolved: item,
-        });
-      }
-
-      const permByMember = new Map();
-      for (const t of prelimResolved) {
-        const entry = permByMember.get(t.agentKey) || { ro: false, rw: false };
-        if (t.enableWriteTools) entry.rw = true;
-        else entry.ro = true;
-        permByMember.set(t.agentKey, entry);
-      }
-      for (const t of prelimResolved) {
-        const perm = permByMember.get(t.agentKey);
-        if (perm?.ro && perm?.rw && t.enableWriteTools && !t.resolved.orcaDispatch.typeName.endsWith('-rw')) {
-          t.resolved.orcaDispatch.typeName = `${suggestSubagentTypeName(t.agentKey)}-rw`;
-        }
-      }
-
-      const dag = planTaskDag(
-        prelimResolved.map((t) => ({
-          id: t.id,
-          dependsOn: Array.isArray(t.dependsOn) ? t.dependsOn : [],
-          files: Array.isArray(t.files) ? t.files : [],
-          enableWriteTools: t.enableWriteTools,
-          workspaceMode: t.workspaceMode,
-          agentKey: t.agentKey,
-          backend: t.resolved.route.agent,
-        })),
-      );
-      if (!dag.ok) return dag;
-
-      const tasksOut = prelimResolved.map((t) => {
-        const decision = dag.decisions?.[t.id];
-        return {
-          ...t.resolved,
-          wave: decision?.waveIndex ?? 0,
-          recommendedWorkspace: decision?.recommendedWorkspace ?? t.workspaceMode,
-          dependsOn: Array.isArray(t.dependsOn) ? t.dependsOn : [],
-          files: Array.isArray(t.files) ? t.files : [],
-        };
-      });
-
-      await appendTarEvent(dataDir, {
-        event: 'resolve_batch',
-        taskCount: tasksOut.length,
-        waveCount: dag.waves.length,
-        conflictCount: dag.writeConflicts.length,
-      }).catch(() => {});
-
+  /**
+   * Panel-only local desktop Quick/Confirm Dispatch (NEVER exposed via MCP `executeTool`).
+   * Enforces Q4=B (hard-refuses non-local workspaces) and Q3=B full fidelity (`--surface chat` for `dsh` / `chatEfforts`).
+   */
+  async function quickDispatch(args = {}) {
+    if (args.supervised) {
       return {
-        ok: true,
-        mode: 'batch-dag',
-        waves: dag.waves,
-        writeConflicts: dag.writeConflicts,
-        warnings: dag.warnings || [],
-        tasks: tasksOut,
+        ok: false,
+        code: 'SUPERVISED_DISPATCH_FORBIDDEN_IN_PLUGIN',
+        uncertain: false,
+        error: '受监管 Orchestration Run 禁止由插件代调；请调用 tar_plan_team 并在 Coordinator 中亲自执行 orca orchestration 命令。',
       };
     }
-
-    const single = await resolveSingleTask(args, {
-      config,
-      agentCatalog,
-      roster,
-      defaultWorkspacePath,
-    });
-    if (single.ok) {
-      await appendTarEvent(dataDir, {
-        event: 'resolve_member',
-        memberKey: single.member.key,
-        track: single.route.track,
-        agent: single.route.agent,
-        model: single.route.effectiveCliModel,
-        effort: single.route.effectiveCliEffort,
-      }).catch(() => {});
-    }
-    return single;
-  }
-
-  /**
-   * @returns {Promise<
-   *   { ok: true, dispatch: import('../protocol').DispatchRecord, resolved?: import('orca').PluginRequests['router.dispatch']['output']['resolved'] }
-   *   | { ok: false, code: string, error: string, dispatch?: import('../protocol').DispatchRecord }
-   * >}
-   */
-  async function dispatchMember(args = {}) {
-    const resolved = await resolveMember({
-      agentKey: args.agentKey,
-      taskDescription: args.taskDescription,
-      track: args.track,
-      agent: args.agent,
-      model: args.model,
-      effort: args.effort,
-      worktreeMode: args.worktreeMode || args.dispatchMode,
-      files: args.files,
-      constraints: args.constraints,
-      acceptanceCriteria: args.acceptanceCriteria,
-      dependencyContext: args.dependencyContext,
-      workspace: args.workspace,
-      workspaceMode: args.workspaceMode,
-      enableWriteTools: args.enableWriteTools,
-      manifestMode: args.manifestMode,
-    });
-    if (!resolved.ok) return resolved;
 
     if (typeof hostBridge.dispatch !== 'function') {
       return {
         ok: false,
         code: 'HOST_DISPATCH_UNAVAILABLE',
+        uncertain: false,
         error: 'Orca host dispatch bridge is unavailable in this environment.',
       };
     }
 
-    // Explicit > the track's `new-child` isolation > `defaultWorkspaceIsolation` for writers; read-only
-    // members stay put. A track's isolation survives the default 'current', while a `new-child`
-    // setting still applies to writers whose track does not isolate.
-    const configuredDefaultMode = typeof hostBridge.getDefaultWorkspaceIsolation === 'function'
+    const { config, agentCatalog } = await loadEffectiveConfig();
+    const wsCtx = await resolveWorkspaceContext(args.workspace);
+    const envCap = await classifyEnvironmentCapability({
+      hostId: typeof args.hostId === 'string' && args.hostId.trim() ? args.hostId.trim() : wsCtx.hostId,
+      kind: typeof args.workspaceKind === 'string' && args.workspaceKind.trim() ? args.workspaceKind.trim() : wsCtx.kind,
+      workspacePath: wsCtx.workspacePath,
+    });
+
+    if (envCap.hostKind !== 'local') {
+      return {
+        ok: false,
+        code: 'REMOTE_HOST_DISPATCH_UNSUPPORTED',
+        uncertain: false,
+        environmentCapability: envCap,
+        error: `非本机工作区（${envCap.hostKind}: ${envCap.hostId}）硬禁面板 Quick Dispatch（Q4=B），请在本机 Coordinator 使用 tar_plan_team 配合 orca orchestration 编排。`,
+      };
+    }
+
+    const roster = await registry.resolveActiveRoster({ workspace: wsCtx.workspacePath });
+    const requestedRoleKey = typeof args.roleKey === 'string' && args.roleKey.trim()
+      ? args.roleKey.trim()
+      : (typeof args.agentKey === 'string' ? args.agentKey.trim() : '');
+    const found = findRosterMember(roster, requestedRoleKey);
+    if (!found.member) {
+      return {
+        ok: false,
+        code: 'ROLE_NOT_FOUND',
+        uncertain: false,
+        error: `Role not found: ${requestedRoleKey || '(empty)'}`,
+      };
+    }
+    const member = found.member;
+
+    const enableWriteTools = recommendWriteTools(member, {
+      enableWriteTools: typeof args.enableWriteTools === 'boolean' ? args.enableWriteTools : undefined,
+    });
+
+    const configuredDefaultIsolation = typeof hostBridge.getDefaultWorkspaceIsolation === 'function'
       ? normalizeWorktreeMode(hostBridge.getDefaultWorkspaceIsolation())
       : (typeof hostBridge.getDefaultDispatchMode === 'function'
           ? normalizeWorktreeMode(hostBridge.getDefaultDispatchMode())
           : null);
-    const trackIsolates = resolved.enableWriteTools
-      && normalizeWorktreeMode(resolved.route?.worktreeMode) === 'new-child';
-    const worktreeMode = normalizeWorktreeMode(args.workspaceIsolation || args.worktreeMode || args.dispatchMode)
-      || (trackIsolates ? 'new-child' : null)
-      || (resolved.enableWriteTools ? configuredDefaultMode : null)
-      || 'current';
-    const agent = resolved.orcaDispatch.agent;
-    const model = resolved.orcaDispatch.model;
-    const effort = resolved.orcaDispatch.effort;
-    const prompt = resolved.orcaDispatch.prompt;
-    const supervised = Boolean(args.supervised);
 
-    const workspacePath = await resolveWorkspacePath(args.workspace);
-    const requestedWorkspaceId = typeof args.workspaceId === 'string' ? args.workspaceId.trim() : '';
-    const dispatchRes = await hostBridge.dispatch({
-      mode: worktreeMode === 'new-child' ? 'worktree' : 'launch',
-      worktreeMode,
-      supervised,
-      workspaceId: requestedWorkspaceId,
-      workspacePath,
-      agent,
-      model,
-      effort,
-      prompt,
-      branchName: makeSlugForBranch(resolved.member.key, args.taskDescription || ''),
-      memberKey: resolved.member.key,
-      role: resolved.orcaDispatch.role,
-      enableWriteTools: resolved.enableWriteTools,
-      fromHandle: typeof args.fromHandle === 'string' ? args.fromHandle.trim() : '',
-      taskTitle: String(args.taskTitle || args.taskDescription || '').trim().slice(0, 120),
-      dependsOn: Array.isArray(args.dependsOn)
-        ? args.dependsOn.filter((d) => typeof d === 'string' && d.trim()).map((d) => d.trim())
-        : [],
-      environment: typeof args.environment === 'string' && args.environment.trim() ? args.environment.trim() : 'local',
+    const explicitIsolation = normalizeWorktreeMode(args.workspaceIsolation || args.worktreeMode);
+    const baseRoute = resolveOrcaRoute({
+      member,
+      track: args.track,
+      agentOverride: args.agent,
+      modelOverride: args.model,
+      effortOverride: args.effort,
+      workspaceIsolationOverride: explicitIsolation,
+      executionPath: 'quick-dispatch',
+      config,
+      agentCatalog,
     });
 
+    const trackIsolates = enableWriteTools && baseRoute.workspaceIsolation === 'new-child';
+    const workspaceIsolation = explicitIsolation
+      || (trackIsolates ? 'new-child' : null)
+      || (enableWriteTools ? configuredDefaultIsolation : null)
+      || 'current';
+
+    // Re-evaluate fidelity with finalized isolation (e.g. opencode new-child)
+    const route = workspaceIsolation === baseRoute.workspaceIsolation
+      ? baseRoute
+      : {
+          ...baseRoute,
+          ...evaluateRouteFidelity({
+            agent: baseRoute.agent,
+            model: baseRoute.model,
+            effort: baseRoute.effort,
+            workspaceIsolation,
+            executionPath: 'quick-dispatch',
+            agentCatalog,
+          }),
+          workspaceIsolation,
+          worktreeMode: workspaceIsolation,
+        };
+
+    const manifestMode = normalizeManifestMode(args.manifestMode || 'auto');
+    let rawManifest = null;
+    if ((manifestMode === 'force' || (manifestMode === 'auto' && !enableWriteTools)) && wsCtx.workspacePath) {
+      rawManifest = await manifestCache.getOrCollect(wsCtx.workspacePath, {
+        files: Array.isArray(args.files) ? args.files : [],
+        manifestMode,
+      }).catch(() => null);
+    }
+
+    const personaRes = await registry.resolvePersona(member.key, { workspace: wsCtx.workspacePath }).catch(() => null);
+    const personaMarkdown = personaRes?.personaMarkdown || '';
+    const personaSha256 = crypto
+      .createHash('sha256')
+      .update(personaMarkdown || `You are acting as ${suggestRoleName(member)} (${member.key}).`, 'utf8')
+      .digest('hex');
+
+    const briefPrompt = buildRoleBrief({
+      member,
+      personaMarkdown,
+      taskTitle: args.taskTitle || '',
+      taskDescription: args.taskDescription || '',
+      writeTools: enableWriteTools,
+      files: Array.isArray(args.files) ? args.files : [],
+      constraints: Array.isArray(args.constraints) ? args.constraints : [],
+      acceptanceCriteria: Array.isArray(args.acceptanceCriteria) ? args.acceptanceCriteria : [],
+      dependencyContext: args.dependencyContext || '',
+      workspaceManifest: rawManifest,
+    });
+
+    const requestedWorkspaceId = typeof args.workspaceId === 'string' ? args.workspaceId.trim() : '';
+    const explicitSurface = args.surface === 'chat' || args.surface === 'terminal' ? args.surface : null;
+    const effectiveSurface = route.recommendedSurface || explicitSurface || null;
+
+    const dispatchRes = await hostBridge.dispatch({
+      mode: workspaceIsolation === 'new-child' ? 'worktree' : 'launch',
+      workspaceIsolation,
+      worktreeMode: workspaceIsolation,
+      supervised: false,
+      workspaceId: requestedWorkspaceId,
+      workspacePath: wsCtx.workspacePath,
+      hostId: wsCtx.hostId,
+      workspaceKind: wsCtx.kind,
+      agent: route.agent,
+      model: route.effectiveCliModel || 'auto',
+      effort: route.effectiveCliEffort || 'auto',
+      surface: effectiveSurface,
+      effortSurface: route.effortSurface,
+      focus: args.focus !== false,
+      prompt: briefPrompt,
+      branchName: makeSlugForBranch(member.key, args.taskDescription || ''),
+      roleKey: member.key,
+      memberKey: member.key,
+      role: suggestRoleName(member),
+      enableWriteTools,
+    });
+
+    const quickDispatchId = `qd_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const record = {
-      id: crypto.randomUUID().slice(0, 8),
+      id: quickDispatchId,
+      quickDispatchId,
+      origin: 'quick_dispatch',
       dispatchedAt: Date.now(),
-      memberKey: resolved.member.key,
-      memberName: resolved.member.name,
-      track: resolved.route.track,
-      agent,
-      model: model || 'auto',
-      effort: effort || 'auto',
-      mode: dispatchRes.mode || (worktreeMode === 'new-child' ? 'worktree' : (supervised ? 'supervised' : 'launch')),
+      roleKey: member.key,
+      memberKey: member.key,
+      memberName: member.name,
+      personaSha256,
+      track: route.track,
+      agent: route.agent,
+      model: route.effectiveCliModel || 'auto',
+      effort: route.effectiveCliEffort || 'auto',
+      surface: dispatchRes.surface || effectiveSurface || dispatchRes.surfaceKind || null,
+      mode: dispatchRes.mode || (workspaceIsolation === 'new-child' ? 'worktree' : 'launch'),
+      workspaceIsolation,
       workspaceId: dispatchRes.workspaceId || requestedWorkspaceId || null,
-      workspacePath: workspacePath || null,
+      workspacePath: dispatchRes.workspacePath || wsCtx.workspacePath || null,
       terminalId: dispatchRes.terminalId || null,
       taskSummary: String(args.taskDescription || '').trim().slice(0, 140),
       status: dispatchRes.ok ? 'launched' : (dispatchRes.uncertain ? 'uncertain' : 'failed'),
@@ -623,101 +1204,69 @@ export function createRouterService({
       sessionHandle: dispatchRes.sessionHandle || null,
       promptDelivered: typeof dispatchRes.promptDelivered === 'boolean' ? dispatchRes.promptDelivered : null,
       promptWarning: dispatchRes.promptWarning || null,
-      // Read-only members are constrained by their prompt alone; nothing enforces it at runtime
-      readOnlyEnforced: resolved.enableWriteTools ? null : false,
-      remoteHost: dispatchRes.remoteHost || null,
+      focusHint: dispatchRes.focusHint || null,
+      readOnlyEnforced: enableWriteTools ? null : false,
+      remoteHost: null,
       ...(dispatchRes.uncertain ? { uncertain: true } : {}),
     };
-    dispatches.unshift(record);
-    if (dispatches.length > MAX_TRACKED_DISPATCHES) {
-      dispatches.length = MAX_TRACKED_DISPATCHES;
-    }
 
     const eventBase = {
-      dispatchId: record.id,
-      memberKey: record.memberKey,
-      track: record.track,
-      agent: record.agent,
+      origin: 'quick_dispatch',
+      quickDispatchId,
+      dispatchId: quickDispatchId,
+      roleKey: member.key,
+      memberKey: member.key,
+      personaSha256,
+      track: route.track,
+      agent: route.agent,
       model: record.model,
       effort: record.effort,
+      surface: record.surface,
       mode: record.mode,
       terminalId: record.terminalId,
       workspaceId: record.workspaceId,
       taskSummary: record.taskSummary,
-      ...(record.dispatchId ? { orcaDispatchId: record.dispatchId } : {}),
-      ...(record.sessionHandle ? { sessionId: record.sessionHandle } : {}),
+      ...(record.sessionHandle ? { sessionHandle: record.sessionHandle, sessionId: record.sessionHandle } : {}),
     };
 
     if (!dispatchRes.ok) {
-      // `reason`, not `error`: SkillLens counts an error against the member's prompt, and a launch that did not
-      // start says nothing about the prompt. memberKey and dispatchId stay so later state events still link to it.
       await appendTarEvent(dataDir, {
-        event: 'dispatch_failed',
+        event: 'quick_dispatch_failed',
         ...eventBase,
         code: dispatchRes.code || 'DISPATCH_FAILED',
-        reason: String(dispatchRes.error || 'Orca dispatch failed.'),
+        reason: String(dispatchRes.error || 'Orca Quick Dispatch failed.'),
         uncertain: Boolean(dispatchRes.uncertain),
       }).catch(() => {});
       return {
         ok: false,
         code: dispatchRes.code || 'DISPATCH_FAILED',
-        error: dispatchRes.error || 'Orca dispatch failed.',
+        error: dispatchRes.error || 'Orca Quick Dispatch failed.',
         uncertain: Boolean(dispatchRes.uncertain),
+        fidelityAdjustments: route.fidelityAdjustments,
         dispatch: record,
       };
     }
 
-    await appendTarEvent(dataDir, { event: 'dispatch', ...eventBase }).catch(() => {});
+    await appendTarEvent(dataDir, { event: 'quick_dispatch', ...eventBase }).catch(() => {});
 
     return {
       ok: true,
       dispatch: record,
+      fidelityAdjustments: route.fidelityAdjustments,
       resolved: {
-        member: resolved.member,
-        route: resolved.route,
-        workspaceManifest: resolved.workspaceManifest,
+        member: compactMember(member, config, agentCatalog),
+        route,
+        workspaceManifest: rawManifest
+          ? {
+              injected: Boolean(rawManifest.injected),
+              fileCount: rawManifest.files?.length || 0,
+              truncated: Boolean(rawManifest.truncated),
+              source: rawManifest.source || null,
+              reason: rawManifest.reason || null,
+            }
+          : null,
       },
     };
-  }
-
-  /**
-   * Newest tracked dispatch an agent state event belongs to, by terminal, then session, then (only when the event
-   * names no terminal) the latest dispatch of that workspace that has no terminal of its own.
-   * @param {{ terminalId?: string | null, sessionId?: string | null, workspaceId?: string | null, workspacePath?: string | null }} [criteria]
-   * @returns {TrackedDispatchRecord | null}
-   */
-  function findTrackedDispatch({ terminalId = '', sessionId = '', workspaceId = '', workspacePath = '' } = {}) {
-    const clean = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '');
-    const term = clean(terminalId);
-    const sess = clean(sessionId);
-    if (term) {
-      const byTerminal = dispatches.find((d) => d.terminalId && d.terminalId === term);
-      if (byTerminal) return byTerminal;
-    }
-    if (sess) {
-      const bySession = dispatches.find((d) => (d.sessionId || d.sessionHandle || d.terminalId) === sess);
-      if (bySession) return bySession;
-    }
-    const workspaceKey = clean(workspacePath) || clean(workspaceId);
-    if (term || !workspaceKey) return null;
-    return dispatches.find(
-      (d) => d.status === 'launched' && !d.terminalId && (d.workspacePath || d.workspaceId) === workspaceKey,
-    ) || null;
-  }
-
-  /**
-   * @param {string} id
-   * @param {{ state?: string, outcome?: string | null, sessionId?: string | null }} [patch]
-   */
-  function updateTrackedDispatch(id, { state = '', outcome = '', sessionId = '' } = {}) {
-    const record = dispatches.find((d) => d.id === id);
-    if (!record) return null;
-    if (state) record.liveState = state;
-    if (sessionId) record.sessionId = sessionId;
-    if (outcome === 'success') record.status = 'done';
-    else if (outcome === 'failure') record.status = 'failed';
-    else if (outcome === 'cancellation') record.status = 'cancelled';
-    return record;
   }
 
   /** @returns {Promise<import('orca').PluginRequests['router.promptManage']['output']>} */
@@ -747,10 +1296,10 @@ export function createRouterService({
     }
 
     if (action === 'read_persona') {
-      const key = String(args.agentKey || args.key || '').trim();
-      if (!key) return { ok: false, error: 'agentKey is required' };
+      const key = String(args.roleKey || args.key || args.agentKey || '').trim();
+      if (!key) return { ok: false, error: 'roleKey is required' };
       const res = await registry.resolvePersona(key, { workspace });
-      if (!res) return { ok: false, error: `Member not found: ${key}` };
+      if (!res) return { ok: false, error: `Role not found: ${key}` };
       const { config, agentCatalog } = await loadEffectiveConfig();
       return {
         ok: true,
@@ -772,13 +1321,14 @@ export function createRouterService({
       });
     }
 
-    if (action === 'toggle') {
+    if (action === 'toggle' || action === 'enable' || action === 'disable') {
       const sourceId = String(args.sourceId || '').trim();
       if (!sourceId) return { ok: false, error: 'sourceId is required' };
+      const enabled = action === 'enable' ? true : (action === 'disable' ? false : args.enabled);
       return registry.manageSource({
         action: 'toggle',
         sourceId,
-        enabled: args.enabled,
+        enabled,
         workspace,
       });
     }
@@ -794,8 +1344,8 @@ export function createRouterService({
     }
 
     if (action === 'export_override') {
-      const agent = String(args.agentKey || args.agent || '').trim();
-      if (!agent) return { ok: false, error: 'agentKey is required' };
+      const agent = String(args.roleKey || args.key || args.agentKey || args.agent || '').trim();
+      if (!agent) return { ok: false, error: 'roleKey is required' };
       return registry.manageSource({
         action: 'export_override',
         agent,
@@ -807,14 +1357,6 @@ export function createRouterService({
     return { ok: false, error: `Unsupported promptManage action: ${action}` };
   }
 
-  /**
-   * @returns {Promise<
-   *   | { ok: true, config: import('../protocol').RouterConfigData, agentCatalog: import('../protocol').OrcaAgentCatalog, meta?: object }
-   *   | { ok: true, config: import('../protocol').RouterConfigData }
-   *   | { ok: true, agentCatalog: import('../protocol').OrcaAgentCatalog, recommendedTracks: object }
-   *   | { ok: false, error: string }
-   * >}
-   */
   async function configAction(args = {}) {
     const action = String(args.action || 'get').trim().toLowerCase();
 
@@ -871,9 +1413,20 @@ export function createRouterService({
     };
   }
 
-  /** @returns {Promise<Record<string, unknown>>} */
+  /**
+   * MCP `tar_skillopt` handler (read-only + stage/reject ONLY; adopt/rollback are Panel-only!).
+   * Includes read-only `check_drift` folded in from removed `tar_skillopt_apply`.
+   */
   async function skilloptAction(args = {}) {
-    const action = String(args.action || 'list_proposals').trim().toLowerCase();
+    const action = String(args.action || 'list').trim().toLowerCase();
+
+    if (action === 'adopt' || action === 'rollback') {
+      return {
+        ok: false,
+        code: 'PANEL_ONLY_OPERATION',
+        error: `tar_skillopt 禁止执行 ${action}；所有 SkillOpt 采纳落盘与无损回滚仅限在 Team Agent Router 面板由人工触发。`,
+      };
+    }
 
     if (action === 'harvest') {
       const orcaSessions = typeof hostBridge.listSessions === 'function'
@@ -898,7 +1451,7 @@ export function createRouterService({
       return report;
     }
 
-    if (action === 'list_proposals') {
+    if (action === 'list' || action === 'list_proposals') {
       return listProposals({
         dataDir,
         runId: typeof args.runId === 'string' ? args.runId : '',
@@ -906,7 +1459,7 @@ export function createRouterService({
       });
     }
 
-    if (action === 'get_proposal') {
+    if (action === 'get' || action === 'get_proposal') {
       return getProposal({
         dataDir,
         runId: typeof args.runId === 'string' ? args.runId : '',
@@ -943,7 +1496,7 @@ export function createRouterService({
       return res;
     }
 
-    if (action === 'reject_proposal') {
+    if (action === 'reject' || action === 'reject_proposal') {
       const res = await updateProposalStatus({
         dataDir,
         runId: args.runId || '',
@@ -960,10 +1513,25 @@ export function createRouterService({
       return res;
     }
 
+    if (action === 'check_drift') {
+      const got = args.proposalId
+        ? await getProposal({ dataDir, runId: args.runId || '', proposalId: args.proposalId })
+        : null;
+      const drift = await checkUpstreamDrift({
+        dataDir,
+        proposal: got?.proposal || null,
+        targetPath: args.targetPath || '',
+        sourcePath: args.sourcePath || '',
+      });
+      return { ok: true, ...drift };
+    }
+
     return { ok: false, error: `Unsupported skillopt action: ${action}` };
   }
 
-  /** @returns {Promise<{ ok: boolean, error?: string, [key: string]: unknown }>} */
+  /**
+   * Panel-only SkillOpt write handler (NEVER exposed via MCP `executeTool`).
+   */
   async function skilloptApplyAction(args = {}) {
     const action = String(args.action || '').trim().toLowerCase();
     const workspace = await resolveWorkspacePath(args.workspace);
@@ -1014,49 +1582,120 @@ export function createRouterService({
     }
 
     if (action === 'check_drift') {
-      const got = args.proposalId
-        ? await getProposal({ dataDir, runId: args.runId || '', proposalId: args.proposalId })
-        : null;
-      const drift = await checkUpstreamDrift({
-        dataDir,
-        proposal: got?.proposal || null,
-        targetPath: args.targetPath || '',
-        sourcePath: args.sourcePath || '',
-      });
-      return { ok: true, ...drift };
+      return skilloptAction({ ...args, action: 'check_drift' });
     }
 
-    return { ok: false, error: `Unsupported tar_skillopt_apply action: ${action} (expected adopt | rollback | check_drift)` };
+    return { ok: false, error: `Unsupported panel skilloptApply action: ${action} (expected adopt | rollback | check_drift)` };
   }
 
-  /** @returns {Promise<Omit<import('../protocol').RouterStatusSnapshot, 'ipcPort'>>} */
+  /**
+   * Read-only `tar_status` snapshot backed by Orca native `run-list`/`worker-list`/`agents.list`,
+   * Role Roster counts, Skill Projection readiness, and SkillOpt snapshot (no in-memory `dispatches[]`,
+   * no deprecated Antigravity counters).
+   */
   async function status(args = {}) {
     const { config, agentCatalog } = await loadEffectiveConfig();
-    const focused = typeof hostBridge.getFocusedWorkspace === 'function'
-      ? await hostBridge.getFocusedWorkspace().catch(() => null)
-      : null;
-    const workspacePath = args.workspace || focused?.path || '';
-    const roster = await registry.resolveActiveRoster({ workspace: workspacePath });
-    const migrationState = await readMigrationState(dataDir).catch(() => null);
-    const events = await readTarEvents(dataDir, { limit: 40 }).catch(() => []);
-    const stats = summarizeTarStats(events);
-    const liveAgents = typeof hostBridge.listAgents === 'function'
-      ? await hostBridge.listAgents().catch(() => [])
-      : [];
-    const proposalList = await listProposals({ dataDir }).catch(() => ({ proposals: [] }));
-    const proposals = proposalList.proposals || [];
-
-    const agentByTerminal = new Map(
-      liveAgents.filter((a) => a?.terminalId).map((a) => [a.terminalId, a]),
-    );
-    const trackedDispatches = dispatches.slice(0, 20).map((item) => {
-      const live = item.terminalId ? agentByTerminal.get(item.terminalId) : null;
-      return {
-        ...item,
-        // A dispatch without a terminal is only known through the status events attributed to it
-        liveState: live?.state || item.liveState || item.status,
-      };
+    const wsCtx = await resolveWorkspaceContext(args.workspace);
+    const envCap = await classifyEnvironmentCapability({
+      hostId: wsCtx.hostId,
+      kind: wsCtx.kind,
+      workspacePath: wsCtx.workspacePath,
     });
+    const localRosterWorkspace = envCap.canScanLocalL3Prompts ? wsCtx.workspacePath : '';
+
+    const canQueryLocalOrcaCli = process.env.ORCA_TAR_DISABLE_CLI_PROBE !== '1'
+      && process.env.ORCA_TAR_DISABLE_CLI_DISPATCH !== '1'
+      && envCap.hostKind === 'local';
+
+    const fetchRuns = async () => {
+      if (typeof hostBridge.listRuns === 'function') {
+        return hostBridge.listRuns({ workspacePath: wsCtx.workspacePath }).catch((err) => ({
+          ok: false,
+          runs: [],
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      }
+      if (!canQueryLocalOrcaCli) return { ok: true, runs: [], source: 'skipped' };
+      return cliListRuns({ workspacePath: wsCtx.workspacePath }).catch((err) => ({
+        ok: false,
+        runs: [],
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    };
+
+    const fetchWorkers = async () => {
+      if (typeof hostBridge.listWorkers === 'function') {
+        return hostBridge.listWorkers({ workspacePath: wsCtx.workspacePath }).catch((err) => ({
+          ok: false,
+          workers: [],
+          error: err instanceof Error ? err.message : String(err),
+        }));
+      }
+      if (!canQueryLocalOrcaCli) return { ok: true, workers: [], source: 'skipped' };
+      return cliListWorkers({ workspacePath: wsCtx.workspacePath }).catch((err) => ({
+        ok: false,
+        workers: [],
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    };
+
+    const fetchSkillProjection = async () => {
+      try {
+        const raw = typeof hostBridge.getSkillProjectionStatus === 'function'
+          ? await hostBridge.getSkillProjectionStatus()
+          : await inspectSkillProjections({
+              pluginSkillsDir: path.join(pluginRoot, 'skills'),
+              ...(process.env.ORCA_TAR_DISABLE_CLI_PROBE === '1'
+                ? {
+                    skipDynamicReservedLookup: true,
+                    installedAgents: (agentCatalog?.agents || []).map((a) => a.id),
+                  }
+                : {}),
+            });
+        return {
+          status: raw?.status || 'ready',
+          readyCount: Number(raw?.readyCount ?? 0),
+          totalBundledCount: Number(raw?.totalBundledCount ?? 0),
+          issueCount: Number(raw?.issueCount ?? 0),
+          installedAgents: Array.isArray(raw?.installedAgents) ? raw.installedAgents : [],
+          retiredSkillCount: Array.isArray(raw?.retiredSkills) ? raw.retiredSkills.length : 0,
+          dshShadowedCount: Array.isArray(raw?.dshShadowedSkills) ? raw.dshShadowedSkills.length : 0,
+        };
+      } catch {
+        return {
+          status: 'unavailable',
+          readyCount: 0,
+          totalBundledCount: 0,
+          issueCount: 0,
+          installedAgents: [],
+          retiredSkillCount: 0,
+          dshShadowedCount: 0,
+        };
+      }
+    };
+
+    const [
+      roster,
+      migrationState,
+      events,
+      liveAgents,
+      proposalList,
+      runsRes,
+      workersRes,
+      skillProjection,
+    ] = await Promise.all([
+      registry.resolveActiveRoster({ workspace: localRosterWorkspace }),
+      readMigrationState(dataDir).catch(() => null),
+      readTarEvents(dataDir, { limit: 40 }).catch(() => []),
+      typeof hostBridge.listAgents === 'function' ? hostBridge.listAgents().catch(() => []) : Promise.resolve([]),
+      listProposals({ dataDir }).catch(() => ({ proposals: [] })),
+      fetchRuns(),
+      fetchWorkers(),
+      fetchSkillProjection(),
+    ]);
+
+    const proposals = proposalList.proposals || [];
+    const stats = summarizeV04Events(events);
 
     const effectiveIsolation = (typeof hostBridge.getDefaultWorkspaceIsolation === 'function'
       ? normalizeWorktreeMode(hostBridge.getDefaultWorkspaceIsolation())
@@ -1064,11 +1703,15 @@ export function createRouterService({
       || config.defaultWorkspaceIsolation
       || 'current';
 
+    const runs = Array.isArray(runsRes?.runs) ? runsRes.runs : [];
+    const workers = Array.isArray(workersRes?.workers) ? workersRes.workers : [];
+
     return {
       ok: true,
       pluginVersion,
       dataDir,
-      focusedWorkspace: focused,
+      focusedWorkspace: wsCtx.focused,
+      environmentCapability: envCap,
       defaultWorkspaceIsolation: effectiveIsolation,
       migrationState,
       catalogSummary: {
@@ -1076,12 +1719,20 @@ export function createRouterService({
         divisions: listDivisions(roster).divisions,
         sourceCount: config.prompts?.sources?.length || 0,
       },
+      skillProjection,
+      orchestration: {
+        runsOk: runsRes?.ok !== false,
+        workersOk: workersRes?.ok !== false,
+        runCount: runs.length,
+        workerCount: workers.length,
+        runs,
+        workers,
+      },
       routing: config.routing,
       agentCatalog,
       manifestCacheSize: manifestCache.size,
       recentStats: stats,
       liveAgents,
-      dispatches: trackedDispatches,
       skilloptSummary: {
         stagedCount: proposals.filter((p) => p.status === 'staged').length,
         adoptedCount: proposals.filter((p) => p.status === 'adopted').length,
@@ -1089,18 +1740,21 @@ export function createRouterService({
         regressionAlerts: lastHarvestReport?.diagnostics?.regressionAlerts || [],
         modelMismatchSuggestions: lastHarvestReport?.diagnostics?.modelMismatchSuggestions || [],
         lastHarvestAt: lastHarvestReport?.watermark?.lastRunAt || null,
+        coverageReport: lastHarvestReport?.coverageReport || null,
       },
     };
   }
 
+  /**
+   * MCP IPC tool router — strictly limited to the 6 v0.4.0 MCP tools.
+   * `tar_dispatch`, `tar_session_mode`, `tar_skillopt_apply`, and `tar_resolve_member` are removed.
+   */
   async function executeTool(toolName, args = {}) {
     switch (toolName) {
       case 'tar_catalog_search':
         return catalogSearch(args);
-      case 'tar_resolve_member':
-        return resolveMember(args);
-      case 'tar_dispatch':
-        return dispatchMember(args);
+      case 'tar_plan_team':
+        return planTeam(args);
       case 'tar_prompt_manage':
         return promptManage(args);
       case 'tar_config':
@@ -1109,10 +1763,8 @@ export function createRouterService({
         return status(args);
       case 'tar_skillopt':
         return skilloptAction(args);
-      case 'tar_skillopt_apply':
-        return skilloptApplyAction(args);
       default:
-        return { ok: false, error: `Unknown tool: ${toolName}` };
+        return { ok: false, code: 'UNKNOWN_TOOL', error: `Unknown tool: ${toolName}` };
     }
   }
 
@@ -1123,16 +1775,16 @@ export function createRouterService({
     getAgentCatalog,
     loadEffectiveConfig,
     catalogSearch,
-    resolveMember,
-    dispatchMember,
+    planTeam,
+    quickDispatch,
+    dispatchMember: quickDispatch,
     promptManage,
     configAction,
     skilloptAction,
     skilloptApplyAction,
     status,
     executeTool,
-    findTrackedDispatch,
-    updateTrackedDispatch,
+    gcPlans: (opts) => gcPlansDir(dataDir, opts),
     getRegressionCount: () => lastHarvestReport?.diagnostics?.regressionAlerts?.length || 0,
     recordToolEvent: (/** @type {Record<string, unknown>} */ payload) => appendTarEvent(dataDir, payload).catch(() => {}),
   };

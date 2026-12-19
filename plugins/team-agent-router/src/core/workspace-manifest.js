@@ -158,8 +158,8 @@ function emptyResult(source, reason, { skippedScan = false, missingHintFiles = [
 }
 
 /**
- * Collect a strictly bounded, symlink-safe Workspace File Manifest for read-only
- * Antigravity subagents. 100% fail-open on all filesystem errors.
+ * Collect a strictly bounded, symlink-safe Readonly Workspace Manifest for read-only
+ * Worker tasks. 100% fail-open on all filesystem errors.
  */
 export async function collectWorkspaceManifest(
   workspaceDir,
