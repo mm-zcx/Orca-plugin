@@ -123,8 +123,9 @@ async function driver() {
     { name: 'subtab-active', selector: '.ms-subtab.is-active' },
   ];
   const WORKROUTE = [
-    { name: 'wr-subtab-primary', selector: '.ms-wr-subtab.is-primary' },
-    { name: 'wr-subtab-other', selector: '.ms-wr-subtab:not(.is-primary)' },
+    // 3-22a：WorkRoute 子页签改为 segmented（.ms-seg-btn），按 testid 取
+    { name: 'wr-subtab-primary', selector: '[data-testid="workroute-tab-tickets"]' },
+    { name: 'wr-subtab-other', selector: '[data-testid="workroute-tab-orchestration"]' },
   ];
   const run = async (list, bag) => { for (const spec of list) bag[spec.name] = await measure(spec); };
   let STEP = 'boot';
