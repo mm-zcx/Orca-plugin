@@ -108,6 +108,38 @@ async function browserCopyText(text: string): Promise<boolean> {
   return false
 }
 
+/**
+ * Strip `undefined` object properties and non-finite numbers so RPC payloads strictly
+ * satisfy Orca Host's `JsonValue` Zod schema over structured-clone `postMessage`.
+ */
+export function sanitizeJsonValue(value: unknown): unknown {
+  if (value === null) return null
+  const t = typeof value
+  if (t === 'string' || t === 'boolean') return value
+  if (t === 'number') return Number.isFinite(value) ? value : null
+  if (Array.isArray(value)) {
+    return value.map((item) => {
+      const clean = sanitizeJsonValue(item)
+      return clean === undefined ? null : clean
+    })
+  }
+  if (t === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue
+      const clean = sanitizeJsonValue(v)
+      if (clean !== undefined) out[k] = clean
+    }
+    return out
+  }
+  return undefined
+}
+
+export function sanitizeRpcInput(input?: Record<string, unknown>): Record<string, unknown> {
+  if (!input || typeof input !== 'object') return {}
+  return (sanitizeJsonValue(input) as Record<string, unknown>) || {}
+}
+
 export function createTarRpcClient(
   frame: TarFrameApi | null | undefined,
   options: { copyText?: (text: string) => Promise<boolean> } = {},
@@ -123,7 +155,8 @@ export function createTarRpcClient(
         throw new Error('插件宿主桥（window.orca.plugin.request）不可用，请在 Orca 面板中打开。')
       }
       const effectiveTimeout = timeoutMs ?? (SLOW_ROUTES.has(route) ? SLOW_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS)
-      return req.call(frame!.plugin, route, input, { timeoutMs: effectiveTimeout }) as Promise<TOutput>
+      const cleanInput = sanitizeRpcInput(input)
+      return req.call(frame!.plugin, route, cleanInput, { timeoutMs: effectiveTimeout }) as Promise<TOutput>
     },
     subscribe(event: string, listener: (payload: unknown) => void): Disposable {
       const onFn = frame?.plugin?.on

@@ -22,6 +22,7 @@ import {
   createTarRpcClient,
   isPanelVisibleForNavigation,
   readHostTheme,
+  sanitizeRpcInput,
   type Disposable,
   type TarFrameApi,
 } from './bridge'
@@ -457,10 +458,32 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
     },
   }
 
+  function assertStrictJsonValue(val: unknown): void {
+    if (val === null) return
+    const t = typeof val
+    if (t === 'string' || t === 'boolean') return
+    if (t === 'number') {
+      if (!Number.isFinite(val)) throw new Error('input: Invalid input')
+      return
+    }
+    if (Array.isArray(val)) {
+      for (const item of val) assertStrictJsonValue(item)
+      return
+    }
+    if (t === 'object') {
+      for (const v of Object.values(val as Record<string, unknown>)) {
+        assertStrictJsonValue(v)
+      }
+      return
+    }
+    throw new Error('input: Invalid input')
+  }
+
   let pendingIntentConsumed = false
   const frame: TarFrameApi = {
     plugin: {
       async request<TOutput>(route: string, input: Record<string, unknown> = {}): Promise<TOutput> {
+        if (input !== undefined) assertStrictJsonValue(input)
         calls.push({ route, input })
         if (route === 'router.bootstrap') {
           if (opts.bootstrapThrows) throw new Error(opts.bootstrapThrows)
@@ -1146,4 +1169,21 @@ test('panel controller integrates end-to-end with real worker RPC handlers and n
     }
     await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {})
   }
+})
+
+test('sanitizeRpcInput strips undefined properties and non-finite numbers for Orca JsonValue IPC schema', () => {
+  const cleaned = sanitizeRpcInput({
+    query: undefined,
+    division: undefined,
+    limit: 50,
+    nested: { keep: 'ok', drop: undefined, nan: Number.NaN, inf: Number.POSITIVE_INFINITY },
+    list: ['a', undefined, 1],
+  })
+  assert.deepEqual(cleaned, {
+    limit: 50,
+    nested: { keep: 'ok', nan: null, inf: null },
+    list: ['a', null, 1],
+  })
+  assert.equal('query' in cleaned, false)
+  assert.equal('division' in cleaned, false)
 })

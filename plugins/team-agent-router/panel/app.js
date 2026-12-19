@@ -228,6 +228,32 @@
     }
     return false;
   }
+  function sanitizeJsonValue(value) {
+    if (value === null) return null;
+    const t = typeof value;
+    if (t === "string" || t === "boolean") return value;
+    if (t === "number") return Number.isFinite(value) ? value : null;
+    if (Array.isArray(value)) {
+      return value.map((item) => {
+        const clean = sanitizeJsonValue(item);
+        return clean === void 0 ? null : clean;
+      });
+    }
+    if (t === "object") {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (v === void 0 || typeof v === "function" || typeof v === "symbol") continue;
+        const clean = sanitizeJsonValue(v);
+        if (clean !== void 0) out[k] = clean;
+      }
+      return out;
+    }
+    return void 0;
+  }
+  function sanitizeRpcInput(input) {
+    if (!input || typeof input !== "object") return {};
+    return sanitizeJsonValue(input) || {};
+  }
   function createTarRpcClient(frame, options = {}) {
     return {
       async call(route, input = {}, timeoutMs) {
@@ -236,7 +262,8 @@
           throw new Error("插件宿主桥（window.orca.plugin.request）不可用，请在 Orca 面板中打开。");
         }
         const effectiveTimeout = timeoutMs ?? (SLOW_ROUTES.has(route) ? SLOW_RPC_TIMEOUT_MS : DEFAULT_RPC_TIMEOUT_MS);
-        return req.call(frame.plugin, route, input, { timeoutMs: effectiveTimeout });
+        const cleanInput = sanitizeRpcInput(input);
+        return req.call(frame.plugin, route, cleanInput, { timeoutMs: effectiveTimeout });
       },
       subscribe(event, listener) {
         const onFn = frame?.plugin?.on;

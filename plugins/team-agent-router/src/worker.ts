@@ -1016,13 +1016,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       clearNavTimers()
     }
 
-    return {
+    // Strip redundant heavy blobs already returned at top level (`agentCatalog`, `skillProjection`)
+    // to keep `router.bootstrap` comfortably below Orca's 64 KiB single-message frame limit.
+    const { agentCatalog: _dupAgentCatalog, ...leanSnap } = snap as Record<string, unknown>
+    return JSON.parse(JSON.stringify({
       ok: true,
       status: {
-        ...snap,
+        ...leanSnap,
         ipcPort: activeIpcServer?.port ?? null,
         attentionSnapshot,
-        skillProjection: skillProjectionSnapshot,
       },
       catalog,
       config: configRes.config,
@@ -1033,7 +1035,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       attentionSnapshot,
       skillProjection: skillProjectionSnapshot,
       rulesOptIn: rulesState,
-    }
+    }))
   })
 
   orca.panels.handle('router.intent.ack', async (input) => {
