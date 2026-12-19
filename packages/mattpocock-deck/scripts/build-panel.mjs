@@ -178,6 +178,8 @@ export async function buildPanel() {
   if (!appJs) throw new Error('panel build produced no app.js');
   if (!appCss) throw new Error('panel build produced no app.css');
 
+  // The UI fit pushed the indented output past the budget; only minified does it fit.
+  const css = (await esbuild.transform(appCss.text, { loader: 'css', minify: true, target: ['chrome114'] })).code;
   const js = appJs.text;
   const indexHtml = renderIndexHtml();
   assertPanelIsSelfContained(js, indexHtml);
@@ -185,7 +187,7 @@ export async function buildPanel() {
   const sizes = [
     ['index.html', indexHtml, MAX_INDEX_HTML_BYTES],
     ['app.js', js, MAX_APP_JS_BYTES],
-    ['app.css', appCss.text, MAX_APP_CSS_BYTES],
+    ['app.css', css, MAX_APP_CSS_BYTES],
   ].map(([name, text, limit]) => ({ name, text, limit, bytes: Buffer.byteLength(text, 'utf8') }));
   for (const file of sizes) {
     if (file.bytes >= file.limit) {
