@@ -17,6 +17,7 @@ import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { DeliverPromptOptions, DeliverWorktreeMeta, PromptDeliveryOutcome } from '../../shell/feature-props.js'
 import type { PromptTemplateId, RenderPromptFn } from '../../shell/i18n.js'
 import { clampDropdownPosition, type DropdownCoords } from '../../shared/SplitDispatchButton.js'
+import { Icon } from '../../shared/icons.js'
 
 export type DemandFlowId = 'explore' | 'implement' | 'bug'
 export type DualCardFlowId = 'explore' | 'implement'
@@ -405,7 +406,7 @@ export function NewDemandCards({
                 onClick={handlePrimaryClick}
                 onContextMenu={handlePrimaryContextMenu}
               >
-                <span className="ms-split-icon" aria-hidden="true">▶</span>
+                <Icon name="play" size={16} />
                 <span>{primaryLabel}</span>
               </button>
               <button
@@ -420,7 +421,7 @@ export function NewDemandCards({
                 onClick={() => setMenuOpen((prev) => !prev)}
                 onKeyDown={handleCaretKeyDown}
               >
-                ▾
+                <Icon name="chevron-down" size={16} />
               </button>
             </div>
           </div>

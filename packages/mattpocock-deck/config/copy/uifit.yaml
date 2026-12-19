@@ -13,6 +13,11 @@
 zh:
   list.loadErrorTitle: 读取失败
   list.retry: 重试
+  list.emptyFilteredTitle: 没有匹配的工单
+  list.emptyFilteredDesc: 当前筛选条件下没有匹配的工单或地图。
+  list.emptyWorkspaceTitle: 工作区还没有工单
+  list.emptyWorkspaceDesc: 工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。
+  list.emptyCreate: + 新建工单
   map.feedErrorShort: 读取失败
   map.feedErrorTitle: 读取失败
   wr.loadErrorTitle: 读取失败
@@ -31,6 +36,11 @@ zh:
 en:
   list.loadErrorTitle: Failed to load
   list.retry: Retry
+  list.emptyFilteredTitle: No matching tickets
+  list.emptyFilteredDesc: No tickets or maps match the current filters.
+  list.emptyWorkspaceTitle: No tickets in this workspace yet
+  list.emptyWorkspaceDesc: Create an issue, bug, spec, or map to get started.
+  list.emptyCreate: + New Ticket
   map.feedErrorShort: Failed to load
   map.feedErrorTitle: Failed to load
   wr.loadErrorTitle: Failed to load

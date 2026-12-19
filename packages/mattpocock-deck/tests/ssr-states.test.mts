@@ -246,7 +246,11 @@ test('panel states render in zh and en', async (t) => {
     const html = fixture(p, locale, { prepare: (store, cwd) => store.setWorkspaceSyncState(cwd, 'loading') }).render();
     assert.ok(hasId(html, 'board-loading'));
     assert.ok(!hasId(html, 'board-empty') && !hasId(html, 'board-ticket-list'));
-    expectCopy(html, copy('list.loading'));
+    // 3-20k: three skeleton cards, the "loading" words only as the container's accessible name.
+    assert.equal((html.match(/class="ms-skeleton ms-board-card"/g) ?? []).length, 3, 'three skeleton cards');
+    assert.ok(html.includes(`aria-label="${copy('list.loading')}"`) && /data-testid="board-loading"[^>]*role="status"/.test(html));
+    const escaped = copy('list.loading').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.ok(!new RegExp('>\\s*' + escaped + '\\s*<').test(html), 'no loading text card');
     expectCopy(html, copy('nav.takeable'), copy('nav.bug'), copy('nav.triage'));
     assert.ok(/data-sync-state="loading"/.test(html));
   });
@@ -255,8 +259,11 @@ test('panel states render in zh and en', async (t) => {
     const html = fixture(p, locale).render();
     assert.ok(hasId(html, 'board-empty'));
     assert.ok(!hasId(html, 'board-loading') && !hasId(html, 'board-ticket-list'));
-    expectCopy(html, copy('list.none'), ...(zh ? ['工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。', '+ 新建工单'] : ['No tickets in this workspace yet. Create an issue, bug, spec, or map.', '+ New Ticket']));
+    // 3-20i: the title says what is empty instead of a generic 「暂无」.
+    expectCopy(html, ...(zh ? ['工作区还没有工单', '工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。', '+ 新建工单'] : ['No tickets in this workspace yet', 'Create an issue, bug, spec, or map to get started.', '+ New Ticket']));
+    expectNoCopy(html, copy('list.none'));
     expectNoCopy(html, copy('list.filterClear'));
+    assert.ok(/data-testid="board-empty"[\s\S]*?class="ms-btn is-outline"/.test(html), 'the empty-state action is an outline button; the solid primary stays in the toolbar');
   });
 
   forLocale(p, 'list tab: refreshing over an older snapshot keeps the old tickets visible', (locale, copy) => {
@@ -277,7 +284,8 @@ test('panel states render in zh and en', async (t) => {
       store.updateWorkspaceDraft(cwd, { filterState: 'closed' });
     } }).render();
     assert.ok(hasId(html, 'board-empty'));
-    expectCopy(html, copy('list.none'), ...(zh ? ['当前筛选条件下没有匹配的工单或地图。'] : ['No tickets or maps match the current filters.']), copy('list.filterClear'));
+    expectCopy(html, ...(zh ? ['没有匹配的工单', '当前筛选条件下没有匹配的工单或地图。'] : ['No matching tickets', 'No tickets or maps match the current filters.']), copy('list.filterClear'));
+    expectNoCopy(html, copy('list.none'));
   });
 
   forLocale(p, 'list tab: tickets, with the status capsule counting the same rows', (locale, copy, zh) => {
