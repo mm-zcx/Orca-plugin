@@ -366,6 +366,12 @@ test('panel states render in zh and en', async (t) => {
       assert.ok(hasId(html, 'map-v2-empty-containers'));
       assert.ok(!hasId(html, 'map-v2-profile-header') && !hasId(html, 'map-v2-wall'));
       expectCopy(html, ...(zh ? ['暂无进行中的地图/规格'] : ['No active maps or specs']));
+      // 3-21j：14/600 标题 + 实心「新建地图」，说明里不再出现 /wayfinder
+      assert.ok(hasId(html, 'map-v2-create-btn'), 'map empty state offers the create entry');
+      expectCopy(html, ...(zh ? ['没有进行中的地图', '新建地图'] : ['No maps in progress', 'New map']));
+      assert.ok(!/wayfinder|to-spec/.test(html), 'map empty copy speaks UI words, not skill names');
+      const createTag = /<button[^>]*data-testid="map-v2-create-btn"[^>]*>/.exec(html)?.[0] ?? '';
+      assert.ok(/\bis-primary\b/.test(createTag), 'map empty create button is the page primary');
       assert.deepEqual(f.bridgeCalls, []);
     }
   });

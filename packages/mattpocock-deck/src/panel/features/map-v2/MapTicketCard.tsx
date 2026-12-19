@@ -11,6 +11,7 @@ import type { WorkRouteState, WorkspaceDispatchOverride } from '../../../../../.
 import { normalizeColor } from '../../../shared/label-color/src/colors.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import { SplitDispatchButton } from '../../shared/SplitDispatchButton.js'
+import { Callout } from '../../shared/Callout.js'
 import type { DeliverWorktreeMeta } from '../../shell/feature-props.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import type { IssueCardProps, TicketCardFacts } from './model/index.js'
@@ -114,7 +115,9 @@ export function MapTicketCard({
               {tr('card.bug')}
             </span>
           )}
+          {/* 3-21f：状态靠徽章 + 6 px 圆点表达，卡片四边不再着色 */}
           <span className={statusBadgeClass} data-testid={`map-v2-card-status-${rowKey}`}>
+            {!isClosed && <span className={`ms-badge-dot is-${facts.status}`} aria-hidden="true" />}
             {statusText}
           </span>
         </div>
@@ -163,19 +166,22 @@ export function MapTicketCard({
       )}
 
       {card.blockedBy && (
-        <button
-          type="button"
-          className="ms-pixel-chip is-blocked ms-map-blocked-seal"
-          data-testid={`map-v2-card-blocked-${rowKey}`}
-          onClick={() => onFocusBlocker?.(card.blockedBy?.cardId ?? null)}
+        <Callout
+          tone="warning"
+          icon={null}
+          className="ms-map-blocked-seal"
+          testId={`map-v2-card-blocked-${rowKey}`}
         >
-          <span>{tr('card.blockedSeal', { n: `#${card.blockedBy.no || ''}` })}</span>
-          {card.blockedBy.title && (
-            <span className="ms-map-ellipsis-text">
-              {card.blockedBy.title}
-            </span>
-          )}
-        </button>
+          <button
+            type="button"
+            className="ms-map-blocked-seal-btn"
+            onClick={() => onFocusBlocker?.(card.blockedBy?.cardId ?? null)}
+            title={card.blockedBy.title || undefined}
+          >
+            <span>{tr('card.blockedSeal', { n: `#${card.blockedBy.no || ''}` })}</span>
+            {card.blockedBy.title && <span className="ms-map-seal-title"> {card.blockedBy.title}</span>}
+          </button>
+        </Callout>
       )}
 
       {card.blocksChip && (
@@ -194,7 +200,9 @@ export function MapTicketCard({
       )}
 
       <div className="ms-map-card-actions">
+        {/* 3-21g：卡片动作行的拆分钮走 outline 28，本页只留档案头「推进地图」一颗实心 */}
         <SplitDispatchButton
+          variant="outline"
           label={actionLabel}
           locale={locale}
           primaryTestId={`map-v2-card-main-${rowKey}`}

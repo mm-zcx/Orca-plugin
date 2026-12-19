@@ -6,6 +6,7 @@ import * as React from 'react'
 
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import { Icon } from '../../shared/icons.js'
 import type { MapArchiveViewMode, MapContainerOption } from './map-v2-controller.js'
 
 export interface MapContainerSelectorProps {
@@ -80,41 +81,51 @@ export function MapContainerSelector({
           type="button"
           className="ms-btn ms-map-refresh-btn"
           data-testid="map-v2-refresh-btn"
-          disabled={refreshing}
+          disabled={refreshing || containers.length === 0}
           onClick={onRefresh}
         >
-          {refreshing ? tr('list.refreshing') : tr('list.refresh')}
+          {refreshing ? (
+            <>
+              <span className="ms-spinner" aria-hidden="true" />
+              {tr('list.refresh')}
+            </>
+          ) : (
+            tr('list.refresh')
+          )}
         </button>
       </div>
 
       <div className="ms-map-selector-row2">
-        <select
-          className="ms-ws-select ms-map-selector"
-          data-testid="map-v2-selector"
-          aria-label={locale === 'zh' ? '选择探索地图或规格容器' : 'Select map or spec container'}
-          value={activeContainer?.id ?? ''}
-          disabled={containers.length === 0}
-          onChange={(e) => onSelectContainer(e.target.value)}
-        >
-          {containers.length === 0 ? (
-            <option value="">{emptyOptionText}</option>
-          ) : (
-            containers.map((c) => {
-              const kindLabel = tr(c.kind === 'spec' ? 'type.spec' : 'type.map')
-              const refTag = c.effortId ? `#${c.effortId}/${c.key}` : `#${c.key}`
-              return (
-                <option
-                  key={c.id}
-                  value={c.id}
-                  data-container-kind={c.kind}
-                  data-container-state={c.state}
-                >
-                  {`[${kindLabel}] ${refTag} ${c.title}`}
-                </option>
-              )
-            })
-          )}
-        </select>
+        <div className="ms-map-selector-wrap">
+          <select
+            className="ms-ws-select ms-map-selector"
+            data-testid="map-v2-selector"
+            aria-label={locale === 'zh' ? '选择探索地图或规格容器' : 'Select map or spec container'}
+            value={activeContainer?.id ?? ''}
+            disabled={containers.length === 0}
+            onChange={(e) => onSelectContainer(e.target.value)}
+          >
+            {containers.length === 0 ? (
+              <option value="">{emptyOptionText}</option>
+            ) : (
+              containers.map((c) => {
+                const kindLabel = tr(c.kind === 'spec' ? 'type.spec' : 'type.map')
+                const refTag = c.effortId ? `#${c.effortId}/${c.key}` : `#${c.key}`
+                return (
+                  <option
+                    key={c.id}
+                    value={c.id}
+                    data-container-kind={c.kind}
+                    data-container-state={c.state}
+                  >
+                    {`[${kindLabel}] ${refTag} ${c.title}`}
+                  </option>
+                )
+              })
+            )}
+          </select>
+          <Icon name="chevron-down" size={16} className="ms-map-selector-chevron" />
+        </div>
       </div>
     </div>
   )

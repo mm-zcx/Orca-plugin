@@ -54,4 +54,14 @@ en:
   cfg.loadErrorTitle: Failed to load
   cfg.retry: Retry
   cfg.errorDetails: Details
+  map.emptyTitle: 没有进行中的地图
+  map.emptyDesc: 在列表页点「新建需求」，即可创建探索地图或规格容器。
+  map.emptyCreate: 新建地图
+  map.emptyActiveTitle: 没有进行中的地图
+  map.emptyArchivedTitle: 没有已归档的地图
   cfg.unsynced: Not synced
+  map.emptyTitle: No maps in progress
+  map.emptyDesc: Open the board and choose “New demand” to create a map or spec container.
+  map.emptyCreate: New map
+  map.emptyActiveTitle: No maps in progress
+  map.emptyArchivedTitle: No archived maps

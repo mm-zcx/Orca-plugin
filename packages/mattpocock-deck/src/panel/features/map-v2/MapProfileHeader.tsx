@@ -85,10 +85,11 @@ export function MapProfileHeader({
       <div className="ms-pixel-card-hd ms-map-header-top">
         <div className="ms-map-header-meta">
           <span
-            className={`ms-pixel-badge ${isSpec ? 'is-spec' : 'is-map'}`}
+            className={`ms-pixel-badge ms-map-kind-badge ${isSpec ? 'is-spec' : 'is-map'}`}
             data-testid="map-v2-kind-badge"
             data-container-kind={profile.kind}
           >
+            <span className={`ms-badge-dot is-${profile.kind}`} aria-hidden="true" />
             {kindText}
           </span>
           {badgeText && (
@@ -168,19 +169,22 @@ export function MapProfileHeader({
       {/* 合并 5 枚统计胶囊与紧凑进度条 */}
       <div className="ms-map-metrics-block">
         <div className="ms-map-counts" data-testid="map-v2-counts">
-          <span className="ms-pixel-chip" data-testid="map-v2-count-total">
+          <span className="ms-pixel-badge ms-map-count" data-testid="map-v2-count-total">
             {locale === 'zh' ? `总计 ${counts.total}` : `Total ${counts.total}`}
           </span>
-          <span className="ms-pixel-chip is-ready" data-testid="map-v2-count-ready">
+          <span className="ms-pixel-badge ms-map-count" data-testid="map-v2-count-ready">
+            <span className="ms-badge-dot is-ready" aria-hidden="true" />
             {tr('map.grpTakeable', { n: counts.ready })}
           </span>
-          <span className="ms-pixel-chip" data-testid="map-v2-count-doing">
+          <span className="ms-pixel-badge ms-map-count" data-testid="map-v2-count-doing">
+            <span className="ms-badge-dot is-doing" aria-hidden="true" />
             {tr('map.grpClaimed', { n: counts.doing })}
           </span>
-          <span className="ms-pixel-chip is-blocked" data-testid="map-v2-count-blocked">
+          <span className="ms-pixel-badge ms-map-count" data-testid="map-v2-count-blocked">
+            <span className="ms-badge-dot is-blocked" aria-hidden="true" />
             {tr('map.grpBlocked', { n: counts.blocked })}
           </span>
-          <span className="ms-pixel-chip" data-testid="map-v2-count-closed">
+          <span className="ms-pixel-badge ms-map-count" data-testid="map-v2-count-closed">
             {tr('map.grpClosed', { n: counts.closed })}
           </span>
         </div>
