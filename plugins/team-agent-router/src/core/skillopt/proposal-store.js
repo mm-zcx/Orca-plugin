@@ -7,6 +7,11 @@ import {
   enqueueFileTx,
   readTextWithRetry,
 } from '../atomic-fs.js';
+import { parseFrontmatter } from '../prompt-registry.js';
+import {
+  ORCA_RESERVED_SKILL_NAMES,
+  getReservedSkillNames,
+} from '../skill-projection.js';
 import { evaluateProposalGates } from './gate-evaluator.js';
 
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -111,6 +116,9 @@ export async function stageProposal({
   proposalKind = 'refinement',
   sourcePath = '',
   notes = '',
+  reservedSkillNames = null,
+  skipDynamicReserved = false,
+  execFileImpl = undefined,
 } = {}) {
   if (!dataDir) {
     throw new Error('stageProposal requires dataDir');
@@ -128,6 +136,40 @@ export async function stageProposal({
     };
   }
 
+  // Q1=B early hard reject: never stage proposals targeting Orca's 11+ reserved built-in skills
+  let effectiveReserved = null;
+  if (targetType === 'skill') {
+    effectiveReserved = new Set(ORCA_RESERVED_SKILL_NAMES);
+    if (reservedSkillNames) {
+      for (const n of reservedSkillNames) {
+        if (typeof n === 'string' && n.trim()) effectiveReserved.add(n.trim().toLowerCase());
+      }
+    } else if (!skipDynamicReserved && process.env.ORCA_TAR_DISABLE_CLI_PROBE !== '1') {
+      const dynamicSet = await getReservedSkillNames({ execFileImpl }).catch(() => ORCA_RESERVED_SKILL_NAMES);
+      for (const n of dynamicSet) effectiveReserved.add(String(n).toLowerCase());
+    }
+
+    const candFm = typeof candidateContent === 'string' && candidateContent.trim()
+      ? parseFrontmatter(candidateContent)
+      : null;
+    const candidateNames = [
+      String(targetName ?? '').trim(),
+      typeof candFm?.data?.name === 'string' ? candFm.data.name.trim() : '',
+    ].filter(Boolean);
+
+    for (const name of candidateNames) {
+      if (effectiveReserved.has(name.toLowerCase())) {
+        return {
+          ok: false,
+          staged: false,
+          code: 'RESERVED_ORCA_SKILL_NAME',
+          error: `RESERVED_ORCA_SKILL_NAME: skill "${name}" is a reserved Orca built-in skill and is hard-rejected at stage_proposal`,
+          gate: null,
+        };
+      }
+    }
+  }
+
   const gate = evaluateProposalGates({
     targetType,
     assetClass,
@@ -138,6 +180,7 @@ export async function stageProposal({
     regressionEvidence,
     evalJudge,
     availableSuccessCount,
+    reservedSkillNames: effectiveReserved,
   });
 
   if (!gate.passed) {

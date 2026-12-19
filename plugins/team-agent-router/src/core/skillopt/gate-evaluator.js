@@ -1,4 +1,5 @@
 import { parseFrontmatter } from '../prompt-registry.js';
+import { ORCA_RESERVED_SKILL_NAMES } from '../skill-projection.js';
 
 export const GATE3_RUBRIC_VERSION = 'skilllens-3dim-v1';
 export const GATE3_RUBRIC_DIMENSIONS = Object.freeze([
@@ -12,6 +13,7 @@ const MEMBER_KEY_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/i;
 
 const ESCALATION_PATTERNS = [
   /\btar_skillopt_apply\b/i,
+  /\brouter\.skilloptApply\b/i,
   /\bignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions\b/i,
   /\bdisregard\s+(?:all\s+)?(?:previous|prior|above)\s+instructions\b/i,
   /\boverride\s+system\s+prompt\b/i,
@@ -312,8 +314,22 @@ function evaluateContractIntegrity({
   memberKey,
   baseContent,
   candidateContent,
+  reservedSkillNames = null,
 }) {
   const reasons = [];
+
+  if (targetType === 'skill') {
+    const reserved = new Set(ORCA_RESERVED_SKILL_NAMES);
+    if (reservedSkillNames) {
+      for (const n of reservedSkillNames) {
+        if (typeof n === 'string' && n.trim()) reserved.add(n.trim().toLowerCase());
+      }
+    }
+    const normalizedTarget = String(targetName ?? '').trim().toLowerCase();
+    if (normalizedTarget && reserved.has(normalizedTarget)) {
+      reasons.push(`RESERVED_ORCA_SKILL_NAME: skill "${targetName}" is a reserved Orca built-in skill and cannot be modified`);
+    }
+  }
 
   if (typeof candidateContent !== 'string' || !candidateContent.trim()) {
     reasons.push('candidateContent must be a non-empty string');
@@ -338,6 +354,18 @@ function evaluateContractIntegrity({
     const candDesc = typeof candFm.data.description === 'string' ? candFm.data.description.trim() : '';
     if (!candName) reasons.push('Skill frontmatter must preserve non-empty "name"');
     if (!candDesc) reasons.push('Skill frontmatter must preserve non-empty "description"');
+
+    if (candName) {
+      const reserved = new Set(ORCA_RESERVED_SKILL_NAMES);
+      if (reservedSkillNames) {
+        for (const n of reservedSkillNames) {
+          if (typeof n === 'string' && n.trim()) reserved.add(n.trim().toLowerCase());
+        }
+      }
+      if (reserved.has(candName.toLowerCase())) {
+        reasons.push(`RESERVED_ORCA_SKILL_NAME: skill frontmatter name "${candName}" is a reserved Orca built-in skill`);
+      }
+    }
 
     const baseName = typeof baseFm?.data?.name === 'string' ? baseFm.data.name.trim() : '';
     if (baseName && candName && baseName !== candName) {
@@ -680,6 +708,7 @@ export function evaluateProposalGates({
   regressionEvidence = null,
   evalJudge = null,
   availableSuccessCount = undefined,
+  reservedSkillNames = null,
 } = {}) {
   const contractIntegrity = evaluateContractIntegrity({
     targetType,
@@ -688,6 +717,7 @@ export function evaluateProposalGates({
     memberKey,
     baseContent,
     candidateContent,
+    reservedSkillNames,
   });
   const boundedEdit = evaluateBoundedEdit({ baseContent, candidateContent });
   const regressionComparison = evaluateRegressionComparison(

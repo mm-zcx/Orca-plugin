@@ -195,8 +195,25 @@ export type RegressionAlert = {
   priority: 'P1'
   code: 'POST_ADOPT_REGRESSION'
   targetKey: string
+  targetType?: string
+  targetName?: string
   runId: string | null
   proposalId: string | null
+  adoptedAt?: string | null
+  model?: string | null
+  preValidSessions?: number
+  postValidSessions?: number
+  preSObs?: number
+  postSObs?: number
+  deltaObs?: number
+  preFailureRate?: number
+  postFailureRate?: number
+  deltaFailureRate?: number
+  deltaErrorRate?: number
+  preAvgMarginalTokens?: number
+  postAvgMarginalTokens?: number
+  tokenGrowthRatio?: number
+  triggers?: number
   baselineHealth: number
   currentHealth: number
   failureRate: number
@@ -208,10 +225,58 @@ export type ModelMismatchSuggestion = {
   code: 'TARGET_MODEL_MISMATCH'
   targetKey: string
   recommendedTrack: TrackKey
-  recommendedAgent: string
+  recommendedModel?: string | null
+  recommendedAgent: string | null
   triggers: number
   healthScore: number
+  modelComparison?: Record<string, unknown> | null
   recommendation: string
+}
+
+export type CoverageReport = {
+  orchestrationWorkers: {
+    level: 'full' | 'unavailable'
+    scannedDispatches: number
+    note: string
+  }
+  localHookedTools: {
+    level: 'partial'
+    hookedAgents: string[]
+    observedEvents?: number
+    note: string
+  }
+  sessionTokenMetadata: {
+    level: 'partial'
+    scannedSessions: number
+    enrichedSessions?: number
+    note: string
+  }
+  freeSessionsSummary: {
+    level: 'summary_only'
+    scannedSessions?: number
+    note: string
+  }
+  explicitBlindSpots: string[]
+}
+
+export type SkillOptAttentionSnapshot = {
+  regressionCount: number
+  stagedProposalCount: number
+  driftCount: number
+  activeRegressionKeys: string[]
+  stagedProposalIds: string[]
+  lastHarvestAt?: string | null
+  coverageReport?: CoverageReport | null
+}
+
+export type StatusBarPriority = 'P0' | 'P1' | 'P2' | 'P3' | 'P4'
+
+export type NavigationIntent = {
+  id: string
+  view: 'roster' | 'routing' | 'skillopt' | 'skills' | 'status' | string
+  filter?: string
+  createdAt: number
+  expiresAt: number
 }
 
 export type SkillOptProposalSummary = {
@@ -248,12 +313,29 @@ export type SkillOptProposalDetail = SkillOptProposalSummary & {
 export type SkillOptHarvestReport = {
   ok: boolean
   status: string
+  source?: string
   windowDays: number
   scannedEvents: number
+  scannedDispatches?: number
   scannedOrcaSessions: number
   validSessions: number
-  watermark: { lastRunAt: string; lastEventCount: number }
+  coverageReport?: CoverageReport
+  watermark: {
+    schemaVersion?: number
+    lastRunAt: string | null
+    lastEventCount: number
+    tarLogOffset?: number
+    orchestrationCursors?: Record<string, unknown>
+    referencedPlanIds?: string[]
+    notifiedKeys?: {
+      regressions: Record<string, string>
+      proposals: Record<string, string>
+    }
+  }
   diagnostics: {
+    outcomeBreakdown?: Record<string, unknown>
+    triageSummary?: Record<string, unknown>
+    buckets?: Array<Record<string, unknown>>
     triageDecisions: Array<Record<string, unknown>>
     regressionAlerts: RegressionAlert[]
     modelMismatchSuggestions: ModelMismatchSuggestion[]
@@ -263,6 +345,9 @@ export type SkillOptHarvestReport = {
       successCount: number
       failureCount: number
       healthScore: number
+      sObs?: number
+      failureExcerpts?: string[]
+      successExcerpts?: string[]
     }>
   }
 }
@@ -304,14 +389,16 @@ export type RouterStatusSnapshot = {
   recentStats: Record<string, unknown>
   liveAgents: LiveAgentInfo[]
   dispatches?: TrackedDispatch[]
+  attentionSnapshot?: SkillOptAttentionSnapshot
   skilloptSummary: {
     stagedCount: number
     adoptedCount: number
     totalProposals: number
+    driftCount?: number
     regressionAlerts: RegressionAlert[]
     modelMismatchSuggestions: ModelMismatchSuggestion[]
     lastHarvestAt: string | null
-    coverageReport?: Record<string, unknown> | null
+    coverageReport?: CoverageReport | null
   }
 }
 
@@ -342,7 +429,169 @@ declare module 'orca' {
         agentCatalog: OrcaAgentCatalog
         proposals: SkillOptProposalSummary[]
         activeProposalDetail: SkillOptProposalDetail | null
+        pendingNavigationIntent?: NavigationIntent | null
+        attentionSnapshot?: SkillOptAttentionSnapshot
+        skillProjection?: Record<string, unknown> | null
+        rulesOptIn?: Record<string, unknown> | null
       }
+    }
+    'router.intent.ack': {
+      input: { id: string }
+      output: { ok: boolean; acknowledged: boolean }
+    }
+    'router.roster.search': {
+      input: {
+        query?: string
+        division?: string
+        limit?: number
+        forceReload?: boolean
+      }
+      output: {
+        ok: boolean
+        query: string
+        division: string | null
+        activeMode?: string
+        totalCatalogMembers: number
+        divisions: DivisionSummary[]
+        members: MemberSummary[]
+      }
+    }
+    'router.roster.detail': {
+      input: { agentKey: string }
+      output: {
+        ok: boolean
+        member?: MemberSummary
+        personaMarkdown?: string
+        error?: string
+      }
+    }
+    'router.roster.manage': {
+      input: {
+        action: 'list' | 'import' | 'toggle' | 'remove' | 'reload' | 'export_override'
+        path?: string
+        mode?: 'link' | 'snapshot'
+        namespace?: string
+        label?: string
+        sourceId?: string
+        enabled?: boolean
+        agentKey?: string
+        content?: string
+      }
+      output: {
+        ok: boolean
+        sources?: RouterConfigData['prompts']['sources']
+        totalMembers?: number
+        error?: string
+      }
+    }
+    'router.roster.reload': {
+      input: Record<string, never>
+      output: {
+        ok: boolean
+        reloaded?: boolean
+        totalMembers?: number
+        error?: string
+      }
+    }
+    'router.routing.get': {
+      input: { forceRefresh?: boolean }
+      output: {
+        ok: boolean
+        config: RouterConfigData
+        agentCatalog: OrcaAgentCatalog
+      }
+    }
+    'router.routing.set': {
+      input: { patch: Record<string, unknown> }
+      output: { ok: boolean; config?: RouterConfigData; error?: string }
+    }
+    'router.routing.probe': {
+      input: { forceRefresh?: boolean }
+      output: {
+        ok: boolean
+        agentCatalog: OrcaAgentCatalog
+        recommendedTracks?: Record<string, unknown>
+      }
+    }
+    'router.routing.autoRecommend': {
+      input: { forceRefresh?: boolean }
+      output: { ok: boolean; config?: RouterConfigData; agentCatalog?: OrcaAgentCatalog; error?: string }
+    }
+    'router.quickDispatch': {
+      input: {
+        agentKey: string
+        taskDescription: string
+        track?: TrackKey
+        agent?: string
+        model?: string
+        effort?: string
+        surface?: 'chat' | 'terminal'
+        worktreeMode?: WorktreeMode
+        workspaceIsolation?: WorkspaceIsolation
+        files?: string[]
+      }
+      output: {
+        ok: boolean
+        dispatch?: DispatchRecord
+        resolved?: {
+          member?: MemberSummary
+          route?: {
+            track?: TrackKey
+            agent?: string
+            model?: string
+            effort?: string
+            effectiveCliModel?: string
+            effectiveCliEffort?: string
+            worktreeMode?: WorktreeMode
+            availabilityWarning?: string | null
+          }
+          workspaceManifest?: WorkspaceManifestSummary | null
+        }
+        code?: string
+        error?: string
+        uncertain?: boolean
+      }
+    }
+    'router.focusSession': {
+      input: {
+        terminalId?: string | null
+        workspaceId?: string | null
+      }
+      output: {
+        ok: boolean
+        focused: boolean
+        mode: 'terminal' | 'workspace' | 'none'
+        hint?: string
+        error?: string
+      }
+    }
+    'router.skilloptHarvest': {
+      input: {
+        windowDays?: number
+        minTriggers?: number
+        maxTargets?: number
+        includeFreeSessions?: boolean
+      }
+      output: SkillOptHarvestReport
+    }
+    'router.skillsSync': {
+      input: {
+        action?: 'inspect' | 'sync' | 'adoptOwnership'
+        overwriteConflicts?: boolean
+        skillName?: string
+      }
+      output: Record<string, unknown>
+    }
+    'router.rulesOptIn': {
+      input: {
+        action: 'status' | 'write' | 'remove'
+        workspacePath?: string
+      }
+      output: Record<string, unknown>
+    }
+    'router.statusRefresh': {
+      input: { workspace?: string }
+      output: RouterStatusSnapshot
     }
     'router.status': {
       input: { workspace?: string }
@@ -501,11 +750,13 @@ declare module 'orca' {
     }
     'router.skilloptApply': {
       input: {
-        action: 'adopt' | 'rollback' | 'check_drift'
+        action: 'adopt' | 'rollback' | 'reject' | 'adoptOwnership' | 'check_drift'
         runId?: string
-        proposalId: string
+        proposalId?: string
+        skillName?: string
         scope?: string
         force?: boolean
+        reason?: string
       }
       output: { ok: boolean; error?: string; [key: string]: unknown }
     }

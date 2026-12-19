@@ -218,6 +218,26 @@ async function tailReadNdjsonFile(filePath, targetLimit) {
   }
 }
 
+export async function readTarLogMeta(dataDir) {
+  const logPath = getTarLogPath(dataDir);
+  try {
+    const st = await fs.stat(logPath);
+    return {
+      exists: true,
+      size: st.size,
+      inode: typeof st.ino === 'number' ? st.ino : null,
+      mtimeMs: st.mtimeMs,
+    };
+  } catch {
+    return {
+      exists: false,
+      size: 0,
+      inode: null,
+      mtimeMs: 0,
+    };
+  }
+}
+
 export async function readTarEvents(dataDir, { limit = 50 } = {}) {
   const targetLimit = Number.isInteger(limit) && limit > 0 ? limit : Infinity;
   const activeEvents = await tailReadNdjsonFile(getTarLogPath(dataDir), targetLimit);
@@ -252,32 +272,38 @@ export async function readTarEvents(dataDir, { limit = 50 } = {}) {
 export function summarizeTarStats(events = []) {
   const list = Array.isArray(events) ? events : [];
   let memberResolvedCount = 0;
+  let planCreatedCount = 0;
   let complexityMissingCount = 0;
   let dispatchCount = 0;
-  let subagentDefinedCount = 0;
-  let subagentObservedCount = 0;
-  let hostModelDriftCount = 0;
+  let quickDispatchCount = 0;
+  let toolAfterCount = 0;
+  let skillLoadCount = 0;
 
   for (const ev of list) {
     if (!ev || typeof ev !== 'object') continue;
     const type = typeof ev.event === 'string' && ev.event ? ev.event : ev.ev;
 
-    if (type === 'resolve_member' || type === 'tar/member-resolved') {
+    // Ignore obsolete v0.3 Antigravity-only event types gracefully
+    if (type === 'tar/subagent-observed' || type === 'tar/swarm-observed') {
+      continue;
+    }
+
+    if (type === 'plan_created') {
+      planCreatedCount += 1;
+    } else if (type === 'resolve_member' || type === 'tar/member-resolved') {
       memberResolvedCount += 1;
     } else if (type === 'tar/complexity-missing') {
       complexityMissingCount += 1;
-    } else if (type === 'tar/host-model-drift') {
-      hostModelDriftCount += 1;
+    } else if (type === 'quick_dispatch') {
+      dispatchCount += 1;
+      quickDispatchCount += 1;
     } else if (type === 'dispatch') {
       dispatchCount += 1;
-    } else if (type === 'tar/subagent-observed') {
-      subagentObservedCount += 1;
-      if (ev.toolName === 'invoke_subagent') dispatchCount += 1;
-      else if (ev.toolName === 'define_subagent') subagentDefinedCount += 1;
-    } else if (type === 'tar/swarm-observed') {
-      // Legacy event compatibility
-      subagentObservedCount += 1;
-      if (ev.action === 'add') dispatchCount += 1;
+    } else if (type === 'tool_after') {
+      toolAfterCount += 1;
+      if (ev.skillReadKind === 'runtime_load' || ev.skillInvoke === true) {
+        skillLoadCount += 1;
+      }
     }
   }
 
@@ -287,12 +313,16 @@ export function summarizeTarStats(events = []) {
 
   return {
     dispatchCount,
+    quickDispatchCount,
+    planCreatedCount,
     memberResolvedCount,
     complexityMissingCount,
     complexityMissingRate,
-    subagentDefinedCount,
-    subagentObservedCount,
-    hostModelDriftCount,
+    toolAfterCount,
+    skillLoadCount,
+    subagentDefinedCount: 0,
+    subagentObservedCount: 0,
+    hostModelDriftCount: 0,
     recentEvents: list,
   };
 }

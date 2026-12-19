@@ -44,6 +44,14 @@ const RUNTIME_DISCOVERY_PATTERNS = [
     reason: 'claude_skills_root',
   },
   {
+    re: /(?:^|\/)\.dsh\/skills\/(?:[^/]+\/)*[^/]+\/skill\.md$/i,
+    reason: 'dsh_skills_root',
+  },
+  {
+    re: /(?:^|\/)\.codex\/skills\/(?:[^/]+\/)*[^/]+\/skill\.md$/i,
+    reason: 'codex_skills_root',
+  },
+  {
     re: /(?:^|\/)\.agent\/skills\/(?:[^/]+\/)*[^/]+\/skill\.md$/i,
     reason: 'workspace_agent_skills_root',
   },
@@ -256,7 +264,11 @@ export function classifySessionOutcome(session = {}, options = {}) {
     : DEFAULT_MIN_EFFECTIVE_TURNS;
 
   const lastActivityMs = Number.isFinite(session?.lastActivityMs) ? session.lastActivityMs : NaN;
-  if (Number.isFinite(lastActivityMs) && (nowMs - lastActivityMs) < inFlightThresholdMs) {
+  if (
+    session?.settled !== true
+    && Number.isFinite(lastActivityMs)
+    && (nowMs - lastActivityMs) < inFlightThresholdMs
+  ) {
     return {
       tier: 'in_flight',
       excluded: true,
@@ -352,24 +364,103 @@ export function computeLinearDecayWeight(
   return round4(linear * decay);
 }
 
-/**
- * Map observed model identifiers into comparable responsibility-track ranks for P2 mismatch detection.
- */
-export function classifyModelTier(modelName = '') {
-  const norm = String(modelName ?? '').trim().toLowerCase();
+const TRACK_RANK = Object.freeze({
+  deep: 3,
+  balanced: 2,
+  execution: 1,
+});
+
+function normalizeModelIdentifier(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const last = parsed[parsed.length - 1];
+        if (typeof last === 'string' && last.trim()) return last.trim().toLowerCase();
+      }
+    } catch {
+      // keep raw
+    }
+  }
+  return text.toLowerCase();
+}
+
+function classifyByModelFamilyRegex(norm) {
   if (!norm || norm === 'unknown') {
     return { rank: 0, track: 'unknown' };
   }
-  if (/carbon|\bpro\b|gemini-[0-9.]+-pro|opus|\bdeep\b/i.test(norm)) {
-    return { rank: 3, track: 'deep' };
-  }
-  if (/neon|sonnet|\binherit\b|balanced|planning/i.test(norm)) {
-    return { rank: 2, track: 'balanced' };
-  }
-  if (/hydrogen|flash|lite|mini|haiku|execution/i.test(norm)) {
+  // Check lightweight / execution indicators first so variants like o3-mini or glm-5.3-flash classify as execution
+  if (/hydrogen|flash|lite|mini|haiku|nano|\bexecution\b/i.test(norm)) {
     return { rank: 1, track: 'execution' };
   }
+  if (/carbon|\bpro\b|gemini-[0-9.]+-pro|opus|gpt-5\.[34]|gpt-5-pro|\bo3\b|\bo1\b|reasoner|\bdeep\b/i.test(norm)) {
+    return { rank: 3, track: 'deep' };
+  }
+  if (/neon|sonnet|codex|glm-5(?:\.[0-9]+)?|\binherit\b|balanced|planning/i.test(norm)) {
+    return { rank: 2, track: 'balanced' };
+  }
   return { rank: 0, track: 'unknown' };
+}
+
+/**
+ * Map observed model identifiers into comparable responsibility-track ranks for P2 mismatch detection.
+ * Prefers user 3-track routing config and live agentCatalog metadata before falling back to model-family regexes.
+ */
+export function classifyModelTier(modelName = '', options = {}) {
+  const raw = String(modelName ?? '').trim();
+  const norm = normalizeModelIdentifier(raw);
+  const rawLower = raw.toLowerCase();
+  if (!norm || norm === 'unknown' || rawLower === 'auto') {
+    return { rank: 0, track: 'unknown' };
+  }
+
+  // 1. User 3-track routing configuration (deep / balanced / execution)
+  const tracks = options?.routingTracks || options?.config?.routing?.tracks || null;
+  const agentHint = typeof options?.agent === 'string' ? options.agent.trim().toLowerCase() : '';
+  if (tracks && typeof tracks === 'object') {
+    const matches = [];
+    for (const trackKey of ['deep', 'balanced', 'execution']) {
+      const entry = tracks[trackKey];
+      if (!entry || typeof entry !== 'object') continue;
+      const trackModelRaw = String(entry.model ?? '').trim();
+      if (!trackModelRaw || trackModelRaw.toLowerCase() === 'auto') continue;
+      const trackModelNorm = normalizeModelIdentifier(trackModelRaw);
+      if (trackModelRaw.toLowerCase() === rawLower || trackModelNorm === norm) {
+        const trackAgent = String(entry.agent ?? '').trim().toLowerCase();
+        matches.push({
+          track: trackKey,
+          rank: TRACK_RANK[trackKey],
+          agentMatched: Boolean(agentHint && trackAgent && trackAgent === agentHint),
+        });
+      }
+    }
+    if (matches.length > 0) {
+      matches.sort((a, b) => (Number(b.agentMatched) - Number(a.agentMatched)) || (b.rank - a.rank));
+      return { rank: matches[0].rank, track: matches[0].track };
+    }
+  }
+
+  // 2. Live probed agentCatalog metadata (resolvedModel / label / description)
+  const agents = Array.isArray(options?.agentCatalog?.agents) ? options.agentCatalog.agents : [];
+  for (const ag of agents) {
+    if (agentHint && typeof ag?.id === 'string' && ag.id.toLowerCase() !== agentHint) continue;
+    const models = Array.isArray(ag?.models) ? ag.models : [];
+    for (const m of models) {
+      const idLower = String(m?.id ?? '').trim().toLowerCase();
+      const idNorm = normalizeModelIdentifier(m?.id ?? '');
+      const resNorm = normalizeModelIdentifier(m?.resolvedModel ?? '');
+      if (idLower === rawLower || idNorm === norm || (resNorm && resNorm === norm)) {
+        const probeText = `${m?.resolvedModel || ''} ${m?.label || ''} ${m?.description || ''}`.toLowerCase();
+        const fromProbe = classifyByModelFamilyRegex(probeText);
+        if (fromProbe.rank > 0) return fromProbe;
+      }
+    }
+  }
+
+  // 3. Expanded model-family regex fallback (never conflates bare agent IDs like 'claude' or 'dsh')
+  return classifyByModelFamilyRegex(norm);
 }
 
 /**
@@ -476,7 +567,7 @@ export function evaluatePostAdoptRegression({
     }
 
     hadComparablePair = true;
-    const preSObs = Number(pre.sObs ?? 0);
+    const preSObs = Number(pre.sObs ?? pre.healthScore ?? 0);
     const postSObs = Number(post.sObs ?? 0);
     const preFail = Number(pre.failureRate ?? 0);
     const postFail = Number(post.failureRate ?? 0);
@@ -506,8 +597,12 @@ export function evaluatePostAdoptRegression({
       preSObs: round4(preSObs),
       postSObs: round4(postSObs),
       deltaObs,
+      preFailureRate: round4(preFail),
+      postFailureRate: round4(postFail),
       deltaFailureRate,
       deltaErrorRate,
+      preAvgMarginalTokens: Math.round(preTokens),
+      postAvgMarginalTokens: Math.round(postTokens),
       tokenGrowthRatio,
     };
 
@@ -560,6 +655,8 @@ function createBucketAccumulator(targetKey, targetType, targetName, model, asset
     inputTokens: 0,
     outputTokens: 0,
     cachedInputTokens: 0,
+    unsplitTotalTokens: 0,
+    agentCounts: new Map(),
     editFileCallCount: 0,
     readBeforeEditCount: 0,
     writeSessionCount: 0,
@@ -571,7 +668,20 @@ function createBucketAccumulator(targetKey, targetType, targetName, model, asset
   };
 }
 
-function finalizeBucket(acc) {
+function pickPrimaryAgent(agentCounts) {
+  if (!(agentCounts instanceof Map) || agentCounts.size === 0) return null;
+  let bestAgent = null;
+  let bestCount = -1;
+  for (const [agent, count] of agentCounts.entries()) {
+    if (count > bestCount || (count === bestCount && bestAgent && agent < bestAgent)) {
+      bestAgent = agent;
+      bestCount = count;
+    }
+  }
+  return bestAgent;
+}
+
+function finalizeBucket(acc, tierOptions = {}) {
   const valid = acc.validSessionCount;
   const cleanSuccess = acc.outcomeCounts.clean_success;
   const recoveredSuccess = acc.outcomeCounts.recovered_success;
@@ -582,7 +692,7 @@ function finalizeBucket(acc) {
   const failureRate = valid > 0 ? round4(failureCount / valid) : 0;
   const pureFailurePoolWarning = failureCount > 0 && successCount === 0;
 
-  const nonNoiseErrorRate = round4(clamp01(acc.nonNoiseErrorCount / Math.max(acc.toolCallCount, 1)));
+  const nonNoiseErrorRate = round4(clamp01(acc.nonNoiseErrorCount / Math.max(acc.toolCallCount, acc.validSessionCount, 1)));
   const readonlyReadFileEnoentRate = acc.readFileCallCount > 0
     ? round4(clamp01(acc.readonlyReadFileEnoentCount / acc.readFileCallCount))
     : 0;
@@ -596,7 +706,7 @@ function finalizeBucket(acc) {
     ? round4(acc.checkpointCount / valid)
     : 0;
 
-  const marginalTokens = acc.inputTokens + acc.outputTokens;
+  const marginalTokens = acc.inputTokens + acc.outputTokens + acc.unsplitTotalTokens;
   const avgMarginalTokens = valid > 0 ? Math.round(marginalTokens / valid) : 0;
   const totalTokens = marginalTokens + acc.cachedInputTokens;
 
@@ -618,13 +728,18 @@ function finalizeBucket(acc) {
     retryBurstRate,
   });
 
+  const primaryAgent = pickPrimaryAgent(acc.agentCounts);
+  const tier = classifyModelTier(acc.model, { ...tierOptions, agent: primaryAgent || '' });
+
   return {
     bucketKey: acc.bucketKey,
     targetKey: acc.targetKey,
     targetType: acc.targetType,
     targetName: acc.targetName,
     model: acc.model,
-    modelTrack: classifyModelTier(acc.model).track,
+    primaryAgent,
+    modelTrack: tier.track,
+    modelTierRank: tier.rank,
     assetSha256: acc.assetSha256,
     validSessionCount: valid,
     triggerCount: acc.triggerCount,
@@ -650,6 +765,7 @@ function finalizeBucket(acc) {
     inputTokens: acc.inputTokens,
     outputTokens: acc.outputTokens,
     cachedInputTokens: acc.cachedInputTokens,
+    unsplitTotalTokens: acc.unsplitTotalTokens,
     marginalTokens,
     avgMarginalTokens,
     totalTokens,
@@ -677,10 +793,21 @@ function accumulateObservationIntoBucket(acc, session, outcomeTier, obs) {
   acc.retryBurstCount += Number(obs.retryBurstCount ?? 0);
   acc.checkpointCount += Number(obs.checkpointCount ?? 0);
 
+  if (typeof session.agent === 'string' && session.agent.trim()) {
+    const ag = session.agent.trim();
+    acc.agentCounts.set(ag, (acc.agentCounts.get(ag) ?? 0) + 1);
+  }
+
   const tok = session.tokens ?? {};
-  acc.inputTokens += Number(tok.inputTokens ?? 0);
-  acc.outputTokens += Number(tok.outputTokens ?? 0);
-  acc.cachedInputTokens += Number(tok.cachedInputTokens ?? 0);
+  const inTok = Number(tok.inputTokens ?? 0);
+  const outTok = Number(tok.outputTokens ?? 0);
+  const cachedTok = Number(tok.cachedInputTokens ?? 0);
+  acc.inputTokens += inTok;
+  acc.outputTokens += outTok;
+  acc.cachedInputTokens += cachedTok;
+  if (inTok === 0 && outTok === 0 && Number.isFinite(session.totalTokens) && session.totalTokens > 0) {
+    acc.unsplitTotalTokens += Number(session.totalTokens);
+  }
 
   acc.editFileCallCount += Number(session.editFileCallCount ?? 0);
   acc.readBeforeEditCount += Number(session.readBeforeEditCount ?? 0);
@@ -703,7 +830,7 @@ function accumulateObservationIntoBucket(acc, session, outcomeTier, obs) {
   }
 }
 
-function aggregateTargetByModel(buckets) {
+function aggregateTargetByModel(buckets, tierOptions = {}) {
   const byModel = new Map();
   for (const b of buckets) {
     if (!byModel.has(b.model)) {
@@ -726,6 +853,10 @@ function aggregateTargetByModel(buckets) {
     acc.inputTokens += b.inputTokens;
     acc.outputTokens += b.outputTokens;
     acc.cachedInputTokens += b.cachedInputTokens;
+    acc.unsplitTotalTokens += Number(b.unsplitTotalTokens ?? 0);
+    if (b.primaryAgent) {
+      acc.agentCounts.set(b.primaryAgent, (acc.agentCounts.get(b.primaryAgent) ?? 0) + b.validSessionCount);
+    }
     if (b.earliestActivityMs !== null && b.earliestActivityMs < acc.earliestActivityMs) {
       acc.earliestActivityMs = b.earliestActivityMs;
     }
@@ -733,12 +864,15 @@ function aggregateTargetByModel(buckets) {
       acc.latestActivityMs = b.latestActivityMs;
     }
   }
-  return [...byModel.values()].map(finalizeBucket);
+  return [...byModel.values()].map((acc) => finalizeBucket(acc, tierOptions));
 }
 
-function detectTargetModelMismatch(modelSummaries, minValidSessions) {
+function detectTargetModelMismatch(modelSummaries, minValidSessions, tierOptions = {}) {
   const qualified = modelSummaries
-    .map((m) => ({ ...m, tier: classifyModelTier(m.model) }))
+    .map((m) => ({
+      ...m,
+      tier: classifyModelTier(m.model, { ...tierOptions, agent: m.primaryAgent || '' }),
+    }))
     .filter((m) => m.validSessionCount >= minValidSessions && m.tier.rank > 0);
 
   if (qualified.length < 2) return null;
@@ -758,11 +892,13 @@ function detectTargetModelMismatch(modelSummaries, minValidSessions) {
       if (!bestMatch || sObsGap > bestMatch.sObsGap) {
         bestMatch = {
           lowModel: low.model,
+          lowAgent: low.primaryAgent || null,
           lowTrack: low.tier.track,
           lowSObs: low.sObs,
           lowErrorRate: low.nonNoiseErrorRate,
           lowValidSessions: low.validSessionCount,
           highModel: high.model,
+          highAgent: high.primaryAgent || null,
           highTrack: high.tier.track,
           highSObs: high.sObs,
           highErrorRate: high.nonNoiseErrorRate,
@@ -770,6 +906,8 @@ function detectTargetModelMismatch(modelSummaries, minValidSessions) {
           sObsGap,
           errorRateGap,
           recommendedTrack: high.tier.rank >= 3 ? 'deep' : 'balanced',
+          recommendedModel: high.model,
+          recommendedAgent: high.primaryAgent || null,
         };
       }
     }
@@ -793,11 +931,14 @@ export function runSkillLensDiagnostics({
   maxTargets = DEFAULT_MAX_TARGETS,
   inFlightThresholdMs = DEFAULT_IN_FLIGHT_THRESHOLD_MS,
   minEffectiveTurns = DEFAULT_MIN_EFFECTIVE_TURNS,
+  routingTracks = null,
+  agentCatalog = null,
   nowMs = Date.now(),
 } = {}) {
   const originsMap = activeOrigins instanceof Map
     ? activeOrigins
     : new Map(Object.entries(activeOrigins ?? {}));
+  const tierOptions = { routingTracks, agentCatalog };
 
   const outcomeCounts = {
     in_flight: 0,
@@ -876,6 +1017,8 @@ export function runSkillLensDiagnostics({
           defectSignalScore: 0,
           readonlyReadFileEnoentCount: 0,
           retryBurstCount: 0,
+          failureExcerpts: [],
+          successExcerpts: [],
           outcomeCounts: {
             clean_success: 0,
             recovered_success: 0,
@@ -893,6 +1036,20 @@ export function runSkillLensDiagnostics({
       tm.defectSignalScore += Number(obs.defectSignalScore ?? 0);
       tm.readonlyReadFileEnoentCount += Number(obs.readonlyReadFileEnoentCount ?? 0);
       tm.retryBurstCount += Number(obs.retryBurstCount ?? 0);
+      if (Array.isArray(obs.failureExcerpts)) {
+        for (const ex of obs.failureExcerpts) {
+          if (typeof ex === 'string' && ex && tm.failureExcerpts.length < 5) {
+            tm.failureExcerpts.push(ex);
+          }
+        }
+      }
+      if (Array.isArray(obs.successExcerpts)) {
+        for (const ex of obs.successExcerpts) {
+          if (typeof ex === 'string' && ex && tm.successExcerpts.length < 5) {
+            tm.successExcerpts.push(ex);
+          }
+        }
+      }
 
       // Post-adopt observation slice for P1 evaluation
       const origin = originsMap.get(targetKey);
@@ -909,7 +1066,7 @@ export function runSkillLensDiagnostics({
     }
   }
 
-  const buckets = [...bucketAccMap.values()].map(finalizeBucket);
+  const buckets = [...bucketAccMap.values()].map((acc) => finalizeBucket(acc, tierOptions));
 
   // Compute deltaObs per (targetKey, model) across assetSha256 versions or against postAdoptBaseline
   const bucketsByTargetModel = new Map();
@@ -954,7 +1111,7 @@ export function runSkillLensDiagnostics({
   // Group post-adopt model buckets by targetKey
   const postAdoptBucketsByTarget = new Map();
   for (const acc of postAdoptAccByTargetModel.values()) {
-    const finalized = finalizeBucket(acc);
+    const finalized = finalizeBucket(acc, tierOptions);
     if (!postAdoptBucketsByTarget.has(finalized.targetKey)) {
       postAdoptBucketsByTarget.set(finalized.targetKey, []);
     }
@@ -968,7 +1125,7 @@ export function runSkillLensDiagnostics({
 
   for (const tm of targetMetaMap.values()) {
     const targetBuckets = bucketsByTarget.get(tm.targetKey) ?? [];
-    const modelSummaries = aggregateTargetByModel(targetBuckets);
+    const modelSummaries = aggregateTargetByModel(targetBuckets, tierOptions);
     const validCount = tm.validSessionIds.size;
     const successCount = tm.outcomeCounts.clean_success + tm.outcomeCounts.recovered_success;
     const failureCount = tm.outcomeCounts.unresolved_failure;
@@ -1009,6 +1166,8 @@ export function runSkillLensDiagnostics({
       sObs: weightedSObs,
       postAdopt,
       bucketCount: targetBuckets.length,
+      failureExcerpts: tm.failureExcerpts,
+      successExcerpts: tm.successExcerpts,
     };
 
     // P0 (readonly ENOENT >= 80% downgrade)
@@ -1042,6 +1201,8 @@ export function runSkillLensDiagnostics({
       };
       triageDecisions.push(decision);
       regressionAlerts.push({
+        priority: 'P1',
+        code: 'POST_ADOPT_REGRESSION',
         targetKey: tm.targetKey,
         targetType: tm.targetType,
         targetName: tm.targetName,
@@ -1050,12 +1211,23 @@ export function runSkillLensDiagnostics({
         proposalId: postAdopt.proposalId,
         adoptedAt: postAdopt.adoptedAt,
         model: postAdopt.model,
+        preValidSessions: postAdopt.preValidSessions,
+        postValidSessions: postAdopt.postValidSessions,
         preSObs: postAdopt.preSObs,
         postSObs: postAdopt.postSObs,
         deltaObs: postAdopt.deltaObs,
+        preFailureRate: postAdopt.preFailureRate,
+        postFailureRate: postAdopt.postFailureRate,
         deltaFailureRate: postAdopt.deltaFailureRate,
         deltaErrorRate: postAdopt.deltaErrorRate,
+        preAvgMarginalTokens: postAdopt.preAvgMarginalTokens,
+        postAvgMarginalTokens: postAdopt.postAvgMarginalTokens,
         tokenGrowthRatio: postAdopt.tokenGrowthRatio,
+        baselineHealth: postAdopt.preSObs,
+        currentHealth: postAdopt.postSObs,
+        failureRate: postAdopt.postFailureRate,
+        triggers: postAdopt.postValidSessions,
+        recommendation: '采纳后观测健康度下降，请勿继续改写，建议人工一键无损回滚。',
       });
       continue;
     }
@@ -1105,7 +1277,7 @@ export function runSkillLensDiagnostics({
     }
 
     // P2: TARGET_MODEL_MISMATCH (0 LLM -> upgrade_track, forbid skill text edit)
-    const mismatch = detectTargetModelMismatch(modelSummaries, minValidSessions);
+    const mismatch = detectTargetModelMismatch(modelSummaries, minValidSessions, tierOptions);
     if (mismatch) {
       triageDecisions.push({
         ...common,
@@ -1113,6 +1285,8 @@ export function runSkillLensDiagnostics({
         category: 'TARGET_MODEL_MISMATCH',
         recommendedAction: 'upgrade_track',
         recommendedTrack: mismatch.recommendedTrack,
+        recommendedModel: mismatch.recommendedModel,
+        recommendedAgent: mismatch.recommendedAgent,
         advisory: null,
         reason: 'low_tier_model_mismatch_high_tier_healthy',
         allowSkillTextEdit: false,

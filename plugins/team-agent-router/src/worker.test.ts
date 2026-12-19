@@ -1566,9 +1566,16 @@ describe('P1 · Privileged gate and Tier B safety boundary', () => {
     })
   })
 
-  test('Tier B only overwrites <skills-root>/<skill>/SKILL.md, never a shell rc file or a data-dir file', async () => {
+  test('Tier B only overwrites TAR-managed <skills-root>/<skill>/SKILL.md, never a shell rc file or a data-dir file', async () => {
     await withTempDir(async (ctx) => {
       await fs.mkdir(path.join(ctx.skillsDir, 'my-skill'), { recursive: true })
+      await fs.writeFile(
+        path.join(ctx.skillsDir, '.tar-skills.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          skills: { 'my-skill': { ownership: 'user-opted-in', treeSha256: 'abc', projections: [] } },
+        }),
+      )
       const proposal = (sourcePath: string) => ({ assetClass: 'B', targetType: 'skill', targetName: 'my-skill', sourcePath })
       const target = (sourcePath: string) => resolveTarget({
         proposal: proposal(sourcePath),
@@ -1649,6 +1656,13 @@ describe('P1 · Privileged gate and Tier B safety boundary', () => {
         fs.writeFile(path.join(sourceDir, 'references', 'notes.md'), 'upstream notes'),
         fs.writeFile(path.join(targetDir, 'SKILL.md'), installedSkill),
         fs.writeFile(path.join(targetDir, 'scripts', 'legacy.sh'), '#!/bin/sh\necho mine, written before adoption\n'),
+        fs.writeFile(
+          path.join(ctx.skillsDir, '.tar-skills.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            skills: { 'demo-skill': { ownership: 'user-opted-in', treeSha256: 'initial', projections: [] } },
+          }),
+        ),
       ])
 
       const service = makeService(ctx)
@@ -1668,13 +1682,13 @@ describe('P1 · Privileged gate and Tier B safety boundary', () => {
       assert.equal(staged.ok, true, JSON.stringify(staged))
       const adopted = await service.skilloptApplyAction({ action: 'adopt', ...ids, scope: 'global' })
       assert.equal(adopted.ok, true, JSON.stringify(adopted))
-      assert.equal((adopted as { mode?: string }).mode, 'overlay')
+      assert.equal((adopted as { mode?: string }).mode, 'global-tar-managed')
 
-      // The overlay replaced SKILL.md, brought the upstream subdirectories along and left the user's file alone
+      // The overlay replaced SKILL.md, brought the upstream subdirectories along, wrote ZERO .tar-origin.json, and marked evolved: true
       assert.match(await fs.readFile(path.join(targetDir, 'SKILL.md'), 'utf8'), /Re-run the verification script/)
       assert.equal(await exists(path.join(targetDir, 'scripts', 'run.sh')), true)
       assert.equal(await exists(path.join(targetDir, 'references', 'notes.md')), true)
-      assert.equal(await exists(path.join(targetDir, '.tar-origin.json')), true)
+      assert.equal(await exists(path.join(targetDir, '.tar-origin.json')), false, 'Q1=B forbids .tar-origin.json inside skill dirs')
       assert.equal(await fs.readFile(path.join(targetDir, 'scripts', 'legacy.sh'), 'utf8'), '#!/bin/sh\necho mine, written before adoption\n')
 
       await fs.appendFile(path.join(targetDir, 'SKILL.md'), '- edited by hand after adoption\n')
@@ -1700,6 +1714,13 @@ describe('P1 · Privileged gate and Tier B safety boundary', () => {
       const skillFile = path.join(skillDir, 'SKILL.md')
       const original = skillText('inplace-skill', '')
       await fs.writeFile(skillFile, original)
+      await fs.writeFile(
+        path.join(ctx.skillsDir, '.tar-skills.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          skills: { 'inplace-skill': { ownership: 'user-opted-in', treeSha256: 'initial', projections: [] } },
+        }),
+      )
       const service = makeService(ctx)
       const stage = (proposalId: string) => service.skilloptAction({
         action: 'stage_proposal',
@@ -1830,7 +1851,7 @@ describe('P1 · SkillLens closed loop, hook gate and directory import budget', (
       await stageReviewerProposal(service, ids)
       assert.equal((await service.skilloptApplyAction({ action: 'adopt', ...ids })).ok, true)
       const origin = JSON.parse(await fs.readFile(path.join(ctx.dataDir, 'skillopt', 'origins', ids.runId, ids.proposalId, 'origin.json'), 'utf8'))
-      assert.equal(origin.postAdoptBaseline.healthScore, 0.8)
+      assert.equal(origin.postAdoptBaseline.healthScore, 0.83)
       assert.equal(origin.proposalId, ids.proposalId)
 
       // Everything dispatched after the adoption fails
@@ -1840,20 +1861,18 @@ describe('P1 · SkillLens closed loop, hook gate and directory import budget', (
       const degraded = await harvest()
       assert.equal(degraded.status, 'regression_detected')
       assert.equal(degraded.diagnostics.regressionAlerts.length, 1)
-      assert.deepEqual(degraded.diagnostics.regressionAlerts[0], {
-        priority: 'P1',
-        code: 'POST_ADOPT_REGRESSION',
-        targetKey: 'prompt:builtin/reviewer',
-        runId: ids.runId,
-        proposalId: ids.proposalId,
-        model: null,
-        regressedModels: ['claude'],
-        triggers: 3,
-        baselineHealth: 0.8,
-        currentHealth: 0,
-        failureRate: 0.5,
-        recommendation: '采纳后观测健康度下降，请勿继续改写，建议人工一键无损回滚。',
-      })
+      const alert = degraded.diagnostics.regressionAlerts[0]
+      assert.equal(alert.priority, 'P1')
+      assert.equal(alert.code, 'POST_ADOPT_REGRESSION')
+      assert.equal(alert.targetKey, 'prompt:builtin/reviewer')
+      assert.equal(alert.runId, ids.runId)
+      assert.equal(alert.proposalId, ids.proposalId)
+      assert.equal(alert.model, 'glm-5.4[1m]')
+      assert.equal(alert.preValidSessions, 5)
+      assert.equal(alert.postValidSessions, 3)
+      assert.equal(alert.baselineHealth, 0.83)
+      assert.equal(alert.currentHealth, 0.15)
+      assert.equal(alert.deltaObs, -0.68)
       assert.equal(service.getRegressionCount(), 1)
       assert.equal((await service.status({})).skilloptSummary.regressionAlerts.length, 1)
 
