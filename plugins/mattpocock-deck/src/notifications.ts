@@ -15,6 +15,19 @@ export const NOTIFICATION_BURST_WINDOW_MS = 60_000;
 export const NOTIFICATION_BURST_MAX = 3;
 const PENDING_COORDINATOR_RUN_PREFIX = 'pending-coordinator:';
 
+/** Worker 状态码 → 通知正文用的中文；未列出的状态原值返回。 */
+export function formatWorkerStateLabel(state: string): string {
+  if (state === 'failed') return '已失败';
+  if (state === 'lost') return '已失联';
+  return state;
+}
+
+/** 通知正文里的任务名：无标题时用「未命名任务」，dispatchId 另放进括号。 */
+function taskBodyLabel(worker: { readonly taskTitle?: string; readonly dispatchId: string }): string {
+  const title = worker.taskTitle && worker.taskTitle.trim() !== '' ? worker.taskTitle : '未命名任务';
+  return worker.dispatchId ? `${title}（${worker.dispatchId}）` : title;
+}
+
 export type DeckNotificationKind =
   | 'orchestration_completed'
   | 'orchestration_failed'
@@ -156,7 +169,7 @@ export function createNotificationController(deps: NotificationControllerDeps): 
           const res = await notify({
             kind: nextStatus === 'completed' ? 'orchestration_completed' : 'orchestration_failed',
             key: run.runId,
-            title: nextStatus === 'completed' ? 'MattPocock Deck · 编排已完成' : 'MattPocock Deck · 编排存在失败任务',
+            title: nextStatus === 'completed' ? '编排已完成' : '编排存在失败任务',
             body: nextStatus === 'failed'
               ? `${runLabel}（${run.counts.failedTasks} 项失败，${run.counts.completedTasks}/${run.counts.totalTasks} 完成）`
               : `${runLabel}（${run.counts.completedTasks}/${run.counts.totalTasks} 完成）`,
@@ -187,7 +200,7 @@ export function createNotificationController(deps: NotificationControllerDeps): 
           const res = await notify({
             kind: 'orchestration_gate',
             key: gate.id,
-            title: 'MattPocock Deck · 编排需要裁决',
+            title: '编排需要裁决',
             body: `${runLabel}：${gate.question.slice(0, 140)}`,
           });
           if (shouldMarkHandled(res)) {
@@ -219,8 +232,8 @@ export function createNotificationController(deps: NotificationControllerDeps): 
             const res = await notify({
               kind: 'orchestration_waiting',
               key: worker.dispatchId,
-              title: 'MattPocock Deck · Worker 等待人工输入',
-              body: `${runLabel} · ${worker.taskTitle || worker.dispatchId}`,
+              title: 'Worker 等待人工输入',
+              body: `${runLabel} · ${taskBodyLabel(worker)}`,
             });
             if (shouldMarkHandled(res)) {
               knownWaitingDispatches.add(worker.dispatchId);
@@ -236,8 +249,8 @@ export function createNotificationController(deps: NotificationControllerDeps): 
           const res = await notify({
             kind: 'orchestration_worker_exited',
             key: worker.dispatchId,
-            title: 'MattPocock Deck · Worker 异常停止',
-            body: `${runLabel} · ${worker.taskTitle || worker.dispatchId}（${worker.state}）`,
+            title: 'Worker 异常停止',
+            body: `${runLabel} · ${taskBodyLabel(worker)}（${formatWorkerStateLabel(worker.state)}）`,
           });
           if (shouldMarkHandled(res)) {
             knownFailedDispatches.add(worker.dispatchId);

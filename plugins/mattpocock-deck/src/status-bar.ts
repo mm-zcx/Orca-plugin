@@ -278,7 +278,7 @@ export function formatStatusBarItems(
       wrIcon = 'activity';
       wrTone = 'accent';
       wrText = zh
-        ? `Deck #${urgent.ticketKey} 运行中 · 可接${formatCount(ready)}`
+        ? `Deck #${urgent.ticketKey} 运行中 · 可接 ${formatCount(ready)}`
         : `Deck #${urgent.ticketKey} working · ${formatCount(ready)} ready`;
     }
     wrTooltip = buildWorkRouteTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, urgent);
@@ -316,9 +316,9 @@ export function formatStatusBarItems(
     envText = zh ? 'Deck 降级' : 'Deck degraded';
   } else if (checksTotal > 0 && checksPassed >= checksTotal) {
     envIcon = 'check';
-    envTone = 'success';
+    envTone = 'neutral';
     envText = backendLabel
-      ? `✓ ${backendLabel}`
+      ? backendLabel
       : (zh ? `环境 ${formatCount(checksPassed)}/${formatCount(checksTotal)}` : `Env ${formatCount(checksPassed)}/${formatCount(checksTotal)}`);
   } else if (checksTotal > 0) {
     envIcon = 'warning';
