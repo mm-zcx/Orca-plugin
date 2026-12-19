@@ -332,10 +332,10 @@ export function ChecksFeature({
     <section className="ms-checks-tab" data-feature-tab="checks">
       <div className="ms-pixel-card ms-onb-reentry-card" data-testid="checks-onboarding-reentry">
         <div className="ms-onb-reentry-row">
+          {/* 3-24b：括号计数改 Badge，文字 12，按钮 28 */}
           <span className="ms-onb-reentry-label">
-            {locale === 'zh'
-              ? `新手引导 (${passedStagesCount}/${ONBOARDING_STEPS.length})`
-              : `Onboarding (${passedStagesCount}/${ONBOARDING_STEPS.length})`}
+            {locale === 'zh' ? '新手引导' : 'Onboarding'}
+            <span className="ms-tab-count">{`${passedStagesCount}/${ONBOARDING_STEPS.length}`}</span>
           </span>
           <div className="ms-onb-reentry-actions">
             <button
@@ -391,8 +391,14 @@ export function ChecksFeature({
 
       <div className="ms-pixel-card ms-orca-checks-card" data-testid="checks-orca-linkage">
         <div className="ms-onb-reentry-row">
-          <span className="ms-onb-reentry-label">
-            {locale === 'zh' ? 'Orca 宿主联动（PR Checks & 环境体检）' : 'Orca Linkage (PR Checks & Env Doctor)'}
+          {/* 3-24j：标题 14/600，括号里的英文/说明进描述 */}
+          <span className="ms-checks-card-heading">
+            <span className="ms-checks-card-title">
+              {locale === 'zh' ? 'Orca 宿主联动' : 'Orca host linkage'}
+            </span>
+            <span className="ms-muted-text ms-checks-card-desc">
+              {locale === 'zh' ? 'PR Checks & 环境体检' : 'PR Checks & environment doctor'}
+            </span>
           </span>
           <div className="ms-onb-reentry-actions">
             <button

@@ -5,6 +5,7 @@
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import { Callout } from '../../shared/Callout.js'
+import { Icon } from '../../shared/icons.js'
 import { trSafe, type CheckStepTone, type CheckStepView } from './checks-model.js'
 
 export interface CheckChainSectionProps {
@@ -22,12 +23,6 @@ export interface CheckChainSectionProps {
   readonly onAssistFix: () => void
   readonly onCopyStep: (step: CheckStepView) => void
   readonly onAssistStepFix: (step: CheckStepView) => void
-}
-
-function toneSymbol(tone: CheckStepTone): string {
-  if (tone === 'pass') return '✓'
-  if (tone === 'fail') return '!'
-  return '…'
 }
 
 function toneChipClass(tone: CheckStepTone): string {
@@ -69,7 +64,8 @@ export function CheckChainSection({
   const needsRepair = !activeBackendId || hasFail || (total > 0 && passed < total)
   const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((passed / total) * 100))) : 0
 
-  const summaryBadgeClass = allPassed ? 'is-ready' : hasFail ? 'is-bug' : ''
+  // 3-24e：汇总徽章中性 + 6 px 点（全过 = 绿、有失败 = 红、其余 = 黄），不再整枚变色
+  const summaryDotTone = allPassed ? 'ready' : hasFail ? 'bug' : 'pending'
   const summaryStatusText = allPassed
     ? trSafe(tr, locale, 'env.chainDone', '✓ 链条已全部通过', '✓ All checks passed')
     : hasFail
@@ -78,7 +74,6 @@ export function CheckChainSection({
         ? trSafe(tr, locale, 'env.partial', '部分就绪', 'Partial')
         : trSafe(tr, locale, 'env.pending', '等待探测', 'Pending')
 
-  const progressToneClass = allPassed ? 'is-ready' : hasFail ? 'is-fail' : 'is-pending'
 
   const renderStepItem = (step: CheckStepView) => (
     <li
@@ -89,14 +84,8 @@ export function CheckChainSection({
       data-step-tone={step.tone}
     >
       <div className="ms-check-step-head">
+        {/* 3-24f：「!」与状态 chip 二选一 —— 留 chip 文字，去符号 */}
         <span className="ms-check-step-title">
-          <span
-            aria-hidden="true"
-            className="ms-pixel-num ms-check-step-symbol"
-            data-step-tone={step.tone}
-          >
-            {toneSymbol(step.tone)}
-          </span>
           <span>{step.title}</span>
         </span>
         <span className={`ms-pixel-chip ${toneChipClass(step.tone)}`}>
@@ -134,7 +123,7 @@ export function CheckChainSection({
           </button>
           <button
             type="button"
-            className="ms-btn is-primary ms-check-step-btn"
+            className="ms-btn is-outline ms-check-step-btn"
             data-testid={`check-step-fix-${step.id}`}
             disabled={assisting}
             onClick={() => onAssistStepFix(step)}
@@ -154,7 +143,8 @@ export function CheckChainSection({
     >
       <div className="ms-pixel-card-hd">
         <div className="ms-checks-hd-group">
-          <span className={`ms-pixel-badge ${summaryBadgeClass}`} data-testid="checks-summary-badge">
+          <span className="ms-pixel-badge ms-checks-summary-badge" data-testid="checks-summary-badge">
+            <span className={`ms-badge-dot is-${summaryDotTone}`} aria-hidden="true" />
             {summaryStatusText}
           </span>
           <span className="ms-pixel-num" data-testid="checks-summary-count">
@@ -178,7 +168,7 @@ export function CheckChainSection({
           {needsRepair && (
             <button
               type="button"
-              className="ms-btn is-primary"
+              className="ms-btn is-outline"
               data-testid="checks-assist-fix-btn"
               title={trSafe(tr, locale, 'env.actInjectGuide', '注入修复指引', 'Inject fix guide')}
               disabled={assisting}
@@ -197,10 +187,7 @@ export function CheckChainSection({
         aria-valuemax={Math.max(1, total)}
         aria-valuenow={passed}
       >
-        <div
-          className={`ms-checks-progress-fill ${progressToneClass}`}
-          style={{ width: `${pct}%` }}
-        />
+        <div className="ms-checks-progress-fill" style={{ width: `${pct}%` }} />
       </div>
 
       {error && (
@@ -219,8 +206,23 @@ export function CheckChainSection({
       )}
 
       {loading && steps.length === 0 ? (
-        <div className="ms-loading" data-testid="checks-loading">
-          {trSafe(tr, locale, 'env.checking', '检查中…', 'Checking…')}
+        // 3-24h：首屏骨架 —— 汇总行 + 两张步骤卡，不再是「检查中…」文字卡
+        <div
+          className="ms-checks-skeleton"
+          role="status"
+          aria-label={trSafe(tr, locale, 'env.checking', '检查中…', 'Checking…')}
+          data-testid="checks-loading"
+        >
+          <div className="ms-skeleton ms-checks-skeleton-summary" aria-hidden="true">
+            <span className="ms-skeleton-line is-w25" />
+            <span className="ms-skeleton-line is-w50" />
+          </div>
+          {[0, 1].map((i) => (
+            <div key={i} className="ms-skeleton ms-checks-skeleton-step" aria-hidden="true">
+              <span className="ms-skeleton-line is-title is-w50" />
+              <span className="ms-skeleton-line is-w75" />
+            </div>
+          ))}
         </div>
       ) : error ? null : steps.length === 0 ? (
         <p className="ms-muted-text" data-testid="checks-empty">
@@ -237,6 +239,9 @@ export function CheckChainSection({
           {passedSteps.length > 0 && (
             <details className="ms-checks-passed-group" data-testid="checks-passed-details">
               <summary className="ms-checks-passed-summary" data-testid="checks-passed-summary">
+                {/* 3-24g：折叠标题行 = chevron + 6 px 绿点 + 文字；绿只留在点上 */}
+                <Icon name="chevron-right" size={16} className="ms-checks-passed-chevron" />
+                <span className="ms-badge-dot is-ready" aria-hidden="true" />
                 {trSafe(
                   tr,
                   locale,

@@ -243,6 +243,8 @@
 .ms-badge-dot.is-doing { background: var(--ms-link-fg); }
 .ms-badge-dot.is-blocked { background: var(--ms-blocked-accent); }
 .ms-badge-dot.is-closed { background: var(--orca-muted-foreground); }
+.ms-badge-dot.is-bug { background: var(--orca-destructive); }
+.ms-badge-dot.is-pending { background: var(--ms-warning-accent); }
 
 .ms-board-card-meta,
 .ms-board-card-stats {
