@@ -21,6 +21,7 @@ import type { LocaleCode } from '../state/shared-prefs.js'
 import type { AppTabId, WebClientStore } from '../state/store.js'
 import type { SyncController } from '../state/sync-controller.js'
 import type { RenderPromptFn, TranslateFn } from './i18n.js'
+import type { DeckToastTone } from './ToastBar.js'
 
 export type DeliverPromptMode = 'auto' | 'send' | 'context' | 'new-session'
 
@@ -98,7 +99,8 @@ export interface FeatureTabProps {
   readonly tr: TranslateFn
   readonly renderPrompt: RenderPromptFn
   readonly activeCwd: string
-  readonly flashToast: (message: string) => void
+  /** 3-26b：语气跟着结果走（成功 / 警告 / 危险 / 信息），默认 success */
+  readonly flashToast: (message: string, tone?: DeckToastTone) => void
   readonly deliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
   readonly navigateTab: (tab: AppTabId) => void
   /** 当前工作区实时 WorkRoute 票据态（由 `deck.workroute.changed` 被动更新），供卡片主按钮动态文案使用。 */

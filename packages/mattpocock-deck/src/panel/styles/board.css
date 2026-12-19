@@ -78,31 +78,9 @@
   font-size: var(--ms-text-control);
 }
 
+/* 拆分钮两段的形只由 orca.css 的 2-12d（.ms-split-primary / .ms-split-caret）定；这里只管停在行尾 */
 .ms-board-new-split {
   margin-left: auto;
-  gap: 0;
-}
-
-/* 拆分钮两段相连（与 orca.css 2-12d 同值；切片 2 落地后本段可删） */
-.ms-board-new-split .ms-split-primary {
-  padding: 0 10px;
-  border-radius: var(--ms-radius-sm) 0 0 var(--ms-radius-sm);
-}
-
-.ms-board-new-split .ms-btn.ms-split-caret {
-  width: var(--ms-control-h-sm);
-  min-width: var(--ms-control-h-sm);
-  padding: 0;
-  margin-left: -1px;
-  border-color: var(--ms-primary);
-  background: var(--ms-primary);
-  color: var(--ms-primary-fg);
-  border-radius: 0 var(--ms-radius-sm) var(--ms-radius-sm) 0;
-}
-
-.ms-board-new-split .ms-btn.ms-split-caret:hover:not(:disabled) {
-  border-color: var(--ms-primary-hover);
-  background: var(--ms-primary-hover);
 }
 
 /* 第 2 行：状态分段 */
@@ -228,24 +206,6 @@
 .ms-board-card.is-closed {
   opacity: 0.82;
 }
-
-/* 类型徽章里的 6 px 点（2-14c 的 DOM 由切片 3 加；这里只给票卡范围内的兜底尺寸，颜色由类型类定） */
-.ms-badge-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.ms-badge-dot.is-map { background: #8b5cf6; }
-.ms-badge-dot.is-spec { background: var(--ms-link-fg); }
-.ms-badge-dot.is-ready { background: var(--ms-success); }
-.ms-badge-dot.is-doing { background: var(--ms-link-fg); }
-.ms-badge-dot.is-blocked { background: var(--ms-blocked-accent); }
-.ms-badge-dot.is-closed { background: var(--orca-muted-foreground); }
-.ms-badge-dot.is-bug { background: var(--orca-destructive); }
-.ms-badge-dot.is-pending { background: var(--ms-warning-accent); }
 
 .ms-board-card-meta,
 .ms-board-card-stats {

@@ -242,12 +242,6 @@
   word-break: break-word;
 }
 
-/* 3-23c：行内「运行」是卡片动作行按钮 —— 固定 28（覆盖 orca.css 里 ≥380 的 30） */
-.ms-skills-row .ms-btn.ms-skill-trigger-btn {
-  height: var(--ms-control-h-sm);
-  min-height: var(--ms-control-h-sm);
-}
-
 /* 3-23e：「未安装」中性徽章，实线边、不降透明度（行本身的虚线已在上面去掉） */
 .ms-skills-row .ms-pixel-badge.ms-skills-uninstalled-badge {
   font-family: var(--ms-font-sans);

@@ -1339,18 +1339,6 @@
 .ms-wr-pill.is-warning::before { background: var(--ms-warning-accent); }
 .ms-wr-pill.is-working::before { background: var(--ms-link-fg); }
 .ms-wr-pill.is-success::before { background: var(--ms-success); }
-/* 3-22k：陈旧区横幅改 Callout warning 形（同 .ms-callout.is-warning） */
-.ms-wr-banner {
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border-radius: var(--ms-radius-sm);
-  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-size: var(--ms-text-xs);
-  font-weight: 400;
-  line-height: 16px;
-  overflow-wrap: anywhere;
-}
 /* 3-22h：空态去虚线，容器形同 2-15b（标题 / 说明 / 主按钮由切片 3 的 TSX 补） */
 .ms-wr-empty {
   display: flex;
@@ -1367,6 +1355,22 @@
   line-height: 1.5;
 }
 
+/* 3-22m：空态标题块级 14/600、下 4；主按钮走默认 36 档 */
+.ms-wr-empty-title {
+  display: block;
+  margin: 0 0 var(--ms-space-4);
+  font-size: var(--ms-text-md);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--orca-foreground);
+}
+
+.ms-wr-empty .ms-btn.is-primary {
+  height: var(--ms-control-h-lg);
+  min-height: var(--ms-control-h-lg);
+  padding: 0 var(--ms-space-12);
+}
+
 .ms-wr-list {
   display: flex;
   flex-direction: column;
@@ -1375,11 +1379,13 @@
 }
 
 /* 3-22c/d：工单行 = 卡片形（同 2-15a），去 3 px 状态色条，状态靠 pill 文字与 6 px 点 */
+/* 行高账（3-22c 验收 ≤ 80）：三段信息都留 —— 状态 pill 22 + meta 16（12/16）+ 动作行 28，
+   加两道 gap 2、上下 padding 4、边框 2，合计 80；padding 6 / gap 4 时是 89.4 */
 .ms-wr-row {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-4);
-  padding: var(--ms-space-6) var(--ms-space-8);
+  gap: var(--ms-space-2);
+  padding: var(--ms-space-4) var(--ms-space-8);
   border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
   border-radius: var(--ms-radius-xl);
   background: var(--orca-card);
@@ -1444,6 +1450,7 @@
   gap: var(--ms-space-4) var(--ms-space-6);
   min-width: 0;
   font-size: var(--ms-text-xs);
+  line-height: 16px;
 }
 
 .ms-wr-presence {
@@ -2333,6 +2340,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+}
+
+/* 3-22o：Gate 编号是次要信息 —— 12/500、muted */
+.ms-orch-gate-id {
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
+  color: var(--orca-muted-foreground);
 }
 
 .ms-orch-gate-q,

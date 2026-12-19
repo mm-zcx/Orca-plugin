@@ -60,6 +60,7 @@
 }
 
 .ms-badge-dot {
+  display: inline-block;
   width: 6px;
   height: 6px;
   border-radius: 999px;
@@ -93,6 +94,16 @@
   background: var(--orca-muted-foreground);
 }
 
+/* 类型/状态变体（原在 board.css，列表、地图、检查、技能、配置五页的 DOM 都用这几个类）：回退色与类一起归本文件 */
+.ms-badge-dot.is-map { background: #8b5cf6; }
+.ms-badge-dot.is-spec { background: var(--ms-link-fg); }
+.ms-badge-dot.is-ready { background: var(--ms-success); }
+.ms-badge-dot.is-doing { background: var(--ms-link-fg); }
+.ms-badge-dot.is-blocked { background: var(--ms-blocked-accent); }
+.ms-badge-dot.is-closed { background: var(--orca-muted-foreground); }
+.ms-badge-dot.is-bug { background: var(--orca-destructive); }
+.ms-badge-dot.is-pending { background: var(--ms-warning-accent); }
++
 /* 2-14b：标签 chip——胶囊、2px 8px、无衬线 12/500、透明边、--orca-secondary 底；选中 = 宿主底 + 1px 边 */
 .ms-pixel-chip {
   display: inline-flex;
