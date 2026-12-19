@@ -590,7 +590,7 @@
   border: 1px solid var(--orca-border);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg);
-  font-family: var(--ms-font-mono);
+  font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
   color: var(--ms-fg);
   cursor: pointer;
@@ -960,7 +960,7 @@
 }
 
 .ms-dropdown-sub {
-  font-family: var(--ms-font-mono);
+  font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
   line-height: 1.3;
   color: var(--ms-muted-fg);
@@ -1086,7 +1086,7 @@
   }
 
   .ms-btn.ms-skill-trigger-btn {
-    font-family: var(--ms-font-mono);
+    font-family: var(--ms-font-sans);
     font-size: var(--ms-text-xs);
   }
 }
@@ -1281,9 +1281,9 @@
 
 .ms-wr-summary {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--ms-space-6);
   padding: var(--ms-space-8);
   border: 1px solid var(--ms-border);
@@ -1292,9 +1292,14 @@
   min-width: 0;
 }
 
+.ms-wr-summary > .ms-wr-btn {
+  flex-shrink: 0;
+}
+
 .ms-wr-counts {
   display: flex;
   align-items: center;
+  flex: 1 1 auto;
   flex-wrap: wrap;
   gap: var(--ms-space-4);
   min-width: 0;
@@ -1304,9 +1309,9 @@
 .ms-wr-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--ms-space-6);
+  gap: var(--ms-space-4);
   height: 22px;
-  padding: 0 var(--ms-space-8);
+  padding: 0 var(--ms-space-6);
   border-radius: var(--ms-radius-pill);
   border: 1px solid transparent;
   background: var(--orca-secondary);

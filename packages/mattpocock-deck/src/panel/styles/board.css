@@ -191,6 +191,23 @@
   overflow: visible;
 }
 
+/* 3-20d：320 宽下收紧快捷 chip 内边距与轨距，保证四个快捷 chip +「+N」+「标签配色」一行放下 */
+@container ms-shell (max-width: 359px) {
+  .ms-board-chip-rail,
+  .ms-board-chip-track {
+    gap: var(--ms-space-4);
+  }
+
+  .ms-board-quick-group {
+    gap: var(--ms-space-2);
+  }
+
+  .ms-board-quick-group .ms-capsule-chip {
+    padding: 2px 5px;
+    gap: 3px;
+  }
+}
+
 /* ── 任务板卡片列表 ──────────────────────────────────────────────────── */
 .ms-board-ticket-list {
   display: flex;
@@ -335,7 +352,7 @@
 }
 
 .ms-board-inline-alert {
-  padding: var(--ms-space-6) var(--ms-space-10);
+  padding: var(--ms-space-6) var(--ms-space-8);
 }
 
 .ms-board-status-line {

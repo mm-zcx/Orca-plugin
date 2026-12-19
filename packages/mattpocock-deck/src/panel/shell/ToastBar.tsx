@@ -10,115 +10,36 @@ import * as React from 'react'
 import type { LocaleCode } from '../state/shared-prefs.js'
 import { Icon } from '../shared/icons.js'
 import type { TranslateFn } from './i18n.js'
+import {
+  HOST_NOTICE_MERGE_WINDOW_MS,
+  TOAST_QUEUE_CAP,
+  TOAST_SUCCESS_MS,
+  createHostNoticeToastCoordinator,
+  createToastHub,
+  mergeHostWarningMessage,
+  type DeckToast,
+  type DeckToastAction,
+  type DeckToastInput,
+  type DeckToastTone,
+  type HostNoticeLike,
+  type HostNoticeSink,
+  type ToastHub,
+} from './toast-hub.js'
 
-export const TOAST_SUCCESS_MS = 3_500
-export const TOAST_QUEUE_CAP = 3
-
-export type DeckToastTone = 'success' | 'warning' | 'danger' | 'info'
-
-export interface DeckToastAction {
-  readonly id: string
-  readonly label: string
-  readonly primary?: boolean
-  readonly testId?: string
-  readonly onClick: () => void
-}
-
-export interface DeckToastInput {
-  readonly tone?: DeckToastTone
-  readonly message: string
-  readonly persist?: boolean
-  readonly actions?: readonly DeckToastAction[]
-}
-
-export interface DeckToast extends DeckToastInput {
-  readonly id: number
-  readonly tone: DeckToastTone
-  readonly persist: boolean
-  readonly actions: readonly DeckToastAction[]
-}
-
-export interface ToastHub {
-  push(input: DeckToastInput): number
-  dismiss(id?: number): void
-  clear(): void
-  getCurrent(): DeckToast | null
-  subscribe(listener: () => void): () => void
-}
-
-function isHighPriority(toast: Pick<DeckToast, 'tone' | 'persist'>): boolean {
-  return toast.persist || toast.tone === 'danger' || toast.tone === 'warning'
-}
-
-export function createToastHub(): ToastHub {
-  let seq = 0
-  let current: DeckToast | null = null
-  const queue: DeckToast[] = []
-  const listeners = new Set<() => void>()
-
-  const emit = (): void => {
-    for (const listener of Array.from(listeners)) {
-      try {
-        listener()
-      } catch {}
-    }
-  }
-
-  const push = (input: DeckToastInput): number => {
-    const tone: DeckToastTone = input.tone ?? 'success'
-    const persist = input.persist === true || tone === 'danger'
-    const next: DeckToast = {
-      id: ++seq,
-      tone,
-      message: input.message,
-      persist,
-      actions: input.actions ? [...input.actions] : [],
-    }
-
-    if (!current) {
-      current = next
-      emit()
-      return next.id
-    }
-
-    // Spec §7.5 #5：新错误 / 持久化提示立即顶替成功 Toast；同级成功提示也替换为最新一条避免陈旧滞留。
-    if (isHighPriority(next) || !isHighPriority(current)) {
-      current = next
-      emit()
-      return next.id
-    }
-
-    if (queue.length >= TOAST_QUEUE_CAP) queue.shift()
-    queue.push(next)
-    return next.id
-  }
-
-  const dismiss = (id?: number): void => {
-    if (!current) return
-    if (id !== undefined && current.id !== id) return
-    current = queue.shift() ?? null
-    emit()
-  }
-
-  const clear = (): void => {
-    const changed = current !== null || queue.length > 0
-    current = null
-    queue.length = 0
-    if (changed) emit()
-  }
-
-  return {
-    push,
-    dismiss,
-    clear,
-    getCurrent: () => current,
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-  }
+export {
+  HOST_NOTICE_MERGE_WINDOW_MS,
+  TOAST_QUEUE_CAP,
+  TOAST_SUCCESS_MS,
+  createHostNoticeToastCoordinator,
+  createToastHub,
+  mergeHostWarningMessage,
+  type DeckToast,
+  type DeckToastAction,
+  type DeckToastInput,
+  type DeckToastTone,
+  type HostNoticeLike,
+  type HostNoticeSink,
+  type ToastHub,
 }
 
 export interface ToastBarProps {

@@ -136,11 +136,13 @@ export function BoardFilters({
     const moreWidth = measure.querySelector<HTMLElement>('[data-measure-more]')?.offsetWidth ?? 32
     const moreCompactWidth = measure.querySelector<HTMLElement>('[data-measure-more-compact]')?.offsetWidth ?? 24
     const quickWidth = quickRef.current?.offsetWidth ?? 0
-    const budget = trackWidth - quickWidth - TRACK_GAP
+    const computedGap = trackRef.current ? Number.parseFloat(getComputedStyle(trackRef.current).columnGap || '') : Number.NaN
+    const trackGap = Number.isFinite(computedGap) ? computedGap : TRACK_GAP
+    const budget = trackWidth - quickWidth - trackGap
     let fit = 0
     for (let k = widths.length; k >= 0; k -= 1) {
       const chipsWidth = widths.slice(0, k).reduce((sum, w) => sum + w, 0) + Math.max(0, k - 1) * LABEL_GAP
-      const moreWidthNeeded = k < widths.length ? LABEL_GAP + moreWidth : 0
+      const moreWidthNeeded = k < widths.length ? (k > 0 ? LABEL_GAP : 0) + moreWidth : 0
       if (chipsWidth + moreWidthNeeded <= budget) {
         fit = k
         break
@@ -148,12 +150,12 @@ export function BoardFilters({
     }
     // 320 下四个快捷 chip 之后再放不下「+N」：先收紧「+N」的内边距（紧凑态）保住一行；
     // 连紧凑态都放不下时才允许轨道换行（「+N」落到第二行），绝不横向滚动或裁切。
-    const compact = fit === 0 && widths.length > 0 && LABEL_GAP + moreWidth > budget
-    const wrap = compact && LABEL_GAP + moreCompactWidth > budget
+    const compact = fit === 0 && widths.length > 0 && moreWidth > budget
+    const wrap = compact && moreCompactWidth > budget
     setMoreCompact(compact)
     setRailWrap(wrap)
     setVisibleLabels(fit)
-  }, [trackWidth, availableLabels])
+  }, [trackWidth, availableLabels, locale])
 
   const hiddenCount = Math.max(0, availableLabels.length - visibleLabels)
   const shownLabels = showAllLabels ? availableLabels : availableLabels.slice(0, visibleLabels)

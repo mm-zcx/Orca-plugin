@@ -29,10 +29,14 @@ body {
   box-sizing: border-box;
 }
 
-/* 全站统一键盘焦点环 */
+/* 全站统一键盘焦点环（W-08 / §8.3：3 px 半透明 --ms-ring，offset 0） */
 #root :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--ms-ring);
-  outline-offset: 1px;
+  outline: 3px solid color-mix(in srgb, var(--ms-ring) 50%, transparent);
+  outline-offset: 0;
+}
+
+#root :is(input, select, textarea):focus-visible {
+  border-color: var(--ms-ring);
 }
 
 .ms-shell,
@@ -174,13 +178,17 @@ body {
   height: var(--ms-control-h-sm);
 }
 
-/* Outline 按钮（描边变体，2-09b）：宿主 secondary button —— 1px 宿主边框 + 宿主底色 + shadow-xs，hover 走 accent */
+/* Outline 按钮（描边变体，2-09b / §8.3）：宿主 secondary button —— 1px 宿主边框 + 宿主底色 + shadow-xs，padding 0 12px，hover 走 accent */
 .ms-btn.is-outline,
 .ms-btn.ms-split-caret.is-outline {
   border-color: var(--orca-border);
   background: var(--orca-background);
   color: var(--orca-foreground);
   box-shadow: var(--ms-shadow-xs);
+}
+
+.ms-btn.is-outline:not(.is-icon):not(.ms-split-primary):not(.ms-split-caret) {
+  padding: 0 var(--ms-space-12);
 }
 
 .ms-btn.is-outline:hover,

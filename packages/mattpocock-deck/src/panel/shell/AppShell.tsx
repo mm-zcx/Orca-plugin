@@ -56,7 +56,7 @@ import { deliveryFailureText, deliveryOutcomeOf, failureText, focusOutcomeMessag
 import { dispatchDraftStore } from './dispatch-drafts.js'
 import { OnboardingCard } from './OnboardingCard.js'
 import { QuickSkillFloat } from './QuickSkillFloat.js'
-import { createToastHub, ToastBar, type DeckToastAction, type DeckToastTone } from './ToastBar.js'
+import { createToastHub, ToastBar, type DeckToastAction, type DeckToastTone, type ToastHub } from './ToastBar.js'
 
 const QUICK_DISPATCH_TIMEOUT_MS = 60_000
 const WORKTREE_DISPATCH_TIMEOUT_MS = 120_000
@@ -82,6 +82,8 @@ export interface AppShellProps {
   readonly rpc: OrcaRpcClient
   readonly host: PanelHost
   readonly sync: SyncController
+  /** 可选外部 ToastHub（main.tsx 注入带 W-28 宿主警告去重的协调实例）；未传时内部自建。 */
+  readonly toastHub?: ToastHub
 }
 
 /** The six tabs, imported statically: the panel ships as one script, there are no lazily loaded chunks. */
@@ -100,6 +102,7 @@ export function AppShell({
   rpc,
   host,
   sync,
+  toastHub: providedToastHub,
 }: AppShellProps) {
   const view = useClientStore(store, (s) => s.view)
   const activeBucket = useClientStore(
@@ -110,7 +113,7 @@ export function AppShell({
   const activeCwd = view.activeCwd
   const activeCanon = canonicalizeWorkspaceCwd(activeCwd)
 
-  const toastHub = React.useMemo(() => createToastHub(), [])
+  const toastHub = React.useMemo(() => providedToastHub ?? createToastHub(), [providedToastHub])
   const [prefsOpen, setPrefsOpen] = React.useState<boolean>(false)
   // Confirm Dispatch subview: the active tab stays mounted (hidden underneath), preserving scroll & state.
   const [delivery, setDelivery] = React.useState<DeliveryRequest | null>(null)

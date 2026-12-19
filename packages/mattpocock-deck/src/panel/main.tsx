@@ -33,6 +33,7 @@ import { applyHostTheme, readHostTheme } from './bridge/host-theme.ts';
 import type { PanelHost } from './bridge/PanelHost.ts';
 import type { DeckPanelBridge } from './bridge/orca-frame.ts';
 import { AppShell } from './shell/AppShell.tsx';
+import { createHostNoticeToastCoordinator, createToastHub } from './shell/ToastBar.tsx';
 import { Icon, type IconName } from './shared/icons.js';
 import {
   canonicalizeWorkspaceCwd,
@@ -324,13 +325,17 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
   const rpc = createOrcaRpcClient(frame.plugin);
   const api = createDeckApiClient({ rpc });
   const noticeHub = createNoticeHub();
+  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator({
+    toastHub: createToastHub(),
+    noticeHub,
+  });
   const host = createOrcaPanelHost(frame, {
     rpc,
     bootstrap,
     getActiveCwd: () => store.getState().view.activeCwd,
     // A refused file or link is an error notice that keeps the text one click away (v0.2 §7.4 的「复制路径 / 复制链接」).
-    onOpenFileError: ({ message, path }) => noticeHub.push({ level: 'error', message, action: { kind: 'copy', what: 'path', text: path } }),
-    onOpenLinkError: ({ message, url }) => noticeHub.push({ level: 'error', message, action: { kind: 'copy', what: 'link', text: url } }),
+    onOpenFileError: ({ message, path }) => pushHostNotice({ level: 'error', message, action: { kind: 'copy', what: 'path', text: path } }),
+    onOpenLinkError: ({ message, url }) => pushHostNotice({ level: 'error', message, action: { kind: 'copy', what: 'link', text: url } }),
   });
   const sync = createSyncController({ api, store, host });
 
@@ -342,7 +347,7 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
     } catch {}
   };
   subscribe(() => orca.on('theme', ({ colorScheme }) => applyHostTheme(colorScheme, store)));
-  subscribe(() => orca.plugin.on('deck.notice', (notice) => noticeHub.push(notice)));
+  subscribe(() => orca.plugin.on('deck.notice', (notice) => pushHostNotice(notice)));
   subscribe(() => orca.plugin.on('deck.workroute.changed', (snapshot: WorkRouteSnapshotData) => {
     store.setWorkRoute(snapshot);
   }));
@@ -359,7 +364,7 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
     <React.StrictMode>
       <RenderBoundary store={store}>
         <NoticeToast hub={noticeHub} store={store} copyText={host.copyText?.bind(host)} />
-        <AppShell store={store} api={api} rpc={rpc} host={host} sync={sync} />
+        <AppShell store={store} api={api} rpc={rpc} host={host} sync={sync} toastHub={toastHub} />
       </RenderBoundary>
     </React.StrictMode>,
   );
