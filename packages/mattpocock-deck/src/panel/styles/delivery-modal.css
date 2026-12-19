@@ -1,4 +1,38 @@
-/*
- * src/panel/styles/delivery-modal.css —— Confirm Dispatch 子视图样式（波次 3 Flow-3 独占）
- * 由波次 2 Flow-2 预置空壳，供 Flow-3 零冲突实装。
- */
+/* src/panel/styles/delivery-modal.css */
+.orca-delivery-subview,
+.orca-delivery-body { gap: var(--ms-space-8); }
+.orca-delivery-header { position: sticky; top: 0; z-index: 5; background: var(--ms-bg); flex-wrap: nowrap; min-height: 40px; padding: var(--ms-space-2) 0 var(--ms-space-6); }
+.orca-delivery-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ms-text-base); }
+.orca-decision-section { gap: var(--ms-space-6); }
+.orca-decision-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ms-space-6); padding: var(--ms-space-8); border: 1px solid var(--orca-border); border-radius: var(--ms-radius-sm); background: var(--orca-secondary); }
+.orca-decision-span-full { grid-column: 1 / -1; }
+@container ms-shell (max-width: 359px) { .orca-decision-grid { grid-template-columns: minmax(0, 1fr); } }
+.orca-decision-toggles { display: flex; flex-direction: column; gap: var(--ms-space-4); }
+.orca-multiline-note,
+.orca-delivery-ws-line { margin: 0; }
+.orca-delivery-ws-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orca-prompt-header { display: flex; align-items: center; justify-content: space-between; gap: var(--ms-space-6); }
+.orca-prompt-header-meta { display: inline-flex; align-items: center; gap: var(--ms-space-4); flex-shrink: 0; }
+.orca-prompt-toggle-btn { display: inline-flex; align-items: center; gap: var(--ms-space-2); height: 24px; min-height: 24px; padding: 0 var(--ms-space-6); font-size: var(--ms-text-xs); }
+.orca-prompt-preview-box { display: block; width: 100%; padding: 0; border: 1px solid var(--orca-border); border-radius: var(--ms-radius-sm); background: var(--orca-card); color: var(--orca-foreground); text-align: left; cursor: pointer; }
+.orca-prompt-preview-box:hover,
+.orca-prompt-preview-box:focus-visible { border-color: var(--orca-ring); background: var(--orca-accent); }
+.orca-prompt-preview-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  padding: 0;
+  margin: var(--ms-space-8) var(--ms-space-10);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.orca-prompt-preview-text mark { background: color-mix(in srgb, var(--ms-warning-accent) 28%, transparent); color: inherit; border-radius: 2px; padding: 0 2px; }
+.orca-delivery-textarea { overflow: hidden; resize: none; }
+.orca-delivery-subview .orca-delivery-actions { flex-wrap: nowrap; align-items: center; gap: var(--ms-space-6); }
+.orca-delivery-subview .orca-delivery-actions > * { margin-left: 0; }
+.orca-delivery-subview .orca-delivery-cancel-btn { flex: 0 0 auto; white-space: nowrap; }
+.orca-delivery-subview .orca-delivery-send-btn { flex: 1 1 auto; min-width: 0; justify-content: center; white-space: nowrap; }

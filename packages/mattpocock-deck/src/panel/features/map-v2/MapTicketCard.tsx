@@ -1,5 +1,5 @@
 /**
- * src/panel/features/map-v2/MapTicketCard.tsx —— 探索地图 V2 纯 CSS 子票卡片（动作收敛 + 焦橙阻塞语义）
+ * src/panel/features/map-v2/MapTicketCard.tsx —— 探索地图子票卡片（FS-14 整卡可点去冗余详情钮 + FS-22 行内 4 运行态轻接管）
  *
  * 零 JS 测量约定：严禁调用几何读取或写回元素尺寸；
  * 所有宽度适配、状态色阶与多列网格排版完全由语义类名与 Design Token 驱动。
@@ -12,7 +12,7 @@ import { normalizeColor } from '../../../shared/label-color/src/colors.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import { SplitDispatchButton } from '../../shared/SplitDispatchButton.js'
 import { Callout } from '../../shared/Callout.js'
-import type { DeliverWorktreeMeta } from '../../shell/feature-props.js'
+import type { CardRuntimeInfo, DeliverWorktreeMeta } from '../../shell/feature-props.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import type { IssueCardProps, TicketCardFacts } from './model/index.js'
 
@@ -24,11 +24,11 @@ export interface MapTicketCardProps {
   readonly lit: boolean
   readonly onFocusBlocker?: (blockerCardId: string | null) => void
   readonly liveState?: WorkRouteState | null
+  readonly runtimeInfo?: CardRuntimeInfo | null
+  readonly onTakeoverRuntime?: (info: CardRuntimeInfo) => Promise<void>
   readonly hasDraft?: boolean
   readonly worktreeMeta?: DeliverWorktreeMeta | null
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
-  readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => Promise<void>
-  readonly onResetWorkspaceOverride?: () => Promise<void>
   readonly agentCatalog?: AgentCatalogData | null
 }
 
@@ -51,13 +51,14 @@ export function MapTicketCard({
   lit,
   onFocusBlocker,
   liveState = null,
+  runtimeInfo = null,
+  onTakeoverRuntime,
   hasDraft = false,
   worktreeMeta = null,
   workspaceOverride = null,
-  onSaveWorkspaceOverride,
-  onResetWorkspaceOverride,
   agentCatalog = null,
 }: MapTicketCardProps) {
+  const isZh = locale !== 'en'
   const isClosed = Boolean(card.closed)
   const actionDisabled = Boolean(card.actionGate?.disabled)
   const actionTip = card.actionGate?.tip || ''
@@ -104,6 +105,7 @@ export function MapTicketCard({
       data-ticket-status={facts.status}
       data-ticket-action={card.action || 'execute'}
       data-lit={lit ? '1' : '0'}
+      onClick={() => card.onCard?.()}
     >
       <div className="ms-pixel-card-hd ms-map-card-hd">
         <div className="ms-map-card-hd-leading">
@@ -117,7 +119,6 @@ export function MapTicketCard({
               {tr('card.bug')}
             </span>
           )}
-          {/* 3-21f：状态靠徽章 + 6 px 圆点表达，卡片四边不再着色 */}
           <span className={statusBadgeClass} data-testid={`map-v2-card-status-${rowKey}`}>
             {!isClosed && <span className={`ms-badge-dot is-${facts.status}`} aria-hidden="true" />}
             {statusText}
@@ -125,6 +126,25 @@ export function MapTicketCard({
         </div>
 
         <div className="ms-map-card-hd-trailing">
+          {runtimeInfo && (
+            <button
+              type="button"
+              className="ms-runtime-pill"
+              data-testid={`map-v2-card-runtime-${rowKey}`}
+              data-runtime-state={runtimeInfo.state}
+              title={isZh ? '点击定位或接管当前运行态会话' : 'Click to focus or take over active runtime session'}
+              onClick={(e) => {
+                e.stopPropagation()
+                void onTakeoverRuntime?.(runtimeInfo)
+              }}
+            >
+              <span
+                className={`ms-badge-dot is-runtime-${runtimeInfo.state}${runtimeInfo.state === 'gate' || runtimeInfo.state === 'working' ? ' is-pulse' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{tr(`wr.runtime.${runtimeInfo.state}`)}</span>
+            </button>
+          )}
           {card.claimedBy && (
             <span className="ms-pixel-chip" data-testid={`map-v2-card-claimed-${rowKey}`}>
               {tr('card.claimedBy', { n: card.claimedBy })}
@@ -142,7 +162,10 @@ export function MapTicketCard({
         type="button"
         className="ms-pixel-card-title ms-map-card-title-btn"
         data-testid={`map-v2-card-open-${rowKey}`}
-        onClick={() => card.onCard?.()}
+        onClick={(e) => {
+          e.stopPropagation()
+          card.onCard?.()
+        }}
       >
         {card.title || card.noText}
       </button>
@@ -178,7 +201,10 @@ export function MapTicketCard({
           <button
             type="button"
             className="ms-map-blocked-seal-btn"
-            onClick={() => onFocusBlocker?.(card.blockedBy?.cardId ?? null)}
+            onClick={(e) => {
+              e.stopPropagation()
+              onFocusBlocker?.(card.blockedBy?.cardId ?? null)
+            }}
             title={card.blockedBy.title || undefined}
           >
             <span>{tr('card.blockedSeal', { n: `#${card.blockedBy.no || ''}` })}</span>
@@ -202,8 +228,10 @@ export function MapTicketCard({
         </div>
       )}
 
-      <div className="ms-map-card-actions">
-        {/* 3-21g：卡片动作行的拆分钮走 outline 28，本页只留档案头「推进地图」一颗实心 */}
+      <div
+        className="ms-map-card-actions"
+        onClick={(e) => e.stopPropagation()}
+      >
         <SplitDispatchButton
           variant="outline"
           label={actionLabel}
@@ -216,6 +244,8 @@ export function MapTicketCard({
           disabled={actionDisabled}
           title={actionTip || actionLabel}
           liveState={liveState}
+          runtimeInfo={runtimeInfo}
+          onTakeoverRuntime={onTakeoverRuntime}
           hasDraft={hasDraft}
           workspaceOverride={workspaceOverride}
           installedAgents={agentCatalog?.available ? agentCatalog.agents : []}
@@ -242,18 +272,7 @@ export function MapTicketCard({
           onConfirmDispatch={() => {
             if (!actionDisabled) (card.onConfirm ?? card.onMain)?.()
           }}
-          onSaveWorkspaceOverride={onSaveWorkspaceOverride}
-          onResetWorkspaceOverride={onResetWorkspaceOverride}
         />
-
-        <button
-          type="button"
-          className="ms-btn is-ghost ms-map-card-btn-detail"
-          data-testid={`map-v2-card-detail-${rowKey}`}
-          onClick={() => card.onCard?.()}
-        >
-          {tr('card.detail')}
-        </button>
       </div>
     </article>
   )

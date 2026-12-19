@@ -1,536 +1,115 @@
-/**
- * src/panel/styles/map-v2.css —— 探索地图 V2 卡片墙、折叠馈送详情与全页替换详情视图样式
- */
-
-.ms-map-v2-root {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  min-width: 0;
-  container-type: inline-size;
-  container-name: ms-map-pane;
+/* src/panel/styles/map-v2.css */
+.ms-map-v2-root { display: flex; flex-direction: column; gap: var(--ms-space-6); min-width: 0; container-type: inline-size; container-name: ms-map-pane; }
+.ms-map-v2-root.is-detail-open { height: 100%; min-height: 0; }
+.ms-map-wall-pane,
+.ms-map-selector-bar,
+.ms-map-skeleton { display: flex; flex-direction: column; gap: var(--ms-space-6); min-width: 0; }
+.ms-map-wall-pane[hidden] { display: none; }
+.ms-map-selector-row1 { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--ms-space-6); min-width: 0; }
+.ms-map-selector-row2 { display: flex; min-width: 0; }
+@container ms-shell (min-width: 460px) {
+  .ms-map-selector-bar { flex-direction: row; align-items: center; }
+  .ms-map-selector-row1 { flex: 0 0 auto; }
+  .ms-map-selector-row2 { flex: 1 1 auto; }
 }
-
-.ms-map-v2-root.is-detail-open {
-  height: 100%;
-  min-height: 0;
-}
-
-.ms-map-wall-pane {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  min-width: 0;
-}
-
-.ms-map-wall-pane[hidden] {
-  display: none;
-}
-
-/* ── 紧致两行容器选择器 ──────────────────────────────────────────────── */
-.ms-map-selector-bar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  min-width: 0;
-}
-
-.ms-map-selector-row1 {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--ms-space-6);
-  min-width: 0;
-}
-
-.ms-map-selector-row2 {
-  display: flex;
-  min-width: 0;
-}
-
-/* 3-21a：选择器套 2-09g —— 28 工具条档、圆角 8、边线 var(--input)、去掉系统外观，右侧 Lucide chevron */
-.ms-map-selector-wrap {
-  position: relative;
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  min-width: 0;
-}
-
+.ms-map-selector-wrap { position: relative; display: flex; flex: 1 1 auto; align-items: center; min-width: 0; }
 .ms-map-selector-row2 .ms-map-selector {
-  width: 100%;
-  flex: 1 1 auto;
-  min-width: 0;
-  height: var(--ms-control-h-sm);
-  min-height: var(--ms-control-h-sm);
-  padding: 0 28px 0 var(--ms-space-10);
-  border-radius: var(--ms-radius-sm);
-  border-color: var(--input, var(--orca-input));
-  background-color: var(--ms-bg);
-  color: var(--orca-foreground);
-  font-size: var(--ms-text-control);
-  appearance: none;
-  -webkit-appearance: none;
-  text-overflow: ellipsis;
+  width: 100%; flex: 1 1 auto; min-width: 0; height: var(--ms-control-h-sm); min-height: var(--ms-control-h-sm);
+  padding: 0 28px 0 var(--ms-space-10); border-radius: var(--ms-radius-sm);
+  border-color: var(--input, var(--orca-input)); background-color: var(--ms-bg); color: var(--orca-foreground);
+  font-size: var(--ms-text-control); appearance: none; -webkit-appearance: none; text-overflow: ellipsis;
 }
-
-.ms-map-selector-row2 .ms-map-selector:hover:not(:disabled) {
-  border-color: var(--orca-muted-foreground);
-}
-
-.ms-map-selector-row2 .ms-map-selector:focus-visible {
-  border-color: var(--orca-ring);
-  outline: 3px solid color-mix(in srgb, var(--orca-ring) 50%, transparent);
-  outline-offset: 0;
-}
-
-.ms-map-selector-row2 .ms-map-selector:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.ms-map-selector-chevron {
-  position: absolute;
-  right: var(--ms-space-8);
-  top: 50%;
-  display: inline-flex;
-  transform: translateY(-50%);
-  color: var(--orca-muted-foreground);
-  pointer-events: none;
-}
-
-.ms-map-refresh-btn {
-  margin-left: auto;
-  flex-shrink: 0;
-  height: var(--ms-control-h-sm);
-  min-height: var(--ms-control-h-sm);
-  gap: var(--ms-space-4);
-}
-
+.ms-map-selector-row2 .ms-map-selector:hover:not(:disabled) { border-color: var(--orca-muted-foreground); }
+.ms-map-selector-row2 .ms-map-selector:focus-visible { border-color: var(--orca-ring); outline: 3px solid color-mix(in srgb, var(--orca-ring) 50%, transparent); outline-offset: 0; }
+.ms-map-selector-chevron { position: absolute; right: var(--ms-space-8); top: 50%; display: inline-flex; transform: translateY(-50%); color: var(--orca-muted-foreground); pointer-events: none; }
 .ms-map-no-containers,
 .ms-map-empty-wall,
 .ms-map-empty-active,
-.ms-map-empty-archived {
-  text-align: center;
-  padding: var(--ms-space-16) var(--ms-space-12);
-}
-
-.ms-map-empty-title {
-  display: block;
-  margin: 0 0 var(--ms-space-4);
-  font-size: var(--ms-text-base);
-  font-weight: 600;
-  color: var(--orca-foreground);
-}
-
-.ms-map-empty-text {
-  margin: 0;
-  font-size: var(--ms-text-sm);
-}
-
-.ms-map-empty-action {
-  margin-top: var(--ms-space-8);
-}
-
-.ms-map-empty-action .ms-btn {
-  height: var(--ms-control-h);
-  min-height: var(--ms-control-h);
-  padding: 0 var(--ms-space-12);
-}
-
-/* ── 档案头（[data-container-kind] 只驱动 6 px 圆点，四边统一半透明 --orca-border、无左条） ── */
-.ms-map-header {
-  gap: var(--ms-space-6);
-}
-
-.ms-map-header[data-container-kind="map"],
-.ms-map-header.is-map,
-.ms-map-header[data-container-kind="spec"],
-.ms-map-header.is-spec,
-.ms-map-header.is-archived {
-  border-color: color-mix(in srgb, var(--orca-border) 70%, transparent);
-}
-
-/* 页级按钮 32：「推进地图」是本页唯一实心主钮，同排的次级钮同高 */
-.ms-map-header-actions .ms-btn {
-  height: var(--ms-control-h);
-  min-height: var(--ms-control-h);
-  padding: 0 var(--ms-space-12);
-}
-
-.ms-map-header-top {
-  align-items: flex-start;
-}
-
+.ms-map-empty-archived { text-align: center; padding: var(--ms-space-16) var(--ms-space-12); }
+.ms-map-empty-title { display: block; margin: 0 0 var(--ms-space-4); font-size: var(--ms-text-base); font-weight: 600; color: var(--orca-foreground); }
+.ms-map-empty-text { margin: 0; font-size: var(--ms-text-sm); }
+.ms-map-empty-action { margin-top: var(--ms-space-8); }
+.ms-map-empty-action .ms-btn { height: var(--ms-control-h); min-height: var(--ms-control-h); padding: 0 var(--ms-space-12); }
+.ms-map-header { gap: var(--ms-space-4); padding: var(--ms-space-6) var(--ms-space-8); }
+.ms-map-header,
+.ms-map-card { border-color: color-mix(in srgb, var(--orca-border) 70%, transparent); }
+.ms-map-header-actions > .ms-btn { height: var(--ms-control-h); min-height: var(--ms-control-h); padding: 0 var(--ms-space-10); white-space: nowrap; }
+.ms-map-header-top { align-items: center; gap: var(--ms-space-4); }
 .ms-map-header-meta,
-.ms-map-header-actions {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ms-space-4);
-  min-width: 0;
-}
-
-/* #root .ms-pixel-num（tokens.css）是等宽；编号不是代码，按 §3.3 改回 sans（保留 tabular-nums） */
-#root .ms-map-header .ms-pixel-num.ms-map-badge-key {
-  font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-sm);
-  font-weight: 500;
-  color: var(--orca-muted-foreground);
-}
-
-/* 3-21c：类型徽章中性（--orca-secondary 底、--orca-border 边、500），类型色只在 6 px 圆点上 */
-.ms-map-header .ms-map-kind-badge {
-  gap: var(--ms-space-4);
-  border-color: var(--orca-border);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-weight: 500;
-  border-radius: var(--ms-radius-pill);
-}
-
-.ms-map-header-title {
-  margin: 0;
-  font-size: var(--ms-text-lg);
-  font-weight: 600;
-  line-height: 1.35;
-}
-
-.ms-map-destination {
-  margin: 0;
-  font-size: var(--ms-text-sm);
-  line-height: 1.5;
-  word-break: break-word;
-}
-
-.ms-map-destination.is-empty {
-  font-style: italic;
-  color: var(--ms-muted-fg);
-}
-
-.ms-map-metrics-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-}
-
-.ms-map-counts,
-.ms-map-feed-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--ms-space-4);
-}
-
-.ms-map-feed-bar {
-  flex-wrap: wrap;
-}
-
-/* 3-21d：五枚统计一行放下（320 也不换行）：nowrap、gap 4、徽章内边距 0 6px */
-.ms-map-counts {
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-
-/* 3-21d：五枚统计 → Badge（22、12/500、pill、--orca-secondary 底、无边框、sans）；可接/被阻塞只留圆点 */
-.ms-map-counts .ms-pixel-badge {
-  height: 22px;
-  padding: 0 var(--ms-space-6);
-  flex-shrink: 0;
-  border: 0;
-  border-radius: var(--ms-radius-pill);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-xs);
-  font-weight: 500;
-  gap: var(--ms-space-4);
-}
-
-/* 320：五枚都改纯文字（12/500、muted，圆点保留颜色）。
-   实测 320 下卡片内宽 286 px：只把「总计」改纯文字时四枚胶囊仍宽出约 30 px（「已关闭 0」被裁），
-   所以整行都去掉胶囊底；380 及以上保持胶囊 */
-@container ms-shell (max-width: 359px) {
-  .ms-map-counts .ms-pixel-badge {
-    padding: 0;
-    background: transparent;
-    color: var(--orca-muted-foreground);
-  }
-}
-
-.ms-map-progress-track {
-  flex: 1 1 80px;
-  height: 4px;
-  min-width: 64px;
-  border-radius: var(--ms-radius-pill);
-  background: var(--orca-secondary);
-  overflow: hidden;
-}
-
-.ms-map-progress-fill {
-  height: 100%;
-  border-radius: var(--ms-radius-pill);
-  background: var(--orca-primary);
-  transition: width var(--ms-motion);
-}
-
-.ms-map-feed-details {
-  border-top: 1px solid var(--orca-border);
-  padding-top: var(--ms-space-4);
-}
-
-.ms-map-feed-summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ms-space-6);
-  font-size: var(--ms-text-xs);
-  color: var(--ms-muted-fg);
-  cursor: pointer;
-  user-select: none;
-}
-
-.ms-map-feed-details-body {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ms-space-6);
-  margin-top: var(--ms-space-4);
-}
-
-.ms-map-feed-segments {
-  word-break: break-word;
-}
-
-/* 3-27b：读取失败的 Callout 独占「同步详情」正文一行；错误串 12px、 destructive 色，不用等宽 */
-.ms-map-feed-callout {
-  flex: 1 1 100%;
-  min-width: 0;
-}
-
-.ms-map-feed-callout .ms-callout-text {
-  color: var(--orca-destructive);
-  font-family: var(--ms-font-sans);
-  word-break: break-word;
-}
-
-/* ── 卡片墙纯 CSS Grid 零抖动网格 ────────────────────────────────────── */
-.ms-map-wall {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: var(--ms-space-6);
-  min-width: 0;
-  align-items: stretch;
-}
-
-.ms-map-card {
-  min-width: 0;
-  transition: border-color var(--ms-motion), box-shadow var(--ms-motion), background-color var(--ms-motion);
-}
-
-/* 3-21f：四态边线统一半透明 --orca-border，状态只靠徽章 + 圆点；关闭靠文字变灰而不是降透明度；高亮用 --orca-accent 底 */
-.ms-map-card.is-ready,
-.ms-map-card.is-blocked,
-.ms-map-card.is-closed,
-.ms-map-card.is-lit {
-  border-color: color-mix(in srgb, var(--orca-border) 70%, transparent);
-}
-
-.ms-map-card.is-closed {
-  color: var(--orca-muted-foreground);
-  opacity: 1;
-}
-
-.ms-map-card.is-closed .ms-map-card-title-btn {
-  color: inherit;
-}
-
-.ms-map-card.is-lit {
-  background: var(--orca-accent);
-  box-shadow: none;
-}
-
-.ms-map-card-hd {
-  gap: var(--ms-space-6);
-}
-
+.ms-map-header-actions,
 .ms-map-card-hd-leading,
-.ms-map-card-hd-trailing {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ms-space-4);
+.ms-map-card-hd-trailing { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--ms-space-4); min-width: 0; }
+.ms-map-header-actions { margin-left: auto; flex-wrap: nowrap; }
+#root .ms-map-header .ms-pixel-num.ms-map-badge-key { font-family: var(--ms-font-sans); font-size: var(--ms-text-sm); font-weight: 500; color: var(--orca-muted-foreground); }
+.ms-map-header .ms-map-kind-badge,
+.ms-map-card .ms-pixel-badge { gap: var(--ms-space-4); border-color: var(--orca-border); }
+.ms-map-header-title,
+.ms-map-destination { margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ms-map-header-title { font-size: var(--ms-text-md); font-weight: 600; line-height: 1.3; }
+.ms-map-destination { font-size: var(--ms-text-xs); line-height: 1.4; word-break: break-word; }
+.ms-map-metrics-block { display: flex; flex-direction: column; gap: var(--ms-space-4); }
+.ms-map-counts,
+.ms-map-feed-bar { display: flex; align-items: center; gap: var(--ms-space-4); }
+.ms-map-feed-bar { flex-wrap: wrap; }
+.ms-map-counts { flex-wrap: nowrap; min-width: 0; }
+.ms-map-counts .ms-pixel-badge { padding: 0 var(--ms-space-6); flex-shrink: 0; border: 0; gap: var(--ms-space-4); }
+@container ms-shell (max-width: 359px) {
+  .ms-map-counts .ms-pixel-badge { padding: 0; background: transparent; color: var(--orca-muted-foreground); }
+  .ms-orch-ticket-row { flex-direction: column; align-items: stretch; gap: var(--ms-space-4); }
+  .ms-orch-ticket-agent { flex: 1 1 auto; max-width: none; width: 100%; }
 }
-
-#root .ms-map-card .ms-pixel-num.ms-map-card-no {
-  font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-xs);
-  font-weight: 500;
-  color: var(--orca-muted-foreground);
-}
-
-/* 3-21f：子票卡状态徽章同档案头类型徽章——中性底 + 边，状态色只在圆点上 */
-.ms-map-card .ms-pixel-badge {
-  gap: var(--ms-space-4);
-  border-color: var(--orca-border);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-weight: 500;
-  border-radius: var(--ms-radius-pill);
-}
-
-/* 3-21g：卡片动作行一律 28（拆分钮两段压过 orca.css ≥380 的 30；「详情」同排同高） */
-.ms-map-card-actions .ms-btn,
-.ms-map-card-actions .ms-btn.ms-split-primary,
-.ms-map-card-actions .ms-btn.ms-split-caret {
-  height: var(--ms-control-h-sm);
-  min-height: var(--ms-control-h-sm);
-}
-
-.ms-map-card-title-btn {
-  text-align: left;
-  border: none;
-  background: transparent;
-  padding: 0;
-  margin: 0;
-  color: inherit;
-  font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-base);
-  font-weight: 600;
-  word-break: break-word;
-  cursor: pointer;
-}
-
-.ms-map-card-title-btn:hover {
-  color: var(--orca-primary);
-}
-
-.ms-map-card-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ms-space-4);
-}
-
-.ms-map-tag {
-  max-width: 100%;
-}
-
-/* 「挡住它的是 #N 标题」改次要纯文字（12 px、muted、无描边无底），不再是 chip */
-.ms-map-blocks-chip {
-  display: flex;
-  align-items: center;
-  gap: var(--ms-space-4);
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  justify-content: flex-start;
-  text-align: left;
-  font-size: var(--ms-text-xs);
-  line-height: 16px;
-  color: var(--orca-muted-foreground);
-}
-
-/* W-20c：归档分段的计数走 .ms-tab-count 中性小徽章，标签与计数之间留 4 */
-.ms-map-archive-tabs .ms-seg-btn {
-  gap: var(--ms-space-4);
-}
-
-/* 3-21e：被阻塞标记走共享 Callout 的 variant="bar"（无外框、左侧 2 px 语气条、12 px、允许换行）；
-   本页只补宽度——整段文字仍是钮（点一下定位阻塞票），不再截断 */
-.ms-map-blocked-seal.ms-callout {
-  width: 100%;
-  min-width: 0;
-}
-
-.ms-map-blocked-seal .ms-callout-body {
-  min-width: 0;
-}
-
-.ms-map-blocked-seal-btn {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--orca-foreground);
-  font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-xs);
-  font-weight: 400;
-  line-height: 1.5;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.ms-map-blocked-seal-btn:hover {
-  color: var(--orca-primary);
-}
-
-.ms-map-blocked-seal-btn .ms-map-seal-title {
-  color: var(--orca-muted-foreground);
-}
-
-/* 3-21l：首屏骨架 —— 档案头一块 + 两张子票卡，卡片外形同 .ms-skeleton */
-.ms-map-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-}
-
-.ms-map-skeleton-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ms-space-4);
-}
-
-.ms-map-skeleton-head {
-  min-height: 168px;
-}
-
-.ms-map-skeleton-card {
-  min-height: 104px;
-}
-
-.ms-map-ellipsis-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ms-map-card-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ms-space-4);
-  margin-top: auto;
-  padding-top: var(--ms-space-4);
-}
-
-.ms-map-card-btn-main,
-.ms-map-card-btn-detail {
-  min-width: 0;
-}
-
-.ms-map-card-actions .ms-btn[disabled] {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
+.ms-map-progress-track { flex: 1 1 80px; height: 4px; min-width: 64px; border-radius: var(--ms-radius-pill); background: var(--orca-secondary); overflow: hidden; }
+.ms-map-progress-fill { height: 100%; border-radius: var(--ms-radius-pill); background: var(--orca-primary); transition: width var(--ms-motion); }
+.ms-map-feed-details { border-top: 1px solid var(--orca-border); padding-top: var(--ms-space-4); }
+.ms-map-feed-summary { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ms-space-6); font-size: var(--ms-text-xs); color: var(--ms-muted-fg); cursor: pointer; user-select: none; }
+.ms-map-feed-details-body { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ms-space-6); margin-top: var(--ms-space-4); }
+.ms-map-feed-segments { word-break: break-word; }
+.ms-map-feed-callout { flex: 1 1 100%; min-width: 0; }
+.ms-map-feed-callout .ms-callout-text { color: var(--orca-destructive); font-family: var(--ms-font-sans); word-break: break-word; }
+.ms-map-wall { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: var(--ms-space-6); min-width: 0; align-items: stretch; }
+.ms-map-card { min-width: 0; cursor: pointer; transition: border-color var(--ms-motion), background-color var(--ms-motion); }
+.ms-map-card.is-closed { color: var(--orca-muted-foreground); }
+.ms-map-card.is-closed .ms-map-card-title-btn { color: inherit; }
+.ms-map-card.is-lit { background: var(--orca-accent); }
+.ms-map-card-hd { gap: var(--ms-space-6); }
+#root .ms-map-card .ms-pixel-num.ms-map-card-no { font-family: var(--ms-font-sans); font-size: var(--ms-text-xs); font-weight: 500; color: var(--orca-muted-foreground); }
+.ms-map-card-actions .ms-btn { height: var(--ms-control-h-sm); min-height: var(--ms-control-h-sm); }
+.ms-map-card-title-btn { text-align: left; border: 0; background: transparent; padding: 0; margin: 0; color: inherit; font-family: var(--ms-font-sans); font-size: var(--ms-text-base); font-weight: 600; word-break: break-word; cursor: pointer; }
+.ms-map-card-title-btn:hover,
+.ms-map-blocked-seal-btn:hover { color: var(--orca-primary); }
+.ms-map-card-tags { display: flex; flex-wrap: wrap; gap: var(--ms-space-4); }
+.ms-map-tag { max-width: 100%; }
+.ms-map-blocks-chip { display: flex; align-items: center; gap: var(--ms-space-4); width: 100%; min-width: 0; overflow: hidden; font-size: var(--ms-text-xs); line-height: 16px; color: var(--orca-muted-foreground); }
+.ms-map-archive-tabs .ms-seg-btn { gap: var(--ms-space-4); }
+.ms-map-blocked-seal.ms-callout { width: 100%; min-width: 0; }
+.ms-map-blocked-seal .ms-callout-body { min-width: 0; }
+.ms-map-blocked-seal-btn { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--orca-foreground); font-family: var(--ms-font-sans); font-size: var(--ms-text-xs); line-height: 1.5; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.ms-map-blocked-seal-btn .ms-map-seal-title { color: var(--orca-muted-foreground); }
+.ms-map-skeleton-head { min-height: 168px; }
+.ms-map-skeleton-card { min-height: 104px; }
+.ms-map-ellipsis-text,
+.ms-orch-tickets-summary-text,
+.ms-orch-ticket-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ms-map-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ms-space-4); margin-top: auto; padding-top: var(--ms-space-4); }
 @container ms-map-pane (max-width: 440px) {
-  .ms-map-wall {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--ms-space-6);
-  }
-
-  .ms-map-card {
-    padding: var(--ms-space-8) var(--ms-space-10);
-  }
+  .ms-map-wall { grid-template-columns: minmax(0, 1fr); }
+  .ms-map-card { padding: var(--ms-space-8) var(--ms-space-10); }
 }
-
-@container ms-map-pane (min-width: 441px) {
-  .ms-map-wall {
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-  }
-}
+.ms-orch-sheet.ms-detail-shell { padding: 0; gap: 0; }
+.ms-orch-sheet-title { margin: 0; font-size: var(--ms-text-base); font-weight: 600; line-height: 1.35; }
+.ms-orch-intro { margin: 0; font-size: var(--ms-text-xs); line-height: 1.5; }
+.ms-orch-tickets-details { border: 1px solid var(--orca-border); border-radius: var(--ms-radius-sm); background: var(--orca-card); min-width: 0; }
+.ms-orch-tickets-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--ms-space-6); padding: var(--ms-space-8) var(--ms-space-10); list-style: none; cursor: pointer; user-select: none; font-size: var(--ms-text-xs); font-weight: 500; }
+.ms-orch-tickets-summary::-webkit-details-marker { display: none; }
+.ms-orch-tickets-summary-text,
+.ms-orch-ticket-check { flex: 1 1 auto; min-width: 0; }
+.ms-orch-tickets-summary-cue { display: inline-flex; align-items: center; gap: var(--ms-space-2); flex-shrink: 0; color: var(--ms-link-fg); }
+.ms-orch-tickets-panel { display: flex; flex-direction: column; gap: var(--ms-space-6); padding: 0 var(--ms-space-10) var(--ms-space-8); border-top: 1px solid var(--orca-border); }
+.ms-orch-tickets-toolbar { display: flex; align-items: center; gap: var(--ms-space-4); padding-top: var(--ms-space-6); }
+.ms-orch-ticket-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ms-space-6); min-width: 0; }
+.ms-orch-ticket-agent { flex: 0 0 132px; max-width: 132px; }
+.ms-orch-footer-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--ms-space-6); width: 100%; }
+.ms-orch-cancel-btn,
+.ms-orch-launch-btn { height: var(--ms-control-h); min-height: var(--ms-control-h); white-space: nowrap; }
+.ms-orch-cancel-btn { flex: 0 0 auto; }
+.ms-orch-launch-btn { flex: 1 1 auto; min-width: 0; justify-content: center; }

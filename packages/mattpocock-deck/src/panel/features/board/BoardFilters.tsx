@@ -2,7 +2,7 @@
  * src/panel/features/board/BoardFilters.tsx —— 任务板筛选栏（C1：搜索行 / 分段行 / chip 行，共三行）
  *
  * 三行（#50 3-20a）：
- *   1. 搜索行：搜索框 + 右端拆分钮「+ 新建需求 ▾」（主段打开两张新建卡，▾ 直达新建工单）
+ *   1. 搜索行：搜索框 + 右端单钮「+ 新建」（<360px 收敛为「新建」，点击展开内联新建需求面板）
  *   2. 分段行：开放 / 已关闭 / 全部（计数走 .ms-tab-count）
  *   3. chip 行：快捷筛选 + 标签（放不下的收进「+N」，不换行、不横向滚动）+ 行尾「标签配色」图标钮
  */
@@ -173,7 +173,7 @@ export function BoardFilters({
         rev:{rev}
       </span>
 
-      {/* 第 1 行：搜索框 + 右端拆分钮「+ 新建需求 ▾」 */}
+      {/* 第 1 行：搜索框 + 右端单钮「+ 新建」（FS-14：去伪 Split，<360px 显示「新建」） */}
       <div className="ms-board-filter-row1">
         <div className="ms-board-search-wrap">
           <input
@@ -197,30 +197,16 @@ export function BoardFilters({
           )}
         </div>
 
-        <div className="ms-split-actions ms-board-new-split">
-          {onToggleNewDemand && (
-            <button
-              type="button"
-              className={`ms-btn is-primary ms-split-primary${newDemandOpen ? ' is-active' : ''}`}
-              data-testid="new-demand-toggle-btn"
-              aria-expanded={newDemandOpen}
-              onClick={onToggleNewDemand}
-            >
-              <span className="ms-long-cta">{isZh ? '+ 新建需求' : '+ New Demand'}</span>
-              <span className="ms-short-cta">{isZh ? '+ 新建' : '+ New'}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="ms-btn is-primary ms-split-caret"
-            data-testid="board-open-create-btn"
-            aria-label={`+ ${tr('board.newTicket')}`}
-            title={`+ ${tr('board.newTicket')}`}
-            onClick={onOpenCreate}
-          >
-            <Icon name="chevron-down" size={16} />
-          </button>
-        </div>
+        <button
+          type="button"
+          className={`ms-btn is-primary ms-board-new-btn${newDemandOpen ? ' is-active' : ''}`}
+          data-testid="new-demand-toggle-btn"
+          aria-expanded={onToggleNewDemand ? newDemandOpen : undefined}
+          onClick={onToggleNewDemand ?? onOpenCreate}
+        >
+          <span className="ms-long-cta">{isZh ? '+ 新建' : '+ New'}</span>
+          <span className="ms-short-cta">{isZh ? '新建' : 'New'}</span>
+        </button>
       </div>
 
       {/* 第 2 行：状态分段（计数走 .ms-tab-count，不带括号） */}

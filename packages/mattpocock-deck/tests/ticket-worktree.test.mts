@@ -232,6 +232,8 @@ describe('panel SSR: WorkRouteView concurrency banner & worktree-deleted rebuild
       }),
     )
     assert.ok(html.includes('data-testid="orca-delivery-mode-worktree"'))
-    assert.ok(html.includes('Ticket Worktree (T2)'))
+    assert.ok(html.includes('Ticket Worktree'))
+    assert.equal(html.includes('(T2)'), false, 'FS-13: user-facing copy must not expose internal code T2')
+    assert.ok(html.includes('data-testid="orca-delivery-surface"'), 'FS-13: ticket-worktree mode renders Surface selector')
   })
 })

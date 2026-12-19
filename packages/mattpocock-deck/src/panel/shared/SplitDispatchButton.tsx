@@ -1,19 +1,19 @@
 /**
- * src/panel/shared/SplitDispatchButton.tsx —— Split Control `[▶ primary][▾]` 与 `#dropdown-layer` 钳制菜单（Spec §7.5 #3）
+ * src/panel/shared/SplitDispatchButton.tsx —— Split Control（主按钮 + 下拉触发钮）与 `#dropdown-layer` 钳制菜单（FS-12 / FS-22）
  *
  * 硬约束：
- *   - 两个物理独立的 `<button>`：`[▶ primary]` 与 `[▾]`，`gap: 0`（2-12d 两段相连），两段都 `28px` 高、`[▾]` 宽 `28px`；
+ *   - 两个物理独立的 `<button>`：主动作钮与下拉钮，`gap: 0`（2-12d 两段相连），两段卡片 28px / 详情吸底 32px；
  *   - `<= 359px` 容器宽度自动切换 `<= 4` 字短文案（纯 CSS `@container ms-shell`，零 JS 测量）；
- *   - 单击主按钮直接 Quick Dispatch（零弹窗）；`Shift+Click` 或右键主按钮直接进入 Confirm Dispatch；
- *   - `[▾]` 通过 Portal 挂载到顶层 `#dropdown-layer`（`position: fixed`，6px 视口留白动态钳制，空间不足向上翻转）；
- *   - 完整键盘交互：`Tab` 主按钮 → `[▾]`，`Enter`/`Space`/`ArrowDown` 打开，`ArrowUp`/`ArrowDown`/`Home`/`End` 移动，`Esc` 关闭并归还焦点至 `[▾]`。
+ *   - 单击主按钮直接 Quick Dispatch（运行态时执行就地切焦或轻接管）；`Shift+Click` 或右键主按钮直接进入 Confirm Dispatch；
+ *   - 下拉菜单通过 Portal 挂载到顶层 `#dropdown-layer`（`position: fixed`，6px 视口留白动态钳制，限高 `min(360px, calc(100vh - 12px))`，内部滚动不自关）；
+ *   - 菜单彻底剥离工作区持久设置，仅保留 3 组单次派发项 + 1 只读生效来源页脚（默认 ≤9 项，含 extraItems ≤12 项）；
+ *   - 完整键盘交互：`Tab` 主按钮 → 下拉钮，`Enter`/`Space`/`ArrowDown` 打开，`ArrowUp`/`ArrowDown`/`Home`/`End` 移动，`Esc` 关闭并归还焦点至下拉钮。
  */
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './icons.js'
 import type {
   AgentEffectiveSource,
-  DeliveryModeSetting,
   InstalledAgentInfo,
   WorkRouteState,
   WorkspaceDispatchOverride,
@@ -23,11 +23,13 @@ import {
   normalizeTicketWorktreeNumber,
   worktreeConcurrencyLevel,
 } from '../../shared/ticket-worktree.js'
-import type { DeliverWorktreeMeta } from '../shell/feature-props.js'
+import type { CardRuntimeInfo, CardRuntimeState, DeliverWorktreeMeta } from '../shell/feature-props.js'
 import type { LocaleCode } from '../state/shared-prefs.js'
-import { ChevronDownSvg, ChevronRightSvg, PlaySvg, formatAgentOptionLabel } from './AgentSelector.js'
+import { formatAgentOptionLabel } from './AgentSelector.js'
 
 const MAX_INLINE_DISPATCH_AGENTS = 5
+const MAX_EXTRA_ITEMS = 3
+export const DROPDOWN_MAX_HEIGHT = 360
 
 export interface RectLike {
   readonly top: number
@@ -47,12 +49,13 @@ export interface DropdownCoords {
   readonly top: number
   readonly left: number
   readonly flipped: boolean
+  readonly maxHeight: number
 }
 
 export const DROPDOWN_VIEWPORT_PAD = 6
 export const DROPDOWN_OFFSET = 4
 
-/** 纯函数视口钳制坐标计算（Spec §7.5 #3）：6px 留白，下方空间不足时自动向上翻转。 */
+/** 纯函数视口钳制坐标计算（FS-12）：6px 留白，动态返回可用 `maxHeight` 并在下方空间不足时自动向上翻转。 */
 export function clampDropdownPosition(
   anchor: RectLike,
   menu: { readonly width: number; readonly height: number },
@@ -63,27 +66,44 @@ export function clampDropdownPosition(
   const rawLeft = anchor.right - menu.width
   const left = Math.min(maxLeft, Math.max(pad, rawLeft))
 
+  const hardCap = Math.min(DROPDOWN_MAX_HEIGHT, Math.max(80, viewport.height - pad * 2))
   const belowTop = anchor.bottom + DROPDOWN_OFFSET
-  const fitsBelow = belowTop + menu.height <= viewport.height - pad
-  const aboveTop = anchor.top - menu.height - DROPDOWN_OFFSET
-  const fitsAbove = aboveTop >= pad
+  const spaceBelow = Math.max(0, viewport.height - pad - belowTop)
+  const spaceAbove = Math.max(0, anchor.top - DROPDOWN_OFFSET - pad)
+  const desiredHeight = Math.min(menu.height, hardCap)
 
   let top: number
   let flipped = false
-  if (fitsBelow) {
+  let maxHeight: number
+
+  if (desiredHeight <= spaceBelow) {
+    flipped = false
     top = belowTop
-  } else if (fitsAbove) {
-    top = aboveTop
+    maxHeight = Math.min(hardCap, spaceBelow)
+  } else if (desiredHeight <= spaceAbove) {
     flipped = true
+    maxHeight = Math.min(hardCap, spaceAbove)
+    top = anchor.top - desiredHeight - DROPDOWN_OFFSET
   } else {
-    const spaceBelow = viewport.height - pad - belowTop
-    const spaceAbove = anchor.top - DROPDOWN_OFFSET - pad
     flipped = spaceAbove > spaceBelow
-    const maxTop = Math.max(pad, viewport.height - menu.height - pad)
-    top = Math.min(maxTop, Math.max(pad, flipped ? aboveTop : belowTop))
+    if (flipped) {
+      maxHeight = Math.max(80, Math.min(hardCap, spaceAbove))
+      const renderedH = Math.min(menu.height, maxHeight)
+      top = Math.max(pad, anchor.top - renderedH - DROPDOWN_OFFSET)
+    } else {
+      maxHeight = Math.max(80, Math.min(hardCap, spaceBelow))
+      const renderedH = Math.min(menu.height, maxHeight)
+      const maxTop = Math.max(pad, viewport.height - renderedH - pad)
+      top = Math.min(maxTop, Math.max(pad, belowTop))
+    }
   }
 
-  return { top: Math.round(top), left: Math.round(left), flipped }
+  return {
+    top: Math.round(top),
+    left: Math.round(left),
+    flipped,
+    maxHeight: Math.round(maxHeight),
+  }
 }
 
 const ZH_SHORT_LABELS: Readonly<Record<string, string>> = {
@@ -98,6 +118,11 @@ const ZH_SHORT_LABELS: Readonly<Record<string, string>> = {
   核对收尾: '核对',
   调研推进: '调研',
   原型验证: '原型',
+  处理裁决: '裁决',
+  处理阻塞: '阻塞',
+  查看阻塞: '阻塞',
+  行内回复: '回复',
+  打开工作区: '打开',
   查看终端: '查看',
   继续处理: '继续',
   拆票: '拆票',
@@ -117,6 +142,11 @@ const EN_SHORT_LABELS: Readonly<Record<string, string>> = {
   'Complete Map': 'Verify',
   Research: 'Study',
   Prototype: 'Proto',
+  'Resolve Gate': 'Gate',
+  'Handle Blocked': 'Block',
+  'View Blocked': 'Block',
+  'Reply Inline': 'Reply',
+  'Open Workspace': 'Open',
   'View Terminal': 'View',
   Continue: 'Next',
   Split: 'Split',
@@ -153,6 +183,10 @@ export interface SplitDispatchButtonProps {
   readonly variant?: 'primary' | 'outline'
   readonly hasDraft?: boolean
   readonly liveState?: WorkRouteState | null
+  /** FS-22：4 运行态精确信息（gate / blocked / waiting / working），优先于 liveState。 */
+  readonly runtimeInfo?: CardRuntimeInfo | null
+  /** FS-22：命中 4 运行态时主段执行就地切焦或轻接管，绝不向忙碌会话盲注。 */
+  readonly onTakeoverRuntime?: (info: CardRuntimeInfo) => void | Promise<void>
   readonly ticketKey?: string
   readonly worktreeMeta?: DeliverWorktreeMeta | null
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
@@ -166,7 +200,9 @@ export interface SplitDispatchButtonProps {
   readonly onConfirmDispatch: () => void
   readonly onDispatchWithAgent?: (agent: string) => void
   readonly onTicketWorktree?: (opts?: { createCopy?: boolean }) => void
+  /** @deprecated FS-12 已将工作区持久设置收口至顶栏 WorkspaceDispatchPresetPopover，此回调不再于下拉菜单渲染。 */
   readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => void | Promise<void>
+  /** @deprecated FS-12 已将工作区持久复位收口至顶栏 WorkspaceDispatchPresetPopover，此回调不再于下拉菜单渲染。 */
   readonly onResetWorkspaceOverride?: () => void | Promise<void>
 }
 
@@ -177,15 +213,33 @@ interface MenuEntry {
   readonly subtitleTone?: 'muted' | 'warning'
   readonly testId?: string
   readonly title?: string
-  readonly checked?: boolean
-  /** Open state of a submenu this entry toggles; renders a chevron and `aria-expanded` instead of a text glyph. */
-  readonly expandsSubmenu?: boolean
   readonly disabled?: boolean
   readonly separatorBefore?: boolean
   readonly sectionHeader?: string
   readonly chevron?: 'right' | 'down'
   readonly indent?: boolean
   readonly onSelect: () => void
+}
+
+function resolveRuntimeActionLabel(
+  state: CardRuntimeState,
+  sessionKind: 'chat' | 'terminal' | undefined,
+  isZh: boolean,
+): string {
+  switch (state) {
+    case 'gate':
+      return isZh ? '处理裁决' : 'Resolve Gate'
+    case 'blocked':
+      return isZh ? '处理阻塞' : 'Handle Blocked'
+    case 'waiting':
+      return sessionKind === 'chat'
+        ? (isZh ? '行内回复' : 'Reply Inline')
+        : (isZh ? '继续处理' : 'Continue')
+    case 'working':
+      return sessionKind === 'chat'
+        ? (isZh ? '打开工作区' : 'Open Workspace')
+        : (isZh ? '查看终端' : 'View Terminal')
+  }
 }
 
 export function SplitDispatchButton({
@@ -201,6 +255,8 @@ export function SplitDispatchButton({
   variant = 'primary',
   hasDraft = false,
   liveState = null,
+  runtimeInfo = null,
+  onTakeoverRuntime,
   ticketKey,
   worktreeMeta = null,
   workspaceOverride = null,
@@ -214,30 +270,31 @@ export function SplitDispatchButton({
   onConfirmDispatch,
   onDispatchWithAgent,
   onTicketWorktree,
-  onSaveWorkspaceOverride,
-  onResetWorkspaceOverride,
 }: SplitDispatchButtonProps): React.ReactElement {
   const isZh = locale !== 'en'
   const [open, setOpen] = React.useState(false)
-  const [copySubmenuOpen, setCopySubmenuOpen] = React.useState(false)
   const [moreAgentsOpen, setMoreAgentsOpen] = React.useState(false)
-  const [coords, setCoords] = React.useState<DropdownCoords>({ top: -9999, left: -9999, flipped: false })
+  const [coords, setCoords] = React.useState<DropdownCoords>({
+    top: -9999,
+    left: -9999,
+    flipped: false,
+    maxHeight: DROPDOWN_MAX_HEIGHT,
+  })
   const caretRef = React.useRef<HTMLButtonElement | null>(null)
   const menuRef = React.useRef<HTMLDivElement | null>(null)
   const focusFirstOnOpenRef = React.useRef(false)
 
-  const isLiveBusy = liveState === 'working' || liveState === 'blocked'
-  const isLiveIdle = liveState === 'waiting' || liveState === 'done'
-  const effectiveLabel = isLiveBusy
-    ? (isZh ? '查看终端' : 'View Terminal')
-    : isLiveIdle
-      ? (isZh ? '继续处理' : 'Continue')
-      : label
+  // FS-22：精确映射 4 运行态（gate / blocked / waiting / working）；done / stale 恢复卡片自然派发文案
+  const effectiveRuntimeState: CardRuntimeState | null = runtimeInfo?.state
+    ?? (liveState === 'blocked' || liveState === 'waiting' || liveState === 'working' ? liveState : null)
+  const effectiveLabel = effectiveRuntimeState
+    ? resolveRuntimeActionLabel(effectiveRuntimeState, runtimeInfo?.sessionKind, isZh)
+    : label
   const effectiveShort = shortActionLabel(effectiveLabel, locale)
+  const isPulsingRuntime = effectiveRuntimeState === 'working' || effectiveRuntimeState === 'gate'
 
   const closeMenu = React.useCallback((restoreFocus: boolean) => {
     setOpen(false)
-    setCopySubmenuOpen(false)
     setMoreAgentsOpen(false)
     if (restoreFocus) {
       caretRef.current?.focus()
@@ -245,10 +302,11 @@ export function SplitDispatchButton({
   }, [])
 
   const entries: MenuEntry[] = React.useMemo(() => {
+    // 组 1：单次派发目标
     const items: MenuEntry[] = [
       {
         id: 'new-terminal',
-        label: isZh ? '在新终端启动' : 'Launch in new terminal',
+        label: isZh ? '新开会话派发' : 'New session dispatch',
         testId: caretTestId ? `${caretTestId}-new-terminal` : undefined,
         disabled,
         onSelect: () => {
@@ -268,7 +326,7 @@ export function SplitDispatchButton({
       if (isNonGit) {
         items.push({
           id: 'ticket-worktree',
-          label: isZh ? '在 Ticket Worktree 启动' : 'Start in Ticket Worktree',
+          label: 'Ticket Worktree',
           subtitle: nonGitHint,
           subtitleTone: 'muted',
           title: nonGitHint,
@@ -277,42 +335,35 @@ export function SplitDispatchButton({
           onSelect: () => {},
         })
       } else if (existingWt) {
-        const nextSuffix = nextCopySuffixForTicket(ticketKey ?? normKey, worktreeMeta?.existingWorktreeNames ?? [existingWt.name, existingWt.branch])
-        items.push({
-          id: 'ticket-worktree',
-          label: isZh ? `跳转到 Worktree (#${displayKey})` : `Jump to Worktree (#${displayKey})`,
-          subtitle: existingWt.branch || existingWt.name,
-          subtitleTone: 'muted',
-          testId: caretTestId ? `${caretTestId}-worktree` : undefined,
-          disabled,
-          onSelect: () => {
-            closeMenu(false)
-            onTicketWorktree({ createCopy: false })
+        // FS-12：已有 Worktree 扁平为 2 项，砍掉二级折叠壳 ticket-worktree-more
+        const nextSuffix = nextCopySuffixForTicket(
+          ticketKey ?? normKey,
+          worktreeMeta?.existingWorktreeNames ?? [existingWt.name, existingWt.branch],
+        )
+        items.push(
+          {
+            id: 'ticket-worktree',
+            label: isZh ? `跳转到 Worktree (#${displayKey})` : `Jump to Worktree (#${displayKey})`,
+            subtitle: existingWt.branch || existingWt.name,
+            subtitleTone: 'muted',
+            testId: caretTestId ? `${caretTestId}-worktree` : undefined,
+            disabled,
+            onSelect: () => {
+              closeMenu(false)
+              onTicketWorktree({ createCopy: false })
+            },
           },
-        })
-        items.push({
-          id: 'ticket-worktree-more',
-          label: isZh ? '更多 Worktree 副本选项' : 'More worktree copy options',
-          expandsSubmenu: copySubmenuOpen,
-          testId: caretTestId ? `${caretTestId}-worktree-more` : undefined,
-          disabled,
-          onSelect: () => {
-            setCopySubmenuOpen((prev) => !prev)
-          },
-        })
-        if (copySubmenuOpen) {
-          items.push({
+          {
             id: 'ticket-worktree-copy',
             label: isZh ? `另建副本 (${nextSuffix})` : `Create copy (${nextSuffix})`,
             testId: caretTestId ? `${caretTestId}-worktree-copy` : undefined,
             disabled,
-            indent: true,
             onSelect: () => {
               closeMenu(false)
               onTicketWorktree({ createCopy: true })
             },
-          })
-        }
+          },
+        )
       } else {
         const concurrent = worktreeMeta?.concurrentWorktrees ?? 0
         const level = worktreeConcurrencyLevel(concurrent)
@@ -323,7 +374,7 @@ export function SplitDispatchButton({
             : undefined
         items.push({
           id: 'ticket-worktree',
-          label: isZh ? '在 Ticket Worktree 启动' : 'Start in Ticket Worktree',
+          label: 'Ticket Worktree',
           ...(concurrencySub ? { subtitle: concurrencySub, subtitleTone: 'warning' as const } : {}),
           testId: caretTestId ? `${caretTestId}-worktree` : undefined,
           disabled,
@@ -337,7 +388,7 @@ export function SplitDispatchButton({
 
     items.push({
       id: 'confirm-dispatch',
-      label: isZh ? '编辑完整提示词 / 指定目标 (Confirm Dispatch)' : 'Edit prompt / choose target (Confirm Dispatch)',
+      label: isZh ? '编辑提示词 / 选择目标…' : 'Edit prompt / choose target…',
       testId: caretTestId ? `${caretTestId}-confirm` : undefined,
       disabled,
       onSelect: () => {
@@ -346,17 +397,22 @@ export function SplitDispatchButton({
       },
     })
 
-    // AG-04b: One-shot per-ticket Agent dispatch (never mutates global default or workspace override).
-    if (onDispatchWithAgent && installedAgents.length > 0) {
+    // 组 2（条件显示，仅 installedAgents.length >= 2）：单次用指定 Agent 派发，当前 Effective Agent 置顶
+    if (onDispatchWithAgent && installedAgents.length >= 2) {
       const resolvedEffective = effectiveAgent || workspaceOverride?.agent || defaultAgent || 'claude'
-      const inlineAgents = installedAgents.slice(0, MAX_INLINE_DISPATCH_AGENTS)
-      const overflowAgents = installedAgents.slice(MAX_INLINE_DISPATCH_AGENTS)
+      const orderedAgents = [...installedAgents].sort((a, b) => {
+        const aEff = a.id === resolvedEffective ? 0 : 1
+        const bEff = b.id === resolvedEffective ? 0 : 1
+        return aEff - bEff
+      })
+      const inlineAgents = orderedAgents.slice(0, MAX_INLINE_DISPATCH_AGENTS)
+      const overflowAgents = orderedAgents.slice(MAX_INLINE_DISPATCH_AGENTS)
       inlineAgents.forEach((ag, index) => {
         items.push({
           id: `dispatch-agent-${ag.id}`,
           separatorBefore: index === 0,
           sectionHeader: index === 0
-            ? (isZh ? '用指定 Agent 派发此票（不改默认）' : 'Dispatch this ticket with Agent (one-shot)')
+            ? (isZh ? '单次用指定 Agent 派发' : 'Dispatch once with Agent')
             : undefined,
           label: formatAgentOptionLabel(ag),
           subtitle: ag.id === resolvedEffective ? (isZh ? '当前生效' : 'Active') : undefined,
@@ -402,70 +458,10 @@ export function SplitDispatchButton({
       }
     }
 
-    if (onSaveWorkspaceOverride) {
-      const currentMode: DeliveryModeSetting = workspaceOverride?.defaultMode ?? 'auto'
-      const nextMode: DeliveryModeSetting = currentMode === 'auto'
-        ? 'new-terminal'
-        : currentMode === 'new-terminal'
-          ? (worktreeMeta?.isGitProject === false ? 'auto' : 'ticket-worktree')
-          : 'auto'
-      const currentModeLabel = isZh
-        ? (currentMode === 'new-terminal' ? '始终新终端' : currentMode === 'ticket-worktree' ? 'Ticket Worktree' : '自动（空闲复用）')
-        : (currentMode === 'new-terminal' ? 'New terminal' : currentMode === 'ticket-worktree' ? 'Ticket Worktree' : 'Auto')
-      const currentAutoFocus = workspaceOverride?.autoFocus ?? true
-      items.push(
-        {
-          id: 'ws-mode',
-          separatorBefore: true,
-          label: isZh
-            ? `本工作区默认：${currentModeLabel}`
-            : `Workspace default: ${currentModeLabel}`,
-          testId: caretTestId ? `${caretTestId}-ws-mode` : undefined,
-          checked: Boolean(workspaceOverride?.defaultMode),
-          onSelect: () => {
-            closeMenu(false)
-            void onSaveWorkspaceOverride({ defaultMode: nextMode })
-          },
-        },
-        {
-          id: 'ws-autofocus',
-          label: isZh
-            ? `本工作区自动切焦：${currentAutoFocus ? '开' : '关'}`
-            : `Workspace auto-focus: ${currentAutoFocus ? 'On' : 'Off'}`,
-          testId: caretTestId ? `${caretTestId}-ws-autofocus` : undefined,
-          checked: workspaceOverride?.autoFocus !== undefined,
-          onSelect: () => {
-            closeMenu(false)
-            void onSaveWorkspaceOverride({ autoFocus: !currentAutoFocus })
-          },
-        },
-      )
-      if (workspaceOverride && onResetWorkspaceOverride) {
-        items.push({
-          id: 'ws-reset',
-          label: isZh ? '恢复跟随全局默认' : 'Reset workspace override',
-          testId: caretTestId ? `${caretTestId}-ws-reset` : undefined,
-          onSelect: () => {
-            closeMenu(false)
-            void onResetWorkspaceOverride()
-          },
-        })
-      }
-    } else if ((workspaceOverride || effectiveSource === 'workspace-override') && onResetWorkspaceOverride) {
-      items.push({
-        id: 'ws-reset',
-        separatorBefore: true,
-        label: isZh ? '恢复跟随全局默认' : 'Reset workspace override',
-        testId: caretTestId ? `${caretTestId}-ws-reset` : undefined,
-        onSelect: () => {
-          closeMenu(false)
-          void onResetWorkspaceOverride()
-        },
-      })
-    }
-
-    if (extraItems.length > 0) {
-      extraItems.forEach((extra, index) => {
+    // 组 3：可选 extraItems（硬上限 3 项）
+    const cappedExtra = extraItems.slice(0, MAX_EXTRA_ITEMS)
+    if (cappedExtra.length > 0) {
+      cappedExtra.forEach((extra, index) => {
         items.push({
           id: extra.id,
           label: extra.label,
@@ -483,7 +479,6 @@ export function SplitDispatchButton({
   }, [
     caretTestId,
     closeMenu,
-    copySubmenuOpen,
     defaultAgent,
     disabled,
     effectiveAgent,
@@ -494,8 +489,6 @@ export function SplitDispatchButton({
     onConfirmDispatch,
     onDispatchWithAgent,
     onForceNewTerminal,
-    onResetWorkspaceOverride,
-    onSaveWorkspaceOverride,
     onTicketWorktree,
     ticketKey,
     workspaceOverride,
@@ -508,9 +501,10 @@ export function SplitDispatchButton({
     if (!anchorEl || !menuEl || typeof window === 'undefined') return
     const anchorRect = anchorEl.getBoundingClientRect()
     const menuRect = menuEl.getBoundingClientRect()
+    const measuredH = Math.max(menuRect.height || 0, menuEl.scrollHeight || 0) || 120
     const next = clampDropdownPosition(
       anchorRect,
-      { width: menuRect.width || 220, height: menuRect.height || 120 },
+      { width: menuRect.width || 220, height: measuredH },
       { width: window.innerWidth, height: window.innerHeight },
     )
     setCoords(next)
@@ -524,7 +518,7 @@ export function SplitDispatchButton({
       const first = menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')
       first?.focus()
     }
-  }, [copySubmenuOpen, moreAgentsOpen, open, reposition])
+  }, [moreAgentsOpen, open, reposition])
 
   React.useEffect(() => {
     if (!open || typeof document === 'undefined') return
@@ -533,7 +527,13 @@ export function SplitDispatchButton({
       if (target && (menuRef.current?.contains(target) || caretRef.current?.contains(target))) return
       closeMenu(false)
     }
-    const handleScrollOrResize = (): void => {
+    const handleResize = (): void => {
+      closeMenu(false)
+    }
+    const handleScroll = (ev: Event): void => {
+      const target = ev.target as Node | null
+      // FS-12：放行菜单自身滚动，绝不因滚轮查看长列表而自关
+      if (target && menuRef.current?.contains(target)) return
       closeMenu(false)
     }
     const handleDocKeyDown = (ev: KeyboardEvent): void => {
@@ -545,13 +545,13 @@ export function SplitDispatchButton({
     }
     document.addEventListener('pointerdown', handlePointerDown, true)
     document.addEventListener('keydown', handleDocKeyDown, true)
-    window.addEventListener('resize', handleScrollOrResize)
-    window.addEventListener('scroll', handleScrollOrResize, true)
+    window.addEventListener('resize', handleResize)
+    window.addEventListener('scroll', handleScroll, true)
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('keydown', handleDocKeyDown, true)
-      window.removeEventListener('resize', handleScrollOrResize)
-      window.removeEventListener('scroll', handleScrollOrResize, true)
+      window.removeEventListener('resize', handleResize)
+      window.removeEventListener('scroll', handleScroll, true)
     }
   }, [closeMenu, open])
 
@@ -617,15 +617,23 @@ export function SplitDispatchButton({
         className={`ms-btn ${variant === 'outline' ? 'is-outline' : 'is-primary'} ms-split-primary${busy ? ' is-busy' : ''}`}
         data-testid={primaryTestId}
         data-prompt-template={promptTemplate}
-        data-live-state={liveState ?? undefined}
+        data-live-state={effectiveRuntimeState ?? liveState ?? undefined}
+        data-runtime-state={effectiveRuntimeState ?? undefined}
         disabled={disabled || busy}
         aria-disabled={disabled || busy ? 'true' : undefined}
         title={title ?? (isZh ? `${effectiveLabel}（Shift+点击或右键可编辑提示词）` : `${effectiveLabel} (Shift+Click or right-click to edit)`)}
         onClick={(e) => {
           e.stopPropagation()
           if (disabled || busy) return
-          if (e.shiftKey) onConfirmDispatch()
-          else onQuickDispatch()
+          if (e.shiftKey) {
+            onConfirmDispatch()
+            return
+          }
+          if (runtimeInfo && onTakeoverRuntime) {
+            void onTakeoverRuntime(runtimeInfo)
+            return
+          }
+          onQuickDispatch()
         }}
         onContextMenu={(e) => {
           e.preventDefault()
@@ -634,8 +642,11 @@ export function SplitDispatchButton({
           onConfirmDispatch()
         }}
       >
-        {isLiveBusy ? (
-          <span className="ms-dot is-pulse" aria-hidden="true" />
+        {effectiveRuntimeState ? (
+          <span
+            className={`ms-dot${isPulsingRuntime ? ' is-pulse' : ''} is-runtime-${effectiveRuntimeState}`}
+            aria-hidden="true"
+          />
         ) : (
           <span className="ms-split-icon" aria-hidden="true"><Icon name="play" size={12} /></span>
         )}
@@ -678,7 +689,11 @@ export function SplitDispatchButton({
           role="menu"
           data-testid={menuTestId ?? (caretTestId ? `${caretTestId}-menu` : 'split-dropdown-menu')}
           data-flipped={coords.flipped ? 'true' : 'false'}
-          style={{ top: `${coords.top}px`, left: `${coords.left}px` }}
+          style={{
+            top: `${coords.top}px`,
+            left: `${coords.left}px`,
+            maxHeight: `${coords.maxHeight}px`,
+          }}
           onClick={(e) => e.stopPropagation()}
           onKeyDown={handleMenuKeyDown}
         >
@@ -698,7 +713,6 @@ export function SplitDispatchButton({
                 title={entry.title}
                 disabled={entry.disabled}
                 aria-disabled={entry.disabled ? 'true' : undefined}
-                aria-expanded={entry.expandsSubmenu === undefined ? undefined : entry.expandsSubmenu}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (entry.disabled) return
@@ -707,8 +721,8 @@ export function SplitDispatchButton({
               >
                 <span className="ms-dropdown-item-main">
                   <span className="ms-dropdown-label-row">
-                    {entry.chevron === 'right' && <ChevronRightSvg className="ms-icon-12" />}
-                    {entry.chevron === 'down' && <ChevronDownSvg className="ms-icon-12" />}
+                    {entry.chevron === 'right' && <Icon name="chevron-right" size={12} />}
+                    {entry.chevron === 'down' && <Icon name="chevron-down" size={12} />}
                     <span>{entry.label}</span>
                   </span>
                   {entry.subtitle && (
@@ -717,12 +731,6 @@ export function SplitDispatchButton({
                     </span>
                   )}
                 </span>
-                {entry.expandsSubmenu !== undefined && (
-                  <span className="ms-dropdown-chevron" aria-hidden="true">
-                    <Icon name={entry.expandsSubmenu ? 'chevron-down' : 'chevron-right'} size={12} />
-                  </span>
-                )}
-                {entry.checked && <span className="ms-dropdown-check" aria-hidden="true"><Icon name="check" /></span>}
               </button>
             </React.Fragment>
           ))}
@@ -730,7 +738,7 @@ export function SplitDispatchButton({
             const eff = effectiveAgent || workspaceOverride?.agent || defaultAgent || 'claude'
             const isOverride = effectiveSource === 'workspace-override' || Boolean(workspaceOverride?.agent)
             const src = isOverride
-              ? (isZh ? '工作区覆写' : 'Workspace override')
+              ? (isZh ? '工作区预设' : 'Workspace preset')
               : (isZh ? '全局默认' : 'Global default')
             return (
               <>
@@ -740,22 +748,8 @@ export function SplitDispatchButton({
                   data-testid={caretTestId ? `${caretTestId}-effective-footer` : 'split-dispatch-effective-footer'}
                 >
                   <span className="ms-dropdown-footer-text">
-                    {isZh ? `当前生效：${eff}（${src}）` : `Effective: ${eff} (${src})`}
+                    {isZh ? `当前生效：${eff} · ${src}` : `Effective: ${eff} · ${src}`}
                   </span>
-                  {isOverride && onResetWorkspaceOverride && (
-                    <button
-                      type="button"
-                      className="ms-dropdown-footer-reset"
-                      data-testid={caretTestId ? `${caretTestId}-footer-reset` : 'split-dispatch-footer-reset'}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        closeMenu(false)
-                        void onResetWorkspaceOverride()
-                      }}
-                    >
-                      {isZh ? '恢复全局' : 'Reset'}
-                    </button>
-                  )}
                 </div>
               </>
             )

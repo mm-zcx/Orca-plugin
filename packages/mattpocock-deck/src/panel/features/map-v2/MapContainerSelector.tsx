@@ -1,5 +1,5 @@
 /**
- * src/panel/features/map-v2/MapContainerSelector.tsx —— 紧凑两行探索地图 / 规格容器选择器与刷新栏
+ * src/panel/features/map-v2/MapContainerSelector.tsx —— 探索地图 / 规格容器选择器（FS-14：去重刷新钮 + ≥460px 单行合并）
  */
 
 import * as React from 'react'
@@ -17,10 +17,12 @@ export interface MapContainerSelectorProps {
   readonly selectedId: string | null
   readonly locale: LocaleCode
   readonly tr: TranslateFn
-  readonly refreshing: boolean
+  /** @deprecated FS-14 已移除页内冗余刷新钮，由顶栏全局刷新联动 `bucket.rev` 自动重拉。 */
+  readonly refreshing?: boolean
   readonly onChangeArchiveMode: (mode: MapArchiveViewMode) => void
   readonly onSelectContainer: (id: string) => void
-  readonly onRefresh: () => void
+  /** @deprecated FS-14 已移除页内冗余刷新钮。 */
+  readonly onRefresh?: () => void
 }
 
 export function MapContainerSelector({
@@ -31,10 +33,8 @@ export function MapContainerSelector({
   selectedId,
   locale,
   tr,
-  refreshing,
   onChangeArchiveMode,
   onSelectContainer,
-  onRefresh,
 }: MapContainerSelectorProps) {
   const activeContainer = containers.find((c) => c.id === selectedId) ?? containers[0] ?? null
   const emptyOptionText = archiveMode === 'archived'
@@ -60,7 +60,6 @@ export function MapContainerSelector({
             aria-pressed={archiveMode === 'active'}
             onClick={() => onChangeArchiveMode('active')}
           >
-            {/* W-20c：计数走 .ms-tab-count 中性小徽章，不带括号（同列表页分段） */}
             {locale === 'zh' ? '进行中' : 'In Progress'}
             <span className="ms-tab-count">{activeCount}</span>
           </button>
@@ -79,23 +78,6 @@ export function MapContainerSelector({
         <span className="ms-sr-only" data-testid="map-v2-container-count">
           {locale === 'zh' ? `${containers.length} 个容器` : `${containers.length} containers`}
         </span>
-
-        <button
-          type="button"
-          className="ms-btn ms-map-refresh-btn"
-          data-testid="map-v2-refresh-btn"
-          disabled={refreshing || containers.length === 0}
-          onClick={onRefresh}
-        >
-          {refreshing ? (
-            <>
-              <span className="ms-spinner" aria-hidden="true" />
-              {tr('list.refresh')}
-            </>
-          ) : (
-            tr('list.refresh')
-          )}
-        </button>
       </div>
 
       <div className="ms-map-selector-row2">

@@ -1,16 +1,30 @@
 /**
- * src/panel/features/board/TicketDetail.tsx —— 单票详情视图（统一 DetailShell + SafeMarkdown + 状态/标签/动作闭环）
+ * src/panel/features/board/TicketDetail.tsx —— 单票详情视图（FS-11 统一 DetailShell.footer 吸底 32px SplitDispatchButton + FS-22 PR/Checks 上下文头）
  */
 
 import * as React from 'react'
 
+import type {
+  AgentCatalogData,
+  WorkRouteState,
+  WorkspaceDispatchOverride,
+  WorktreeLinkedRef,
+} from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
 import type { DeckApiClient } from '../../rpc/DeckApiClient.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import { DetailShell } from '../../shared/DetailShell.js'
 import { SafeMarkdown } from '../../shared/safe-markdown.js'
-import type { DeliverPromptOptions, PromptDeliveryOutcome } from '../../shell/feature-props.js'
+import { SplitDispatchButton } from '../../shared/SplitDispatchButton.js'
+import type {
+  CardRuntimeInfo,
+  DeliverPromptOptions,
+  DeliverWorktreeMeta,
+  PromptDeliveryOutcome,
+  TicketWorktreeActionInput,
+} from '../../shell/feature-props.js'
 import type { RenderPromptFn, TranslateFn } from '../../shell/i18n.js'
 import type { DeckToastTone } from '../../shell/ToastBar.js'
+import { remoteIssueUrlOf } from '../../shell/uri-utils.js'
 import type { PanelHost } from '../../bridge/PanelHost.js'
 import type { SyncController } from '../../state/sync-controller.js'
 import { TicketComments, normalizeComments, type CommentEntry } from './TicketComments.js'
@@ -38,6 +52,16 @@ export interface TicketDetailProps {
   readonly onCloseDetail: () => void
   readonly onDeliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
   readonly flashToast: (msg: string, tone?: DeckToastTone) => void
+  readonly liveState?: WorkRouteState | null
+  readonly runtimeInfo?: CardRuntimeInfo | null
+  readonly onTakeoverRuntime?: (info: CardRuntimeInfo) => Promise<void>
+  readonly hasDispatchDraft?: (actionKey: string) => boolean
+  readonly worktreeMeta?: DeliverWorktreeMeta | null
+  readonly onTicketWorktree?: (input: TicketWorktreeActionInput) => Promise<PromptDeliveryOutcome>
+  readonly workspaceOverride?: WorkspaceDispatchOverride | null
+  readonly agentCatalog?: AgentCatalogData | null
+  readonly linkedPR?: WorktreeLinkedRef | null
+  readonly onOpenOrcaChecks?: () => void | Promise<void>
 }
 
 function normalizeDetailLabels(
@@ -85,6 +109,16 @@ export function TicketDetail({
   onCloseDetail,
   onDeliverPrompt,
   flashToast,
+  liveState = null,
+  runtimeInfo = null,
+  onTakeoverRuntime,
+  hasDispatchDraft,
+  worktreeMeta = null,
+  onTicketWorktree,
+  workspaceOverride = null,
+  agentCatalog = null,
+  linkedPR = null,
+  onOpenOrcaChecks,
 }: TicketDetailProps) {
   const [loading, setLoading] = React.useState(true)
   const [errorMsg, setErrorMsg] = React.useState('')
@@ -178,7 +212,123 @@ export function TicketDetail({
   }, [host])
 
   const semanticTitle = `[#${item.key}] ${titleText}`
-  const isRemoteUrl = /^https?:\/\//i.test(urlText)
+  const remoteIssueUrl = remoteIssueUrlOf(urlText)
+  const linkedPrUrl = remoteIssueUrlOf(linkedPR?.url)
+  const primaryActionKey = primaryAction ? `ticket:${item.key}:${primaryAction.id}` : `ticket:${item.key}`
+  const hasDraft = Boolean(hasDispatchDraft?.(primaryActionKey))
+
+  const footerNode = primaryAction ? (
+    <SplitDispatchButton
+      variant="primary"
+      label={primaryAction.label}
+      locale={locale}
+      primaryTestId="detail-action-auto"
+      caretTestId="detail-action-caret"
+      menuTestId="detail-action-menu"
+      promptTemplate={primaryAction.templateId}
+      ticketKey={item.key}
+      worktreeMeta={worktreeMeta}
+      liveState={liveState}
+      runtimeInfo={runtimeInfo}
+      onTakeoverRuntime={onTakeoverRuntime}
+      hasDraft={hasDraft}
+      workspaceOverride={workspaceOverride}
+      installedAgents={agentCatalog?.available ? agentCatalog.agents : []}
+      defaultAgent={agentCatalog?.defaultAgent}
+      effectiveAgent={agentCatalog?.effectiveAgent}
+      effectiveSource={agentCatalog?.effectiveSource}
+      extraItems={actions.slice(1, 4).map((act) => ({
+        id: act.id,
+        label: act.label,
+        testId: `detail-action-extra-${act.id}`,
+        onClick: () => {
+          void onDeliverPrompt(act.prompt, {
+            mode: 'auto',
+            label: `[#${item.key}] ${act.label}`,
+            title: semanticTitle,
+            cwd: activeCwd,
+            ticketKey: item.key,
+            actionKey: `ticket:${item.key}:${act.id}`,
+            ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+          })
+        },
+      }))}
+      onQuickDispatch={() => {
+        void onDeliverPrompt(primaryAction.prompt, {
+          mode: 'auto',
+          label: `[#${item.key}] ${primaryAction.label}`,
+          title: semanticTitle,
+          cwd: activeCwd,
+          ticketKey: item.key,
+          actionKey: primaryActionKey,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+        })
+      }}
+      onForceNewTerminal={() => {
+        void onDeliverPrompt(primaryAction.prompt, {
+          mode: 'new-session',
+          label: `[#${item.key}] ${primaryAction.label}`,
+          title: semanticTitle,
+          cwd: activeCwd,
+          ticketKey: item.key,
+          actionKey: primaryActionKey,
+          forceNewTerminal: true,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+        })
+      }}
+      onConfirmDispatch={() => {
+        void onDeliverPrompt(primaryAction.prompt, {
+          mode: 'auto',
+          label: `[#${item.key}] ${primaryAction.label}`,
+          title: semanticTitle,
+          cwd: activeCwd,
+          ticketKey: item.key,
+          actionKey: primaryActionKey,
+          forceConfirm: true,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+        })
+      }}
+      onDispatchWithAgent={(chosenAgent) => {
+        void onDeliverPrompt(primaryAction.prompt, {
+          mode: 'new-session',
+          strategy: 'new-terminal',
+          agent: chosenAgent,
+          label: `[#${item.key}] ${primaryAction.label}`,
+          title: semanticTitle,
+          cwd: activeCwd,
+          ticketKey: item.key,
+          actionKey: primaryActionKey,
+          forceNewTerminal: true,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+        })
+      }}
+      onTicketWorktree={(wtOpts) => {
+        if (onTicketWorktree) {
+          void onTicketWorktree({
+            ticketKey: item.key,
+            title: titleText,
+            prompt: primaryAction.prompt,
+            cwd: activeCwd,
+            actionKey: primaryActionKey,
+            ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+            ...(wtOpts?.createCopy ? { createCopy: true } : {}),
+          })
+          return
+        }
+        void onDeliverPrompt(primaryAction.prompt, {
+          strategy: 'ticket-worktree',
+          mode: 'new-session',
+          label: `[#${item.key}] ${primaryAction.label}`,
+          title: titleText,
+          cwd: activeCwd,
+          ticketKey: item.key,
+          actionKey: primaryActionKey,
+          ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
+          ...(wtOpts?.createCopy ? { createCopy: true } : {}),
+        })
+      }}
+    />
+  ) : undefined
 
   return (
     <DetailShell
@@ -191,6 +341,7 @@ export function TicketDetail({
       backTestId="detail-back-btn"
       backLabel={`← ${tr('list.back')}`}
       onBack={onCloseDetail}
+      footer={footerNode}
       headerLeading={
         <>
           <span className={`ms-pixel-badge ${item.kind === 'map' ? 'is-map' : item.kind === 'spec' ? 'is-spec' : ''}`}>
@@ -200,10 +351,37 @@ export function TicketDetail({
           <span className={`ms-pixel-badge ${currentState === 'open' ? 'is-ready' : ''}`}>
             {currentState === 'closed' ? tr('card.closedSeal') : tr('card.openState')}
           </span>
+          {linkedPR && (
+            linkedPrUrl ? (
+              <button
+                type="button"
+                className="ms-detail-pr-badge"
+                data-testid="detail-linked-pr"
+                title={linkedPrUrl}
+                onClick={() => host.openExternal(linkedPrUrl)}
+              >
+                {linkedPR.label}
+              </button>
+            ) : (
+              <span className="ms-detail-pr-badge" data-testid="detail-linked-pr" title={linkedPR.url || linkedPR.label}>
+                {linkedPR.label}
+              </span>
+            )
+          )}
         </>
       }
       headerTrailing={
         <>
+          {linkedPR && onOpenOrcaChecks && (
+            <button
+              type="button"
+              className="ms-btn is-outline ms-detail-checks-btn"
+              data-testid="detail-orca-checks-btn"
+              onClick={() => void onOpenOrcaChecks()}
+            >
+              Orca Checks
+            </button>
+          )}
           <button
             type="button"
             className="ms-btn"
@@ -224,7 +402,7 @@ export function TicketDetail({
               className="ms-btn is-ghost"
               data-testid="detail-open-source-btn"
               onClick={() => {
-                if (isRemoteUrl) host.openExternal(urlText)
+                if (remoteIssueUrl) host.openExternal(remoteIssueUrl)
                 else host.openFile(urlText)
               }}
             >
@@ -264,46 +442,6 @@ export function TicketDetail({
           <span className="ms-muted-text">{tr('detail.noBody')}</span>
         )}
       </div>
-
-      {primaryAction && (
-        <div className="ms-detail-actions-bar" data-testid="detail-actions">
-          <button
-            type="button"
-            className="ms-btn is-primary"
-            data-testid="detail-action-auto"
-            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'auto', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...(isRemoteUrl ? { issueUrl: urlText } : {}) })}
-          >
-            {primaryAction.label}
-          </button>
-          <button
-            type="button"
-            className="ms-btn"
-            data-testid="detail-action-context"
-            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'context', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...(isRemoteUrl ? { issueUrl: urlText } : {}) })}
-          >
-            {tr('card.context')}
-          </button>
-          <button
-            type="button"
-            className="ms-btn"
-            data-testid="detail-action-new-session"
-            onClick={() => void onDeliverPrompt(primaryAction.prompt, { mode: 'new-session', label: `[#${item.key}] ${primaryAction.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...(isRemoteUrl ? { issueUrl: urlText } : {}) })}
-          >
-            {tr('card.newSession')}
-          </button>
-          {actions.slice(1).map((act) => (
-            <button
-              key={act.id}
-              type="button"
-              className="ms-btn is-ghost"
-              data-testid={`detail-action-extra-${act.id}`}
-              onClick={() => void onDeliverPrompt(act.prompt, { mode: 'auto', label: `[#${item.key}] ${act.label}`, title: semanticTitle, cwd: activeCwd, ticketKey: item.key, ...(isRemoteUrl ? { issueUrl: urlText } : {}) })}
-            >
-              {act.label}
-            </button>
-          ))}
-        </div>
-      )}
 
       <div className="ms-detail-labels-panel">
         {currentLabels.length > 0 && (

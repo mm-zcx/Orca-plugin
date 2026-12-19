@@ -1,13 +1,16 @@
 /**
- * src/panel/features/map-v2/MapProfileHeader.tsx —— 探索地图 / 规格容器档案头与折叠式馈送状态条
+ * src/panel/features/map-v2/MapProfileHeader.tsx —— 紧凑探索地图 / 规格容器档案头（FS-14 C5 ≤160px）
  *
- * 所有计数（总数 / 可接 / 在办 / 被挡 / 已完成）100% 直接读取 `model.counts` / `model.profile`，
- * 身份色由双模语义属性 `[data-container-kind="map"|"spec"]` 驱动（移除覆写暗色补丁的内联颜色）。
+ * 减噪规则：
+ *   - 动作行最多 2 颗显式钮（32px 主动作 + 32px 描边「编排此图」）+ `···`（收拢「查看档案」与「打开来源」）；
+ *   - 描述 2 行省略且空时不占位；
+ *   - 「同步详情」仅在 `hasFeedAlert` 异常态渲染（常态隐藏，保留 `map-v2-retry-btn` 失败恢复链路）。
  */
 
 import * as React from 'react'
 
 import { Callout } from '../../shared/Callout.js'
+import { CardMoreMenu, type CardMoreMenuItem } from '../../shared/CardMoreMenu.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 import type { MapProfile, TicketBoardCounts, TicketFeed } from './model/index.js'
@@ -68,12 +71,29 @@ export function MapProfileHeader({
     .filter(Boolean)
     .join(' · ')
 
-  // 3-27b：馈送读取失败与档案组装失败都算「读取失败」；错误正文与「重试」收进折叠的「同步详情」，
-  // 摘要行只留一枚短徽章，头卡高度不随错误串长度变化。
   const feedFailed = Boolean(feedErrorMessage || feed.state === 'failed')
   const hasProfileError = Boolean(profile.errorText)
   const showRetry = Boolean(feedFailed || feedPartial)
   const hasFeedAlert = Boolean(liveSyncing || feedFailed || hasProfileError || feedPartial || feed.capped)
+
+  const moreItems: CardMoreMenuItem[] = []
+  if (!archived) {
+    moreItems.push({
+      id: 'archive',
+      label: tr('map.archive'),
+      testId: 'map-v2-container-archive-btn',
+      title: tr('map.archiveTitle'),
+      onClick: onOpenContainerArchive,
+    })
+  }
+  if (hasSourceUrl) {
+    moreItems.push({
+      id: 'open-source',
+      label: tr('card.openLink'),
+      testId: 'map-v2-container-open-btn',
+      onClick: onOpenContainerSource,
+    })
+  }
 
   return (
     <section
@@ -105,44 +125,45 @@ export function MapProfileHeader({
         </div>
 
         <div className="ms-map-header-actions">
-          {!archived && (
+          {!archived ? (
+            <>
+              <button
+                type="button"
+                className="ms-btn is-primary"
+                data-testid="map-v2-container-action-btn"
+                onClick={onTriggerContainerAction}
+              >
+                {containerActionLabel}
+              </button>
+              {onOrchestrateMap && counts.total > counts.closed && (
+                <button
+                  type="button"
+                  className="ms-btn is-outline"
+                  data-testid="map-v2-orchestrate-btn"
+                  onClick={onOrchestrateMap}
+                >
+                  {locale === 'zh' ? '编排此图' : 'Orchestrate'}
+                </button>
+              )}
+            </>
+          ) : (
             <button
               type="button"
               className="ms-btn is-primary"
-              data-testid="map-v2-container-action-btn"
-              onClick={onTriggerContainerAction}
+              data-testid="map-v2-container-archive-btn"
+              title={tr('map.archiveTitle')}
+              onClick={onOpenContainerArchive}
             >
-              {containerActionLabel}
+              {tr('map.archive')}
             </button>
           )}
-          {!archived && onOrchestrateMap && counts.total > counts.closed && (
-            <button
-              type="button"
-              className="ms-btn"
-              data-testid="map-v2-orchestrate-btn"
-              onClick={onOrchestrateMap}
-            >
-              {locale === 'zh' ? '编排此图' : 'Orchestrate'}
-            </button>
-          )}
-          <button
-            type="button"
-            className={`ms-btn${archived ? ' is-primary' : ''}`}
-            data-testid="map-v2-container-archive-btn"
-            title={tr('map.archiveTitle')}
-            onClick={onOpenContainerArchive}
-          >
-            {tr('map.archive')}
-          </button>
-          {hasSourceUrl && (
-            <button
-              type="button"
-              className="ms-btn is-ghost"
-              data-testid="map-v2-container-open-btn"
-              onClick={onOpenContainerSource}
-            >
-              {tr('card.openLink')}
-            </button>
+          {moreItems.length > 0 && (
+            <CardMoreMenu
+              items={moreItems}
+              testId="map-v2-header-more"
+              ariaLabel={tr('card.moreActions')}
+              title={tr('card.moreActions')}
+            />
           )}
         </div>
       </div>
@@ -154,16 +175,14 @@ export function MapProfileHeader({
         {profile.title || badgeText}
       </h2>
 
-      {profile.hasDestination ? (
-        <p className="ms-muted-text ms-map-destination" data-testid="map-v2-destination">
+      {profile.hasDestination && (
+        <p
+          className="ms-muted-text ms-map-destination"
+          data-testid="map-v2-destination"
+          title={profile.destination}
+        >
           {profile.destination}
         </p>
-      ) : (
-        profile.kind === 'map' && (
-          <p className="ms-muted-text ms-map-destination is-empty" data-testid="map-v2-destination-empty">
-            {tr('list.noDest')}
-          </p>
-        )
       )}
 
       {/* 合并 5 枚统计胶囊与紧凑进度条 */}
@@ -209,7 +228,7 @@ export function MapProfileHeader({
           </span>
         </div>
 
-        {(segmentsText || hasFeedAlert) && (
+        {hasFeedAlert && (
           <details
             className="ms-map-feed-details"
             data-testid="map-v2-feed-details"

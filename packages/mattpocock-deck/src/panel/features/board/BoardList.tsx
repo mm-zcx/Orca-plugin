@@ -1,14 +1,20 @@
 /**
- * src/panel/features/board/BoardList.tsx —— 任务板卡片列表（类型只留 6 px 点，动作收敛；三态：骨架 / 空态 / 卡片）
+ * src/panel/features/board/BoardList.tsx —— 任务板卡片列表（三态：骨架 / 空态 / 卡片 + FS-22 行内 4 运行态轻接管）
  */
 
 import type { AgentCatalogData, WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
 import { Icon } from '../../shared/icons.js'
 import { SplitDispatchButton } from '../../shared/SplitDispatchButton.js'
-import type { DeliverPromptOptions, DeliverWorktreeMeta, TicketWorktreeActionInput } from '../../shell/feature-props.js'
+import type {
+  CardRuntimeInfo,
+  DeliverPromptOptions,
+  DeliverWorktreeMeta,
+  PromptDeliveryOutcome,
+  TicketWorktreeActionInput,
+} from '../../shell/feature-props.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { RenderPromptFn, TranslateFn } from '../../shell/i18n.js'
-import type { PromptDeliveryOutcome } from '../../shell/feature-props.js'
+import { remoteIssueUrlOf } from '../../shell/uri-utils.js'
 import {
   buildTicketPromptActions,
   type BoardItem,
@@ -17,6 +23,8 @@ import {
 export interface BoardListProps {
   readonly items: readonly BoardItem[]
   readonly hasSnapshot: boolean
+  /** 当前工作区快照内全部工单数（用于区分「筛选无匹配」与「工作区真空」）。 */
+  readonly totalWorkspaceItems?: number
   readonly loading: boolean
   /** 读取失败时的错误串；有值且列表为空时不画空态（错误由页面顶部的 Callout 说明） */
   readonly loadError?: string | null
@@ -28,20 +36,32 @@ export interface BoardListProps {
   readonly onDeliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
   readonly onOpenMapV2?: (item: BoardItem) => void
   readonly onOpenCreate: () => void
+  readonly onStartNewDemand?: () => void
   readonly onClearFilters: () => void
   readonly liveTicketStates?: ReadonlyMap<string, WorkRouteState>
+  readonly liveTicketRuntimeMap?: ReadonlyMap<string, CardRuntimeInfo>
+  readonly onTakeoverTicketRuntime?: (info: CardRuntimeInfo) => Promise<void>
   readonly hasDispatchDraft?: (actionKey: string) => boolean
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
   readonly worktreeMeta?: DeliverWorktreeMeta | null
   readonly onTicketWorktree?: (input: TicketWorktreeActionInput) => Promise<PromptDeliveryOutcome>
-  readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => Promise<void>
-  readonly onResetWorkspaceOverride?: () => Promise<void>
   readonly agentCatalog?: AgentCatalogData | null
+}
+
+function lookupKeyed<T>(map: ReadonlyMap<string, T> | undefined, rawKey: string): T | null {
+  if (!map) return null
+  const direct = map.get(rawKey)
+  if (direct !== undefined) return direct
+  const stripped = rawKey.trim().replace(/^#/, '')
+  if (!stripped) return null
+  const normalized = /^\d+$/.test(stripped) ? String(Number(stripped)) : stripped.toLowerCase()
+  return map.get(stripped) ?? map.get(normalized) ?? null
 }
 
 export function BoardList({
   items,
   hasSnapshot,
+  totalWorkspaceItems = 0,
   loading,
   loadError = null,
   locale,
@@ -52,16 +72,19 @@ export function BoardList({
   onDeliverPrompt,
   onOpenMapV2,
   onOpenCreate,
+  onStartNewDemand,
   onClearFilters,
   liveTicketStates,
+  liveTicketRuntimeMap,
+  onTakeoverTicketRuntime,
   hasDispatchDraft,
   workspaceOverride,
   worktreeMeta,
   onTicketWorktree,
-  onSaveWorkspaceOverride,
-  onResetWorkspaceOverride,
   agentCatalog = null,
 }: BoardListProps) {
+  const isZh = locale !== 'en'
+
   // 3-20k：首屏加载画三张骨架卡（外形同票卡），不再是「加载中…」文字卡
   if (!hasSnapshot && loading) {
     return (
@@ -82,23 +105,59 @@ export function BoardList({
     )
   }
 
-  // 3-20i：空态标题写具体——筛选无匹配 vs 工作区真空；主按钮 32（描边，实心只留工具栏「新建」那一颗）
+  // FS-14：统一空态 —— 筛选无匹配（主「清除筛选」+ 次「新建」）vs 工作区真空（主「发起新需求」+ 次「手动建票」）
   if (items.length === 0) {
     if (loadError) return null
-    const emptyTitle = hasSnapshot ? tr('list.emptyFilteredTitle') : tr('list.emptyWorkspaceTitle')
-    const emptyDesc = hasSnapshot ? tr('list.emptyFilteredDesc') : tr('list.emptyWorkspaceDesc')
+    const isFilteredEmpty = hasSnapshot && totalWorkspaceItems > 0
+    const emptyTitle = isFilteredEmpty ? tr('list.emptyFilteredTitle') : tr('list.emptyWorkspaceTitle')
+    const emptyDesc = isFilteredEmpty ? tr('list.emptyFilteredDesc') : tr('list.emptyWorkspaceDesc')
     return (
-      <div className="ms-empty-state ms-board-empty" data-testid="board-empty">
+      <div
+        className="ms-empty-state ms-board-empty"
+        data-testid="board-empty"
+        data-empty-kind={isFilteredEmpty ? 'filtered' : 'workspace'}
+      >
         <strong className="ms-board-empty-title">{emptyTitle}</strong>
         <p className="ms-muted-text">{emptyDesc}</p>
         <div className="ms-action-row">
-          <button type="button" className="ms-btn is-outline" onClick={onOpenCreate}>
-            {tr('list.emptyCreate')}
-          </button>
-          {hasSnapshot && (
-            <button type="button" className="ms-btn" onClick={onClearFilters}>
-              {tr('list.filterClear')}
-            </button>
+          {isFilteredEmpty ? (
+            <>
+              <button
+                type="button"
+                className="ms-btn is-outline"
+                data-testid="board-empty-clear-btn"
+                onClick={onClearFilters}
+              >
+                {tr('list.filterClear')}
+              </button>
+              <button
+                type="button"
+                className="ms-btn"
+                data-testid="board-empty-new-btn"
+                onClick={onStartNewDemand ?? onOpenCreate}
+              >
+                {isZh ? '新建' : 'New'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="ms-btn is-outline"
+                data-testid="board-empty-start-demand-btn"
+                onClick={onStartNewDemand ?? onOpenCreate}
+              >
+                {tr('wr.startNewDemand')}
+              </button>
+              <button
+                type="button"
+                className="ms-btn"
+                data-testid="board-empty-create-btn"
+                onClick={onOpenCreate}
+              >
+                {isZh ? '手动建票' : 'Manual ticket'}
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -110,7 +169,6 @@ export function BoardList({
       {items.map((item) => {
         const actions = buildTicketPromptActions(item, locale, renderPrompt)
         const primary = actions[0]
-        // 3-20e：类型色只留在 6 px 点上，卡片四边与左边条都不再着色
         const kindBadgeCls = item.kind === 'map'
           ? 'ms-pixel-badge is-kind is-map'
           : item.kind === 'spec'
@@ -126,13 +184,10 @@ export function BoardList({
         const isContainer = item.kind === 'map' || item.kind === 'spec'
         const containerKey = item.id || (item.effortId ? `${item.effortId}:${item.key}` : item.key)
         const actionKey = primary ? `ticket:${item.key}:${primary.id}` : `ticket:${item.key}`
-        const strippedKey = item.key.trim().replace(/^#/, '')
-        const normalizedKey = /^\d+$/.test(strippedKey) ? String(Number(strippedKey)) : strippedKey.toLowerCase()
-        const liveState = liveTicketStates?.get(item.key) ?? (normalizedKey ? liveTicketStates?.get(normalizedKey) : undefined) ?? null
+        const liveState = lookupKeyed(liveTicketStates, item.key)
+        const runtimeInfo = lookupKeyed(liveTicketRuntimeMap, item.key)
         const hasDraft = Boolean(hasDispatchDraft?.(actionKey))
-        const remoteIssueUrl = typeof item.url === 'string' && /^https?:\/\//i.test(item.url.trim())
-          ? item.url.trim()
-          : undefined
+        const remoteIssueUrl = remoteIssueUrlOf(item.url)
 
         return (
           <article
@@ -158,7 +213,6 @@ export function BoardList({
                 {item.effortId && (
                   <span className="ms-pixel-chip">{item.effortId}</span>
                 )}
-                {/* 2-14c / 3-20e：状态徽章中性（secondary 底、无边），语义只在 6 px 点：在办 --ms-info */}
                 <span className={`ms-pixel-badge ${item.state === 'open' ? 'is-open' : 'is-muted-state'}`}>
                   {item.state === 'open' && <span className="ms-badge-dot is-info" aria-hidden="true" />}
                   {item.state === 'closed' ? tr('card.closedSeal') : tr('card.openState')}
@@ -166,6 +220,25 @@ export function BoardList({
               </div>
 
               <div className="ms-board-card-stats">
+                {runtimeInfo && (
+                  <button
+                    type="button"
+                    className="ms-runtime-pill"
+                    data-testid={`ticket-runtime-${item.key}`}
+                    data-runtime-state={runtimeInfo.state}
+                    title={isZh ? '点击定位或接管当前运行态会话' : 'Click to focus or take over active runtime session'}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void onTakeoverTicketRuntime?.(runtimeInfo)
+                    }}
+                  >
+                    <span
+                      className={`ms-badge-dot is-runtime-${runtimeInfo.state}${runtimeInfo.state === 'gate' || runtimeInfo.state === 'working' ? ' is-pulse' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>{tr(`wr.runtime.${runtimeInfo.state}`)}</span>
+                  </button>
+                )}
                 {isContainer && item.childTotal > 0 && (
                   <span className="ms-pixel-num">
                     {item.childClosed}/{item.childTotal}
@@ -241,6 +314,8 @@ export function BoardList({
                     ticketKey={item.key}
                     worktreeMeta={worktreeMeta}
                     liveState={liveState}
+                    runtimeInfo={runtimeInfo}
+                    onTakeoverRuntime={onTakeoverTicketRuntime}
                     hasDraft={hasDraft}
                     workspaceOverride={workspaceOverride}
                     installedAgents={agentCatalog?.available ? agentCatalog.agents : []}
@@ -321,8 +396,6 @@ export function BoardList({
                         ...(remoteIssueUrl ? { issueUrl: remoteIssueUrl } : {}),
                       })
                     }}
-                    onSaveWorkspaceOverride={onSaveWorkspaceOverride}
-                    onResetWorkspaceOverride={onResetWorkspaceOverride}
                   />
                 )}
                 {isContainer && onOpenMapV2 && (
@@ -331,7 +404,7 @@ export function BoardList({
                     className={`ms-btn ${item.kind === 'map' ? 'is-map-v2' : 'is-spec-v2'}`}
                     data-testid="open-map-v2-btn"
                     data-container-key={containerKey}
-                    title={locale === 'zh' ? '在探索地图 V2 卡片墙打开' : 'Open in Map V2 Card Wall'}
+                    title={locale === 'zh' ? '在地图卡片墙打开' : 'Open in Map Card Wall'}
                     onClick={() => onOpenMapV2(item)}
                   >
                     {tr('card.cardWall')}
