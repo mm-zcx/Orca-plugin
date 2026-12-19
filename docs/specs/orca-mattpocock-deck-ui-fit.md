@@ -490,7 +490,7 @@ flowchart LR
 - `/tmp/orca-deck-ui/prototype/variant.js`：粗样的变体开关（C1 / C2 开关等），只在看图时用。
 - 克隆 `packages/mattpocock-deck/tests/prototype-shots.mjs`：真实面板加载覆盖样式出图的台架脚本，与 `baseline-shots.mjs` 同一种驱动。
 - `compare.py`：三联图与贴进真机窗口的合成图（`in-orca--*.png`）。
-- 以上文件的副本都在本地分支 `research/ui-fit` 的 `docs/research/ui-fit/prototype/`（提交 `39b9f68`）；`/tmp/orca-deck-ui/prototype/` 是工作副本，会被系统清掉。切片 4 做三联图时可借用 `compare.py` 的排版。
+- 以上文件的副本都在分支 `research/ui-fit` 的 `docs/research/ui-fit/prototype/`（提交 `b85a5fd`）。对比图不入仓库（维护者 2026-12-19 定），只留在本机：`/tmp/orca-deck-ui/prototype/compare/`（104 张，工作副本，会被系统清掉）和 perch 工作区里不进 git 的 `.orca/shots/ui-fit/key/`（关键 12 张）。切片 4 做三联图时用 `compare.py` 重新出图，需要先重跑粗样。
 
 ## 10. 风险与回退
 
