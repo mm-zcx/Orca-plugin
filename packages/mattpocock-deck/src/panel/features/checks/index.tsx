@@ -9,11 +9,12 @@
 
 import * as React from 'react'
 
-import type { VmEnvDoctorCheckItem } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
+import type { AgentSkillReadinessData, VmEnvDoctorCheckItem } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { WorkspaceDetectData } from '../../../shared/api-contract/index.js'
 import { ONBOARDING_STEPS } from '../../../shared/tracker/guide-steps.js'
 import type { FeatureTabProps } from '../../shell/feature-props.js'
 import { useClientStore } from '../../state/store.js'
+import { AgentReadinessCard } from './AgentReadinessCard.js'
 import { BackendSelectorSection } from './BackendSelectorSection.js'
 import { CheckChainSection } from './CheckChainSection.js'
 import {
@@ -43,6 +44,11 @@ export function ChecksFeature({
   navigateTab,
   onboardingState,
   onReopenOnboarding,
+  workspaceOverride,
+  onResetWorkspaceOverride,
+  agentCatalog,
+  onSetDefaultAgent,
+  onRefreshAgentCatalog,
 }: FeatureTabProps) {
   const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd))
 
@@ -61,6 +67,11 @@ export function ChecksFeature({
   const [vmDoctorRunning, setVmDoctorRunning] = React.useState<boolean>(false)
   const [vmDoctorSummary, setVmDoctorSummary] = React.useState<string | null>(null)
   const [vmDoctorChecks, setVmDoctorChecks] = React.useState<VmEnvDoctorCheckItem[]>([])
+  const [agentReadiness, setAgentReadiness] = React.useState<AgentSkillReadinessData | null>(null)
+  const [agentReadinessLoading, setAgentReadinessLoading] = React.useState<boolean>(false)
+  const [agentReadinessError, setAgentReadinessError] = React.useState<string | null>(null)
+  const [agentSyncing, setAgentSyncing] = React.useState<boolean>(false)
+  const readinessSeqRef = React.useRef<number>(0)
 
   const activeCwdRef = React.useRef<string>(activeCwd)
   activeCwdRef.current = activeCwd
@@ -126,15 +137,99 @@ export function ChecksFeature({
     store.applyChecks(reqCwd, res.data)
   }, [activeCwd, api, locale, store])
 
+  const loadAgentReadiness = React.useCallback(async (): Promise<void> => {
+    const reqCwd = activeCwdRef.current
+    const seq = ++readinessSeqRef.current
+    setAgentReadinessLoading(true)
+    setAgentReadinessError(null)
+    try {
+      const data = await rpc.invoke('deck.skills.agentReadiness', reqCwd ? { cwd: reqCwd } : {})
+      if (!mountedRef.current || seq !== readinessSeqRef.current) return
+      setAgentReadiness(data)
+    } catch (err) {
+      if (!mountedRef.current || seq !== readinessSeqRef.current) return
+      setAgentReadinessError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (mountedRef.current && seq === readinessSeqRef.current) {
+        setAgentReadinessLoading(false)
+      }
+    }
+  }, [rpc])
+
   React.useEffect(() => {
     setDetectState({ cwd: activeCwd, data: null })
     setDetectError(null)
     setChecksError(null)
     setSwitchingBackendId(null)
+    void loadAgentReadiness()
     if (!activeCwd) return
     void loadDetect(false)
     void loadChecksList()
-  }, [activeCwd, loadChecksList, loadDetect])
+  }, [activeCwd, loadAgentReadiness, loadChecksList, loadDetect])
+
+  React.useEffect(() => {
+    void loadAgentReadiness()
+  }, [agentCatalog?.effectiveAgent, agentCatalog?.defaultAgent, workspaceOverride?.agent, loadAgentReadiness])
+
+  const handleSyncAgentSkills = React.useCallback(async (skills: readonly string[]): Promise<void> => {
+    if (agentSyncing || skills.length === 0) return
+    setAgentSyncing(true)
+    setAgentReadinessError(null)
+    try {
+      const res = await rpc.invoke('deck.skills.install', {
+        skills: [...skills],
+        targetId: 'global-shared',
+        ...(activeCwdRef.current ? { cwd: activeCwdRef.current } : {}),
+        overwrite: false,
+        updateOutdated: true,
+      }, { timeoutMs: 60_000 })
+      if (!mountedRef.current) return
+      await loadAgentReadiness()
+      const syncedCount = (res.syncedAgents ?? []).reduce(
+        (acc, a) => acc + a.linkedSkills.length + a.migratedSkills.length,
+        0,
+      )
+      if (res.ok) {
+        flashToast(
+          locale === 'zh'
+            ? `已同步共享技能（写入 ${res.copiedSkills.length + res.updatedSkills.length}、建链/迁移 ${syncedCount}）`
+            : `Synced shared skills (written ${res.copiedSkills.length + res.updatedSkills.length}, linked/migrated ${syncedCount})`,
+        )
+      } else {
+        flashToast(
+          locale === 'zh'
+            ? `技能同步完成，含 ${res.failed.length} 项失败`
+            : `Skill sync finished with ${res.failed.length} error(s)`,
+        )
+      }
+    } catch (err) {
+      if (!mountedRef.current) return
+      const msg = err instanceof Error ? err.message : String(err)
+      setAgentReadinessError(msg)
+      flashToast(msg)
+    } finally {
+      if (mountedRef.current) setAgentSyncing(false)
+    }
+  }, [agentSyncing, flashToast, loadAgentReadiness, locale, rpc])
+
+  const handleCopyReadinessSnippet = React.useCallback(async (snippet: string): Promise<void> => {
+    let copied = false
+    if (host.copyText) {
+      copied = await host.copyText(snippet)
+    } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(snippet)
+        copied = true
+      } catch {
+        copied = false
+      }
+    }
+    flashToast(
+      copied
+        ? (locale === 'zh' ? '已复制 Hermes 配置片段' : 'Copied Hermes config snippet')
+        : (locale === 'zh' ? '复制失败，请手动选中复制' : 'Copy failed — please copy manually'),
+    )
+  }, [flashToast, host, locale])
 
   const handleSelectBackend = React.useCallback(
     async (backendId: string): Promise<void> => {
@@ -351,6 +446,36 @@ export function ChecksFeature({
           </div>
         </div>
       </div>
+
+      <AgentReadinessCard
+        locale={locale}
+        agentCatalog={agentCatalog ?? null}
+        readiness={agentReadiness}
+        loading={agentReadinessLoading}
+        syncing={agentSyncing}
+        error={agentReadinessError}
+        workspaceOverride={workspaceOverride}
+        onChangeDefaultAgent={onSetDefaultAgent
+          ? async (nextAgent) => {
+              const ok = await onSetDefaultAgent(nextAgent)
+              if (ok) await loadAgentReadiness()
+              return ok
+            }
+          : undefined}
+        onResetWorkspaceOverride={onResetWorkspaceOverride
+          ? async () => {
+              await onResetWorkspaceOverride()
+              await onRefreshAgentCatalog?.()
+              await loadAgentReadiness()
+            }
+          : undefined}
+        onRefresh={() => {
+          void onRefreshAgentCatalog?.()
+          void loadAgentReadiness()
+        }}
+        onSyncSkills={handleSyncAgentSkills}
+        onCopySnippet={handleCopyReadinessSnippet}
+      />
 
       <BackendSelectorSection
         locale={locale}

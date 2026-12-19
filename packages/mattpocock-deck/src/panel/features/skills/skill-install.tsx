@@ -6,6 +6,7 @@
 import * as React from 'react'
 
 import type {
+  AgentSyncSummary,
   SkillLang,
   SkillsInstallResult,
   SkillTargetId,
@@ -15,6 +16,7 @@ import type { WebClientStore } from '../../state/store.js'
 import { PREF_KEY_SKILL_LANG, parseSkillLangPref } from '../../state/shared-prefs.js'
 import type { DeckApiClient } from '../../rpc/DeckApiClient.ts'
 import type { OrcaRpcClient } from '../../rpc/OrcaRpcClient.ts'
+import { PlaySvg, renderPathWithWbr } from '../../shared/AgentSelector.js'
 import { copyTextSafely, readSkillState, type SkillCatalogItem } from './skills-model.js'
 
 const INSTALL_TIMEOUT_MS = 60_000
@@ -25,6 +27,8 @@ type SkillState = Omit<SkillCatalogItem, 'name' | 'importance' | 'recommended'>
 
 export interface SkillInstallItem extends SkillState {
   readonly name: string
+  readonly needsSync?: boolean
+  readonly pendingAgents?: readonly string[]
 }
 
 export interface SkillInstallBarProps {
@@ -61,9 +65,40 @@ export function readSkillItems(raw: unknown): SkillInstallItem[] {
     const name = (entry as { name?: unknown }).name
     if (typeof name !== 'string' || name === '' || seen.has(name)) continue
     seen.add(name)
-    items.push({ name, ...readSkillState(entry as Record<string, unknown>) })
+    const rawEntry = entry as Record<string, unknown>
+    const pendingAgents = Array.isArray(rawEntry.pendingAgents)
+      ? rawEntry.pendingAgents.filter((a): a is string => typeof a === 'string' && a.trim() !== '')
+      : undefined
+    items.push({
+      name,
+      ...readSkillState(rawEntry),
+      ...(typeof rawEntry.needsSync === 'boolean' ? { needsSync: rawEntry.needsSync } : {}),
+      ...(pendingAgents && pendingAgents.length > 0 ? { pendingAgents } : {}),
+    })
   }
   return items
+}
+
+function formatAgentStatusBadge(agent: AgentSyncSummary, isZh: boolean): { text: string; tone: 'is-ready' | 'is-pending' | 'is-info' } {
+  if (agent.strategy === 'manual-config') {
+    return { text: `${agent.agentId} · ${isZh ? '需手动配置' : 'Manual config'}`, tone: 'is-info' }
+  }
+  if (agent.strategy === 'reads-canonical') {
+    if (agent.shadowedCount && agent.shadowedCount > 0) {
+      return { text: `${agent.agentId} · ${isZh ? '直读（有遮蔽）' : 'Native (shadowed)'}`, tone: 'is-pending' }
+    }
+    return { text: `${agent.agentId} · ${isZh ? '直读共享目录' : 'Reads shared'}`, tone: agent.readyCount >= agent.totalCount ? 'is-ready' : 'is-info' }
+  }
+  if (agent.readyCount >= agent.totalCount && agent.missingCount === 0 && agent.unmigratedCount === 0 && agent.conflictCount === 0) {
+    return { text: `${agent.agentId} · ${agent.readyCount}/${agent.totalCount}`, tone: 'is-ready' }
+  }
+  if (agent.unmigratedCount > 0) {
+    return { text: `${agent.agentId} · ${isZh ? `待迁移 ${agent.unmigratedCount}` : `${agent.unmigratedCount} to migrate`}`, tone: 'is-pending' }
+  }
+  return {
+    text: `${agent.agentId} · ${isZh ? `缺 ${agent.missingCount} 软链` : `${agent.missingCount} missing`}`,
+    tone: 'is-pending',
+  }
 }
 
 function readListLang(raw: unknown, fallback: SkillLang): SkillLang {
@@ -101,6 +136,8 @@ export function mergeReports(previous: SkillsInstallResult | null, next: SkillsI
     failed: [...previous.failed, ...next.failed],
     copiedFiles: previous.copiedFiles + next.copiedFiles,
     ok: previous.ok && next.ok,
+    syncedAgents: next.syncedAgents ?? previous.syncedAgents,
+    backupDir: next.backupDir ?? previous.backupDir,
   }
 }
 
@@ -138,39 +175,65 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
   onInstalledRef.current = onInstalled
 
   const byName = React.useMemo(() => new Map(items.map((item) => [item.name, item])), [items])
-  const pending = React.useMemo(() => items.filter((item) => item.status === 'missing' || item.status === 'outdated').map((item) => item.name), [items])
+  const pending = React.useMemo(
+    () => items
+      .filter((item) => item.status === 'missing' || item.status === 'outdated' || (targetId === 'global-shared' && item.needsSync === true))
+      .map((item) => item.name),
+    [items, targetId],
+  )
   const missingCount = items.filter((item) => item.status === 'missing').length
   const outdatedCount = items.filter((item) => item.status === 'outdated').length
+  const needsSyncCount = targetId === 'global-shared'
+    ? items.filter((item) => item.status === 'ready' && item.needsSync === true).length
+    : 0
   const conflicts = React.useMemo(() => items.filter((item) => item.status === 'conflict' && !kept.has(item.name)), [items, kept])
   const blocked = React.useMemo(() => items.filter((item) => item.status === 'symlink-blocked'), [items])
   const selectedNames = React.useMemo(() => pending.filter((name) => selected.has(name)), [pending, selected])
   const target = targets?.targets.find((entry) => entry.id === targetId) ?? null
   const confirmItem = confirmFor ? (byName.get(confirmFor) ?? null) : null
+  const activeTargetIdRef = React.useRef<SkillTargetId | null>(targetId)
+  activeTargetIdRef.current = targetId
 
-  const reloadList = React.useCallback((): void => {
+  const reloadList = React.useCallback((overrideTargetId?: SkillTargetId | null): void => {
     const seq = ++listSeqRef.current
     const lang = skillLangRef.current
-    api.call('deck.skills.list', { ...(activeCwd ? { cwd: activeCwd } : {}), ...(lang ? { lang } : {}) }, {
-      epoch: api.getSwitchEpoch(),
-      workspaceScoped: Boolean(activeCwd),
-      domain: 'orca-skill-install-list',
-      abortPreviousInDomain: true,
-    }).then((res) => {
+    const effectiveTarget = overrideTargetId !== undefined ? overrideTargetId : activeTargetIdRef.current
+    api.call(
+      'deck.skills.list',
+      {
+        ...(activeCwd ? { cwd: activeCwd } : {}),
+        ...(lang ? { lang } : {}),
+        ...(open && effectiveTarget ? { targetId: effectiveTarget } : {}),
+      },
+      {
+        epoch: api.getSwitchEpoch(),
+        workspaceScoped: Boolean(activeCwd),
+        domain: 'orca-skill-install-list',
+        abortPreviousInDomain: true,
+      },
+    ).then((res) => {
       if (seq !== listSeqRef.current) return
       if (res.ok) {
-        setItems(readSkillItems(res.data))
+        const nextItems = readSkillItems(res.data)
+        setItems(nextItems)
         if (skillLangRef.current === null) setInferredLang(readListLang(res.data, 'en'))
+        if (open) {
+          const nextPending = nextItems
+            .filter((it) => it.status === 'missing' || it.status === 'outdated' || (effectiveTarget === 'global-shared' && it.needsSync === true))
+            .map((it) => it.name)
+          setSelected(new Set(nextPending))
+        }
       } else {
         setItems([])
       }
     }, () => {
       if (seq === listSeqRef.current) setItems([])
     })
-  }, [activeCwd, api])
+  }, [activeCwd, api, open])
 
   React.useEffect(() => {
-    reloadList()
-  }, [reloadList])
+    reloadList(open ? targetId : null)
+  }, [open, targetId, reloadList])
 
   React.useEffect(() => {
     setSelected(new Set())
@@ -272,7 +335,8 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
       }, { timeoutMs: INSTALL_TIMEOUT_MS })
       setReport((previous) => mergeReports(previous, result))
       setPhase('report')
-      reloadList()
+      loadTargets()
+      reloadList(target.id)
       return result
     } catch (err) {
       setInstallError(failureText(err))
@@ -348,15 +412,45 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
     ? (isZh ? ` · ${missingCount} 个未安装` : ` · ${missingCount} not installed`)
     : outdatedCount > 0
       ? (isZh ? ` · ${outdatedCount} 个待更新` : ` · ${outdatedCount} to update`)
-      : conflicts.length > 0
-        ? (isZh ? ` · ${conflicts.length} 个本地已修改` : ` · ${conflicts.length} locally modified`)
-        : items.length > 0
-          ? t(' · 已全部安装', ' · all installed')
-          : ''
+      : needsSyncCount > 0
+        ? (isZh ? ` · ${needsSyncCount} 个待同步` : ` · ${needsSyncCount} to sync`)
+        : conflicts.length > 0
+          ? (isZh ? ` · ${conflicts.length} 个本地已修改` : ` · ${conflicts.length} locally modified`)
+          : items.length > 0
+            ? t(' · 已全部安装', ' · all installed')
+            : ''
 
   const workspaceHint = target?.scope === 'workspace'
-    ? t('写入工作区目录会产生 Git 未跟踪文件，建议优先全局安装或按需加入 .gitignore。', 'Writing into the workspace creates untracked Git files; prefer a global install or add the folder to .gitignore.')
+    ? t('写入工作区目录仅对当前项目生效，不会自动建跨目录软链（可能产生 Git 未跟踪文件）。', 'Workspace install only writes inside this repo and never creates cross-directory symlinks.')
     : null
+
+  const hasLegacyUnmigrated = target?.id === 'global-shared'
+    && (target.agentStatuses ?? []).some((a) => a.unmigratedCount > 0)
+
+  const syncAgentCount = target?.id === 'global-shared'
+    ? (target.agentStatuses ?? []).filter((a) => a.strategy === 'symlink').length
+    : 0
+
+  const primaryActionLabel = (() => {
+    if (target?.id === 'global-shared') {
+      if (missingCount === 0 && outdatedCount === 0 && needsSyncCount > 0) {
+        return isZh
+          ? `补齐软链（${selectedNames.length}）`
+          : `Sync symlinks (${selectedNames.length})`
+      }
+      if (syncAgentCount > 0) {
+        return isZh
+          ? `同步 ${selectedNames.length} 个技能（${syncAgentCount} 个 Agent）`
+          : `Sync ${selectedNames.length} skill(s) (${syncAgentCount} agents)`
+      }
+      return isZh
+        ? `同步 ${selectedNames.length} 个技能`
+        : `Sync ${selectedNames.length} skill(s)`
+    }
+    return isZh
+      ? `安装或更新 ${selectedNames.length} 个技能`
+      : `Install or update ${selectedNames.length} skill(s)`
+  })()
 
   const decisions = (
     <>
@@ -471,30 +565,61 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
                   <span className="orca-field-hint">{t('正在读取候选目录…', 'Loading target directories…')}</span>
                 ) : null}
                 <div className="orca-choice-list" role="radiogroup" aria-label={t('安装目录', 'Install directory')}>
-                  {(targets?.targets ?? []).map((entry) => (
-                    <label
-                      key={entry.id}
-                      className={`orca-choice${targetId === entry.id ? ' is-selected' : ''}`}
-                      data-testid={`orca-skill-install-target-${entry.id}`}
-                    >
-                      <input
-                        type="radio"
-                        name="orca-skill-install-target"
-                        checked={targetId === entry.id}
-                        onChange={() => setTargetId(entry.id)}
-                      />
-                      <span className="orca-choice-title">
-                        {entry.label}
-                        <span className="orca-choice-tag">{entry.scope === 'workspace' ? t('工作区', 'workspace') : t('全局', 'global')}</span>
-                      </span>
-                      <span className="orca-choice-desc">
-                        <code className="orca-path">{entry.path}</code>
-                        {entry.installedCount > 0 ? (isZh ? `（已安装 ${entry.installedCount} 个）` : ` (${entry.installedCount} installed)`) : ''}
-                        {entry.hasManifest ? t(' · 已托管', ' · managed') : ''}
-                      </span>
-                    </label>
-                  ))}
+                  {(targets?.targets ?? []).map((entry) => {
+                    const displayLabel = entry.id === 'global-shared'
+                      ? t('共享目录 + 同步已安装 Agent', 'Shared root + sync installed agents')
+                      : entry.label
+                    return (
+                      <label
+                        key={entry.id}
+                        className={`orca-choice${targetId === entry.id ? ' is-selected' : ''}`}
+                        data-testid={`orca-skill-install-target-${entry.id}`}
+                      >
+                        <input
+                          type="radio"
+                          name="orca-skill-install-target"
+                          checked={targetId === entry.id}
+                          onChange={() => setTargetId(entry.id)}
+                        />
+                        <span className="orca-choice-title">
+                          {displayLabel}
+                          <span className="orca-choice-tag">
+                            {entry.scope === 'workspace' ? t('工作区 · 不建软链', 'workspace · no symlinks') : t('全局默认', 'global default')}
+                          </span>
+                        </span>
+                        <span className="orca-choice-desc">
+                          <code className="ms-path-code">{renderPathWithWbr(entry.path)}</code>
+                          {entry.installedCount > 0 ? (isZh ? `（已安装 ${entry.installedCount} 个）` : ` (${entry.installedCount} installed)`) : ''}
+                          {entry.hasManifest ? t(' · 已托管', ' · managed') : ''}
+                        </span>
+                        {entry.id === 'global-shared' && entry.agentStatuses && entry.agentStatuses.length > 0 && (
+                          <div className="ms-skill-agent-badges" data-testid="orca-skill-install-agent-badges">
+                            {entry.agentStatuses.map((ag) => {
+                              const badge = formatAgentStatusBadge(ag, isZh)
+                              return (
+                                <span
+                                  key={ag.agentId}
+                                  className={`ms-skill-agent-badge ${badge.tone}`}
+                                  data-testid={`orca-skill-agent-badge-${ag.agentId}`}
+                                >
+                                  {badge.text}
+                                </span>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </label>
+                    )
+                  })}
                 </div>
+                {hasLegacyUnmigrated && (
+                  <p className="orca-field-hint" data-testid="orca-skill-install-migration-hint">
+                    {t(
+                      '检测到旧版未修改实文件：同步时将先原子备份至 ~/.agents/.matt-deck-backups/<时间戳>/，再替换为相对软链（本地改过的文件保持冲突待确认）。',
+                      'Legacy unmodified copies detected: syncing backs them up atomically to ~/.agents/.matt-deck-backups/<timestamp>/ before creating relative symlinks.',
+                    )}
+                  </p>
+                )}
                 {workspaceHint && <p className="orca-field-hint">{workspaceHint}</p>}
               </div>
 
@@ -511,16 +636,20 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
                         checked={allPendingSelected}
                         onChange={toggleAll}
                       />
-                      {isZh ? `全部缺失或待更新的技能（${pending.length}）` : `All missing or outdated skills (${pending.length})`}
+                      {isZh ? `全部待安装、待更新或待同步技能（${pending.length}）` : `All missing, outdated, or unsynced skills (${pending.length})`}
                     </label>
                     <div className="orca-chip-grid" data-testid="orca-skill-install-skills">
-                      {pending.map((name) => (
-                        <label key={name} className={`orca-chip${selected.has(name) ? ' is-selected' : ''}`} data-status={byName.get(name)?.status}>
-                          <input type="checkbox" checked={selected.has(name)} onChange={() => toggleSkill(name)} />
-                          {name}
-                          {byName.get(name)?.status === 'outdated' && <span className="orca-chip-tag">{t('待更新', 'update')}</span>}
-                        </label>
-                      ))}
+                      {pending.map((name) => {
+                        const row = byName.get(name)
+                        return (
+                          <label key={name} className={`orca-chip${selected.has(name) ? ' is-selected' : ''}`} data-status={row?.status}>
+                            <input type="checkbox" checked={selected.has(name)} onChange={() => toggleSkill(name)} />
+                            {name}
+                            {row?.status === 'outdated' && <span className="orca-chip-tag">{t('待更新', 'update')}</span>}
+                            {row?.status === 'ready' && row?.needsSync && <span className="orca-chip-tag">{t('补软链', 'link')}</span>}
+                          </label>
+                        )
+                      })}
                     </div>
                   </>
                 )}
@@ -539,7 +668,7 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
                   disabled={!target || selectedNames.length === 0}
                   onClick={() => void installPending()}
                 >
-                  {isZh ? `安装或更新 ${selectedNames.length} 个技能` : `Install or update ${selectedNames.length} skill(s)`}
+                  {primaryActionLabel}
                 </button>
               </div>
             </>
@@ -648,8 +777,30 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
                 </div>
               ))}
               <div className="orca-report-line">
-                {t('目录：', 'Directory: ')}<code className="orca-path">{report.targetDir}</code>
+                {t('真源目录：', 'Canonical dir: ')}<code className="ms-path-code">{renderPathWithWbr(report.targetDir)}</code>
               </div>
+              {report.syncedAgents && report.syncedAgents.length > 0 && (
+                <div className="orca-report-line is-ok" data-testid="orca-skill-install-report-synced">
+                  {t('已同步 Agent：', 'Synced agents: ')}
+                  {report.syncedAgents.map((ag) => (
+                    <span key={ag.agentId} className="orca-report-names">
+                      {ag.strategy === 'symlink'
+                        ? (isZh
+                            ? `${ag.agentId}（新建链 ${ag.linkedSkills.length} / 迁移 ${ag.migratedSkills.length} / 跳过 ${ag.skippedSkills.length}${ag.conflictSkills.length > 0 ? ` / 冲突 ${ag.conflictSkills.length}` : ''}）`
+                            : `${ag.agentId} (linked ${ag.linkedSkills.length}, migrated ${ag.migratedSkills.length}, skipped ${ag.skippedSkills.length}${ag.conflictSkills.length > 0 ? `, conflict ${ag.conflictSkills.length}` : ''})`)
+                        : ag.strategy === 'reads-canonical'
+                          ? `${ag.agentId} (${t('直读共享目录', 'reads shared')})`
+                          : `${ag.agentId} (${t('需手动配置', 'manual config')})`}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {report.backupDir && (
+                <div className="orca-report-line" data-testid="orca-skill-install-report-backup">
+                  {t('迁移备份：', 'Migration backup: ')}
+                  <code className="ms-path-code">{renderPathWithWbr(report.backupDir)}</code>
+                </div>
+              )}
               {report.copiedSkills.length > 0 ? (
                 <div className="orca-report-line is-ok" data-testid="orca-skill-install-post-guidance">
                   {isZh
@@ -682,7 +833,8 @@ export function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onIns
                     disabled={launchingSession}
                     onClick={() => void launchNewAgentSession()}
                   >
-                    {launchingSession ? t('启动中…', 'Starting…') : t('▶ 新开智能体会话', '▶ New Agent Session')}
+                    <PlaySvg className="ms-icon-12" />
+                    <span>{launchingSession ? t('启动中…', 'Starting…') : t('新开智能体会话', 'New Agent Session')}</span>
                   </button>
                 )}
                 <button

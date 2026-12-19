@@ -289,7 +289,7 @@ export function OnboardingCard({
     setBusy(true)
     setActionError(null)
     try {
-      let resolvedTargetId: SkillTargetId = selectedTarget?.id ?? 'global-claude'
+      let resolvedTargetId: SkillTargetId = selectedTarget?.id ?? 'global-shared'
       if (!selectedTarget) {
         const fetched = await rpc.invoke('deck.skills.targets', activeCwd ? { cwd: activeCwd } : {}).catch(() => null)
         if (fetched?.defaultTargetId) resolvedTargetId = fetched.defaultTargetId
@@ -330,7 +330,7 @@ export function OnboardingCard({
     setBusy(true)
     setActionError(null)
     try {
-      const resolvedTargetId: SkillTargetId = selectedTarget?.id ?? 'global-claude'
+      const resolvedTargetId: SkillTargetId = selectedTarget?.id ?? 'global-shared'
       const names = state.skills.conflictItems.map((c) => c.name)
       const res = await rpc.invoke(
         'deck.skills.install',
