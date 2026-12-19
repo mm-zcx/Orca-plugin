@@ -1099,17 +1099,47 @@ export async function listSkillStatuses(opts: ListSkillStatusesOptions): Promise
         });
         continue;
       }
-      const state = await evaluateSkillState(name, dir, targetManifest, catalog, opts.lang, canonicalRoot, canonicalManifest);
+      let state = await evaluateSkillState(name, dir, targetManifest, catalog, opts.lang, canonicalRoot, canonicalManifest);
       const skillFile = path.join(dir, name, SKILL_FILE);
       const installed = state.status !== 'missing' && (await isFile(skillFile));
+      let displayPath: string | null = installed ? skillFile : null;
       let needsSync: boolean | undefined;
       let pendingAgents: string[] | undefined;
       if (opts.targetId === 'global-shared' && symlinkProfiles.length > 0) {
         const missingForAgents: string[] = [];
+        let agentConflictState: SkillState | null = null;
+        let agentConflictPath: string | null = null;
+        let agentSymlinkBlocked = false;
         for (const profile of symlinkProfiles) {
-          const kind = await inspectSkillEntryKind(path.join(profile.targetDir, name), path.join(canonicalRoot, name));
-          if (kind !== 'managed-symlink') {
+          const destDir = path.join(profile.targetDir, name);
+          const kind = await inspectSkillEntryKind(destDir, path.join(canonicalRoot, name));
+          if (kind === 'managed-symlink') continue;
+          if (kind === 'missing') {
             missingForAgents.push(profile.agentId);
+          } else if (kind === 'unmanaged-symlink' || kind === 'non-dir') {
+            agentSymlinkBlocked = true;
+          } else {
+            // `real-dir`: unmodified bundled copy needs migration (`pendingAgents`), whereas locally edited copy is a conflict.
+            const agentManifest = await manifestFor(profile.targetDir);
+            const agentState = await evaluateSkillState(name, profile.targetDir, agentManifest, catalog, opts.lang);
+            if (agentState.status === 'conflict') {
+              if (!agentConflictState) {
+                agentConflictState = agentState;
+                agentConflictPath = path.join(destDir, SKILL_FILE);
+              }
+            } else if (agentState.status === 'symlink-blocked') {
+              agentSymlinkBlocked = true;
+            } else {
+              missingForAgents.push(profile.agentId);
+            }
+          }
+        }
+        if (state.status === 'ready') {
+          if (agentConflictState) {
+            state = agentConflictState;
+            displayPath = agentConflictPath ?? displayPath;
+          } else if (agentSymlinkBlocked && missingForAgents.length === 0) {
+            state = blockedState();
           }
         }
         if (missingForAgents.length > 0) {
@@ -1123,7 +1153,7 @@ export async function listSkillStatuses(opts: ListSkillStatusesOptions): Promise
         name,
         installed,
         source: state.status === 'missing' ? null : source,
-        path: installed ? skillFile : null,
+        path: displayPath,
         ...state,
         bundledVersion: catalog.version,
         ...(needsSync !== undefined ? { needsSync } : {}),

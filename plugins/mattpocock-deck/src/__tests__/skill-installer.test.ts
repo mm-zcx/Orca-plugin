@@ -877,6 +877,19 @@ describe('Agent-Skills-1 (AS-01..AS-06): global-shared sync matrix, managed syml
     assert.ok((await fs.readFile(path.join(home, '.claude', 'skills', 'retro', 'SKILL.md'), 'utf8')).includes('user edit'));
     assert.equal((await fs.lstat(path.join(migrated.backupDir!, 'tdd', 'SKILL.md'))).isFile(), true);
     assert.equal((await fs.lstat(path.join(home, '.gemini', 'config', 'skills', 'tdd'))).isSymbolicLink(), true);
+
+    // Post-migration global-shared list surfaces agent-level conflict cleanly instead of keeping it stuck in needsSync
+    const postList = await listSkillStatuses({
+      ...optionsFor(root),
+      targetId: 'global-shared',
+      installedAgents: ['claude', 'antigravity'],
+    });
+    const postTdd = postList.skills.find((s) => s.name === 'tdd');
+    const postRetro = postList.skills.find((s) => s.name === 'retro');
+    assert.equal(postTdd?.status, 'ready');
+    assert.equal(postTdd?.needsSync, false);
+    assert.equal(postRetro?.status, 'conflict');
+    assert.equal(postRetro?.needsSync, false);
   });
 
   test('AS-05: hard-refuses all 11 Orca reserved skill names and never touches .orca-skill-*', async () => {
