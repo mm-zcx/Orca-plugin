@@ -7,9 +7,16 @@
 //     GitHub-like stand-in palette, and width 600 is added to 320 / 380 / 460;
 //   * the gateway can hold (delay) or fail the answers of named RPC routes, and the fake host can fail a
 //     capability call, so loading / error / offline states are staged by the real code paths;
-//   * every matrix cell is one PNG named <surface>--<state>--w<width>--<theme>.png plus a manifest.json row.
+//   * every matrix cell is one PNG named <surface>--<state>--w<width>--<theme>.png plus a manifest.json row;
+//   * `--lang en` (UI-fit 4-A2a) switches the copy to English for the same cell list: the panel's own language
+//     preference is seeded into the harness data dir, the fake host locale follows, and the driver asserts
+//     English tab labels before every capture (a failed assertion stops the run) and records a per-cell
+//     `textAudit` (controls whose Latin copy clips or bursts, scrollWidth > clientWidth);
+//   * `prefs-popover--content--w{320,380}--{light,dark}` (UI-fit 4-A2b, S-33) is the one cell added after the
+//     before-baseline; its other states are not recorded so the n/a set stays comparable.
 //
 //   node packages/mattpocock-deck/tests/baseline-shots.mjs [--browser ego-browser] [--only <substr>[,<substr>…]]
+//        [--widths 320,380] [--themes light] [--lang en]
 //
 // Nothing here talks to the real Orca app: no `orca plugin …` command, no real window, no approval dialog.
 import { spawn, execFileSync } from 'node:child_process';
@@ -30,7 +37,13 @@ const WIDTHS = [320, 380, 460, 600];
 const THEMES = ['light', 'dark'];
 const VIEWPORT_HEIGHT = 760;
 const DEVICE_SCALE_FACTOR = 2;
-const LOCALE = 'zh';
+// UI-fit 4-A2a (`--lang en`, spec 8.2 step 6): the copy language only — the cell list does not change.
+// The panel takes its language from its own shared preference (`matt-deck:locale` in ui-prefs.json, applied by
+// sync-controller.ts after `deck.prefs.get`); the host's `orca.locale` is only the boot fallback (main.tsx:428).
+// So `--lang en` seeds the preference into the harness data dir (buildHarness), switches the fake host locale,
+// and the driver asserts English copy in the DOM before every capture (assertEnglish); a failed assertion stops
+// the run instead of handing over "English" cells that are still Chinese.
+const LOCALE = process.argv.includes('--lang') && process.argv[process.argv.indexOf('--lang') + 1] === 'en' ? 'en' : 'zh';
 const SHOTS_DIR = path.join(BASE, 'shots');
 const MANIFEST_PATH = path.join(BASE, 'manifest.json');
 // One fixed run directory: the workspace path is rendered into the panel (worktree rows), so a random
@@ -327,6 +340,9 @@ async function buildHarness(root) {
   await fs.mkdir(dataDir);
   await fs.mkdir(realHome);
   await fs.mkdir(ws);
+  // UI-fit 4-A2a: with `--lang en` the panel's own language preference is seeded before the core boots (the
+  // shared prefs store reads ui-prefs.json from disk on every getAll(), sync-controller.ts applies it).
+  if (LOCALE === 'en') await fs.writeFile(path.join(dataDir, 'ui-prefs.json'), `${JSON.stringify({ 'matt-deck:locale': 'en' }, null, 2)}\n`);
   // Read by the plugin sources if they ever consult the environment; the values are also passed explicitly.
   Object.assign(process.env, { ORCA_MPD_DATA_DIR: dataDir, ORCA_MPD_REAL_HOME: realHome, ORCA_MPD_DISABLE_OS_OPEN: '1', ORCA_MPD_DISABLE_IPC: '1' });
 
@@ -1206,7 +1222,7 @@ async function browserDriver() {
       const hasText = [...el.querySelectorAll('*')].some((node) => node.children.length === 0 && node.textContent.trim() && node.getBoundingClientRect().height > 0);
       if (hasText) clippedText.push({ element: labelOf(el), boxHeight: el.clientHeight, contentHeight: el.scrollHeight });
     }
-    const bars = ['.ms-topbar', '.ms-tabbar', '.ms-pane-bar.is-bottom', '.ms-board-quick-group'].flatMap((selector) => {
+    const bars = ['.ms-topbar', '.ms-tabbar', '.ms-board-quick-group'].flatMap((selector) => {
       const el = document.querySelector(selector);
       return el ? [{ element: selector, clientWidth: el.clientWidth, scrollWidth: el.scrollWidth, overflowX: getComputedStyle(el).overflowX }] : [];
     });
@@ -1518,7 +1534,21 @@ async function browserDriver() {
   const waitAttached = (selector, timeout = 8000) => page.waitForSelector(selector, { state: 'attached', timeout });
   const present = (selector) => ev((sel) => Boolean(document.querySelector(sel)), selector);
   const clickFast = async (selector, label) => {
-    await page.click(selector, { label });
+    try {
+      await page.click(selector, { label });
+    } catch (err) {
+      // Slice 4: name what actually sits at the target's centre, so a seam overlap is diagnosable from the manifest.
+      const blocker = await ev((sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return 'target gone';
+        el.scrollIntoView({ block: 'center' });
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const d = (n) => (n ? `${n.tagName.toLowerCase()}.${String(n.className && n.className.baseVal !== undefined ? n.className.baseVal : n.className).replace(/\s+/g, '.').slice(0, 90)}${n.getAttribute('data-testid') ? `[${n.getAttribute('data-testid')}]` : ''}` : 'null');
+        return `centre ${Math.round(r.left + r.width / 2)},${Math.round(r.top + r.height / 2)} rect ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)} hit=${d(hit)} parent=${d(hit && hit.parentElement)} inside=${Boolean(hit && el.contains(hit))}`;
+      }, selector).catch((e) => `probe failed: ${e}`);
+      throw new Error(`${label || selector}: ${String(err && err.message ? err.message : err).split('\n')[0]} | ${blocker}`);
+    }
     await settle(450, 20);
     step(`click ${label}`);
   };
@@ -1576,12 +1606,61 @@ async function browserDriver() {
     const y = Math.max(0, Math.floor(Math.min(top.top, bar.top)));
     return { x: 0, y, width: window.innerWidth, height: Math.ceil(Math.max(top.bottom, bar.bottom)) - y };
   };
+  // UI-fit 2-18 removed the bottom status capsule; the cell now shows the strip where it used to sit (acceptance: nothing there).
   const clipStatusCapsule = () => {
-    const rect = document.querySelector('[data-testid="sidebar-status-capsule"]')?.getBoundingClientRect();
-    if (!rect || rect.height === 0) throw new Error('status capsule not rendered');
-    const y = Math.max(0, Math.floor(rect.top) - 2);
-    return { x: 0, y, width: window.innerWidth, height: Math.min(window.innerHeight - y, Math.ceil(rect.height) + 4) };
+    const main = document.querySelector('.ms-main')?.getBoundingClientRect();
+    if (!main) throw new Error('main pane not found');
+    const y = Math.max(0, Math.floor(main.bottom) - 40);
+    return { x: 0, y, width: window.innerWidth, height: Math.min(window.innerHeight - y, 44) };
   };
+  // UI-fit 4-A2a: with `--lang en` the DOM must really be English before the capture. Tab labels are the probe
+  // (the shell is in every cell except shell--boot-error, which is checked by its English card copy); the
+  // failure is fatal on purpose so a half-translated run never produces "English" cells.
+  const assertEnglish = async (surface, state, width, theme) => {
+    const seen = await ev(() => ({
+      tabs: [...document.querySelectorAll('.ms-tabbar .ms-tab')].map((node) => (node.textContent || '').trim()),
+      body: (document.body.textContent || '').replace(/\s+/g, ' ').slice(0, 4000),
+    }));
+    const zh = /[\u4e00-\u9fff]/;
+    const labels = seen.tabs.filter(Boolean);
+    const english = labels.length
+      ? labels.some((label) => /^(List|Map V2|WorkRoute|Skills|Checks|Config)\b/.test(label)) && !labels.some((label) => zh.test(label))
+      : /failed to start/.test(seen.body);
+    if (!english) {
+      out.error = `locale assertion failed for ${surface}--${state}--w${width}--${theme}: tabs=${JSON.stringify(labels)} body=${seen.body.slice(0, 200)}`;
+      throw new Error(out.error);
+    }
+  };
+  // UI-fit 4-A2a (D 组): Latin copy must not clip or burst its control. Every visible button, select and tab is
+  // measured right before the capture: scrollWidth beyond clientWidth is recorded on the row (`textAudit`).
+  const textAudit = () => ev(() => {
+    const selector = '.ms-topbar .ms-btn, .ms-topbar select, .ms-tabbar .ms-tab, .ms-main .ms-btn, .ms-main button, .ms-main select, [role="dialog"] .ms-btn, [role="dialog"] button, [data-testid="orca-delivery-modal"] button, [data-testid="orca-delivery-modal"] .orca-seg-btn, .ms-tabbar select';
+    const seen = new Set();
+    const rows = [];
+    for (const node of document.querySelectorAll(selector)) {
+      if (!node.offsetParent || node.closest('[hidden]')) continue;
+      const key = node.dataset.testid || `${node.tagName}:${(node.textContent || '').trim()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const style = getComputedStyle(node);
+      rows.push({
+        id: node.dataset.testid || (typeof node.className === 'string' ? node.className.split(' ').slice(0, 3).join('.') : node.tagName.toLowerCase()),
+        text: (node.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 48),
+        w: Math.round(node.getBoundingClientRect().width), sw: node.scrollWidth, cw: node.clientWidth,
+        overflowX: style.overflowX, ellipsis: style.textOverflow === 'ellipsis',
+        clipped: node.scrollWidth > node.clientWidth + 1,
+      });
+    }
+    return {
+      checked: rows.length,
+      clipped: rows.filter((row) => row.clipped),
+      // Strips that scroll sideways or clip their last item (tab strip at 380 with six English tabs, top bar).
+      containers: ['.ms-topbar', '.ms-tabbar', '.ms-pane-bar', '.ms-board-chip-rail'].map((selector) => {
+        const node = document.querySelector(selector);
+        return node ? { id: selector, sw: node.scrollWidth, cw: node.clientWidth, overflowX: getComputedStyle(node).overflowX, clipped: node.scrollWidth > node.clientWidth + 1 } : { id: selector, missing: true };
+      }).filter((row) => !row.missing),
+    };
+  });
   const shootOne = async (surface, state, width, theme, options = {}) => {
     if (!wanted(surface, state)) return;
     const { expect, clip, held = false } = options;
@@ -1589,9 +1668,14 @@ async function browserDriver() {
     try {
       if (expect) await waitAttached(expect);
       await settle(450, held ? 20 : 300);
+      if (C.locale === 'en') {
+        await assertEnglish(surface, state, width, theme);
+        row.textAudit = await textAudit();
+      }
       const clipRect = clip ? await ev(clip) : undefined;
       await shot(row.id, clipRect);
     } catch (err) {
+      if (out.error) throw err;
       row.status = 'not-reachable';
       row.note = String(err && err.message ? err.message : err).split('\n')[0].slice(0, 300);
       row.note += ` | on screen: ${await ev(() => [...document.querySelectorAll('.ms-main [data-testid], .ms-topbar [data-testid]')].map((node) => node.dataset.testid).filter((value, index, all) => all.indexOf(value) === index).slice(0, 60).join(' ')).catch(() => '?')}`;
@@ -1599,17 +1683,38 @@ async function browserDriver() {
     upsertRow(row);
     step(`${row.status} ${row.id}`);
   };
-  // Loops theme × width; `before` / `after` run once per combination (staging and clean-up).
+  // Loops theme × width; `before` / `after` run once per combination (staging and clean-up). `widths` narrows
+  // the widths for a cell that is only part of the matrix (prefs-popover, UI-fit 4-A2b).
   const shootCell = async (surface, state, options = {}) => {
     if (!wanted(surface, state)) return;
-    const { expect, clip, before, after, held = false } = options;
+    const { expect, clip, before, after, held = false, widths = C.widths } = options;
     for (const theme of C.themes) {
-      for (const width of C.widths) {
+      for (const width of widths) {
         await setViewport(width);
         await setTheme(theme);
-        if (before) await before({ width, theme, state });
+        // Slice 4: a failing `before` records this variant as not-reachable (with the reason) instead of dropping
+        // the rest of the group; the next variant re-runs `before` from a recovered page.
+        if (before) {
+          try {
+            await before({ width, theme, state });
+          } catch (err) {
+            if (out.error) throw err;
+            upsertRow(rowFor(cellId(surface, state, width, theme)), { status: 'not-reachable', note: `before: ${String(err && err.message ? err.message : err).slice(0, 400)}` });
+            step(`before failed ${surface}--${state}--w${width}--${theme}`);
+            await recover();
+            continue;
+          }
+        }
         await shootOne(surface, state, width, theme, { expect, clip, held });
-        if (after) await after({ width, theme, state });
+        if (after) {
+          try {
+            await after({ width, theme, state });
+          } catch (err) {
+            if (out.error) throw err;
+            out.notes.push(`after ${surface}--${state}--w${width}--${theme}: ${String(err && err.message ? err.message : err).slice(0, 300)}`);
+            await recover();
+          }
+        }
       }
     }
   };
@@ -1636,6 +1741,8 @@ async function browserDriver() {
     } catch (err) {
       out.notes.push(`${name}: ${String(err && err.stack ? err.stack : err).split('\n').slice(0, 3).join(' | ')}`);
       step(`group ${name} failed: ${err && err.message ? err.message : err}`);
+      // UI-fit 4-A2a: a failed locale assertion is fatal (out.error is already set) — no recover-and-continue.
+      if (out.error) throw err;
       await recover();
     }
     step(`group ${name} done in ${Math.round((Date.now() - started) / 1000)} s`);
@@ -1677,7 +1784,19 @@ async function browserDriver() {
     // ---- shell strips (dedicated cells; they are also visible in every page shot) ----
     await ensureTab(tab.list);
     await shootCell('shell.tabs', 'content', { expect: '.ms-tabbar', clip: clipShell });
-    await shootCell('status-capsule', 'content', { expect: '[data-testid="sidebar-status-capsule"]', clip: clipStatusCapsule });
+    // UI-fit 4-A2b (S-33): the top-bar quick-preferences popover, 320 / 380 only (spec 8.1); host reference = the
+    // tab-bar overflow menu. Escape closes it (AppShell.tsx key handler), the toggle click is the fallback.
+    await shootCell('prefs-popover', 'content', {
+      widths: [320, 380],
+      expect: '[data-testid="prefs-popover"]:not([hidden])',
+      before: async () => { await clickFast('[data-testid="prefs-popover-btn"]', 'open the quick-preferences popover'); },
+      after: async () => {
+        await page.keyboard.press('Escape');
+        await settle(300, 20);
+        if (await present('[data-testid="prefs-popover"]:not([hidden])')) await clickFast('[data-testid="prefs-popover-btn"]', 'close the quick-preferences popover');
+      },
+    });
+    await shootCell('status-capsule', 'content', { expect: '.ms-main', clip: clipStatusCapsule });
     // ---- Confirm Dispatch, Quick Dispatch menu, QuickSkillFloat ----
     await shootCell('confirm-dispatch', 'content', {
       expect: '[data-testid="orca-delivery-modal"][data-orca-step="confirm"]',
@@ -1730,7 +1849,7 @@ async function browserDriver() {
       await ensureTab(tab.workroute);
       await shootOne('workroute.tickets', 'loading', width, theme, { expect: '[data-testid="workroute-loading"]', held: true });
       await clickFast('[data-testid="workroute-tab-orchestration"]', 'open the orchestration sub-tab');
-      await shootOne('workroute.orchestration', 'loading', width, theme, { expect: '.ms-wr-empty[role="status"]', held: true });
+      await shootOne('workroute.orchestration', 'loading', width, theme, { expect: '[data-testid="orch-loading"]', held: true });
       await releaseAll();
       // deck.prefs.get gates sync.start(): workspaces are resolved only after prefs load, so holding it across a
       // reload would leave the shell without a workspace. Settings panes are staged by holding their own routes,
@@ -1952,7 +2071,7 @@ async function browserDriver() {
   // Rows for states the matrix does not define at all (so the manifest lists every cell of the grid).
   const FRAGMENT = {
     'shell.tabs': '顶栏与标签条是外壳片段，',
-    'status-capsule': '底部状态胶囊是外壳片段，',
+    'status-capsule': '底部状态胶囊原位置（UI-fit 2-18 已删除，验收 = 不再存在），',
     'confirm-dispatch': 'Confirm Dispatch 弹层',
     'quick-dispatch-menu': 'Quick Dispatch 下拉菜单',
     'quick-skill-float': 'QuickSkillFloat 浮层',

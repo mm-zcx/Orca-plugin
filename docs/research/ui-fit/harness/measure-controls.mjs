@@ -14,7 +14,7 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 const { buildHarness, FAKE_ORCA_SOURCE, ORCA_THEME_VARS, FRAME_LIMIT_BYTES, FREEZE_CSS } = await import(`${HERE}/baseline-shots.mjs`);
 
 const BASE = process.env.MPD_BASELINE_DIR || '/tmp/orca-deck-ui/shell-controls';
-const WIDTH = 380;
+const WIDTH = Number(process.env.MPD_MEASURE_WIDTH) || 380;
 const HEIGHT = 760;
 const LOCALE = 'zh';
 
@@ -47,6 +47,9 @@ async function driver() {
     await settle(300, 60);
   };
   const noticeControl = async (payload) => fetch(`${C.baseUrl}/__harness/notice`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
+  // UI-fit 4-A3: the gateway gate (fail / clear a named RPC route) stages the real error paths for the Callout probe.
+  const gate = async (payload) => fetch(`${C.baseUrl}/__harness/gate`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
+  const onboardingControl = async (payload) => fetch(`${C.baseUrl}/__harness/onboarding`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
   const dismissToasts = async () => {
     for (let i = 0; i < 6; i += 1) {
       const left = await ev(() => { document.querySelectorAll('[data-testid="shell-toast-dismiss"], [data-testid="orca-notice-dismiss"]').forEach((b) => b.click()); return document.querySelectorAll('[data-testid="shell-toast"], [data-testid="orca-notice-toast"]').length; });
@@ -91,6 +94,8 @@ async function driver() {
     { name: 'tab', selector: '.ms-tab', index: 1 },
     { name: 'tab-active', selector: '.ms-tab.is-active' },
     { name: 'tab-count', selector: '.ms-tab-count' },
+    { name: 'topbar-more-trigger', selector: '[data-testid="topbar-more-trigger"]' },
+    { name: 'topbar-btns', selector: '.ms-topbar .ms-btn', all: true },
   ];
   const LIST = [
     { name: 'search-input', selector: 'input.ms-board-search-input' },
@@ -98,14 +103,21 @@ async function driver() {
     { name: 'seg-btn', selector: '.ms-board-filters .ms-seg-btn', index: 0 },
     { name: 'seg-btn-active', selector: '.ms-board-filters .ms-seg-btn.is-active' },
     { name: 'btn-primary', selector: '[data-testid="new-demand-toggle-btn"]' },
-    { name: 'btn-secondary', selector: '.ms-board-filter-actions .ms-btn:not(.is-primary):not(.is-active)', index: 0 },
-    { name: 'btn-ghost', selector: '.ms-board-filter-actions .ms-btn.is-ghost', index: 0 },
+    // C1 (#50 3-20a): the button row is gone; the secondary is the palette icon button, the caret is the split's second segment.
+    { name: 'btn-secondary', selector: '.ms-board-chip-rail .ms-btn.is-icon', index: 0 },
+    { name: 'btn-ghost', selector: '.ms-board-new-split .ms-split-caret', index: 0 },
+    { name: 'toolbar-split-primary', selector: '.ms-board-new-split .ms-split-primary', index: 0 },
+    { name: 'chip-rail', selector: '.ms-board-chip-track', index: 0 },
     { name: 'capsule-chip', selector: '.ms-board-quick-group .ms-capsule-chip', index: 0 },
     { name: 'capsule-chip-active', selector: '.ms-board-quick-group .ms-capsule-chip.is-active' },
     { name: 'pixel-chip', selector: '.ms-board-label-chip', index: 0 },
     { name: 'pixel-chip-active', selector: '.ms-board-label-chip.is-active' },
     { name: 'scope-select', selector: '.ms-board-scope-select' },
     { name: 'ticket-card', selector: '[data-testid^="ticket-card-"]', index: 0 },
+    { name: 'ticket-cards-all', selector: '[data-testid^="ticket-card-"]', all: true },
+    { name: 'btn-outline', selector: '.ms-board-filter-actions .ms-btn.is-outline' },
+    { name: 'btn-sm', selector: '.ms-btn.is-sm' },
+    { name: 'card-more-menu', selector: '[data-testid^="ticket-card-"] .ms-more-menu', index: 0 },
     { name: 'ticket-card-title', selector: '[data-testid^="ticket-card-"] .ms-pixel-card-title', index: 0 },
     { name: 'pixel-badge', selector: '[data-testid^="ticket-card-"] .ms-pixel-badge', index: 0 },
     { name: 'split-primary', selector: '[data-testid^="ticket-card-"] .ms-split-primary', index: 0 },
@@ -120,8 +132,16 @@ async function driver() {
     { name: 'subtab-active', selector: '.ms-subtab.is-active' },
   ];
   const WORKROUTE = [
-    { name: 'wr-subtab-primary', selector: '.ms-wr-subtab.is-primary' },
-    { name: 'wr-subtab-other', selector: '.ms-wr-subtab:not(.is-primary)' },
+    // 3-22a：WorkRoute 子页签改为 segmented（.ms-seg-btn），按 testid 取
+    { name: 'wr-subtab-primary', selector: '[data-testid="workroute-tab-tickets"]' },
+    { name: 'wr-subtab-other', selector: '[data-testid="workroute-tab-orchestration"]' },
+    { name: 'wr-pill', selector: '.ms-wr-pill', all: true },
+    { name: 'wr-row', selector: '.ms-wr-row', index: 0 },
+    { name: 'wr-row-title', selector: '.ms-wr-title', index: 0 },
+    { name: 'wr-row-key', selector: '.ms-wr-key', index: 0 },
+    { name: 'wr-row-meta', selector: '.ms-wr-meta', index: 0 },
+    { name: 'wr-presence', selector: '.ms-wr-presence', index: 0 },
+    { name: 'wr-sessions', selector: '.ms-wr-sessions', index: 0 },
   ];
   const run = async (list, bag) => { for (const spec of list) bag[spec.name] = await measure(spec); };
   let STEP = 'boot';
@@ -223,14 +243,139 @@ async function driver() {
         });
       }
       await phase(`${theme}:status-capsule`, async () => {
+        // UI-fit 2-18 removed the bottom capsule: record that it is gone instead of measuring it.
         await ensureTab('board');
         bag['pane-bar'] = await measure({ selector: '.ms-pane-bar' });
-        bag['capsule-row'] = await measure({ selector: '.ms-capsule-row' });
-        bag['capsule-chips'] = await measure({ selector: '.ms-pane-bar .ms-capsule-chip', all: true });
       });
       await phase(`${theme}:settings-subtabs`, async () => { await ensureTab('settings'); await run(SETTINGS, bag); });
       await phase(`${theme}:workroute-subtabs`, async () => { await ensureTab('workroute'); await run(WORKROUTE, bag); });
+      // Onboarding card stages 1–4 change the fake environment, so they run once (first theme) like the shot script's last group.
+      if (theme === C.themes[0]) await phase(`${theme}:onboarding`, async () => {
+        await ensureTab('board');
+        await onboardingControl({ action: 'resetStage1' });
+        await waitAttached('[data-testid="onboarding-card"][data-stage="1"]', 15000);
+        await settle(300, 60);
+        bag['onb-card'] = await measure({ selector: '[data-testid="onboarding-card"]' });
+        bag['onb-title'] = await measure({ selector: '.ms-onb-title' });
+        bag['onb-desc'] = await measure({ selector: '.ms-onb-desc' });
+        bag['onb-seg'] = await measure({ selector: '.ms-onb-seg' });
+        bag['onb-seg-current'] = await measure({ selector: '.ms-onb-seg.is-current' });
+        bag['onb-primary'] = await measure({ selector: '[data-testid="onb-install-all-btn"]' });
+        bag['onb-btn'] = await measure({ selector: '.ms-onb-actions .ms-btn:not(.is-primary):not(.is-ghost)' });
+        bag['onb-select'] = await measure({ selector: '.ms-onb-select' });
+        bag['onb-lang-seg'] = await measure({ selector: '.ms-onb-lang-seg' });
+        bag['onb-lang-btn'] = await measure({ selector: '.ms-onb-lang-btn.is-active' });
+        await click('[data-testid="onb-install-all-btn"]');
+        await waitAttached('[data-testid="onb-post-install"]', 20000);
+        await settle(300, 60);
+        bag['onb-post-install'] = await measure({ selector: '[data-testid="onb-post-install"]' });
+        await click('[data-testid="onb-continue-btn"]');
+        await waitAttached('[data-testid="onboarding-card"][data-stage="2"]', 15000);
+        bag['onb-badge'] = await measure({ selector: '.ms-onb-badge' });
+        bag['onb-backend-card'] = await measure({ selector: '.ms-backend-card' });
+        await click('[data-testid="onb-backend-markdown"]');
+        await click('[data-testid="onb-confirm-backend-btn"]');
+        await waitAttached('[data-testid="onboarding-card"][data-stage="3"]', 15000);
+        bag['onb-init-btn'] = await measure({ selector: '[data-testid="onb-init-btn"]' });
+        await onboardingControl({ action: 'writeIssueTracker' });
+        await waitAttached('[data-testid="onboarding-card"][data-stage="4"]', 15000);
+        await settle(300, 60);
+        bag['onb-check-row'] = await measure({ selector: '.ms-onb-check-row' });
+        bag['onb-check-title'] = await measure({ selector: '.ms-onb-check-title' });
+        bag['onb-check-fix-btn'] = await measure({ selector: '[data-testid^="onb-check-fix-"]' });
+        bag['onb-hint'] = await measure({ selector: '.ms-onb-hint' });
+        await click('[data-testid="onb-dismiss-btn"]');
+        await waitAttached('[data-testid="onboarding-guide-pill"]');
+      });
       await phase(`${theme}:back-to-board`, () => ensureTab('board'));
+      // ---- UI-fit 4-A3 additions (spec 8.3 rows 14–17, 8.2 step 3) -------------------------------------------
+      await phase(`${theme}:textarea`, async () => {
+        // Two textareas exist: the New-demand prompt (`.ms-demand-textarea`, split primary) and the create-ticket
+        // form body (`.ms-textarea`, split caret → board-open-create-btn → create-ticket-form).
+        await ensureTab('board');
+        await click('[data-testid="new-demand-toggle-btn"]');
+        await waitAttached('textarea.ms-demand-textarea');
+        await settle(300, 60);
+        bag['demand-textarea'] = await measure({ selector: 'textarea.ms-demand-textarea' });
+        await click('[data-testid="new-demand-toggle-btn"]');
+        await page.waitForSelector('textarea.ms-demand-textarea', { state: 'detached', timeout: 8000 }).catch(() => {});
+        await click('[data-testid="board-open-create-btn"]');
+        await waitAttached('[data-testid="create-ticket-form"] textarea.ms-textarea');
+        await settle(300, 60);
+        bag['textarea'] = await measure({ selector: '[data-testid="create-ticket-form"] textarea.ms-textarea' });
+        bag['create-title-input'] = await measure({ selector: '[data-testid="create-title-input"]' });
+        bag['create-submit'] = await measure({ selector: '[data-testid="create-submit-btn"]' });
+        bag['create-cancel'] = await measure({ selector: '[data-testid="create-cancel-btn"]' });
+        await click('[data-testid="create-cancel-btn"]');
+        await page.waitForSelector('[data-testid="create-ticket-form"]', { state: 'detached', timeout: 8000 }).catch(() => {});
+      });
+      await phase(`${theme}:focus-ring`, async () => {
+        // Chromium shows :focus-visible on programmatic focus when the last user interaction was a key press.
+        for (const [name, selector] of [['refresh-btn', '[data-testid="refresh-btn"]'], ['tab', '.ms-tabbar .ms-tab'], ['search-input', 'input.ms-board-search-input'], ['btn-primary', '[data-testid="new-demand-toggle-btn"]'], ['ws-select', 'select.ms-ws-select'], ['seg-btn', '.ms-board-filters .ms-seg-btn'], ['chip', '.ms-board-label-chip']]) {
+          await page.keyboard.press('Shift');
+          const visible = await ev((sel) => { const el = document.querySelector(sel); if (!el) return false; el.focus(); return el.matches(':focus-visible'); }, selector);
+          // getComputedStyle() takes no pseudo-class: the element matches :focus-visible right now, so its plain computed style is the focused one.
+          bag[`focus-${name}`] = visible ? await measure({ selector }) : { notFocusVisible: true, present: await present(selector) };
+        }
+        await ev(() => document.activeElement && document.activeElement.blur());
+      });
+      await phase(`${theme}:cssom-motion`, async () => {
+        // FREEZE_CSS zeroes the computed transition durations, so W-16 (150 ms via --ms-motion, no literal
+        // durations) is read from the style sheets themselves.
+        bag['cssom-motion'] = await ev(() => {
+          const literal = []; const tokenUses = []; let visited = 0;
+          const visit = (rule) => {
+            const s = rule.style; if (!s) return;
+            visited += 1;
+            for (const p of ['transition', 'transition-duration', 'animation', 'animation-duration']) {
+              const v = s.getPropertyValue(p); if (!v) continue;
+              const entry = { selector: String(rule.selectorText || '').slice(0, 120), prop: p, value: v.slice(0, 140) };
+              if (/var\(--ms-motion\)/.test(v)) tokenUses.push(entry); else literal.push(entry);
+            }
+          };
+          const walk = (list) => { for (const rule of list) { if (rule.cssRules && !rule.style) walk(rule.cssRules); else visit(rule); } };
+          for (const sheet of document.styleSheets) { let list; try { list = sheet.cssRules; } catch { continue; } walk(list); }
+          const cs = getComputedStyle(document.documentElement);
+          const motion = cs.getPropertyValue('--ms-motion').trim();
+          // The harness's own FREEZE_CSS rule (`*, ::before, ::after`) and zero / auto values are not plugin motion.
+          const timed = (e) => !/^(0s|none|auto)(\s*,\s*(0s|none|auto))*$/.test(e.value.trim().replace(/^all\s+/, '')) && e.selector !== '*, ::before, ::after';
+          const literalTransitions = literal.filter((e) => timed(e) && e.prop.startsWith('transition'));
+          const literalAnimations = literal.filter((e) => timed(e) && e.prop.startsWith('animation'));
+          return { visited, motion, tokenUses: tokenUses.length, literalTransitions, literalAnimations };
+        });
+      });
+      await phase(`${theme}:host-vars`, async () => {
+        bag['host-vars'] = await ev(() => {
+          const cs = getComputedStyle(document.documentElement);
+          const out = { theme: document.documentElement.getAttribute('data-theme') };
+          for (const name of ['--orca-background', '--orca-foreground', '--orca-card', '--orca-popover', '--orca-primary', '--orca-secondary', '--orca-muted', '--orca-muted-foreground', '--orca-accent', '--orca-border', '--orca-input', '--orca-ring', '--orca-radius', '--orca-font-sans', '--ms-bg', '--ms-surface', '--ring', '--ms-ring']) out[name] = cs.getPropertyValue(name).trim();
+          const main = document.querySelector('.ms-main');
+          out.mainBackground = main ? getComputedStyle(main).backgroundColor : null;
+          out.bodyBackground = getComputedStyle(document.body).backgroundColor;
+          return out;
+        });
+      });
+      await phase(`${theme}:callout`, async () => {
+        // The list's error state is a danger Callout (board/index.tsx → .ms-board-inline-alert, role=alert).
+        await gate({ action: 'fail', route: 'deck.snapshot.read', times: 'always' });
+        await page.reload({ timeout: 30000 });
+        await page.waitForFunction(() => window.__MSD_BOOTED__ === true && Boolean(document.querySelector('.ms-shell-root')), undefined, { timeout: 30000 });
+        await setTheme(theme);
+        await ensureTab('board');
+        await waitAttached('.ms-board-inline-alert[role="alert"]', 15000);
+        await settle(300, 60);
+        bag['callout'] = await measure({ selector: '.ms-board-inline-alert' });
+        bag['callout-icon'] = await measure({ selector: '.ms-board-inline-alert .ms-callout-icon' });
+        bag['callout-title'] = await measure({ selector: '.ms-board-inline-alert .ms-callout-title' });
+        bag['callout-text'] = await measure({ selector: '.ms-board-inline-alert .ms-callout-text' });
+        bag['callout-action'] = await measure({ selector: '.ms-board-inline-alert .ms-callout-action', index: 0 });
+        await gate({ action: 'clear' });
+        await page.reload({ timeout: 30000 });
+        await page.waitForFunction(() => window.__MSD_BOOTED__ === true && Boolean(document.querySelector('.ms-shell-root')), undefined, { timeout: 30000 });
+        await setTheme(theme);
+        await ensureTab('board');
+        await dismissToasts();
+      });
     }
     await phase('icon-audit', async () => {
       out.iconAudit = await ev(() => Array.from(document.querySelectorAll('.ms-topbar svg, .ms-topbar .ms-ico, .ms-tabbar svg')).map((s) => ({ cls: s.getAttribute('class'), viewBox: s.getAttribute('viewBox'), stroke: s.getAttribute('stroke-width'), w: s.getBoundingClientRect().width })));

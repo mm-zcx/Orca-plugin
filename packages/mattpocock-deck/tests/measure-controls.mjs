@@ -47,6 +47,8 @@ async function driver() {
     await settle(300, 60);
   };
   const noticeControl = async (payload) => fetch(`${C.baseUrl}/__harness/notice`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
+  // UI-fit 4-A3: the gateway gate (fail / clear a named RPC route) stages the real error paths for the Callout probe.
+  const gate = async (payload) => fetch(`${C.baseUrl}/__harness/gate`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
   const onboardingControl = async (payload) => fetch(`${C.baseUrl}/__harness/onboarding`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
   const dismissToasts = async () => {
     for (let i = 0; i < 6; i += 1) {
@@ -286,6 +288,94 @@ async function driver() {
         await waitAttached('[data-testid="onboarding-guide-pill"]');
       });
       await phase(`${theme}:back-to-board`, () => ensureTab('board'));
+      // ---- UI-fit 4-A3 additions (spec 8.3 rows 14–17, 8.2 step 3) -------------------------------------------
+      await phase(`${theme}:textarea`, async () => {
+        // Two textareas exist: the New-demand prompt (`.ms-demand-textarea`, split primary) and the create-ticket
+        // form body (`.ms-textarea`, split caret → board-open-create-btn → create-ticket-form).
+        await ensureTab('board');
+        await click('[data-testid="new-demand-toggle-btn"]');
+        await waitAttached('textarea.ms-demand-textarea');
+        await settle(300, 60);
+        bag['demand-textarea'] = await measure({ selector: 'textarea.ms-demand-textarea' });
+        await click('[data-testid="new-demand-toggle-btn"]');
+        await page.waitForSelector('textarea.ms-demand-textarea', { state: 'detached', timeout: 8000 }).catch(() => {});
+        await click('[data-testid="board-open-create-btn"]');
+        await waitAttached('[data-testid="create-ticket-form"] textarea.ms-textarea');
+        await settle(300, 60);
+        bag['textarea'] = await measure({ selector: '[data-testid="create-ticket-form"] textarea.ms-textarea' });
+        bag['create-title-input'] = await measure({ selector: '[data-testid="create-title-input"]' });
+        bag['create-submit'] = await measure({ selector: '[data-testid="create-submit-btn"]' });
+        bag['create-cancel'] = await measure({ selector: '[data-testid="create-cancel-btn"]' });
+        await click('[data-testid="create-cancel-btn"]');
+        await page.waitForSelector('[data-testid="create-ticket-form"]', { state: 'detached', timeout: 8000 }).catch(() => {});
+      });
+      await phase(`${theme}:focus-ring`, async () => {
+        // Chromium shows :focus-visible on programmatic focus when the last user interaction was a key press.
+        for (const [name, selector] of [['refresh-btn', '[data-testid="refresh-btn"]'], ['tab', '.ms-tabbar .ms-tab'], ['search-input', 'input.ms-board-search-input'], ['btn-primary', '[data-testid="new-demand-toggle-btn"]'], ['ws-select', 'select.ms-ws-select'], ['seg-btn', '.ms-board-filters .ms-seg-btn'], ['chip', '.ms-board-label-chip']]) {
+          await page.keyboard.press('Shift');
+          const visible = await ev((sel) => { const el = document.querySelector(sel); if (!el) return false; el.focus(); return el.matches(':focus-visible'); }, selector);
+          // getComputedStyle() takes no pseudo-class: the element matches :focus-visible right now, so its plain computed style is the focused one.
+          bag[`focus-${name}`] = visible ? await measure({ selector }) : { notFocusVisible: true, present: await present(selector) };
+        }
+        await ev(() => document.activeElement && document.activeElement.blur());
+      });
+      await phase(`${theme}:cssom-motion`, async () => {
+        // FREEZE_CSS zeroes the computed transition durations, so W-16 (150 ms via --ms-motion, no literal
+        // durations) is read from the style sheets themselves.
+        bag['cssom-motion'] = await ev(() => {
+          const literal = []; const tokenUses = []; let visited = 0;
+          const visit = (rule) => {
+            const s = rule.style; if (!s) return;
+            visited += 1;
+            for (const p of ['transition', 'transition-duration', 'animation', 'animation-duration']) {
+              const v = s.getPropertyValue(p); if (!v) continue;
+              const entry = { selector: String(rule.selectorText || '').slice(0, 120), prop: p, value: v.slice(0, 140) };
+              if (/var\(--ms-motion\)/.test(v)) tokenUses.push(entry); else literal.push(entry);
+            }
+          };
+          const walk = (list) => { for (const rule of list) { if (rule.cssRules && !rule.style) walk(rule.cssRules); else visit(rule); } };
+          for (const sheet of document.styleSheets) { let list; try { list = sheet.cssRules; } catch { continue; } walk(list); }
+          const cs = getComputedStyle(document.documentElement);
+          const motion = cs.getPropertyValue('--ms-motion').trim();
+          // The harness's own FREEZE_CSS rule (`*, ::before, ::after`) and zero / auto values are not plugin motion.
+          const timed = (e) => !/^(0s|none|auto)(\s*,\s*(0s|none|auto))*$/.test(e.value.trim().replace(/^all\s+/, '')) && e.selector !== '*, ::before, ::after';
+          const literalTransitions = literal.filter((e) => timed(e) && e.prop.startsWith('transition'));
+          const literalAnimations = literal.filter((e) => timed(e) && e.prop.startsWith('animation'));
+          return { visited, motion, tokenUses: tokenUses.length, literalTransitions, literalAnimations };
+        });
+      });
+      await phase(`${theme}:host-vars`, async () => {
+        bag['host-vars'] = await ev(() => {
+          const cs = getComputedStyle(document.documentElement);
+          const out = { theme: document.documentElement.getAttribute('data-theme') };
+          for (const name of ['--orca-background', '--orca-foreground', '--orca-card', '--orca-popover', '--orca-primary', '--orca-secondary', '--orca-muted', '--orca-muted-foreground', '--orca-accent', '--orca-border', '--orca-input', '--orca-ring', '--orca-radius', '--orca-font-sans', '--ms-bg', '--ms-surface', '--ring', '--ms-ring']) out[name] = cs.getPropertyValue(name).trim();
+          const main = document.querySelector('.ms-main');
+          out.mainBackground = main ? getComputedStyle(main).backgroundColor : null;
+          out.bodyBackground = getComputedStyle(document.body).backgroundColor;
+          return out;
+        });
+      });
+      await phase(`${theme}:callout`, async () => {
+        // The list's error state is a danger Callout (board/index.tsx → .ms-board-inline-alert, role=alert).
+        await gate({ action: 'fail', route: 'deck.snapshot.read', times: 'always' });
+        await page.reload({ timeout: 30000 });
+        await page.waitForFunction(() => window.__MSD_BOOTED__ === true && Boolean(document.querySelector('.ms-shell-root')), undefined, { timeout: 30000 });
+        await setTheme(theme);
+        await ensureTab('board');
+        await waitAttached('.ms-board-inline-alert[role="alert"]', 15000);
+        await settle(300, 60);
+        bag['callout'] = await measure({ selector: '.ms-board-inline-alert' });
+        bag['callout-icon'] = await measure({ selector: '.ms-board-inline-alert .ms-callout-icon' });
+        bag['callout-title'] = await measure({ selector: '.ms-board-inline-alert .ms-callout-title' });
+        bag['callout-text'] = await measure({ selector: '.ms-board-inline-alert .ms-callout-text' });
+        bag['callout-action'] = await measure({ selector: '.ms-board-inline-alert .ms-callout-action', index: 0 });
+        await gate({ action: 'clear' });
+        await page.reload({ timeout: 30000 });
+        await page.waitForFunction(() => window.__MSD_BOOTED__ === true && Boolean(document.querySelector('.ms-shell-root')), undefined, { timeout: 30000 });
+        await setTheme(theme);
+        await ensureTab('board');
+        await dismissToasts();
+      });
     }
     await phase('icon-audit', async () => {
       out.iconAudit = await ev(() => Array.from(document.querySelectorAll('.ms-topbar svg, .ms-topbar .ms-ico, .ms-tabbar svg')).map((s) => ({ cls: s.getAttribute('class'), viewBox: s.getAttribute('viewBox'), stroke: s.getAttribute('stroke-width'), w: s.getBoundingClientRect().width })));
