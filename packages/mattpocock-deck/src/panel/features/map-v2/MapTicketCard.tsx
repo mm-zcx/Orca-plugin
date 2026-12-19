@@ -168,6 +168,7 @@ export function MapTicketCard({
       {card.blockedBy && (
         <Callout
           tone="warning"
+          variant="bar"
           icon={null}
           className="ms-map-blocked-seal"
           testId={`map-v2-card-blocked-${rowKey}`}
@@ -186,7 +187,7 @@ export function MapTicketCard({
 
       {card.blocksChip && (
         <div
-          className="ms-pixel-chip ms-map-blocks-chip"
+          className="ms-map-blocks-chip"
           data-testid={`map-v2-card-blocks-${rowKey}`}
         >
           <span>{tr('card.blockerIs')}</span>

@@ -995,6 +995,16 @@ body {
   padding-block: calc(var(--ms-space-6) / 2);
 }
 
+/* 变体 bar（3-21e / 3-22k / 3-22o）：无外框、无底色，左侧 2 px 语气色条，内边距 2px 0 2px 8px；文字仍是 12 px 且允许换行。
+   写在 .is-compact 之后：同一特异度，bar 自带的内边距生效。 */
+.ms-callout.is-bar {
+  padding: 2px 0 2px var(--ms-space-8);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: inset 2px 0 0 var(--ms-callout-tone);
+}
+
 .ms-callout-icon {
   display: inline-flex;
   flex: 0 0 16px;

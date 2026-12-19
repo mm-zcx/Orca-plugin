@@ -655,7 +655,7 @@ export function WorkRouteView({
         >
           <Callout
             tone="warning"
-            compact
+            variant="bar"
             testId="workroute-live-unavailable"
             title={t('wr.liveUnavailableTitle', '实时会话状态暂不可用', 'Live session status unavailable')}
           >

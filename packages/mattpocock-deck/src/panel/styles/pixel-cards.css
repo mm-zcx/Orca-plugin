@@ -103,7 +103,8 @@
 .ms-badge-dot.is-closed { background: var(--orca-muted-foreground); }
 .ms-badge-dot.is-bug { background: var(--orca-destructive); }
 .ms-badge-dot.is-pending { background: var(--ms-warning-accent); }
-+
+.ms-badge-dot.is-info { background: var(--ms-info); }
+
 /* 2-14b：标签 chip——胶囊、2px 8px、无衬线 12/500、透明边、--orca-secondary 底；选中 = 宿主底 + 1px 边 */
 .ms-pixel-chip {
   display: inline-flex;
@@ -132,15 +133,12 @@
   color: var(--ms-muted-fg);
 }
 
-/* 任务板直跳卡片墙按钮语义强调（完全走双模四元令牌，零裸色值） */
-.ms-btn.is-map-v2 {
-  border-color: var(--ms-map-border);
-  background: var(--ms-map-bg);
-  color: var(--ms-map-fg);
-}
-
+/* 任务板直跳「卡片墙」按钮：中性描边，与次按钮（.ms-btn.is-outline）同形；
+   类型色只留在票卡的 6 px 圆点上，类名保留作语义钩子 */
+.ms-btn.is-map-v2,
 .ms-btn.is-spec-v2 {
-  border-color: var(--ms-spec-border);
-  background: var(--ms-spec-bg);
-  color: var(--ms-spec-fg);
+  border-color: var(--orca-border);
+  background: var(--orca-background);
+  color: var(--orca-foreground);
+  box-shadow: var(--ms-shadow-xs);
 }

@@ -169,7 +169,7 @@ export function MapProfileHeader({
       {/* 合并 5 枚统计胶囊与紧凑进度条 */}
       <div className="ms-map-metrics-block">
         <div className="ms-map-counts" data-testid="map-v2-counts">
-          <span className="ms-pixel-badge ms-map-count" data-testid="map-v2-count-total">
+          <span className="ms-pixel-badge ms-map-count ms-map-count-total" data-testid="map-v2-count-total">
             {locale === 'zh' ? `总计 ${counts.total}` : `Total ${counts.total}`}
           </span>
           <span className="ms-pixel-badge ms-map-count" data-testid="map-v2-count-ready">

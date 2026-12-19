@@ -60,7 +60,9 @@ export function MapContainerSelector({
             aria-pressed={archiveMode === 'active'}
             onClick={() => onChangeArchiveMode('active')}
           >
-            {locale === 'zh' ? `进行中 (${activeCount})` : `In Progress (${activeCount})`}
+            {/* W-20c：计数走 .ms-tab-count 中性小徽章，不带括号（同列表页分段） */}
+            {locale === 'zh' ? '进行中' : 'In Progress'}
+            <span className="ms-tab-count">{activeCount}</span>
           </button>
           <button
             type="button"
@@ -69,7 +71,8 @@ export function MapContainerSelector({
             aria-pressed={archiveMode === 'archived'}
             onClick={() => onChangeArchiveMode('archived')}
           >
-            {locale === 'zh' ? `已完成归档 (${archivedCount})` : `Archived (${archivedCount})`}
+            {locale === 'zh' ? '已完成归档' : 'Archived'}
+            <span className="ms-tab-count">{archivedCount}</span>
           </button>
         </div>
 

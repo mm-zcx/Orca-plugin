@@ -218,15 +218,25 @@
 .ms-map-counts,
 .ms-map-feed-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--ms-space-4);
+}
+
+.ms-map-feed-bar {
+  flex-wrap: wrap;
+}
+
+/* 3-21d：五枚统计一行放下（320 也不换行）：nowrap、gap 4、徽章内边距 0 6px */
+.ms-map-counts {
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 /* 3-21d：五枚统计 → Badge（22、12/500、pill、--orca-secondary 底、无边框、sans）；可接/被阻塞只留圆点 */
 .ms-map-counts .ms-pixel-badge {
   height: 22px;
-  padding: 0 var(--ms-space-8);
+  padding: 0 var(--ms-space-6);
+  flex-shrink: 0;
   border: 0;
   border-radius: var(--ms-radius-pill);
   background: var(--orca-secondary);
@@ -235,6 +245,17 @@
   font-size: var(--ms-text-xs);
   font-weight: 500;
   gap: var(--ms-space-4);
+}
+
+/* 320：五枚都改纯文字（12/500、muted，圆点保留颜色）。
+   实测 320 下卡片内宽 286 px：只把「总计」改纯文字时四枚胶囊仍宽出约 30 px（「已关闭 0」被裁），
+   所以整行都去掉胶囊底；380 及以上保持胶囊 */
+@container ms-shell (max-width: 359px) {
+  .ms-map-counts .ms-pixel-badge {
+    padding: 0;
+    background: transparent;
+    color: var(--orca-muted-foreground);
+  }
 }
 
 .ms-map-progress-track {
@@ -394,25 +415,31 @@
   max-width: 100%;
 }
 
+/* 「挡住它的是 #N 标题」改次要纯文字（12 px、muted、无描边无底），不再是 chip */
 .ms-map-blocks-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--ms-space-4);
   width: 100%;
   min-width: 0;
   overflow: hidden;
   justify-content: flex-start;
   text-align: left;
+  font-size: var(--ms-text-xs);
+  line-height: 16px;
+  color: var(--orca-muted-foreground);
 }
 
-/* 3-21e：被阻塞标记 → Callout warning 变体：无外框、左侧 2 px --ms-warning-accent 竖条、12 px、允许两行；
-   整段文字仍是钮（点一下定位阻塞票），不再截断 */
+/* W-20c：归档分段的计数走 .ms-tab-count 中性小徽章，标签与计数之间留 4 */
+.ms-map-archive-tabs .ms-seg-btn {
+  gap: var(--ms-space-4);
+}
+
+/* 3-21e：被阻塞标记走共享 Callout 的 variant="bar"（无外框、左侧 2 px 语气条、12 px、允许换行）；
+   本页只补宽度——整段文字仍是钮（点一下定位阻塞票），不再截断 */
 .ms-map-blocked-seal.ms-callout {
   width: 100%;
   min-width: 0;
-  border: 0;
-  border-left: 2px solid var(--ms-warning-accent);
-  border-radius: 0 var(--ms-radius-sm) var(--ms-radius-sm) 0;
-  background: transparent;
-  padding: var(--ms-space-4) var(--ms-space-8);
-  font-size: var(--ms-text-xs);
 }
 
 .ms-map-blocked-seal .ms-callout-body {

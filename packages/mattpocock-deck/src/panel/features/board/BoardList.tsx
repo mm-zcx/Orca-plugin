@@ -156,7 +156,9 @@ export function BoardList({
                 {item.effortId && (
                   <span className="ms-pixel-chip">{item.effortId}</span>
                 )}
-                <span className={`ms-pixel-badge ${item.state === 'open' ? 'is-ready' : 'is-muted-state'}`}>
+                {/* 2-14c / 3-20e：状态徽章中性（secondary 底、无边），语义只在 6 px 点：在办 --ms-info */}
+                <span className={`ms-pixel-badge ${item.state === 'open' ? 'is-open' : 'is-muted-state'}`}>
+                  {item.state === 'open' && <span className="ms-badge-dot is-info" aria-hidden="true" />}
                   {item.state === 'closed' ? tr('card.closedSeal') : tr('card.openState')}
                 </span>
               </div>

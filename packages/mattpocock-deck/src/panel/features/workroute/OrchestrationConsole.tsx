@@ -425,7 +425,7 @@ export function OrchestrationConsole({
         <div className="ms-wr-banner-host" title={snapshot.detail || undefined}>
           <Callout
             tone="warning"
-            compact
+            variant="bar"
             testId="orch-unavailable"
             title={tk('orch.unavailableTitle', '编排服务不可用', 'Orchestration service unavailable')}
           >

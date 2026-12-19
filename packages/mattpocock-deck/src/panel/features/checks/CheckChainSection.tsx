@@ -31,6 +31,13 @@ function toneChipClass(tone: CheckStepTone): string {
   return 'is-triage'
 }
 
+/** 3-24f：状态 chip 中性，语义只落在 6 px 圆点（通过绿 / 失败红 / 待定橙）。 */
+function toneDotClass(tone: CheckStepTone): string {
+  if (tone === 'pass') return 'is-ready'
+  if (tone === 'fail') return 'is-bug'
+  return 'is-pending'
+}
+
 function toneStatusLabel(tone: CheckStepTone, tr: TranslateFn, locale: LocaleCode): string {
   if (tone === 'pass') return trSafe(tr, locale, 'env.ready', '通过', 'Pass')
   if (tone === 'fail') return trSafe(tr, locale, 'env.missing', '异常', 'Fail')
@@ -89,6 +96,7 @@ export function CheckChainSection({
           <span>{step.title}</span>
         </span>
         <span className={`ms-pixel-chip ${toneChipClass(step.tone)}`}>
+          <span className={`ms-badge-dot ${toneDotClass(step.tone)}`} aria-hidden="true" />
           {toneStatusLabel(step.tone, tr, locale)}
         </span>
       </div>
