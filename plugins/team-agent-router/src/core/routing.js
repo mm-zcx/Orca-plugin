@@ -17,6 +17,7 @@ export const ORCA_AGENT_OPTIONS = Object.freeze([
   { value: 'codex', label: 'Codex' },
   { value: 'dsh', label: 'DeepSeek Harness' },
   { value: 'gemini', label: 'Gemini CLI' },
+  { value: 'antigravity', label: 'Antigravity' },
   { value: 'opencode', label: 'OpenCode' },
   { value: 'pi', label: 'Pi Agent' },
   { value: 'cursor', label: 'Cursor' },
@@ -27,6 +28,8 @@ export const ORCA_AGENT_OPTIONS = Object.freeze([
 ]);
 
 export const WORKTREE_MODES = Object.freeze(['current', 'new-child']);
+export const WORKSPACE_ISOLATION_MODES = WORKTREE_MODES;
+export const PI_MODEL_FORMAT_RE = /^[^/\s]+\/[^/\s]+$/;
 
 export const DEFAULT_TRACK_PROFILES = Object.freeze({
   deep: Object.freeze({ agent: 'claude', model: 'auto', effort: 'high', worktreeMode: 'current' }),
@@ -280,13 +283,339 @@ function findCatalogAgent(agentCatalog, agentId) {
   return agentCatalog.agents.find((a) => a.id === agentId) || null;
 }
 
+function findCatalogModel(catAgent, modelId) {
+  if (!catAgent || !Array.isArray(catAgent.models) || !isNonEmptyString(modelId)) return null;
+  return catAgent.models.find((m) => m.id === modelId || m.resolvedModel === modelId) || null;
+}
+
+function highestEffort(candidates) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  return [...candidates].sort((a, b) => effortRank(b) - effortRank(a))[0];
+}
+
+/**
+ * Evaluate Orca 1.4.314 Surface & Agent fidelity constraints (ADR-0004 Q3=B) without silent drops.
+ * Every adjustment, step-down, or strip produces a structured record in `fidelityAdjustments[]`.
+ *
+ * @param {{
+ *   agent: string,
+ *   model?: string,
+ *   effort?: string,
+ *   workspaceIsolation?: 'current' | 'new-child',
+ *   executionPath?: 'worker-start' | 'quick-dispatch',
+ *   agentCatalog?: object | null,
+ *   taskId?: string | null,
+ * }} options
+ */
+export function evaluateRouteFidelity({
+  agent,
+  model = 'auto',
+  effort = 'auto',
+  workspaceIsolation = 'current',
+  executionPath = 'worker-start',
+  agentCatalog = null,
+  taskId = null,
+} = {}) {
+  const pathMode = executionPath === 'quick-dispatch' ? 'quick-dispatch' : 'worker-start';
+  const normalizedAgent = normalizeOrcaAgent(agent) || 'claude';
+  const isolation = normalizeWorktreeMode(workspaceIsolation) || 'current';
+  const catAgent = findCatalogAgent(agentCatalog, normalizedAgent);
+
+  let resolvedModel = normalizeModelId(model);
+  let resolvedEffort = isNonEmptyString(effort) && effort.trim().toLowerCase() !== 'auto'
+    ? effort.trim()
+    : 'auto';
+  let effortSurface = null;
+  let recommendedSurface = null;
+  let effortAdjusted = false;
+  let availabilityWarning = null;
+  const fidelityAdjustments = [];
+
+  const pushAdjustment = (field, requested, effective, reason, actionHint) => {
+    fidelityAdjustments.push({
+      ...(taskId ? { taskId } : {}),
+      field,
+      requested,
+      effective,
+      reason,
+      actionHint,
+    });
+  };
+
+  if (catAgent && !catAgent.available) {
+    availabilityWarning = `Agent "${normalizedAgent}" 当前不可用（${catAgent.unavailableReason || 'unavailable'}），请在 Orca 登录或切换到已就绪 Agent。`;
+  }
+
+  // 1. Agent does not support --model at all
+  if (catAgent && catAgent.available && !catAgent.supportsModel) {
+    if (resolvedModel !== 'auto') {
+      pushAdjustment(
+        'model',
+        resolvedModel,
+        'auto',
+        'agent_no_model_support',
+        `Agent "${normalizedAgent}" 不支持 --model 参数，已省略模型参数。`,
+      );
+      resolvedModel = 'auto';
+    }
+    if (resolvedEffort !== 'auto') {
+      pushAdjustment(
+        'effort',
+        resolvedEffort,
+        'auto',
+        'agent_no_model_support',
+        `Agent "${normalizedAgent}" 不支持 --model/--effort 参数，已省略 effort 参数。`,
+      );
+      resolvedEffort = 'auto';
+      effortAdjusted = true;
+    }
+  }
+
+  // 2. dsh Chat-only constraint (Q3=B):
+  //    - worker-start has no --surface -> proactively strip BOTH --model and --effort
+  //    - quick-dispatch -> full fidelity with automatic --surface chat
+  if (normalizedAgent === 'dsh') {
+    if (pathMode === 'worker-start') {
+      if (resolvedModel !== 'auto') {
+        pushAdjustment(
+          'model',
+          resolvedModel,
+          'auto',
+          'dsh_model_effort_chat_only_stripped_on_worker_start',
+          'dsh 仅在 Chat 模式支持 --model/--effort，worker-start 无 --surface 参数已主动剥离；如需指定 dsh 模型请使用本机面板 Quick Dispatch（自动 --surface chat），或确认 Orca Settings 中 dsh 为 Chat 后手动传参。',
+        );
+        resolvedModel = 'auto';
+      }
+      if (resolvedEffort !== 'auto') {
+        pushAdjustment(
+          'effort',
+          resolvedEffort,
+          'auto',
+          'dsh_model_effort_chat_only_stripped_on_worker_start',
+          'dsh 仅在 Chat 模式支持 --model/--effort，worker-start 无 --surface 参数已主动剥离；如需指定 effort 请使用本机面板 Quick Dispatch（自动 --surface chat）。',
+        );
+        resolvedEffort = 'auto';
+        effortAdjusted = true;
+      }
+    } else if (resolvedModel !== 'auto' || resolvedEffort !== 'auto') {
+      recommendedSurface = 'chat';
+      if (resolvedEffort !== 'auto') effortSurface = 'chat';
+    }
+  }
+
+  // 3. opencode constraints (both paths):
+  //    - new-child forbids --model (and therefore --effort)
+  //    - #variant model forbids --effort
+  if (normalizedAgent === 'opencode') {
+    if (isolation === 'new-child') {
+      if (resolvedModel !== 'auto') {
+        pushAdjustment(
+          'model',
+          resolvedModel,
+          'auto',
+          'opencode_model_forbidden_on_new_worktree',
+          'opencode 在 new-child / new-top-level 工作树下禁止指定 --model，已剥离模型参数。',
+        );
+        resolvedModel = 'auto';
+      }
+      if (resolvedEffort !== 'auto') {
+        pushAdjustment(
+          'effort',
+          resolvedEffort,
+          'auto',
+          'opencode_model_forbidden_on_new_worktree',
+          'opencode 在 new-child 工作树下无法携带 --model，连带剥离 --effort。',
+        );
+        resolvedEffort = 'auto';
+        effortAdjusted = true;
+      }
+    } else if (resolvedModel !== 'auto' && resolvedModel.includes('#') && resolvedEffort !== 'auto') {
+      pushAdjustment(
+        'effort',
+        resolvedEffort,
+        'auto',
+        'opencode_effort_incompatible_with_variant',
+        `opencode 模型 "${resolvedModel}" 已包含 #variant，不能同时传 --effort，已省略 --effort。`,
+      );
+      resolvedEffort = 'auto';
+      effortAdjusted = true;
+    }
+  }
+
+  // 4. pi requires provider/id format and valid catalog entry (when probed)
+  if (normalizedAgent === 'pi' && resolvedModel !== 'auto') {
+    const validFormat = PI_MODEL_FORMAT_RE.test(resolvedModel);
+    const catalogHasModels = Boolean(catAgent && Array.isArray(catAgent.models) && catAgent.models.length > 0);
+    const inCatalog = !catalogHasModels || Boolean(findCatalogModel(catAgent, resolvedModel));
+    if (!validFormat || !inCatalog) {
+      const requestedModel = resolvedModel;
+      pushAdjustment(
+        'model',
+        requestedModel,
+        'auto',
+        'invalid_model_format',
+        `pi 要求 provider/id 格式且存在于实时探针目录（收到 "${requestedModel}"），已剥离非法模型参数。`,
+      );
+      resolvedModel = 'auto';
+      if (resolvedEffort !== 'auto') {
+        pushAdjustment(
+          'effort',
+          resolvedEffort,
+          'auto',
+          'invalid_model_format',
+          '因 pi 模型参数被剥离且 --effort 依赖 --model，已连带省略 --effort。',
+        );
+        resolvedEffort = 'auto';
+        effortAdjusted = true;
+      }
+    }
+  }
+
+  // 5. Universal Orca rule: --effort strictly requires --model
+  if (resolvedEffort !== 'auto' && resolvedModel === 'auto') {
+    const defModel = catAgent?.available && catAgent?.supportsModel !== false && Array.isArray(catAgent.models)
+      ? (catAgent.models.find((m) => m.isDefault) || catAgent.models[0] || null)
+      : null;
+    if (defModel) {
+      resolvedModel = defModel.id;
+      pushAdjustment(
+        'model',
+        'auto',
+        resolvedModel,
+        'default_model_filled_for_effort',
+        `Orca 规则要求 --effort 必配 --model，已自动补齐 ${normalizedAgent} 探针默认模型 "${resolvedModel}"。`,
+      );
+    } else if (catAgent && catAgent.available) {
+      pushAdjustment(
+        'effort',
+        resolvedEffort,
+        'auto',
+        'effort_requires_model',
+        `Orca 规则要求 --effort 必配 --model，当前无可用默认模型，已省略 --effort。`,
+      );
+      resolvedEffort = 'auto';
+      effortAdjusted = true;
+    }
+  }
+
+  // 6. Model-level effort validation (antigravity effortsKnown: false, Claude chatEfforts, unsupported efforts)
+  if (resolvedModel !== 'auto' && resolvedEffort !== 'auto') {
+    const modelInfo = findCatalogModel(catAgent, resolvedModel);
+    if (modelInfo) {
+      const { efforts, chatEfforts } = supportedEfforts(modelInfo);
+      if (modelInfo.effortsKnown === false || (normalizedAgent === 'antigravity' && efforts.length === 0 && chatEfforts.length === 0)) {
+        pushAdjustment(
+          'effort',
+          resolvedEffort,
+          'auto',
+          'model_efforts_unknown',
+          `模型 "${resolvedModel}" 未声明已知 effort 档位（effortsKnown: false），已省略 --effort 避免盲猜。`,
+        );
+        resolvedEffort = 'auto';
+        effortSurface = null;
+        effortAdjusted = true;
+      } else {
+        const matched = matchSupportedEffort(resolvedEffort, modelInfo);
+        if (matched) {
+          if (matched.surface === 'chat') {
+            if (pathMode === 'worker-start') {
+              const downgraded = highestEffort(efforts) || 'auto';
+              pushAdjustment(
+                'effort',
+                resolvedEffort,
+                downgraded,
+                'chat_only_effort_downgraded_on_worker_start',
+                `effort "${resolvedEffort}" 仅支持 Chat Surface（chatEfforts），worker-start 无 --surface 参数已确定性降档为跨面最高档位 "${downgraded}"；如需完整保留请使用本机面板 Quick Dispatch（自动 --surface chat）。`,
+              );
+              resolvedEffort = downgraded;
+              effortSurface = downgraded !== 'auto' ? 'terminal' : null;
+              effortAdjusted = true;
+            } else {
+              resolvedEffort = matched.value;
+              effortSurface = 'chat';
+              recommendedSurface = 'chat';
+            }
+          } else {
+            resolvedEffort = matched.value;
+            effortSurface = matched.surface;
+          }
+        } else if (efforts.length + chatEfforts.length > 0) {
+          const requestedEff = resolvedEffort;
+          const wantsOff = requestedEff.toLowerCase() === 'off';
+          const pool = pathMode === 'worker-start' ? efforts : [...efforts, ...chatEfforts];
+          const defaultAllowed = modelInfo.defaultEffort
+            && pool.some((e) => e.toLowerCase() === modelInfo.defaultEffort.toLowerCase())
+            ? modelInfo.defaultEffort
+            : null;
+          resolvedEffort = defaultAllowed
+            || (!wantsOff ? closestEffort(requestedEff, pool, { skipOff: true }) : null)
+            || pool[0]
+            || 'auto';
+          if (resolvedEffort !== 'auto') {
+            effortSurface = matchSupportedEffort(resolvedEffort, modelInfo)?.surface || null;
+            if (effortSurface === 'chat' && pathMode === 'quick-dispatch') {
+              recommendedSurface = 'chat';
+            }
+          } else {
+            effortSurface = null;
+          }
+          effortAdjusted = true;
+          pushAdjustment(
+            'effort',
+            requestedEff,
+            resolvedEffort,
+            'unsupported_effort_adjusted',
+            `模型 "${resolvedModel}" 不支持 effort "${requestedEff}"，已调整为 "${resolvedEffort}"。`,
+          );
+        }
+      }
+    } else if (resolvedEffort.toLowerCase() === 'ultracode') {
+      // Even without a live catalog model entry, ultracode is known chat-only
+      if (pathMode === 'worker-start') {
+        pushAdjustment(
+          'effort',
+          resolvedEffort,
+          'max',
+          'chat_only_effort_downgraded_on_worker_start',
+          'ultracode 仅支持 Chat Surface，worker-start 路径已确定性降档为 max。',
+        );
+        resolvedEffort = 'max';
+        effortSurface = 'terminal';
+        effortAdjusted = true;
+      } else {
+        effortSurface = 'chat';
+        recommendedSurface = 'chat';
+      }
+    }
+  }
+
+  const effectiveCliModel = resolvedModel !== 'auto' ? resolvedModel : null;
+  const effectiveCliEffort = effectiveCliModel && resolvedEffort !== 'auto' ? resolvedEffort : null;
+
+  return {
+    agent: normalizedAgent,
+    model: resolvedModel,
+    effort: resolvedEffort,
+    effectiveCliModel,
+    effectiveCliEffort,
+    effortSurface,
+    recommendedSurface,
+    effortAdjusted,
+    availabilityWarning,
+    fidelityAdjustments,
+  };
+}
+
 export function resolveOrcaRoute({
   member = null,
   track = null,
   agentOverride = null,
   modelOverride = null,
   effortOverride = null,
+  workspaceIsolationOverride = null,
   worktreeModeOverride = null,
+  executionPath = 'worker-start',
+  taskId = null,
   config = {},
   agentCatalog = null,
 } = {}) {
@@ -336,84 +665,49 @@ export function resolveOrcaRoute({
     : (isNonEmptyString(overrideObj?.model) && overrideObj.model !== 'auto'
         ? overrideObj.model.trim()
         : (isNonEmptyString(trackRow.model) ? trackRow.model.trim() : trackDefault.model));
-  let resolvedModel = normalizeModelId(rawModel);
+  const requestedModel = normalizeModelId(rawModel);
 
   const rawEffort = (isNonEmptyString(effortOverride) && effortOverride !== 'auto')
     ? effortOverride.trim()
     : (isNonEmptyString(overrideObj?.effort) && overrideObj.effort !== 'auto'
         ? overrideObj.effort.trim()
         : (isNonEmptyString(trackRow.effort) ? trackRow.effort.trim() : trackDefault.effort));
-  const requestedEffort = normalizeEffort(rawEffort) !== 'auto' ? rawEffort.trim() : null;
-  let resolvedEffort = requestedEffort || 'auto';
-  let effortSurface = null;
-  let effortAdjusted = false;
+  const requestedEffort = normalizeEffort(rawEffort) !== 'auto' ? rawEffort.trim() : 'auto';
 
-  const worktreeMode = normalizeWorktreeMode(worktreeModeOverride)
-    || normalizeWorktreeMode(overrideObj?.worktreeMode || overrideObj?.workspaceStrategy)
-    || normalizeWorktreeMode(trackRow.worktreeMode || trackRow.workspaceStrategy)
+  const workspaceIsolation = normalizeWorktreeMode(workspaceIsolationOverride || worktreeModeOverride)
+    || normalizeWorktreeMode(overrideObj?.workspaceIsolation || overrideObj?.worktreeMode || overrideObj?.workspaceStrategy)
+    || normalizeWorktreeMode(trackRow.workspaceIsolation || trackRow.worktreeMode || trackRow.workspaceStrategy)
     || TRACK_META[resolvedTrack]?.defaultWorktreeMode
     || 'current';
 
-  // Enforce Orca CLI contracts using live agentCatalog if available
-  const catAgent = findCatalogAgent(agentCatalog, resolvedAgent);
-  let availabilityWarning = null;
-  if (catAgent) {
-    if (!catAgent.available) {
-      availabilityWarning = `Agent "${resolvedAgent}" 当前不可用（${catAgent.unavailableReason || 'unavailable'}），请在 Orca 登录或切换到已就绪 Agent。`;
-    } else if (!catAgent.supportsModel) {
-      resolvedModel = 'auto';
-      resolvedEffort = 'auto';
-      effortSurface = null;
-    } else {
-      // Orca rule: --effort requires --model. If effort is set while model is 'auto', fill in the agent's default model ID.
-      if (resolvedModel === 'auto' && resolvedEffort !== 'auto') {
-        const defModel = catAgent.models.find((m) => m.isDefault) || catAgent.models[0];
-        if (defModel) {
-          resolvedModel = defModel.id;
-        }
-      }
-      // Verify effort is supported by chosen model (terminal efforts and chat-only chatEfforts)
-      if (resolvedModel !== 'auto' && resolvedEffort !== 'auto') {
-        const modelInfo = catAgent.models.find((m) => m.id === resolvedModel);
-        const matched = matchSupportedEffort(resolvedEffort, modelInfo);
-        const { efforts, chatEfforts } = supportedEfforts(modelInfo);
-        if (matched) {
-          resolvedEffort = matched.value;
-          effortSurface = matched.surface;
-        } else if (efforts.length + chatEfforts.length > 0) {
-          const wantsOff = resolvedEffort.toLowerCase() === 'off';
-          resolvedEffort = modelInfo.defaultEffort
-            || (!wantsOff ? closestEffort(resolvedEffort, [...efforts, ...chatEfforts], { skipOff: true }) : null)
-            || efforts[0]
-            || chatEfforts[0]
-            || 'auto';
-          if (resolvedEffort !== 'auto') {
-            effortSurface = matchSupportedEffort(resolvedEffort, modelInfo)?.surface || null;
-          }
-          effortAdjusted = true;
-        }
-      }
-    }
-  }
-
-  const effectiveCliModel = resolvedModel !== 'auto' ? resolvedModel : null;
-  const effectiveCliEffort = effectiveCliModel && resolvedEffort !== 'auto' ? resolvedEffort : null;
+  const fidelity = evaluateRouteFidelity({
+    agent: resolvedAgent,
+    model: requestedModel,
+    effort: requestedEffort,
+    workspaceIsolation,
+    executionPath,
+    agentCatalog,
+    taskId,
+  });
 
   return {
     track: resolvedTrack,
     trackSource: classified.source,
     trackLabel: TRACK_META[resolvedTrack]?.label || resolvedTrack,
     trackHint: TRACK_META[resolvedTrack]?.hint || '',
-    agent: resolvedAgent,
-    model: resolvedModel,
-    effort: resolvedEffort,
-    effectiveCliModel,
-    effectiveCliEffort,
-    effortSurface,
-    effortAdjusted,
-    worktreeMode,
-    workspaceStrategy: worktreeMode === 'new-child' ? 'worktree' : 'inherit',
+    agent: fidelity.agent,
+    model: fidelity.model,
+    effort: fidelity.effort,
+    effectiveCliModel: fidelity.effectiveCliModel,
+    effectiveCliEffort: fidelity.effectiveCliEffort,
+    effortSurface: fidelity.effortSurface,
+    recommendedSurface: fidelity.recommendedSurface,
+    effortAdjusted: fidelity.effortAdjusted,
+    fidelityAdjustments: fidelity.fidelityAdjustments,
+    workspaceIsolation,
+    worktreeMode: workspaceIsolation,
+    workspaceStrategy: workspaceIsolation === 'new-child' ? 'worktree' : 'inherit',
     routeSource,
-    availabilityWarning,
+    availabilityWarning: fidelity.availabilityWarning,
   };
 }

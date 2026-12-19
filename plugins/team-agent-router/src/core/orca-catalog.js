@@ -64,6 +64,7 @@ const PREFERRED_AGENT_ORDER = [
   'claude',
   'codex',
   'gemini',
+  'antigravity',
   'dsh',
   'opencode',
   'pi',
@@ -127,6 +128,9 @@ function normalizeModelEntry(raw) {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string' || !raw.id.trim()) {
     return null;
   }
+  const efforts = normalizeEffortList(raw.efforts);
+  const chatEfforts = normalizeEffortList(raw.chatEfforts);
+  const effortsKnown = typeof raw.effortsKnown === 'boolean' ? raw.effortsKnown : true;
   return {
     id: raw.id.trim(),
     resolvedModel: typeof raw.resolvedModel === 'string' ? raw.resolvedModel.trim() : raw.id.trim(),
@@ -134,8 +138,9 @@ function normalizeModelEntry(raw) {
     description: typeof raw.description === 'string' ? raw.description.trim() : '',
     isDefault: Boolean(raw.isDefault),
     defaultEffort: typeof raw.defaultEffort === 'string' && raw.defaultEffort.trim() ? raw.defaultEffort.trim() : null,
-    efforts: normalizeEffortList(raw.efforts),
-    chatEfforts: normalizeEffortList(raw.chatEfforts),
+    efforts,
+    chatEfforts,
+    effortsKnown,
   };
 }
 

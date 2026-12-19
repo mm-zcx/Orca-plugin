@@ -28,16 +28,14 @@ import type {
 } from './protocol'
 
 const PLUGIN_VERSION = '0.4.0'
-const APPROVAL_TOKEN_TTL_MS = 120_000
-const MAX_APPROVAL_TOKENS = 50
 const MAX_TRACKED_AGENT_PANES = 500
-const PRIVILEGED_APPROVAL_REQUIRED_MESSAGE =
-  'tar_skillopt_apply 的 adopt/rollback 禁止自动化或未授权 MCP 直接调用，请在 Team Agent Router 面板确认操作，或传入面板签发的一次性 approvalToken。'
 
-type CliDispatchMode = 'launch' | 'worktree' | 'supervised'
+type CliDispatchMode = 'launch' | 'worktree' | 'refused'
 type CliDispatchSuccess = {
   ok: true
   mode: CliDispatchMode
+  surface: string | null
+  focusHint: string | null
   workspaceId: string | null
   workspacePath: string | null
   terminalId: string | null
@@ -65,35 +63,28 @@ type CliDispatchFailure = {
 }
 
 type CliDispatchOptions = {
-  dataDir: string
   agent: string
   model: string
   effort: string
+  workspaceIsolation: 'current' | 'new-child'
   worktreeMode: 'current' | 'new-child'
   workspacePath: string
+  hostId: string | null
+  workspaceKind: string | null
   branchName: string
   prompt: string
   supervised: boolean
-  fromHandle: string
-  taskTitle: string
-  dependsOn: string[]
-  environment: string
+  surface: string | null
+  effortSurface: string | null
+  focus: boolean
+  focusTerminal?: ((params: { terminalId: string }) => Promise<unknown>) | null
+  openWorkspace?: ((params: { workspaceId: string }) => Promise<unknown>) | null
 }
 
 // orca-dispatcher.js declares no parameter types, so the part of its contract the worker relies on is restated here
 const dispatchViaCli = dispatchViaOrcaCli as unknown as (
   options: CliDispatchOptions,
 ) => Promise<CliDispatchSuccess | CliDispatchFailure>
-
-type ApprovalAction = 'adopt' | 'rollback'
-type ApprovalTokenEntry = {
-  proposalId: string
-  runId: string
-  candidateSha256: string
-  action: ApprovalAction
-  expiresAt: number
-}
-type StagedProposalIdentity = { runId?: string; candidateSha256?: string } | null
 
 type IpcExecRequest = { tool: string; args: Record<string, unknown> }
 
@@ -156,6 +147,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       }
       let matchedRow: {
         id: string
+        kind?: string
         name: string
         path: string
         branch: string | null
@@ -176,6 +168,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         workspaceId: ctx.workspaceId || matchedRow?.id || null,
         projectId: matchedRow?.projectId || null,
         hostId: matchedRow?.hostId || null,
+        kind: matchedRow?.kind || null,
         name: ctx.displayName || matchedRow?.name || 'Workspace',
         branch: ctx.branch || matchedRow?.branch || null,
         path: matchedRow?.path || '',
@@ -337,15 +330,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   })
 
-  async function resolveHostForWorkspace(workspaceId: string, workspacePath: string): Promise<string | null> {
+  async function resolveHostForWorkspace(workspaceId: string, workspacePath: string): Promise<{ hostId: string | null; kind: string | null }> {
     const focused = await resolveFocusedWorkspace()
     if ((workspaceId && workspaceId === focused?.workspaceId) || (workspacePath && workspacePath === focused?.path)) {
-      return focused?.hostId || null
+      return { hostId: focused?.hostId || null, kind: focused?.kind || null }
     }
-    if (!orca.host.has('workspace.list')) return null
+    if (!orca.host.has('workspace.list')) return { hostId: null, kind: null }
     const listRes = await orca.host.call('workspace.list').catch(() => null)
     const row = listRes?.workspaces?.find((w) => (workspaceId && w.id === workspaceId) || (workspacePath && w.path === workspacePath))
-    return row?.hostId || null
+    return { hostId: row?.hostId || null, kind: row?.kind || null }
   }
 
   const service = createRouterService({
@@ -361,53 +354,72 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       getDefaultWorkspaceIsolation: () => defaultWorkspaceIsolation,
       dispatch: async (req) => {
         const focused = await resolveFocusedWorkspace()
-        const targetWorkspaceId = req.workspaceId || focused?.workspaceId || ''
-        const targetPath = req.workspacePath || focused?.path || ''
-        const effectiveWorktreeMode = req.worktreeMode || (req.mode === 'worktree' ? 'new-child' : 'current')
-        const remoteHost = await resolveHostForWorkspace(targetWorkspaceId, targetPath)
-        const isRemote = remoteHost !== null && remoteHost !== 'local'
+        const targetWorkspaceId = String(req.workspaceId || focused?.workspaceId || '')
+        const targetPath = String(req.workspacePath || focused?.path || '')
+        const effectiveIsolation: 'current' | 'new-child' = (req.workspaceIsolation || req.worktreeMode) === 'new-child' || req.mode === 'worktree'
+          ? 'new-child'
+          : 'current'
+        const resolvedHost = await resolveHostForWorkspace(targetWorkspaceId, targetPath)
+        const targetHostId = (typeof req.hostId === 'string' && req.hostId) ? req.hostId : resolvedHost.hostId
+        const targetKind = (typeof req.workspaceKind === 'string' && req.workspaceKind) ? req.workspaceKind : resolvedHost.kind
 
-        if (isRemote) {
+        if (req.supervised) {
+          return {
+            ok: false,
+            code: 'SUPERVISED_DISPATCH_FORBIDDEN_IN_PLUGIN',
+            uncertain: false,
+            dispatchId: null,
+            error: '受监管 Orchestration Run 禁止由插件进程代调，请调用 tar_plan_team 后在 Coordinator 中直接执行 orca orchestration 命令。',
+            workspaceId: targetWorkspaceId || null,
+          }
+        }
+
+        if (targetHostId !== null && targetHostId !== 'local') {
           return {
             ok: false,
             code: 'REMOTE_HOST_DISPATCH_UNSUPPORTED',
             uncertain: false,
             dispatchId: null,
-            error: `远程主机 ${remoteHost} 禁用本机 CLI Quick Dispatch，请在本机 Coordinator 使用 orca orchestration --on 编排。`,
+            error: `非本机主机 ${targetHostId} 禁用面板 Quick Dispatch（Q4=B），请在本机 Coordinator 使用 tar_plan_team 配合 orca orchestration 编排。`,
             workspaceId: targetWorkspaceId || null,
           }
         }
 
-        // Local desktop dispatch runs exclusively via the local Orca CLI (agent:launch / workspace:create retired in v0.4)
+        // Local desktop Quick Dispatch runs exclusively via the local Orca CLI (no Host API fallback)
         if (process.env.ORCA_TAR_DISABLE_CLI_DISPATCH === '1') {
           return {
             ok: false,
-            code: req.supervised ? 'SUPERVISED_DISPATCH_UNAVAILABLE' : 'CLI_DISPATCH_UNAVAILABLE',
+            code: 'CLI_DISPATCH_UNAVAILABLE',
             uncertain: false,
             dispatchId: null,
-            error: req.supervised
-              ? '受监管派发（supervised / dependsOn）只能经 Orca CLI 执行，当前环境已禁用 CLI 派发。'
-              : '当前环境已禁用本机 Orca CLI 派发（v0.4 已移除 agent:launch / workspace:create 宿主回落）。',
+            error: '当前环境已禁用本机 Orca CLI 派发（v0.4 已移除 agent:launch / workspace:create 宿主回落）。',
             workspaceId: targetWorkspaceId || null,
           }
         }
 
         let cliRes: CliDispatchSuccess | CliDispatchFailure
         try {
-          const cliOptions = {
-            dataDir,
-            agent: req.agent,
-            model: req.model,
-            effort: req.effort,
-            worktreeMode: effectiveWorktreeMode,
+          const cliOptions: CliDispatchOptions = {
+            agent: String(req.agent || 'claude'),
+            model: String(req.model || 'auto'),
+            effort: String(req.effort || 'auto'),
+            workspaceIsolation: effectiveIsolation,
+            worktreeMode: effectiveIsolation,
             workspacePath: targetPath,
-            branchName: req.branchName,
-            prompt: req.prompt,
-            supervised: req.supervised,
-            fromHandle: req.fromHandle,
-            taskTitle: req.taskTitle,
-            dependsOn: req.dependsOn,
-            environment: req.environment,
+            hostId: targetHostId,
+            workspaceKind: targetKind,
+            branchName: String(req.branchName || ''),
+            prompt: String(req.prompt || ''),
+            supervised: false,
+            surface: typeof req.surface === 'string' ? req.surface : null,
+            effortSurface: typeof req.effortSurface === 'string' ? req.effortSurface : null,
+            focus: req.focus !== false,
+            focusTerminal: orca.host.has('terminal.focus')
+              ? ({ terminalId }) => orca.host.call('terminal.focus', { terminalId })
+              : null,
+            openWorkspace: orca.host.has('workspace.open')
+              ? ({ workspaceId }) => orca.host.call('workspace.open', { workspaceId })
+              : null,
           }
           cliRes = await dispatchViaCli(cliOptions)
         } catch (err) {
@@ -429,6 +441,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
           return {
             ok: true,
             mode: cliRes.mode,
+            surface: cliRes.surface,
+            focusHint: cliRes.focusHint,
             workspaceId: cliRes.workspaceId || targetWorkspaceId || null,
             workspacePath: cliRes.workspacePath || targetPath || null,
             terminalId: cliRes.terminalId,
@@ -447,7 +461,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         orca.log(`[dispatch] orca CLI dispatch failed (${cliRes.errorCode || 'DISPATCH_UNCERTAIN'}; uncertain=${cliRes.uncertain}); not falling back`)
         return {
           ok: false,
-          code: cliRes.errorCode || (req.supervised ? 'SUPERVISED_DISPATCH_REFUSED' : 'CLI_DISPATCH_FAILED'),
+          code: cliRes.errorCode || 'CLI_DISPATCH_FAILED',
           uncertain: cliRes.uncertain,
           dispatchId: cliRes.dispatchId,
           error: cliRes.error,
@@ -502,46 +516,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
-  // One-time, single-use tokens the panel issues for a privileged adopt or rollback; nothing else may grant them
-  const approvalTokens = new Map<string, ApprovalTokenEntry>()
-
-  function pruneExpiredApprovalTokens(): void {
-    const now = Date.now()
-    for (const [token, entry] of approvalTokens) {
-      if (entry.expiresAt <= now) approvalTokens.delete(token)
-    }
-  }
-
-  // The proposal a later adopt or rollback would act on, looked up the same way that call looks it up
-  async function readProposalIdentity(runId: string, proposalId: string): Promise<StagedProposalIdentity> {
-    const res = await service.skilloptAction({ action: 'get_proposal', runId, proposalId }) as {
-      ok?: boolean
-      proposal?: StagedProposalIdentity
-    }
-    return res?.ok === true && res.proposal ? res.proposal : null
-  }
-
-  async function authorizeSkilloptApply(args: Record<string, unknown>, action: ApprovalAction): Promise<string | null> {
-    const token = typeof args.approvalToken === 'string' ? args.approvalToken.trim() : ''
-    const entry = token ? approvalTokens.get(token) : undefined
-    // Presented tokens are spent whether or not they match, so one token never authorizes two calls
-    if (entry) approvalTokens.delete(token)
-    if (!entry) return 'approvalToken 缺失或无效'
-    if (entry.expiresAt <= Date.now()) return 'approvalToken 已过期'
-    const proposalId = typeof args.proposalId === 'string' ? args.proposalId.trim() : ''
-    if (entry.action !== action || !proposalId || entry.proposalId !== proposalId) {
-      return 'approvalToken 与本次 action / proposalId 不匹配'
-    }
-    // A token approves one text under one run: restaging the same proposalId replaces what an adopt would write
-    const runId = typeof args.runId === 'string' ? args.runId.trim() : ''
-    const proposal = await readProposalIdentity(runId, proposalId)
-    if (!proposal) return `提案 ${proposalId} 不存在，approvalToken 无从校验`
-    if (proposal.runId !== entry.runId || proposal.candidateSha256 !== entry.candidateSha256) {
-      return 'approvalToken 与提案当前内容不匹配：签发后该提案已被重新暂存，请回面板重新确认'
-    }
-    return null
-  }
-
   if (process.env.ORCA_TAR_DISABLE_IPC !== '1') {
     const endpointDir = resolveEndpointDir({ dataDir, homeDir: realHome })
     await syncMcpServerEntry(pluginRoot, endpointDir, (m) => orca.log(m))
@@ -552,37 +526,17 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         pluginVersion: PLUGIN_VERSION,
         onExec: async ({ tool, args }: IpcExecRequest) => {
           let execArgs = args
-          if (tool === 'tar_skillopt_apply') {
-            const action = String(args.action ?? '').trim().toLowerCase()
-            if (action === 'adopt' || action === 'rollback') {
-              const denial = await authorizeSkilloptApply(args, action)
-              if (denial) {
-                orca.log(`[ipc] tar_skillopt_apply ${action} refused: ${denial}`)
-                return {
-                  ok: false,
-                  statusCode: 403,
-                  code: 'PRIVILEGED_APPROVAL_REQUIRED',
-                  error: PRIVILEGED_APPROVAL_REQUIRED_MESSAGE,
-                  detail: denial,
-                }
-              }
-              // Overwriting a target edited after adoption is a decision the panel asks for, not a token carries
-              const { force: _force, ...withoutForce } = args
-              execArgs = withoutForce
-            }
-          } else if (tool === 'tar_prompt_manage' && String(args.action ?? '').trim().toLowerCase() === 'export_override') {
+          if (tool === 'tar_prompt_manage' && String(args.action ?? '').trim().toLowerCase() === 'export_override') {
             // Over MCP this only exports. Supplied `content`, or a workspace overlay to export from, would write
-            // the same override file as a gated adopt; take that to the panel or tar_skillopt_apply
+            // the same override file as a panel-gated adopt.
             const { content: _content, workspace: _workspace, ...exportOnly } = args
             execArgs = exportOnly
           }
           const result = await service.executeTool(tool, execArgs)
           if (
-            tool === 'tar_dispatch'
-            || tool === 'tar_config'
+            tool === 'tar_config'
             || tool === 'tar_prompt_manage'
             || tool === 'tar_skillopt'
-            || tool === 'tar_skillopt_apply'
           ) {
             await syncStatusBar(`mcp:${tool}`)
           }
@@ -661,21 +615,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return service.promptManage({ action: 'read_persona', agentKey: input.agentKey })
   })
 
-  orca.panels.handle('router.dispatch', async (input) => {
-    const res = await service.dispatchMember(input)
-    await syncStatusBar('panel:dispatch')
-    if (res.ok && orca.host.has('notifications.show')) {
-      const { dispatch } = res
-      const modelTag = dispatch.model && dispatch.model !== 'auto'
-        ? ` / ${dispatch.model}${dispatch.effort && dispatch.effort !== 'auto' ? ` (${dispatch.effort})` : ''}`
-        : ''
-      await orca.host.call('notifications.show', {
-        title: 'Team Agent Router',
-        body: `已派发 ${dispatch.memberName} → ${dispatch.agent}${modelTag}`,
-      }).catch(() => {})
-    }
+  const handleQuickDispatch = async (input: Record<string, unknown>) => {
+    const res = await service.quickDispatch(input)
+    await syncStatusBar('panel:quickDispatch')
     return res
-  })
+  }
+
+  orca.panels.handle('router.dispatch', async (input) => handleQuickDispatch(input))
+  orca.panels.handle('router.quickDispatch', async (input) => handleQuickDispatch(input))
 
   orca.panels.handle('router.promptManage', async (input) => {
     const res = await service.promptManage(input)
@@ -724,36 +671,36 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return res
   })
 
-  orca.panels.handle('router.skilloptApprovalToken', async (input) => {
-    const proposalId = typeof input?.proposalId === 'string' ? input.proposalId.trim() : ''
-    const action = input?.action
-    if ((action !== 'adopt' && action !== 'rollback') || !proposalId) {
-      return { ok: false, error: 'skilloptApprovalToken 需要 action（adopt | rollback）与非空 proposalId。' }
-    }
-    pruneExpiredApprovalTokens()
-    // The token is bound to the proposal as it is now: its run and the hash of the text an adopt would write
-    const proposal = await readProposalIdentity('', proposalId)
-    if (!proposal || !proposal.runId || !proposal.candidateSha256) {
-      return { ok: false, error: `提案 ${proposalId} 不存在或尚未暂存，无法签发 approvalToken。` }
-    }
-    while (approvalTokens.size >= MAX_APPROVAL_TOKENS) {
-      approvalTokens.delete(approvalTokens.keys().next().value as string)
-    }
-    const token = crypto.randomBytes(32).toString('hex')
-    const expiresAt = Date.now() + APPROVAL_TOKEN_TTL_MS
-    approvalTokens.set(token, {
-      proposalId,
-      runId: proposal.runId,
-      candidateSha256: proposal.candidateSha256,
-      action,
-      expiresAt,
-    })
-    return { ok: true, token, expiresAt }
-  })
-
   orca.panels.handle('router.dismissMigrationNotice', async () => {
     const migrationState = await dismissLegacyWeeklyAutomationNotice(dataDir)
     return { ok: true, migrationState }
+  })
+
+  orca.panels.handle('router.focusSession', async (input) => {
+    const terminalId = typeof input?.terminalId === 'string' ? input.terminalId.trim() : ''
+    const workspaceId = typeof input?.workspaceId === 'string' ? input.workspaceId.trim() : ''
+    if (terminalId && orca.host.has('terminal.focus')) {
+      try {
+        await orca.host.call('terminal.focus', { terminalId })
+        return { ok: true, focused: true, mode: 'terminal' }
+      } catch (err) {
+        return { ok: false, focused: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+    if (workspaceId && orca.host.has('workspace.open')) {
+      try {
+        await orca.host.call('workspace.open', { workspaceId })
+        return {
+          ok: true,
+          focused: true,
+          mode: 'workspace',
+          hint: '已切换到对应工作区；Orca Host API 1.10 暂不支持直接聚焦纯 Chat 窗格。',
+        }
+      } catch (err) {
+        return { ok: false, focused: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+    return { ok: false, focused: false, error: 'terminal.focus / workspace.open is unavailable on this host.' }
   })
 
   orca.panels.handle('router.focusTerminal', async (input) => {
@@ -831,14 +778,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (lastAgentStateByPane.size > MAX_TRACKED_AGENT_PANES) {
       lastAgentStateByPane.delete(lastAgentStateByPane.keys().next().value as string)
     }
-    const tracked = service.findTrackedDispatch({
-      terminalId: payload.terminalId,
-      sessionId: payload.sessionId,
-      workspaceId: payload.workspaceId,
-    })
-    if (tracked) {
-      service.updateTrackedDispatch(tracked.id, { state: payload.state, outcome, sessionId: payload.sessionId })
-    }
     void service.recordToolEvent({
       event: 'agent_status',
       state: payload.state,
@@ -846,7 +785,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       workspaceId: payload.workspaceId,
       sessionId: payload.sessionId || null,
       outcome,
-      ...(tracked ? { memberKey: tracked.memberKey, dispatchId: tracked.id } : {}),
     })
     await syncStatusBar('event:agent.status.changed', { forcePost: false })
   })
