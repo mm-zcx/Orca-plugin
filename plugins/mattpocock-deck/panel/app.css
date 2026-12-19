@@ -1216,11 +1216,13 @@ body {
   box-sizing: border-box;
 }
 .ms-skill-agent-badges {
+  grid-column: 2;
   display: flex;
   flex-wrap: wrap;
   gap: var(--ms-space-4);
   margin-top: var(--ms-space-4);
   min-width: 0;
+  max-width: 100%;
 }
 .ms-skill-agent-badge {
   display: inline-flex;
