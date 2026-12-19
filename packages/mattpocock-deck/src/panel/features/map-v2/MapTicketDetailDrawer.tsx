@@ -15,6 +15,7 @@ import { DetailShell } from '../../shared/DetailShell.js'
 import { SafeMarkdown } from '../../shared/safe-markdown.js'
 import type { DeliverPromptOptions, PromptDeliveryOutcome } from '../../shell/feature-props.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import type { DeckToastTone } from '../../shell/ToastBar.js'
 import type { PanelHost } from '../../bridge/PanelHost.js'
 import type { SyncController } from '../../state/sync-controller.js'
 import type { ContainerKind } from './model/index.js'
@@ -53,7 +54,7 @@ export interface MapTicketDetailDrawerProps {
   readonly onClose: () => void
   readonly onTicketMutated?: () => void
   readonly onDeliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
-  readonly flashToast: (msg: string) => void
+  readonly flashToast: (msg: string, tone?: DeckToastTone) => void
 }
 
 const SPEC_TRIAGE_LABELS = [

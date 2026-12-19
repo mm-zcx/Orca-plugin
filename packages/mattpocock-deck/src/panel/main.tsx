@@ -325,9 +325,32 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
   const rpc = createOrcaRpcClient(frame.plugin);
   const api = createDeckApiClient({ rpc });
   const noticeHub = createNoticeHub();
-  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator({
+  let hostRef: PanelHost | null = null;
+  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator<PanelNotice>({
     toastHub: createToastHub(),
     noticeHub,
+    toToastAction: (notice) => {
+      const isZh = store.getState().view.prefs.locale !== 'en';
+      if (notice.action?.kind === 'switchTab') {
+        const targetTab = notice.action.tab;
+        return {
+          id: `host-switch-tab:${targetTab}`,
+          label: isZh ? '查看' : 'View',
+          testId: 'orca-notice-action',
+          onClick: () => store.setActiveTab(targetTab),
+        };
+      }
+      if (notice.action?.kind === 'copy' && hostRef?.copyText) {
+        const { what, text } = notice.action;
+        return {
+          id: `host-copy:${what}`,
+          label: isZh ? (what === 'path' ? '复制路径' : '复制链接') : 'Copy',
+          testId: 'orca-notice-copy',
+          onClick: () => { void hostRef?.copyText?.(text); },
+        };
+      }
+      return null;
+    },
   });
   const host = createOrcaPanelHost(frame, {
     rpc,
@@ -337,6 +360,7 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
     onOpenFileError: ({ message, path }) => pushHostNotice({ level: 'error', message, action: { kind: 'copy', what: 'path', text: path } }),
     onOpenLinkError: ({ message, url }) => pushHostNotice({ level: 'error', message, action: { kind: 'copy', what: 'link', text: url } }),
   });
+  hostRef = host;
   const sync = createSyncController({ api, store, host });
 
   const disposables: Array<{ dispose(): void }> = [];

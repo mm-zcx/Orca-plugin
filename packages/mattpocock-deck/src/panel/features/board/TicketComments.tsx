@@ -8,6 +8,7 @@ import type { DeckApiClient } from '../../rpc/DeckApiClient.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import { SafeMarkdown } from '../../shared/safe-markdown.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import type { DeckToastTone } from '../../shell/ToastBar.js'
 import type { SyncController } from '../../state/sync-controller.js'
 import { isStaleOrAbortedBoardResult } from './board-model.js'
 
@@ -54,7 +55,7 @@ export interface TicketCommentsProps {
   readonly onCommentsUpdated: (next: CommentEntry[]) => void
   readonly onError: (message: string) => void
   readonly onOpenExternalUrl?: (url: string) => void
-  readonly flashToast: (msg: string) => void
+  readonly flashToast: (msg: string, tone?: DeckToastTone) => void
 }
 
 export function TicketComments({

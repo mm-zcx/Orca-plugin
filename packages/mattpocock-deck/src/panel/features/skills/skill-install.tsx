@@ -17,6 +17,7 @@ import type { DeckApiClient } from '../../rpc/DeckApiClient.ts'
 import type { OrcaRpcClient } from '../../rpc/OrcaRpcClient.ts'
 import { copyTextSafely, readSkillState, type SkillCatalogItem } from './skills-model.js'
 import { Callout } from '../../shared/Callout.js'
+import type { DeckToastTone } from '../../shell/ToastBar.js'
 
 const INSTALL_TIMEOUT_MS = 60_000
 const MAX_NAMES_SHOWN = 3
@@ -33,7 +34,7 @@ export interface SkillInstallBarProps {
   readonly api: DeckApiClient
   readonly activeCwd: string
   readonly locale: 'zh' | 'en'
-  readonly flashToast: (message: string) => void
+  readonly flashToast: (message: string, tone?: DeckToastTone) => void
   /** Called after files were written or the skill language changed, so the tab reloads its badges. */
   readonly onInstalled?: () => void
   /** Gives the bar the persisted skill language; without it the language is inferred from the installed skills. */

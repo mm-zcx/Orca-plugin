@@ -20,6 +20,7 @@ import type { OrcaRpcClient } from '../../rpc/OrcaRpcClient.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import { Callout } from '../../shared/Callout.js'
 import { Icon } from '../../shared/icons.js'
+import type { DeckToastTone } from '../../shell/ToastBar.js'
 import type { TranslateFn } from '../../shell/i18n.js'
 
 export interface OrchestrationConsoleProps {
@@ -28,7 +29,7 @@ export interface OrchestrationConsoleProps {
   readonly loading: boolean
   readonly locale: LocaleCode
   readonly onRefresh: () => void
-  readonly flashToast: (msg: string) => void
+  readonly flashToast: (msg: string, tone?: DeckToastTone) => void
   readonly defaultShowHistory?: boolean
   /** 3-22m：空态主按钮「去地图 V2 编排」——接现有的地图页「编排此图」入口（切页）。 */
   readonly onGoMap?: () => void

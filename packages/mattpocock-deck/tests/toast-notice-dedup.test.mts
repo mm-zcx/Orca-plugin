@@ -95,3 +95,31 @@ test('W-28: outside the 500 ms window or for host info notices, both hubs act in
   assert.equal(toastHub.getCurrent()?.tone, 'success');
   assert.equal(noticeHub.getSnapshot()?.level, 'info');
 });
+
+test('W-28: merging preserves host notice recovery actions and ignores negative clock deltas', () => {
+  let clock = 8_000;
+  let copied = '';
+  const rawToast = createToastHub();
+  const noticeHub = createFakeNoticeHub();
+  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator({
+    toastHub: rawToast,
+    noticeHub,
+    now: () => clock,
+    toToastAction: () => ({
+      id: 'host-copy:path',
+      label: '复制路径',
+      onClick: () => { copied = '/tmp/demo'; },
+    }),
+  });
+
+  toastHub.push({ tone: 'success', message: '已打开文件' });
+  clock += 100;
+  pushHostNotice({ level: 'error', message: '宿主拒绝打开路径' });
+
+  const current = toastHub.getCurrent();
+  assert.equal(current?.tone, 'warning');
+  assert.equal(current?.actions.length, 1);
+  assert.equal(current?.actions[0]?.id, 'host-copy:path');
+  current?.actions[0]?.onClick();
+  assert.equal(copied, '/tmp/demo');
+});

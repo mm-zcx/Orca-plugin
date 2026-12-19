@@ -10,6 +10,7 @@ import { DetailShell } from '../../shared/DetailShell.js'
 import { SafeMarkdown } from '../../shared/safe-markdown.js'
 import type { DeliverPromptOptions, PromptDeliveryOutcome } from '../../shell/feature-props.js'
 import type { RenderPromptFn, TranslateFn } from '../../shell/i18n.js'
+import type { DeckToastTone } from '../../shell/ToastBar.js'
 import type { PanelHost } from '../../bridge/PanelHost.js'
 import type { SyncController } from '../../state/sync-controller.js'
 import { TicketComments, normalizeComments, type CommentEntry } from './TicketComments.js'
@@ -36,7 +37,7 @@ export interface TicketDetailProps {
   readonly onUpdateCommentDraft: (value: string) => void
   readonly onCloseDetail: () => void
   readonly onDeliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
-  readonly flashToast: (msg: string) => void
+  readonly flashToast: (msg: string, tone?: DeckToastTone) => void
 }
 
 function normalizeDetailLabels(

@@ -8,6 +8,7 @@ import type { DeckApiClient } from '../../rpc/DeckApiClient.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import { DetailShell } from '../../shared/DetailShell.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import type { DeckToastTone } from '../../shell/ToastBar.js'
 import type { SyncController } from '../../state/sync-controller.js'
 import { isStaleOrAbortedBoardResult } from './board-model.js'
 
@@ -24,7 +25,7 @@ export interface CreateTicketFormProps {
   readonly containers: readonly { readonly key: string; readonly effortId: string; readonly kind: 'map' | 'spec'; readonly title: string }[]
   readonly onCancel: () => void
   readonly onCreated: (key: string) => void
-  readonly flashToast: (msg: string) => void
+  readonly flashToast: (msg: string, tone?: DeckToastTone) => void
 }
 
 const TYPE_LABELS_RESERVED = new Set([

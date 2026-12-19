@@ -14,6 +14,7 @@ import {
 import type { DeckApiClient } from '../../rpc/DeckApiClient.js'
 import { DetailShell } from '../../shared/DetailShell.js'
 import type { TranslateFn } from '../../shell/i18n.js'
+import type { DeckToastTone } from '../../shell/ToastBar.js'
 import type { WebClientStore } from '../../state/store.js'
 import { contrastTextForHex, isStaleOrAbortedBoardResult } from './board-model.js'
 
@@ -23,7 +24,7 @@ export interface LabelColorsDrawerProps {
   readonly store: WebClientStore
   readonly tr: TranslateFn
   readonly onClose: () => void
-  readonly flashToast: (msg: string) => void
+  readonly flashToast: (msg: string, tone?: DeckToastTone) => void
 }
 
 export function LabelColorsDrawer({

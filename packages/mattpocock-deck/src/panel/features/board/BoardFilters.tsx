@@ -155,7 +155,7 @@ export function BoardFilters({
     setMoreCompact(compact)
     setRailWrap(wrap)
     setVisibleLabels(fit)
-  }, [trackWidth, availableLabels, locale])
+  }, [trackWidth, availableLabels, locale, counts.all, counts.ready, counts.bug, counts.triage])
 
   const hiddenCount = Math.max(0, availableLabels.length - visibleLabels)
   const shownLabels = showAllLabels ? availableLabels : availableLabels.slice(0, visibleLabels)
@@ -341,10 +341,10 @@ export function BoardFilters({
           )
         })}
         <span className="ms-pixel-chip ms-board-more-labels-btn" data-measure-more="">
-          {`+${Math.max(1, availableLabels.length - 1)}`}
+          {`+${Math.max(1, availableLabels.length)}`}
         </span>
         <span className="ms-pixel-chip ms-board-more-labels-btn is-compact" data-measure-more-compact="">
-          {`+${Math.max(1, availableLabels.length - 1)}`}
+          {`+${Math.max(1, availableLabels.length)}`}
         </span>
       </div>
     </div>

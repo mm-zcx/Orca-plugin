@@ -90,6 +90,7 @@ body {
   flex: 1 1 0;
   min-width: 84px;
   height: var(--ms-control-h);
+  min-height: var(--ms-control-h);
   padding: 0 var(--ms-space-12);
   border-radius: var(--ms-radius-sm);
   border: 1px solid var(--input);

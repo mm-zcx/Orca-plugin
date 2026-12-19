@@ -12,6 +12,7 @@
 import * as React from 'react'
 import { Callout } from '../shared/Callout.js'
 import { Icon } from '../shared/icons.js'
+import type { DeckToastTone } from './ToastBar.js'
 
 import type {
   OnboardingCoreCheckItem,
@@ -48,7 +49,7 @@ export interface OnboardingCardProps {
   readonly api: DeckApiClient
   readonly host: PanelHost
   readonly sync: SyncController
-  readonly flashToast: (message: string) => void
+  readonly flashToast: (message: string, tone?: DeckToastTone) => void
   readonly deliverPrompt: (text: string, opts?: DeliverPromptOptions) => Promise<PromptDeliveryOutcome>
   readonly onRefresh: (force?: boolean) => Promise<void>
   readonly onDismiss: () => Promise<void>

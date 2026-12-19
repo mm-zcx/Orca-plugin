@@ -146,13 +146,24 @@ export function createHostNoticeToastCoordinator<T extends HostNoticeLike>(optio
   readonly noticeHub: HostNoticeSink<T>
   readonly windowMs?: number
   readonly now?: () => number
+  /** 可选把宿主通知上的动作（如复制路径/链接、切页签）转成自绘 ToastBar 的按钮，合并时不丢恢复入口。 */
+  readonly toToastAction?: (notice: T) => DeckToastAction | null
 }): {
   readonly toastHub: ToastHub
   readonly pushHostNotice: (notice: T) => void
 } {
-  const { toastHub, noticeHub, windowMs = HOST_NOTICE_MERGE_WINDOW_MS, now = () => Date.now() } = options
+  const { toastHub, noticeHub, windowMs = HOST_NOTICE_MERGE_WINDOW_MS, now = () => Date.now(), toToastAction } = options
   let lastSuccess: { id: number; message: string; at: number } | null = null
-  let lastHostWarn: { message: string; at: number } | null = null
+  let lastHostWarn: { notice: T; at: number } | null = null
+
+  const withinWindow = (ts: number, at: number): boolean => ts - at >= 0 && ts - at <= windowMs
+
+  const combineActions = (existing: readonly DeckToastAction[] | undefined, notice: T): DeckToastAction[] => {
+    const base = existing ? [...existing] : []
+    const extra = toToastAction?.(notice)
+    if (extra && !base.some((item) => item.id === extra.id)) base.push(extra)
+    return base
+  }
 
   const wrappedToastHub: ToastHub = {
     push(input) {
@@ -164,13 +175,19 @@ export function createHostNoticeToastCoordinator<T extends HostNoticeLike>(optio
           activeHost
           && (activeHost.level === 'warning' || activeHost.level === 'error')
           && lastHostWarn
-          && ts - lastHostWarn.at <= windowMs
+          && withinWindow(ts, lastHostWarn.at)
         ) {
-          const merged = mergeHostWarningMessage(input.message, lastHostWarn.message)
+          const mergedNotice = lastHostWarn.notice
+          const merged = mergeHostWarningMessage(input.message, mergedNotice.message)
           lastHostWarn = null
           lastSuccess = null
           noticeHub.dismiss()
-          return toastHub.push({ ...input, tone: 'warning', message: merged })
+          return toastHub.push({
+            ...input,
+            tone: 'warning',
+            message: merged,
+            actions: combineActions(input.actions, mergedNotice),
+          })
         }
         const id = toastHub.push(input)
         lastSuccess = { id, message: input.message, at: ts }
@@ -200,19 +217,20 @@ export function createHostNoticeToastCoordinator<T extends HostNoticeLike>(optio
         && current.tone === 'success'
         && lastSuccess
         && current.id === lastSuccess.id
-        && ts - lastSuccess.at <= windowMs
+        && withinWindow(ts, lastSuccess.at)
       ) {
         const merged = mergeHostWarningMessage(lastSuccess.message, notice.message)
         lastSuccess = null
         lastHostWarn = null
         toastHub.push({
           tone: 'warning',
+          persist: current.persist,
           message: merged,
-          actions: current.actions,
+          actions: combineActions(current.actions, notice),
         })
         return
       }
-      lastHostWarn = { message: notice.message, at: ts }
+      lastHostWarn = { notice, at: ts }
     }
     noticeHub.push(notice)
   }
