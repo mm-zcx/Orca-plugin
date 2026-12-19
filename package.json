@@ -13,6 +13,7 @@
     "test:deck:scripts": "node --test packages/mattpocock-deck/tests/skills-manifest.test.mjs packages/mattpocock-deck/tests/inspect-gate.test.mjs",
     "inspect:deck": "node packages/mattpocock-deck/scripts/inspect-gate.mjs",
     "check": "orca plugin check plugins/team-agent-router",
+    "build:tar": "node plugins/team-agent-router/scripts/build-panel.mjs",
     "build:deck": "node packages/mattpocock-deck/scripts/build.mjs --all",
     "build:core": "node packages/mattpocock-deck/scripts/build.mjs --target core",
     "build:mcp": "node packages/mattpocock-deck/scripts/build.mjs --target mcp",

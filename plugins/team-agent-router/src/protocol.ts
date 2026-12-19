@@ -59,16 +59,19 @@ export type OrcaAgentCatalog = {
 
 export type MemberSummary = {
   key: string
+  roleKey?: string
   slug: string
   name: string
   division: string
   description: string
   origin: string
+  layer?: 'L0' | 'L1' | 'L2' | 'L3' | string
   implementation: boolean
   recommendedTrack: TrackKey
   recommendedAgent: string
   recommendedModel: string
   recommendedEffort: string
+  workspaceIsolation?: WorkspaceIsolation
   worktreeMode: WorktreeMode
   workspaceStrategy: 'inherit' | 'worktree'
   writeTools: boolean
@@ -285,8 +288,14 @@ export type SkillOptProposalSummary = {
   status: string
   proposalKind?: string
   targetType?: string
+  assetClass?: string
   targetName?: string
   memberKey?: string
+  sourcePath?: string
+  targetPath?: string
+  scope?: string
+  mode?: string
+  ownershipCategory?: string
   createdAt?: string
   updatedAt?: string
   gatePassed?: boolean
@@ -299,6 +308,30 @@ export type SkillOptProposalSummary = {
     baOrderWinner?: string
     summary?: string
   } | null
+}
+
+export type SkillOptDriftItem = {
+  runId: string | null
+  proposalId: string | null
+  targetKey: string
+  targetType: string
+  targetName: string
+  targetPath: string
+  upstreamDrifted: boolean
+  targetModifiedSinceAdopt: boolean
+  driftKind?: string
+  reason?: string
+}
+
+export type SkillOptDefectTarget = {
+  targetKey: string
+  triggers: number
+  successCount: number
+  failureCount: number
+  healthScore: number
+  sObs?: number
+  failureExcerpts?: string[]
+  successExcerpts?: string[]
 }
 
 export type SkillOptProposalDetail = SkillOptProposalSummary & {
@@ -395,8 +428,10 @@ export type RouterStatusSnapshot = {
     adoptedCount: number
     totalProposals: number
     driftCount?: number
+    drifts?: SkillOptDriftItem[]
     regressionAlerts: RegressionAlert[]
     modelMismatchSuggestions: ModelMismatchSuggestion[]
+    selectedTargets?: SkillOptDefectTarget[]
     lastHarvestAt: string | null
     coverageReport?: CoverageReport | null
   }
@@ -519,20 +554,23 @@ declare module 'orca' {
     }
     'router.quickDispatch': {
       input: {
-        agentKey: string
+        roleKey?: string
+        agentKey?: string
+        taskTitle?: string
         taskDescription: string
         track?: TrackKey
         agent?: string
         model?: string
         effort?: string
         surface?: 'chat' | 'terminal'
-        worktreeMode?: WorktreeMode
         workspaceIsolation?: WorkspaceIsolation
+        worktreeMode?: WorktreeMode
         files?: string[]
       }
       output: {
         ok: boolean
-        dispatch?: DispatchRecord
+        dispatch?: DispatchRecord & { focusHint?: string | null; surface?: string | null }
+        fidelityAdjustments?: FidelityAdjustment[]
         resolved?: {
           member?: MemberSummary
           route?: {
@@ -542,6 +580,7 @@ declare module 'orca' {
             effort?: string
             effectiveCliModel?: string
             effectiveCliEffort?: string
+            workspaceIsolation?: WorkspaceIsolation
             worktreeMode?: WorktreeMode
             availabilityWarning?: string | null
           }
@@ -663,31 +702,6 @@ declare module 'orca' {
         uncertain?: boolean
       }
     }
-    'router.quickDispatch': {
-      input: {
-        roleKey?: string
-        agentKey?: string
-        taskTitle?: string
-        taskDescription: string
-        track?: TrackKey
-        agent?: string
-        model?: string
-        effort?: string
-        surface?: 'chat' | 'terminal'
-        workspaceIsolation?: WorkspaceIsolation
-        worktreeMode?: WorktreeMode
-        files?: string[]
-      }
-      output: {
-        ok: boolean
-        dispatch?: DispatchRecord
-        fidelityAdjustments?: FidelityAdjustment[]
-        resolved?: Record<string, unknown>
-        code?: string
-        error?: string
-        uncertain?: boolean
-      }
-    }
     'router.promptManage': {
       input: {
         action: 'list' | 'import' | 'toggle' | 'remove' | 'reload' | 'export_override'
@@ -763,10 +777,6 @@ declare module 'orca' {
     'router.dismissMigrationNotice': {
       input: Record<string, never>
       output: { ok: boolean; migrationState: MigrationState }
-    }
-    'router.focusSession': {
-      input: { terminalId?: string | null; workspaceId?: string | null }
-      output: { ok: boolean; focused: boolean; mode?: 'terminal' | 'workspace'; hint?: string; error?: string }
     }
     'router.focusTerminal': {
       input: { terminalId: string }
