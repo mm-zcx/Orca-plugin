@@ -484,21 +484,22 @@
 
 .orca-inline-error,
 .orca-report-line.is-fail {
-  border: 1px solid var(--ms-danger-border);
-  background: var(--ms-danger-bg);
-  color: var(--ms-danger-fg);
+  border: 1px solid color-mix(in srgb, var(--ms-danger) 50%, transparent);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
 }
 
 .orca-inline-success,
 .orca-report-line.is-ok {
-  border: 1px solid var(--ms-success-border);
-  background: var(--ms-success-bg);
-  color: var(--ms-success-fg);
+  border: 1px solid color-mix(in srgb, var(--ms-success) 50%, transparent);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
 }
 
 .orca-report-line.is-skip {
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
+  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
 }
 
 .orca-report {
@@ -530,6 +531,7 @@
   background: var(--ms-card);
 }
 
+/* 2-16c：行内错误/成功与报告行改成 Callout 形（语义色只在 1px 边 50%，底统一 --orca-secondary） */
 .orca-chip-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
@@ -672,10 +674,37 @@
 .ms-toast.orca-notice-toast {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ms-space-4) var(--ms-space-8);
-  background: var(--popover, var(--ms-card));
-  color: var(--popover-foreground, var(--ms-card-fg));
+  flex-wrap: nowrap;
+  gap: var(--ms-space-6) var(--ms-space-8);
+  width: fit-content;
+  max-width: calc(100vw - 16px);
+  padding: var(--ms-space-6) var(--ms-space-10);
+  background: color-mix(in srgb, var(--orca-popover) 95%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--popover-foreground, var(--orca-popover-foreground));
+  border: 1px solid var(--orca-border);
+  border-radius: var(--ms-radius-sm);
+  box-shadow: var(--ms-shadow-notice);
+  font-size: var(--ms-text-control);
+  min-height: 0;
+}
+
+.ms-toast.orca-notice-toast[data-level="info"] { border-left: 3px solid var(--ms-link-fg); }
+.ms-toast.orca-notice-toast[data-level="warning"] { border-left: 3px solid var(--ms-warning-accent); }
+.ms-toast.orca-notice-toast[data-level="error"] { border-left: 3px solid var(--orca-destructive); }
+
+.orca-notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orca-notice-icon {
+  display: inline-flex;
+  flex-shrink: 0;
 }
 
 .orca-notice-text {
@@ -717,6 +746,7 @@
 .ms-btn.ms-split-primary {
   height: var(--ms-control-h-sm);
   min-height: var(--ms-control-h-sm);
+/* 2-16b：宿主通知按 data-level 加 16 px 图标 + 左 3 px 色条；单行，× 固定在右 */
   padding: 0 10px;
   border-radius: var(--ms-radius-sm) 0 0 var(--ms-radius-sm);
   font-size: var(--ms-text-control);
@@ -726,6 +756,12 @@
 
 .ms-btn.ms-split-caret {
   width: var(--ms-control-h-sm);
+.ms-toast.orca-notice-toast[data-level="info"] .orca-notice-icon { color: var(--ms-link-fg); }
+.ms-toast.orca-notice-toast[data-level="warning"] .orca-notice-icon { color: var(--ms-warning-fg); }
+.ms-toast.orca-notice-toast[data-level="error"] .orca-notice-icon { color: var(--ms-danger-fg); }
+
+.ms-toast.orca-notice-toast .orca-notice-dismiss { flex-shrink: 0; margin-left: var(--ms-space-4); }
+
   min-width: var(--ms-control-h-sm);
   height: var(--ms-control-h-sm);
   min-height: var(--ms-control-h-sm);
@@ -881,11 +917,11 @@
 }
 
 .ms-placeholder-banner {
-  padding: 6px 8px;
-  border: 1px solid var(--ms-warning-border);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
   font-size: var(--ms-text-xs);
   font-weight: 500;
   line-height: 1.45;
@@ -901,7 +937,8 @@
   pointer-events: none;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: flex-end;
+  gap: var(--ms-space-6);
 }
 
 .ms-toast-layer > .ms-toast {
@@ -909,24 +946,27 @@
   transform: none;
   left: auto;
   bottom: auto;
-  max-width: none;
+  width: fit-content;
+  max-width: calc(100vw - 16px);
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--ms-control-border);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-popover);
-  color: var(--ms-popover-fg);
-  box-shadow: var(--ms-shadow-md);
-  font-size: var(--ms-text-sm);
+  gap: var(--ms-space-6);
+  padding: var(--ms-space-8) var(--ms-space-10);
+  border: 1px solid var(--orca-border);
+  border-radius: var(--ms-radius-sm);
+  background: color-mix(in srgb, var(--orca-popover) 95%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--orca-popover-foreground);
+  box-shadow: var(--ms-shadow-notice);
+  font-size: var(--ms-text-control);
 }
 
-.ms-toast-layer > .ms-toast.is-success { border-left: 3px solid var(--ms-success-border); }
-.ms-toast-layer > .ms-toast.is-warning { border-left: 3px solid var(--ms-warning-border); }
-.ms-toast-layer > .ms-toast.is-danger  { border-left: 3px solid var(--ms-danger-border); }
-.ms-toast-layer > .ms-toast.is-info    { border-left: 3px solid var(--ms-info-border); }
+.ms-toast-layer > .ms-toast.is-success { border-left: 3px solid var(--ms-success); }
+.ms-toast-layer > .ms-toast.is-warning { border-left: 3px solid var(--ms-warning-accent); }
+.ms-toast-layer > .ms-toast.is-danger  { border-left: 3px solid var(--orca-destructive); }
+.ms-toast-layer > .ms-toast.is-info    { border-left: 3px solid var(--ms-info-accent); }
 
 .ms-toast-row {
   display: flex;
@@ -936,6 +976,7 @@
 }
 
 .ms-toast-msg {
+/* 2-16c：占位横幅与行内错误改成 Callout 形（r8、1px 语义色 50%、--orca-secondary 底）；DOM 换 <Callout> 在 delivery-modal.tsx */
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -946,8 +987,10 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--ms-space-4);
+  justify-content: flex-end;
 }
+/* 2-16a：toast 套宿主 Toast——fit-content、1px --orca-border、popover 95% + blur 8 + shadow-notice；左 3 px 语气条保留 */
 
 /* 2-12c：小号钮也是工具条档 28（2.4 例外 2），全矩阵没有 < 28 的文字钮 */
 .ms-btn.is-sm {
@@ -955,7 +998,7 @@
   min-height: var(--ms-control-h-sm);
   padding: 0 var(--ms-space-8);
   font-size: var(--ms-text-control);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .ms-btn.ms-skill-trigger-btn {

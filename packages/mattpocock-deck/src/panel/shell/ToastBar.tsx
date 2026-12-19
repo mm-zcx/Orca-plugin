@@ -8,6 +8,7 @@
  */
 import * as React from 'react'
 import type { LocaleCode } from '../state/shared-prefs.js'
+import { Icon } from '../shared/icons.js'
 
 export const TOAST_SUCCESS_MS = 3_500
 export const TOAST_QUEUE_CAP = 3
@@ -172,12 +173,12 @@ export function ToastBar({ hub, locale }: ToastBarProps): React.ReactElement | n
           <span className="ms-toast-msg">{toast.message}</span>
           <button
             type="button"
-            className="ms-btn is-ghost is-sm ms-toast-close"
+            className="ms-btn is-ghost is-icon is-sm ms-toast-close"
             data-testid="shell-toast-dismiss"
             aria-label={isZh ? '关闭提示' : 'Dismiss'}
             onClick={() => hub.dismiss(toast.id)}
           >
-            ×
+            <Icon name="x" />
           </button>
         </div>
         {toast.actions.length > 0 && (
