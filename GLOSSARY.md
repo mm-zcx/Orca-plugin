@@ -1,6 +1,6 @@
-# Orca MattPocock Deck
+# Orca Plugin Suite (MattPocock Deck & Team Agent Router)
 
-The Orca-native task deck, skill workflow, and agent coordination experience for working with issue trackers and Matt Pocock's engineering skills inside Orca.
+Shared domain language for the Orca-native plugins in `mm-zcx/Orca-plugin`: the issue-tracker and engineering-skill workflow (`mattpocock-deck`) and the thin role-routing, pre-dispatch safety, and skill-evolution enhancement layer (`team-agent-router`).
 
 ## Language
 
@@ -55,15 +55,15 @@ _Avoid_: restore session, reopen session, resume
 
 **Coordinator Chat**:
 The Chat Session that plans and drives an Orchestration Run on the person's behalf and is the one to speak to about it.
-_Avoid_: 领队 Chat, leader chat, orchestrator agent
+_Avoid_: 领队, 领队 Chat, lead, leader chat, orchestrator agent
 
 **Orchestration Run**:
 A unit of parallel agent work owned by Orca, made of a task graph, Workers, and Decision Gates.
-_Avoid_: orchestration, run, DAG
+_Avoid_: orchestration, run, DAG, 动态 DAG, 受监管派发, supervised dispatch
 
 **Worker**:
 An agent session that a Coordinator Chat starts for one task of an Orchestration Run.
-_Avoid_: child agent, sub-agent
+_Avoid_: child agent, sub-agent, subagent, 成员进程
 
 **Decision Gate**:
 A point in an Orchestration Run where Workers wait for a person's ruling before they continue.
@@ -160,5 +160,51 @@ A relative directory symlink (or Windows junction) inside an agent-specific skil
 _Avoid_: 软链接（不区分内外）, 代理链接
 
 **Skill Projection (技能投影)**:
-The synchronization of bundled skills from the Canonical Skill Root into each installed agent's discovery location — creating Managed Symlinks for agents with dedicated folders (`claude`, `claude-agent-teams`, `antigravity`), recognizing canonical-root readers (`dsh`), or surfacing setup guidance for self-managed agents (`hermes`).
+The synchronization of bundled or evolved skills from the Canonical Skill Root into each installed agent's discovery location — creating Managed Symlinks for agents with dedicated folders (`claude`, `claude-agent-teams`, `antigravity`), recognizing canonical-root readers (`dsh`, `codex`, `gemini`), or surfacing setup guidance for self-managed agents (`hermes`).
 _Avoid_: 技能拷贝, 多份安装, 强制同步
+
+### Role routing and skill evolution
+
+**Team Advisor (编排顾问层)**:
+The planning-only role played by Team Agent Router when assisting a Coordinator Chat — resolving roles, Routing Tracks, write conflicts, and Role Briefs — while leaving Worker execution, messaging, and lifecycle control entirely to Orca's native Orchestration Run.
+_Avoid_: 领队代理, 团队调度器, 团队模式, Team Mode, 受监管派发执行器
+
+**Role Roster (角色名录)**:
+The layered catalog of specialist Role Personas — built-in fallbacks, user-imported packs, global overrides, and workspace overrides — searched to match work to the right expertise.
+_Avoid_: 成员库, 提示词池, agent catalog
+
+**Role Persona (角色人设)**:
+The reusable domain instructions and behavioral guardrails assigned to a Worker for a specific specialty, independent of which Orca agent or model executes it.
+_Avoid_: 成员定义, 系统提示词模板, subagent prompt
+
+**Routing Track (路由轨道)**:
+A named capability tier (`deep`, `balanced`, or `execution`) that resolves a Role Persona or task division to a validated Orca agent, model, reasoning effort, and Workspace Isolation choice.
+_Avoid_: 复杂度档位, 模型预设, tier profile
+
+**Workspace Isolation (工作区隔离策略)**:
+Whether a Worker executes inside the current workspace or in a newly created child Git worktree, serving as the single canonical term for worktree isolation across planning and dispatch.
+_Avoid_: workspaceMode, worktreeMode, dispatchMode, workspaceStrategy, 工作区策略
+
+**Write Conflict Matrix (写冲突矩阵)**:
+A pre-dispatch static analysis across planned tasks that detects overlapping write targets and recommends separating conflicting tasks into child worktrees or ordering them sequentially.
+_Avoid_: 并发锁, 文件锁表, 冲突检测器
+
+**Readonly Workspace Manifest (只读工作区文件清单)**:
+A bounded, ignore-aware summary of real workspace file paths injected into a read-only Role Brief so a Worker inspects existing files directly instead of guessing paths.
+_Avoid_: 文件树快照, 目录索引, repo dump
+
+**Role Brief (角色派发简报)**:
+The compiled task specification combining a Role Persona, guardrails, optional Readonly Workspace Manifest, and task context for a Coordinator Chat to pass directly into an Orchestration Run or for a person to launch via Quick Dispatch.
+_Avoid_: 派发包, prompt 包, worker spec
+
+**SkillLens**:
+The zero-LLM-cost observation and diagnostic pass that aggregates native Orca orchestration, session, and tool telemetry to classify Role Personas and skills into healthy, post-adopt regression, model mismatch, or content defect outcomes.
+_Avoid_: 日志统计, 体检脚本, 埋点采集器
+
+**SkillOpt**:
+The human-approved evolution loop that turns SkillLens content-defect findings into bounded, gated revision proposals for Role Personas or skills, covering review, adoption, regression watching, and lossless rollback.
+_Avoid_: 自动改写, 提示词自优化, 热更新
+
+**Skill Overlay (技能覆写层)**:
+A reversible, auditable revision applied by SkillOpt to a Role Persona override or a skill in the Canonical Skill Root, with provenance and backups stored in plugin-private state so host and sibling-plugin skill manifests remain intact.
+_Avoid_: 补丁文件, 技能热补丁, 原地覆盖
