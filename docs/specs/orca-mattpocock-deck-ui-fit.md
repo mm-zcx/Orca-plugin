@@ -56,10 +56,14 @@
 
 - 结构候选里不动的 9 处：C3 行与卡内的动作行、C4 地图工具栏两行、C5 地图头卡动作行、C6 WorkRoute 计数与刷新、C7 技能页头两张提示卡的位置、C8 环境检查六卡竖叠与引导卡位置、C9 配置「全部」页签、S-34 Confirm Dispatch 整页、S-35 QuickSkillFloat 整页。本波只改它们的样式与控件。
 - 导航、流程、用语：两颗「新建」按钮的文案（C1 改案保留两条路径，不并流程）；WorkRoute 页内计数与胶囊的信息重复（C6）；`review-pages.md` 第 10 节的 12 条（错误串含内部 API 名的根因、英文横幅的来源、内部词「存活」「仅 worktree」「显式绑定」「宿主联动」、括号计数、模板编辑无离开提示、「让智能体协助修复」三个按钮的关系、模板卡平铺密度等）。本波只在界面层遮住其中几条（横幅与错误串见 W-22、W-27），根因另起地图。
-- 改完后不再被引用的令牌清理（第 3.4 节只列清单）。
+- 改完后不再被引用的令牌清理（第 3.6 节只列清单，本波不删；切片 4 整合分支复核：原清单余 4 个 + 预测 11 个中归零的 6 个共 10 个 0 引用令牌，以及 5 个残余引用令牌的清理统一推迟到下一波）。
 - 被节流掉的桌面通知在面板里没有提示（`review-shell-controls.md` 第 6 节末条）。
 - 状态栏项「有故障即整项变 danger」（审查建议降为 warning）：裁决第四节只采纳三小改，这一条不动。
 - 地图 Out of scope 已有的四项：O6、F5、F7、F8。
+- **切片 4 同屏验收确认的结构推迟项（2026-12-19）**：
+  - 英文 320 / 380 px 页签行横向滚动与窄栏极限排版：英文六页签（`List / Map V2 / WorkRoute / Skills / Checks / Config`）固有总宽超出 320 / 380 px 容器，依赖 `.ms-tabbar` 横向滚动（`Config` 右缘被切）；Confirm Dispatch 英文长标题在 320 / 380 px 折成两行。缩短英文页签名或做页签溢出菜单属结构 / 用语重构，推迟。
+  - QuickSkillFloat 两行列表项高度（44.8 px vs §8.3 32 px）：每行同时承载技能名与命令键 / 说明，压回单行属 S-35 整页结构范围，本波维持两行，推迟。
+  - 词表内字符字形与括号计数残余：技能页标题「■ 技能 / ■ Skills」（`config/copy/skilldetail.yaml`）与配置页按钮文案「管理本地技能（27 个 · v1.3.2）」落在文案词表内，随本节第二条用语项推迟。
 
 ### 2.4 例外清单（故意和宿主不一样的地方）
 
@@ -132,9 +136,16 @@
 
 ### 3.6 改完后不再被引用的令牌（只列清单，本波不删）
 
-- 现在就没有任何文件引用的 8 个（`grep -rhoE 'var\(--ms-…'` 对 `panel/` 全量；2026-12-19 切片 1 #48 改完后复核，行号按改后的 `tokens.css` 计）：`--ms-blocked`（`tokens.css:97`）、`--ms-blocked-accent`（`:130`）、`--ms-error`（`orca.css:77`）、`--ms-info`（`tokens.css:96`）、`--ms-interactive-active`（`:44`）、`--ms-placeholder`（`:31`）、`--ms-radius-lg`（`:64`；切片 1 只改值，页签行、分段容器的规则在切片 2 换用后才开始被引用）、`--ms-shadow-sm`（`:79`，W-15 后开始被引用）。
-- 切片 1（#48）新增、等切片 2、3 的规则换用后才被引用的 8 个：`--ms-radius-xl`（卡片，W-15）、`--ms-motion`（写死时长处，W-12 起）、`--ms-control-h-sm` / `--ms-control-h` / `--ms-control-h-lg`（按钮、输入、菜单项，W-12、W-13、W-17）、`--ms-shadow-floating`（菜单、浮层，W-17）、`--ms-shadow-notice`（toast，W-16）、`--ms-on-destructive`（`.is-danger` 与 Callout danger，W-12、W-16）。
-- 预计本波后不再被引用、由切片 4 用同一脚本确认：`--ms-spec-bg`、`--ms-spec-border`、`--ms-info-bg`、`--ms-info-border`、`--ms-map-bg`、`--ms-map-border`、`--ms-blocked-bg`、`--ms-blocked-border`、`--ms-warning-bg`、`--ms-danger-bg`、`--ms-primary-hover`（`orca.css:68`，W-12 后 hover 走 opacity）。
+计数方法：`grep -rhoE 'var\(--ms-[a-z0-9-]+[,)]'` 对 `packages/mattpocock-deck/src/panel/` 全量统计（不含 `tokens.css` / `orca.css` 定义行）；以下按切片 4 终版整合分支（2026-12-19）实测核对。
+
+- **原清单「没有任何文件引用」的 8 个：现余 4 个为 0 引用，另 4 个已按预期启用**
+  - 仍为 0 引用（4 个）：`--ms-blocked`（`tokens.css:97`）、`--ms-error`（`orca.css:77`、`tokens.css:41`）、`--ms-interactive-active`（`tokens.css:44`）、`--ms-placeholder`（`tokens.css:31`）。
+  - 已被引用（4 个）：`--ms-blocked-accent`（1 处，`pixel-cards.css:102` `.ms-badge-dot.is-blocked`）、`--ms-info`（1 处，`pixel-cards.css:106` `.ms-badge-dot.is-info`）、`--ms-radius-lg`（6 处：`base.css:270,442`、`orca.css:1727,2252`、`checks-settings.css:393,607`）、`--ms-shadow-sm`（8 处：`pixel-cards.css:20,26`、`base.css:541,1057`、`orca.css:1352,1392,1581,2320`）。
+- **切片 1（#48）新增的 8 个令牌：已全部被引用（8/8）**：`--ms-radius-xl`（7）、`--ms-motion`（31，分布于 14 条 transition 规则）、`--ms-control-h-sm`（42）、`--ms-control-h`（20）、`--ms-control-h-lg`（4）、`--ms-shadow-floating`（3）、`--ms-shadow-notice`（2）、`--ms-on-destructive`（1）。
+- **原预计本波后不再被引用的 11 个令牌：6 个确认归零，5 个留有残余引用（共 8 处，本波不删）**
+  - 确认 0 引用（6 个）：`--ms-info-bg`、`--ms-info-border`、`--ms-map-bg`（`.ms-btn.is-map-v2` 改中性描边后归零）、`--ms-blocked-bg`、`--ms-blocked-border`、`--ms-primary-hover`（删除 `board.css` 重复拆分钮规则后归零）。
+  - 仍有引用（5 个，8 处；留待下波清理）：`--ms-spec-bg`（1：`skills.css:407` `.ms-skills-ref-btn`）、`--ms-spec-border`（3：`skills.css:406`、`base.css:719`、`board.css:385`）、`--ms-map-border`（1：`base.css:715` `.ms-detail-shell[data-container-kind="map"]`）、`--ms-warning-bg`（1：`orca.css:506` `.orca-highlight-layer mark`）、`--ms-danger-bg`（2：`orca.css:619` `.orca-confirm-strip`、`orca.css:1120` `.ms-diff-del`）。
+- 附注：另检出 12 个历史 `--ms-*` 令牌当前无引用（`--ms-accent`、`--ms-accent-fg`、`--ms-info-fg`、`--ms-map-accent`、`--ms-map-fg`、`--ms-popover`、`--ms-popover-fg`、`--ms-primary-fg`、`--ms-shadow-none`、`--ms-success-accent`、`--ms-success-border`、`--ms-warning-border`），遵守 §2.5 红线 4「本波不删令牌」，随下波一并清理。
 
 ## 4. 外壳与通用控件改法（切片 2：W-09…W-19、W-26、W-28）
 
@@ -533,3 +544,13 @@ flowchart LR
 12. <360 px：票卡元信息徽章去底色与内边距（圆点 + 文字），元信息行单行，「被挡住」chip 不掉行，标题徽章可省略。→ 新行 3-20m。
 13. P-05（chip 轨被切）用「+N」披露，不换行——换行在 380 / 320 要占 2–3 行，把 C1 省下的高度又吃回去；`COMPACT_LABELS_LIMIT` 改成按轨道宽度算，放不下的收进已有的 `.ms-board-more-labels-btn`。→ 3-20d。
 14. 菜单与浮层阴影用宿主 floating 阴影：粗样里没做到，规格里保留为硬要求。→ 2-17a。
+
+### 12.1 整合与验收收口裁决（2026-12-19）
+
+切片 1–3 合入整合分支 `feat/mattpocock-deck-ui-fit` 并完成切片 4 验收后，针对构建门禁、接缝与验收偏差做出五项最终裁决并已全部落地：
+
+1. **面板 CSS 压缩以守住 120 KiB 预算红线**：切片 2/3 合入后未压缩 `app.css` 涨至 127,306 B，超出 120 KiB 门禁。决定不放宽门禁，在 `packages/mattpocock-deck/scripts/build-panel.mjs` 启用 CSS 压缩，终版 `plugins/mattpocock-deck/panel/app.css` 为 **106.0 KiB < 120 KiB**。
+2. **`Callout` 新增轻量 `variant="bar"` 变体**：3-21e（地图子票阻塞提示）、3-22k（WorkRoute 离线横幅）、3-22o（编排服务不可用横幅）与 3-24f（环境检查失败步骤条）共用 `shared/Callout.tsx` 的 `variant="bar"`（无外框无底色、左 2 px 语气色条、12 px 换行）。
+3. **状态徽章全面中性化，`.is-map-v2` / `.is-spec-v2` 改中性描边**：列表卡状态徽章（含「在办」蓝点）与检查步骤 chip 统一为中性底 + 6 px 圆点；票卡「卡片墙」钮改回中性描边；`.ms-badge-dot` 归位 `pixel-cards.css`；地图头卡五枚计数在 `<360 px` 退为圆点 + 次要文字以保单行不溢出。
+4. **UI-fit 新增界面文案统一收口到 `config/copy/uifit.yaml`**：六页三态/空态/横幅与壳层关闭提示（`shell.quickSkill.close*`、`shell.toast.dismiss`）统一由 `uifit.yaml` 生成并经 `tr` 读取；Worker 侧 `src/notifications.ts` 保留既有独立文案写法。
+5. **W-28（2-28）500 ms 宿主警告与自绘成功条合并机制**：抽离纯逻辑协调器 `panel/shell/toast-hub.ts`（`HOST_NOTICE_MERGE_WINDOW_MS = 500`）并在 `main.tsx` / `AppShell.tsx` 接入：500 ms 窗口内无论宿主 `warning`/`error` 通知先到还是自绘 `success` toast 先到，均合为单条 `tone: 'warning'` 提示并保留宿主通知的恢复按钮（`switchTab` / `copy`），附 4 条单元测试（`tests/toast-notice-dedup.test.mts`）。
