@@ -1,11 +1,11 @@
 /**
- * src/panel/features/checks/AgentReadinessCard.tsx —— 环境检查页「当前 Agent 与技能就绪」卡片（AG-06）
+ * src/panel/features/checks/AgentReadinessCard.tsx —— 技能同步分区「当前 Agent 与技能就绪」卡片（FS-03 / FS-18）
  *
- * 完整覆盖 4 种状态：
- *   1. 就绪：`27/27 就绪` + 生效来源 + 路径（按 `/` 用 `<wbr>` 断行，禁用 `word-break: break-all`）；
- *   2. 缺软链 / 缺技能：`Callout(tone="warning")` + 一键补齐/安装同步主钮；
- *   3. 目录尚未创建：`Callout(tone="info")` + 一键「创建目录并同步 27 个技能」主钮；
- *   4. 特殊 Agent 指引：`hermes` 配置片段 + 一键复制描边钮；`dsh` 旧副本遮蔽提醒 `Callout(tone="warning")`。
+ * 严格遵循 FS-03 / FS-18：
+ *   - 彻底移除重复的全局默认 Agent 下拉选择器，仅展示只读生效 Agent 摘要 + 跳「设置」分区 /「恢复全局」轻链；
+ *   - 完整覆盖 4 态就绪（ready / needs-sync / dir-missing / manual-config）及 DSH 旧副本遮蔽提醒（shadowed）；
+ *   - 与 Onboarding / SkillInstallBar 共用统一 Hermes `configured` / `not-configured` / `unreadable` 口径；
+ *   - 路径按 `/` 用 `<wbr>` 断行，不直接导入 `*.css`。
  */
 import * as React from 'react'
 
@@ -16,7 +16,6 @@ import type {
 } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
 import { SKILLS } from '../../../shared/matt-skills.js'
 import {
-  AgentSelector,
   CopySvg,
   RefreshSvg,
   renderPathWithWbr,
@@ -33,7 +32,7 @@ export interface AgentReadinessCardProps {
   readonly syncing: boolean
   readonly error: string | null
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
-  readonly onChangeDefaultAgent?: (agent: string) => Promise<boolean>
+  readonly onOpenSettings?: () => void
   readonly onResetWorkspaceOverride?: () => Promise<void>
   readonly onRefresh: () => void
   readonly onSyncSkills: (skills: readonly string[]) => Promise<void>
@@ -48,7 +47,7 @@ export function AgentReadinessCard({
   syncing,
   error,
   workspaceOverride = null,
-  onChangeDefaultAgent,
+  onOpenSettings,
   onResetWorkspaceOverride,
   onRefresh,
   onSyncSkills,
@@ -61,41 +60,11 @@ export function AgentReadinessCard({
   const effectiveAgent = readiness?.effectiveAgent ?? agentCatalog?.effectiveAgent ?? workspaceOverride?.agent ?? globalDefault
   const effectiveSource = readiness?.effectiveSource ?? agentCatalog?.effectiveSource ?? (workspaceOverride?.agent ? 'workspace-override' : 'global-default')
   const isOverride = effectiveSource === 'workspace-override' || Boolean(workspaceOverride?.agent)
-  const [draftAgent, setDraftAgent] = React.useState<string>(globalDefault)
-  const [savingAgent, setSavingAgent] = React.useState<boolean>(false)
-
-  React.useEffect(() => {
-    setDraftAgent(globalDefault)
-  }, [globalDefault])
-
-  const handleSelectAgent = async (next: string) => {
-    setDraftAgent(next)
-    const trimmed = next.trim()
-    if (!trimmed || !onChangeDefaultAgent) return
-    if (agentCatalog?.available) {
-      setSavingAgent(true)
-      try {
-        await onChangeDefaultAgent(trimmed)
-      } finally {
-        setSavingAgent(false)
-      }
-    }
-  }
-
-  const handleSaveManualAgent = async () => {
-    const trimmed = draftAgent.trim()
-    if (!trimmed || !onChangeDefaultAgent) return
-    setSavingAgent(true)
-    try {
-      await onChangeDefaultAgent(trimmed)
-    } finally {
-      setSavingAgent(false)
-    }
-  }
 
   const totalCount = readiness?.totalCount ?? ALL_BUNDLED_SKILL_NAMES.length
   const readyCount = readiness?.readyCount ?? 0
   const status = readiness?.status ?? null
+  const hermesConfigState = readiness?.hermesConfigState
 
   const badgeTone = status === 'ready'
     ? 'is-ready'
@@ -126,6 +95,9 @@ export function AgentReadinessCard({
     if (status === 'dir-missing') {
       return isZh ? `创建目录并同步 ${totalCount} 个技能` : `Create dir & sync ${totalCount} skills`
     }
+    if (readiness && readiness.strategy === 'manual-config' && hermesConfigState === 'configured') {
+      return isZh ? `写入共享目录（${totalCount}）` : `Sync shared root (${totalCount})`
+    }
     if (readiness && readiness.strategy === 'symlink' && readiness.canonicalReadyCount >= totalCount && missingOrUnmigrated > 0) {
       return isZh
         ? `一键补齐 ${readiness.agent} 软链（${missingOrUnmigrated}）`
@@ -139,79 +111,71 @@ export function AgentReadinessCard({
       className="ms-pixel-card ms-agent-readiness-card"
       data-testid="checks-agent-readiness-card"
       data-readiness-status={status ?? 'loading'}
+      data-hermes-config-state={hermesConfigState ?? undefined}
     >
       <div className="ms-agent-readiness-hd">
-        <span className="ms-pixel-card-title">
+        <span className="ms-checks-card-title">
           {t('当前 Agent 与技能就绪', 'Current Agent & Skill Readiness')}
         </span>
-        <span className={`ms-status-pill ${badgeTone}`} data-testid="checks-agent-readiness-badge">
-          <span className="ms-status-dot" aria-hidden="true" />
-          <span>{badgeText}</span>
-        </span>
-      </div>
-
-      <div className="ms-agent-readiness-controls">
-        <AgentSelector
-          id="ms-checks-default-agent"
-          testId="checks-agent-selector"
-          ariaLabel={t('默认启动 Agent', 'Default Launch Agent')}
-          value={draftAgent}
-          agents={agentCatalog?.agents ?? []}
-          available={Boolean(agentCatalog?.available)}
-          locale={locale}
-          disabled={savingAgent || syncing || !onChangeDefaultAgent}
-          fallbackHint={agentCatalog?.detail}
-          onChange={(next) => { void handleSelectAgent(next) }}
-        />
-        {!agentCatalog?.available && onChangeDefaultAgent && (
+        <div className="ms-checks-hd-group">
+          <span className={`ms-status-pill ${badgeTone}`} data-testid="checks-agent-readiness-badge">
+            <span className="ms-status-dot" aria-hidden="true" />
+            <span>{badgeText}</span>
+          </span>
           <button
             type="button"
-            className="ms-btn ms-onb-sm"
-            data-testid="checks-agent-save-btn"
-            disabled={savingAgent || !draftAgent.trim() || draftAgent.trim() === globalDefault}
-            onClick={() => { void handleSaveManualAgent() }}
+            className="ms-btn is-ghost is-icon ms-onb-sm"
+            data-testid="checks-agent-refresh-btn"
+            aria-label={t('刷新 Agent 与技能就绪状态', 'Refresh Agent & skill readiness')}
+            title={t('刷新 Agent 与技能就绪状态', 'Refresh Agent & skill readiness')}
+            disabled={loading || syncing}
+            onClick={onRefresh}
           >
-            {t('保存', 'Save')}
+            <RefreshSvg />
           </button>
-        )}
-        <button
-          type="button"
-          className="ms-btn ms-icon-btn-32"
-          data-testid="checks-agent-refresh-btn"
-          aria-label={t('刷新 Agent 与技能就绪状态', 'Refresh Agent & skill readiness')}
-          title={t('刷新 Agent 与技能就绪状态', 'Refresh Agent & skill readiness')}
-          disabled={loading || syncing}
-          onClick={onRefresh}
-        >
-          <RefreshSvg />
-        </button>
+        </div>
       </div>
 
-      {isOverride && workspaceOverride?.agent && (
-        <div
-          className="ms-callout is-warning"
-          role="status"
-          data-testid="checks-agent-override-callout"
-        >
-          <div className="ms-callout-body">
-            <span className="ms-callout-text">
-              {isZh
-                ? `当前工作区覆写为 ${workspaceOverride.agent}（优先于全局默认 ${globalDefault}）`
-                : `Workspace overrides Agent to ${workspaceOverride.agent} (takes precedence over global default ${globalDefault})`}
-            </span>
-            {onResetWorkspaceOverride && (
+      {/* FS-03：彻底移除重复全局默认 Agent 下拉，仅保留只读生效 Agent 摘要 + 跳「设置」/「恢复全局」轻链 */}
+      <div className="ms-agent-summary-row" data-testid="checks-agent-readiness-meta">
+        <div className="ms-agent-summary-main">
+          <span className="ms-agent-summary-effective">
+            {isZh
+              ? `当前生效：${effectiveAgent}（${isOverride ? `工作区覆写 · 全局 ${globalDefault}` : '全局默认'}）`
+              : `Effective: ${effectiveAgent} (${isOverride ? `Workspace override · global ${globalDefault}` : 'Global default'})`}
+          </span>
+          <div className="ms-agent-summary-links">
+            {onOpenSettings && (
               <button
                 type="button"
-                className="ms-btn ms-onb-sm"
+                className="ms-btn is-ghost ms-onb-sm"
+                data-testid="skills-open-settings-agent-link"
+                onClick={onOpenSettings}
+              >
+                {t('更改默认 Agent →', 'Change default →')}
+              </button>
+            )}
+            {isOverride && workspaceOverride?.agent && onResetWorkspaceOverride && (
+              <button
+                type="button"
+                className="ms-btn is-ghost ms-onb-sm"
                 data-testid="checks-agent-override-reset"
                 onClick={() => void onResetWorkspaceOverride()}
               >
-                {t('恢复跟随全局', 'Follow global')}
+                {t('恢复全局', 'Follow global')}
               </button>
             )}
           </div>
         </div>
-      )}
+        {readiness && (
+          <span className="ms-agent-readiness-path">
+            {t('扫描目录：', 'Scan dir: ')}
+            <code className="ms-path-code" data-testid="checks-agent-target-path">
+              {renderPathWithWbr(readiness.targetDir)}
+            </code>
+          </span>
+        )}
+      </div>
 
       {error && (
         <p className="ms-checks-error-text" role="alert" data-testid="checks-agent-readiness-error">
@@ -221,32 +185,22 @@ export function AgentReadinessCard({
 
       {readiness && (
         <>
-          <div className="ms-agent-readiness-meta" data-testid="checks-agent-readiness-meta">
-            <span>
-              {isZh
-                ? `当前生效：${effectiveAgent}（${isOverride ? '工作区覆写' : '全局默认'}）`
-                : `Effective: ${effectiveAgent} (${isOverride ? 'Workspace override' : 'Global default'})`}
-            </span>
-            <span>
-              {t('扫描目录：', 'Scan dir: ')}
-              <code className="ms-path-code" data-testid="checks-agent-target-path">
-                {renderPathWithWbr(readiness.targetDir)}
-              </code>
-            </span>
-          </div>
-
           {status === 'ready' && (
             <div className="ms-callout is-success" role="status" data-testid="checks-agent-state-ready">
               <div className="ms-callout-body">
                 <span className="ms-callout-text">
-                  {readiness.strategy === 'reads-canonical'
+                  {readiness.strategy === 'manual-config' && hermesConfigState === 'configured'
                     ? (isZh
-                        ? `${readiness.agent} 原生直读共享目录，全部 ${readiness.readyCount}/${readiness.totalCount} 个技能已就绪。`
-                        : `${readiness.agent} reads the shared root natively; all ${readiness.readyCount}/${readiness.totalCount} skills are ready.`)
-                    : (isZh
-                        ? `${readiness.agent} 已就绪（${readiness.readyCount}/${readiness.totalCount}），共享真源位于 `
-                        : `${readiness.agent} is ready (${readiness.readyCount}/${readiness.totalCount}); shared root at `)}
-                  {readiness.strategy !== 'reads-canonical' && (
+                        ? `Hermes 已配置 external_dirs 指向共享目录，全部 ${readiness.readyCount}/${readiness.totalCount} 个技能已就绪。`
+                        : `Hermes external_dirs is configured to the shared root; all ${readiness.readyCount}/${readiness.totalCount} skills are ready.`)
+                    : readiness.strategy === 'reads-canonical'
+                      ? (isZh
+                          ? `${readiness.agent} 原生直读共享目录，全部 ${readiness.readyCount}/${readiness.totalCount} 个技能已就绪。`
+                          : `${readiness.agent} reads the shared root natively; all ${readiness.readyCount}/${readiness.totalCount} skills are ready.`)
+                      : (isZh
+                          ? `${readiness.agent} 已就绪（${readiness.readyCount}/${readiness.totalCount}），共享真源位于 `
+                          : `${readiness.agent} is ready (${readiness.readyCount}/${readiness.totalCount}); shared root at `)}
+                  {readiness.strategy !== 'reads-canonical' && readiness.strategy !== 'manual-config' && (
                     <code className="ms-path-code">{renderPathWithWbr(readiness.canonicalDir)}</code>
                   )}
                 </span>
@@ -275,9 +229,13 @@ export function AgentReadinessCard({
             <div className="ms-callout is-warning" role="status" data-testid="checks-agent-state-needs-sync">
               <div className="ms-callout-body">
                 <span className="ms-callout-text">
-                  {isZh
-                    ? `${readiness.agent} 当前仅就绪 ${readiness.readyCount}/${readiness.totalCount} 个技能（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}${readiness.conflictCount > 0 ? `、冲突 ${readiness.conflictCount}` : ''}${readiness.symlinkBlockedCount > 0 ? `、软链受阻 ${readiness.symlinkBlockedCount}` : ''}）。`
-                    : `${readiness.agent} has ${readiness.readyCount}/${readiness.totalCount} skills ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated${readiness.conflictCount > 0 ? `, ${readiness.conflictCount} conflict` : ''}${readiness.symlinkBlockedCount > 0 ? `, ${readiness.symlinkBlockedCount} symlink-blocked` : ''}).`}
+                  {readiness.strategy === 'manual-config' && hermesConfigState === 'configured'
+                    ? (isZh
+                        ? `Hermes 已配置 external_dirs，但共享真源仅就绪 ${readiness.readyCount}/${readiness.totalCount}（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}）。`
+                        : `Hermes external_dirs is configured, but shared root has ${readiness.readyCount}/${readiness.totalCount} ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated).`)
+                    : (isZh
+                        ? `${readiness.agent} 当前仅就绪 ${readiness.readyCount}/${readiness.totalCount} 个技能（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}${readiness.conflictCount > 0 ? `、冲突 ${readiness.conflictCount}` : ''}${readiness.symlinkBlockedCount > 0 ? `、软链受阻 ${readiness.symlinkBlockedCount}` : ''}）。`
+                        : `${readiness.agent} has ${readiness.readyCount}/${readiness.totalCount} skills ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated${readiness.conflictCount > 0 ? `, ${readiness.conflictCount} conflict` : ''}${readiness.symlinkBlockedCount > 0 ? `, ${readiness.symlinkBlockedCount} symlink-blocked` : ''}).`)}
                 </span>
                 <div className="ms-callout-actions">
                   <button
@@ -321,9 +279,13 @@ export function AgentReadinessCard({
             <div className="ms-callout is-info" role="status" data-testid="checks-agent-state-manual-config">
               <div className="ms-callout-body">
                 <span className="ms-callout-text">
-                  {isZh
-                    ? `Hermes 自管技能仓库，插件不会改写其目录。请在 `
-                    : `Hermes self-manages its skills repo and is not auto-linked. Add `}
+                  {hermesConfigState === 'unreadable'
+                    ? (isZh
+                        ? '未能读取 '
+                        : 'Could not read ')
+                    : (isZh
+                        ? 'Hermes 自管技能仓库，插件不会改写其目录。请在 '
+                        : 'Hermes self-manages its skills repo and is not auto-linked. Add ')}
                   <code className="ms-path-code">{renderPathWithWbr(readiness.configHint || '~/.hermes/config.yaml')}</code>
                   {isZh
                     ? ` 中启用 external_dirs 指向共享真源（真源已就绪 ${readiness.canonicalReadyCount}/${readiness.totalCount}）：`

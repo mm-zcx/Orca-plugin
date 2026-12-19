@@ -1,20 +1,23 @@
 /**
- * src/panel/features/checks/index.tsx —— 原生环境检查与多追踪器后端选择页签入口
+ * src/panel/features/checks/index.tsx —— 「环境与设置 · 环境」分区（FS-03 / FS-18）
  *
- * 阶段二票 #06 正式交付（替换 #04 预留占位插槽）：
- *   1. 多追踪器后端探测（/api/v1/workspace.detect）与一键切换（/api/v1/workspace.selectBackend）；
- *   2. 分步环境检查链展示（/api/v1/checks.list）、强制重跑（/api/v1/checks.run）与写入双层状态库；
- *   3. 未通过项或未绑定后端时一键通过 deliverPrompt 将检查异常上下文发往对话协助修复。
+ * 严格遵循 FS-03 / C8：
+ *   1. `BackendSelectorSection`（默认折叠单行「当前后端 + 切换」）+ `CheckChainSection`（单卡汇总/失败项/折叠已通过）；
+ *   2. 精简宿主联动：保留 Orca 环境体检（`vmDoctor`），移出易与 Deck Checks 混淆的「切换 Orca PR Checks」；
+ *   3. 落地全界面唯一「重开引导」轻量行（`data-testid="env-onboarding-reentry"`）：
+ *      常规位于底部，`onboardingState.regressed === true` 时上浮至顶部作 `Callout(tone="warning")`；
+ *   4. 所有 `flashToast` 显式传入语义 `tone`（修复 P-72），Agent 就绪卡已整体迁入 `skills` 分区。
  */
 
 import * as React from 'react'
 
-import type { AgentSkillReadinessData, VmEnvDoctorCheckItem } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
+import type { VmEnvDoctorCheckItem } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { WorkspaceDetectData } from '../../../shared/api-contract/index.js'
 import { ONBOARDING_STEPS } from '../../../shared/tracker/guide-steps.js'
+import { Callout } from '../../shared/Callout.js'
 import type { FeatureTabProps } from '../../shell/feature-props.js'
+import { PREF_KEY_SKILL_LANG, parseSkillLangPref } from '../../state/shared-prefs.js'
 import { useClientStore } from '../../state/store.js'
-import { AgentReadinessCard } from './AgentReadinessCard.js'
 import { BackendSelectorSection } from './BackendSelectorSection.js'
 import { CheckChainSection } from './CheckChainSection.js'
 import {
@@ -41,16 +44,12 @@ export function ChecksFeature({
   activeCwd,
   flashToast,
   deliverPrompt,
-  navigateTab,
   onboardingState,
   onReopenOnboarding,
-  workspaceOverride,
-  onResetWorkspaceOverride,
-  agentCatalog,
-  onSetDefaultAgent,
-  onRefreshAgentCatalog,
 }: FeatureTabProps) {
   const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd))
+  const skillLangPref = useClientStore(store, (s) => parseSkillLangPref(s.view.prefsEntries[PREF_KEY_SKILL_LANG]))
+  const isZh = locale !== 'en'
 
   const [detectState, setDetectState] = React.useState<{ cwd: string; data: WorkspaceDetectData | null }>({
     cwd: activeCwd,
@@ -63,17 +62,11 @@ export function ChecksFeature({
   const [checksLoading, setChecksLoading] = React.useState<boolean>(false)
   const [checksRunning, setChecksRunning] = React.useState<boolean>(false)
   const [checksError, setChecksError] = React.useState<string | null>(null)
-  // 3-27e：最近一次读取成功的时刻；读取失败时后端列表标「上次结果 · 时间」
   const [checksOkAt, setChecksOkAt] = React.useState<number | null>(null)
   const [assisting, setAssisting] = React.useState<boolean>(false)
   const [vmDoctorRunning, setVmDoctorRunning] = React.useState<boolean>(false)
   const [vmDoctorSummary, setVmDoctorSummary] = React.useState<string | null>(null)
   const [vmDoctorChecks, setVmDoctorChecks] = React.useState<VmEnvDoctorCheckItem[]>([])
-  const [agentReadiness, setAgentReadiness] = React.useState<AgentSkillReadinessData | null>(null)
-  const [agentReadinessLoading, setAgentReadinessLoading] = React.useState<boolean>(false)
-  const [agentReadinessError, setAgentReadinessError] = React.useState<string | null>(null)
-  const [agentSyncing, setAgentSyncing] = React.useState<boolean>(false)
-  const readinessSeqRef = React.useRef<number>(0)
 
   const activeCwdRef = React.useRef<string>(activeCwd)
   activeCwdRef.current = activeCwd
@@ -125,7 +118,7 @@ export function ChecksFeature({
 
     const res = await api.call(
       'deck.checks.list',
-      { cwd: reqCwd, lang: locale },
+      { cwd: reqCwd, lang: locale, ...(skillLangPref ? { skillLang: skillLangPref } : {}) } as { cwd: string; lang: 'zh' | 'en' },
       { epoch, workspaceScoped: true, domain: 'checks-tab-list', abortPreviousInDomain: true },
     )
 
@@ -138,101 +131,17 @@ export function ChecksFeature({
     }
     store.applyChecks(reqCwd, res.data)
     setChecksOkAt(Date.now())
-  }, [activeCwd, api, locale, store])
-
-  const loadAgentReadiness = React.useCallback(async (): Promise<void> => {
-    const reqCwd = activeCwdRef.current
-    const seq = ++readinessSeqRef.current
-    setAgentReadinessLoading(true)
-    setAgentReadinessError(null)
-    try {
-      const data = await rpc.invoke('deck.skills.agentReadiness', reqCwd ? { cwd: reqCwd } : {})
-      if (!mountedRef.current || seq !== readinessSeqRef.current) return
-      setAgentReadiness(data)
-    } catch (err) {
-      if (!mountedRef.current || seq !== readinessSeqRef.current) return
-      setAgentReadinessError(err instanceof Error ? err.message : String(err))
-    } finally {
-      if (mountedRef.current && seq === readinessSeqRef.current) {
-        setAgentReadinessLoading(false)
-      }
-    }
-  }, [rpc])
+  }, [activeCwd, api, locale, skillLangPref, store])
 
   React.useEffect(() => {
     setDetectState({ cwd: activeCwd, data: null })
     setDetectError(null)
     setChecksError(null)
     setSwitchingBackendId(null)
-    void loadAgentReadiness()
     if (!activeCwd) return
     void loadDetect(false)
     void loadChecksList()
-  }, [activeCwd, loadAgentReadiness, loadChecksList, loadDetect])
-
-  React.useEffect(() => {
-    void loadAgentReadiness()
-  }, [agentCatalog?.effectiveAgent, agentCatalog?.defaultAgent, workspaceOverride?.agent, loadAgentReadiness])
-
-  const handleSyncAgentSkills = React.useCallback(async (skills: readonly string[]): Promise<void> => {
-    if (agentSyncing || skills.length === 0) return
-    setAgentSyncing(true)
-    setAgentReadinessError(null)
-    try {
-      const res = await rpc.invoke('deck.skills.install', {
-        skills: [...skills],
-        targetId: 'global-shared',
-        ...(activeCwdRef.current ? { cwd: activeCwdRef.current } : {}),
-        overwrite: false,
-        updateOutdated: true,
-      }, { timeoutMs: 60_000 })
-      if (!mountedRef.current) return
-      await loadAgentReadiness()
-      const syncedCount = (res.syncedAgents ?? []).reduce(
-        (acc, a) => acc + a.linkedSkills.length + a.migratedSkills.length,
-        0,
-      )
-      if (res.ok) {
-        flashToast(
-          locale === 'zh'
-            ? `已同步共享技能（写入 ${res.copiedSkills.length + res.updatedSkills.length}、建链/迁移 ${syncedCount}）`
-            : `Synced shared skills (written ${res.copiedSkills.length + res.updatedSkills.length}, linked/migrated ${syncedCount})`,
-        )
-      } else {
-        flashToast(
-          locale === 'zh'
-            ? `技能同步完成，含 ${res.failed.length} 项失败`
-            : `Skill sync finished with ${res.failed.length} error(s)`,
-        )
-      }
-    } catch (err) {
-      if (!mountedRef.current) return
-      const msg = err instanceof Error ? err.message : String(err)
-      setAgentReadinessError(msg)
-      flashToast(msg)
-    } finally {
-      if (mountedRef.current) setAgentSyncing(false)
-    }
-  }, [agentSyncing, flashToast, loadAgentReadiness, locale, rpc])
-
-  const handleCopyReadinessSnippet = React.useCallback(async (snippet: string): Promise<void> => {
-    let copied = false
-    if (host.copyText) {
-      copied = await host.copyText(snippet)
-    } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(snippet)
-        copied = true
-      } catch {
-        copied = false
-      }
-    }
-    flashToast(
-      copied
-        ? (locale === 'zh' ? '已复制 Hermes 配置片段' : 'Copied Hermes config snippet')
-        : (locale === 'zh' ? '复制失败，请手动选中复制' : 'Copy failed — please copy manually'),
-    )
-  }, [flashToast, host, locale])
+  }, [activeCwd, loadChecksList, loadDetect])
 
   const handleSelectBackend = React.useCallback(
     async (backendId: string): Promise<void> => {
@@ -285,6 +194,7 @@ export function ChecksFeature({
           'Switched to {label} (previous data kept)',
           { label: formatBackendLabel(backendId, locale) },
         ),
+        'success',
       )
     },
     [activeCwd, api, flashToast, loadChecksList, loadDetect, locale, switchingBackendId, sync, tr],
@@ -300,7 +210,7 @@ export function ChecksFeature({
 
     const res = await api.call(
       'deck.checks.run',
-      { cwd: reqCwd, lang: locale, force: true },
+      { cwd: reqCwd, lang: locale, force: true, ...(skillLangPref ? { skillLang: skillLangPref } : {}) } as { cwd: string; lang: 'zh' | 'en'; force: boolean },
       { epoch, workspaceScoped: true, domain: 'checks-run', abortPreviousInDomain: true },
     )
 
@@ -319,12 +229,13 @@ export function ChecksFeature({
     }
 
     store.applyChecks(reqCwd, res.data)
+    setChecksOkAt(Date.now())
     if (res.data.total > 0 && res.data.passed >= res.data.total) {
-      flashToast(trSafe(tr, locale, 'env.chainDone', '✓ 链条已全部通过', '✓ All checks passed'))
+      flashToast(trSafe(tr, locale, 'env.chainDone', '✓ 链条已全部通过', '✓ All checks passed'), 'success')
     } else {
       flashToast(trSafe(tr, locale, 'env.partial', '部分就绪', 'Partial'), 'warning')
     }
-  }, [activeCwd, api, checksRunning, flashToast, locale, store, tr])
+  }, [activeCwd, api, checksRunning, flashToast, locale, skillLangPref, store, tr])
 
   const detectData = detectState.cwd === activeCwd ? detectState.data : null
   const activeBackendId = detectData?.backendId ?? bucket?.backendId ?? null
@@ -422,66 +333,59 @@ export function ChecksFeature({
   )
 
   const passedStagesCount = onboardingState?.passedCount ?? 0
+  const onboardingRegressed = onboardingState?.regressed === true
+
+  const onboardingReentry = onboardingRegressed ? (
+    <Callout
+      tone="warning"
+      testId="env-onboarding-reentry"
+      className="ms-env-onb-regressed"
+      title={(
+        <span className="ms-onb-reentry-label">
+          {isZh ? '新手引导出现退步' : 'Onboarding regressed'}
+          <span className="ms-tab-count">{`${passedStagesCount}/${ONBOARDING_STEPS.length}`}</span>
+        </span>
+      )}
+      actions={(
+        <button
+          type="button"
+          className="ms-btn is-outline ms-onb-sm"
+          data-testid="env-reopen-onboarding-btn"
+          onClick={() => void onReopenOnboarding?.()}
+        >
+          {isZh ? '重新打开新手引导' : 'Reopen Onboarding Guide'}
+        </button>
+      )}
+    >
+      {isZh
+        ? '检测到部分环境前提不再满足，可重新打开引导卡逐步排查。'
+        : 'Some prerequisites are no longer met. Reopen the guide to resolve them.'}
+    </Callout>
+  ) : (
+    <div
+      className="ms-env-onboarding-row"
+      data-testid="env-onboarding-reentry"
+      data-regressed="false"
+    >
+      <span className="ms-onb-reentry-label">
+        {isZh ? '新手引导' : 'Onboarding'}
+        <span className="ms-tab-count">{`${passedStagesCount}/${ONBOARDING_STEPS.length}`}</span>
+      </span>
+      <button
+        type="button"
+        className="ms-btn is-ghost ms-onb-sm"
+        data-testid="env-reopen-onboarding-btn"
+        onClick={() => void onReopenOnboarding?.()}
+      >
+        {isZh ? '重新打开新手引导' : 'Reopen Onboarding Guide'}
+      </button>
+    </div>
+  )
 
   return (
-    <section className="ms-checks-tab" data-feature-tab="checks">
-      <div className="ms-pixel-card ms-onb-reentry-card" data-testid="checks-onboarding-reentry">
-        <div className="ms-onb-reentry-row">
-          {/* 3-24b：括号计数改 Badge，文字 12，按钮 28 */}
-          <span className="ms-onb-reentry-label">
-            {locale === 'zh' ? '新手引导' : 'Onboarding'}
-            <span className="ms-tab-count">{`${passedStagesCount}/${ONBOARDING_STEPS.length}`}</span>
-          </span>
-          <div className="ms-onb-reentry-actions">
-            <button
-              type="button"
-              className="ms-btn ms-onb-sm"
-              data-testid="checks-reopen-onboarding-btn"
-              onClick={() => void onReopenOnboarding?.()}
-            >
-              {locale === 'zh' ? '重新打开新手引导' : 'Reopen Onboarding Guide'}
-            </button>
-            <button
-              type="button"
-              className="ms-btn is-ghost ms-onb-sm"
-              data-testid="checks-manage-skills-btn"
-              onClick={() => navigateTab('skills')}
-            >
-              {locale === 'zh' ? '管理本地技能' : 'Manage skills'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <AgentReadinessCard
-        locale={locale}
-        agentCatalog={agentCatalog ?? null}
-        readiness={agentReadiness}
-        loading={agentReadinessLoading}
-        syncing={agentSyncing}
-        error={agentReadinessError}
-        workspaceOverride={workspaceOverride}
-        onChangeDefaultAgent={onSetDefaultAgent
-          ? async (nextAgent) => {
-              const ok = await onSetDefaultAgent(nextAgent)
-              if (ok) await loadAgentReadiness()
-              return ok
-            }
-          : undefined}
-        onResetWorkspaceOverride={onResetWorkspaceOverride
-          ? async () => {
-              await onResetWorkspaceOverride()
-              await onRefreshAgentCatalog?.()
-              await loadAgentReadiness()
-            }
-          : undefined}
-        onRefresh={() => {
-          void onRefreshAgentCatalog?.()
-          void loadAgentReadiness()
-        }}
-        onSyncSkills={handleSyncAgentSkills}
-        onCopySnippet={handleCopyReadinessSnippet}
-      />
+    <section className="ms-checks-tab" data-feature-tab="checks" data-skill-lang={skillLangPref ?? undefined}>
+      {/* FS-03：regressed === true 时上浮顶部作 warning Callout */}
+      {onboardingRegressed && onboardingReentry}
 
       <BackendSelectorSection
         locale={locale}
@@ -514,39 +418,21 @@ export function ChecksFeature({
         onAssistStepFix={(step) => void handleAssistStepFix(step)}
       />
 
+      {/* FS-03：精简宿主联动动作 —— 保留 Orca 环境体检（vmDoctor），移出易混淆的「切换 Orca PR Checks」 */}
       <div className="ms-pixel-card ms-orca-checks-card" data-testid="checks-orca-linkage">
         <div className="ms-onb-reentry-row">
-          {/* 3-24j：标题 14/600，括号里的英文/说明进描述 */}
           <span className="ms-checks-card-heading">
             <span className="ms-checks-card-title">
-              {locale === 'zh' ? 'Orca 宿主联动' : 'Orca host linkage'}
+              {isZh ? 'Orca 环境体检' : 'Orca Env Doctor'}
             </span>
             <span className="ms-muted-text ms-checks-card-desc">
-              {locale === 'zh' ? 'PR Checks & 环境体检' : 'PR Checks & environment doctor'}
+              {isZh ? '检查宿主运行时与当前工作区环境健康度' : 'Check host runtime & workspace environment health'}
             </span>
           </span>
           <div className="ms-onb-reentry-actions">
             <button
               type="button"
-              className="ms-btn ms-onb-sm"
-              data-testid="checks-open-orca-pr-checks-btn"
-              title={locale === 'zh' ? '切换 Orca 右侧栏 PR Checks 面板' : 'Toggle Orca right sidebar PR Checks panel'}
-              onClick={async () => {
-                try {
-                  const res = await rpc.invoke('deck.desktop.openChecks', { cwd: activeCwd })
-                  flashToast(res.message || (res.ok
-                    ? (locale === 'zh' ? '已切换 Orca PR Checks 面板' : 'Toggled Orca PR Checks')
-                    : (locale === 'zh' ? '无法打开 Orca PR Checks' : 'Could not open Orca PR Checks')), res.ok ? 'success' : 'danger')
-                } catch (err) {
-                  flashToast(err instanceof Error ? err.message : String(err), 'danger')
-                }
-              }}
-            >
-              {locale === 'zh' ? '切换 Orca PR Checks' : 'Toggle Orca PR Checks'}
-            </button>
-            <button
-              type="button"
-              className="ms-btn is-ghost ms-onb-sm"
+              className="ms-btn is-outline ms-onb-sm"
               data-testid="checks-run-vm-doctor-btn"
               disabled={vmDoctorRunning}
               onClick={async () => {
@@ -562,15 +448,16 @@ export function ChecksFeature({
                     (c): c is VmEnvDoctorCheckItem => Boolean(c && typeof c === 'object' && typeof c.id === 'string'),
                   )
                   const warnOrFail = parsedChecks.filter((c) => c.status !== 'pass' && c.status !== 'ok')
+                  const hasFail = parsedChecks.some((c) => c.status === 'fail' || c.status === 'error') || /失败|fail/i.test(res.summary)
                   const summary =
                     parsedChecks.length > 0 && res.summary === 'Orca 运行环境检查通过' && warnOrFail.length > 0
-                      ? (locale === 'zh'
+                      ? (isZh
                           ? `Orca 运行环境检查通过，含 ${warnOrFail.length} 项提醒（${parsedChecks.length - warnOrFail.length}/${parsedChecks.length} 通过）`
                           : `Orca env doctor passed with ${warnOrFail.length} warning(s)`)
                       : res.summary
                   setVmDoctorSummary(summary)
                   setVmDoctorChecks(parsedChecks)
-                  flashToast(summary, /失败|fail/i.test(summary) ? 'danger' : undefined) // 摘要是服务层原话，含「失败」才标红
+                  flashToast(summary, hasFail ? 'danger' : warnOrFail.length > 0 ? 'warning' : 'success')
                 } catch (err) {
                   const msg = err instanceof Error ? err.message : String(err)
                   setVmDoctorSummary(msg)
@@ -582,8 +469,8 @@ export function ChecksFeature({
               }}
             >
               {vmDoctorRunning
-                ? (locale === 'zh' ? '体检中…' : 'Running…')
-                : (locale === 'zh' ? '运行 Orca 环境体检' : 'Run Orca Env Doctor')}
+                ? (isZh ? '体检中…' : 'Running…')
+                : (isZh ? '运行 Orca 环境体检' : 'Run Orca Env Doctor')}
             </button>
           </div>
         </div>
@@ -605,6 +492,9 @@ export function ChecksFeature({
           </ul>
         )}
       </div>
+
+      {/* FS-03：全界面唯一「重开引导」轻量行（常态位于 env 底部） */}
+      {!onboardingRegressed && onboardingReentry}
     </section>
   )
 }
