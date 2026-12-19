@@ -29,8 +29,8 @@ Passive, zero-file-edit awareness of active agent sessions, tool activity, and t
 _Avoid_: Auto-hook, background tracking
 
 **Explicit Rule Opt-in**:
-User-initiated writing of concise deck workflow rules into project or user instructions so manually typed agent conversations also follow deck conventions.
-_Status_: Not implemented in v0.2 (范围决定 2026-12-15) or in v0.3; deferred — see `docs/specs/orca-mattpocock-deck-v0.2.md` 附录 C.2.
+User-initiated writing or removal of a bounded, idempotent workflow rules block in project or user instructions (such as workspace `AGENTS.md`) so manually typed agent conversations also follow plugin conventions without silent repo edits.
+_Status_: Deferred in `mattpocock-deck` (v0.2/v0.3, see `docs/specs/orca-mattpocock-deck-v0.2.md` 附录 C.2); adopted in `team-agent-router` (`#75`) as an explicit panel action using marker comments.
 _Avoid_: Auto-AGENTS injection, silent rules
 
 ### Sessions
@@ -82,6 +82,12 @@ _Avoid_: checks (unqualified), 体检
 **Orca Checks**:
 The host's own panel showing review and CI status for a workspace's linked pull requests.
 _Avoid_: PR checks, Checks panel, sidebar checks
+
+### Status bar and navigation
+
+**Navigation Intent (导航意图)**:
+A short-lived, worker-held request to direct a plugin panel to a specific view when a status bar item or command is clicked — delivered immediately if the panel is open, or surfaced as an honest status-bar prompt and consumed once when the person opens the panel.
+_Avoid_: panels.open, 状态栏弹窗, 盲切换侧栏
 
 ### Notifications
 
@@ -152,7 +158,7 @@ The agent that will actually be launched for the next dispatch in a workspace, r
 _Avoid_: 当前模型, 默认终端, active provider
 
 **Canonical Skill Root (技能真源)**:
-The single machine-global directory (`~/.agents/skills/`) where the Deck writes its bundled skills and managed manifest (`.matt-deck-skills.json`), so multiple agents share one copy without duplication.
+The single machine-global directory (`~/.agents/skills/`) shared by plugins to store bundled or evolved skills alongside plugin-isolated manifests (`.matt-deck-skills.json`, `.tar-skills.json`), so multiple agents discover one copy without duplication.
 _Avoid_: 通用目录, `.agent/skills`, 公共仓库
 
 **Managed Symlink (托管软链)**:
