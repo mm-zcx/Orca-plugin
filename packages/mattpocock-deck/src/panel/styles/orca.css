@@ -565,11 +565,6 @@
   min-width: 0;
 }
 
-.orca-skill-install-toggle {
-  align-self: flex-start;
-  max-width: 100%;
-}
-
 .orca-skill-install-panel {
   display: flex;
   flex-direction: column;
@@ -1513,7 +1508,6 @@
   background: var(--orca-secondary);
 }
 
-/* ── 9. Onboarding Card & topbar guide capsule (v0.2 §5.1–§5.3 / §7.5 #6 / §7.7) ─────────────── */
 /* ── 9. Onboarding Card & topbar guide capsule (v0.2 §5.1–§5.3 / §7.5 #6 / §7.7) ─────────────── */
 /* 2-09d：宿主胶囊 26 高、无边框、--orca-secondary 底；进度 = 4 段小条；回退只改文字色 */
 .ms-guide-pill {
