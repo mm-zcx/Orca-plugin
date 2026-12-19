@@ -1093,6 +1093,7 @@ body {
   border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
   border-radius: var(--ms-radius-xl);
   background: var(--orca-card);
+  box-shadow: var(--ms-shadow-sm);
   animation: ms-skeleton-pulse 1.5s ease-in-out infinite;
 }
 

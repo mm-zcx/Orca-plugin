@@ -482,6 +482,7 @@
   overflow-wrap: anywhere;
 }
 
+/* 2-16c：行内错误/成功与报告行改成 Callout 形（语义色只在 1px 边 50%，底统一 --orca-secondary） */
 .orca-inline-error,
 .orca-report-line.is-fail {
   border: 1px solid color-mix(in srgb, var(--ms-danger) 50%, transparent);
@@ -531,7 +532,6 @@
   background: var(--ms-card);
 }
 
-/* 2-16c：行内错误/成功与报告行改成 Callout 形（语义色只在 1px 边 50%，底统一 --orca-secondary） */
 .orca-chip-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
@@ -671,6 +671,7 @@
 }
 
 /* ── 6. Notices from the worker and the boot placeholder ───────────────────────────────────── */
+/* 2-16b：宿主通知按 data-level 加 16 px 图标 + 左 3 px 色条；单行，× 固定在右 */
 .ms-toast.orca-notice-toast {
   display: flex;
   align-items: center;
@@ -706,6 +707,12 @@
   display: inline-flex;
   flex-shrink: 0;
 }
+
+.ms-toast.orca-notice-toast[data-level="info"] .orca-notice-icon { color: var(--ms-link-fg); }
+.ms-toast.orca-notice-toast[data-level="warning"] .orca-notice-icon { color: var(--ms-warning-fg); }
+.ms-toast.orca-notice-toast[data-level="error"] .orca-notice-icon { color: var(--ms-danger-fg); }
+
+.ms-toast.orca-notice-toast .orca-notice-dismiss { flex-shrink: 0; margin-left: var(--ms-space-4); }
 
 .orca-notice-text {
   min-width: 0;
@@ -746,7 +753,6 @@
 .ms-btn.ms-split-primary {
   height: var(--ms-control-h-sm);
   min-height: var(--ms-control-h-sm);
-/* 2-16b：宿主通知按 data-level 加 16 px 图标 + 左 3 px 色条；单行，× 固定在右 */
   padding: 0 10px;
   border-radius: var(--ms-radius-sm) 0 0 var(--ms-radius-sm);
   font-size: var(--ms-text-control);
@@ -756,12 +762,6 @@
 
 .ms-btn.ms-split-caret {
   width: var(--ms-control-h-sm);
-.ms-toast.orca-notice-toast[data-level="info"] .orca-notice-icon { color: var(--ms-link-fg); }
-.ms-toast.orca-notice-toast[data-level="warning"] .orca-notice-icon { color: var(--ms-warning-fg); }
-.ms-toast.orca-notice-toast[data-level="error"] .orca-notice-icon { color: var(--ms-danger-fg); }
-
-.ms-toast.orca-notice-toast .orca-notice-dismiss { flex-shrink: 0; margin-left: var(--ms-space-4); }
-
   min-width: var(--ms-control-h-sm);
   height: var(--ms-control-h-sm);
   min-height: var(--ms-control-h-sm);
@@ -916,6 +916,7 @@
   margin-bottom: var(--ms-space-8);
 }
 
+/* 2-16c：占位横幅与行内错误改成 Callout 形（r8、1px 语义色 50%、--orca-secondary 底）；DOM 换 <Callout> 在 delivery-modal.tsx */
 .ms-placeholder-banner {
   padding: var(--ms-space-6) var(--ms-space-8);
   border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
@@ -923,11 +924,12 @@
   background: var(--orca-secondary);
   color: var(--orca-foreground);
   font-size: var(--ms-text-xs);
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
+/* 2-16a：toast 套宿主 Toast——fit-content、1px --orca-border、popover 95% + blur 8 + shadow-notice；左 3 px 语气条保留 */
 .ms-toast-layer {
   position: fixed;
   left: 8px;
@@ -976,7 +978,6 @@
 }
 
 .ms-toast-msg {
-/* 2-16c：占位横幅与行内错误改成 Callout 形（r8、1px 语义色 50%、--orca-secondary 底）；DOM 换 <Callout> 在 delivery-modal.tsx */
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -990,7 +991,6 @@
   gap: var(--ms-space-4);
   justify-content: flex-end;
 }
-/* 2-16a：toast 套宿主 Toast——fit-content、1px --orca-border、popover 95% + blur 8 + shadow-notice；左 3 px 语气条保留 */
 
 /* 2-12c：小号钮也是工具条档 28（2.4 例外 2），全矩阵没有 < 28 的文字钮 */
 .ms-btn.is-sm {
@@ -1204,6 +1204,7 @@
   border: 1px solid transparent;
   background: var(--orca-secondary);
   color: var(--ms-link-fg);
+  font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
   font-weight: 500;
   line-height: 1;
