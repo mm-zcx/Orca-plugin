@@ -761,7 +761,8 @@
 .ms-toast.orca-notice-toast[data-level="warning"] .orca-notice-icon { color: var(--ms-warning-fg); }
 .ms-toast.orca-notice-toast[data-level="error"] .orca-notice-icon { color: var(--ms-danger-fg); }
 
-.ms-toast.orca-notice-toast .orca-notice-dismiss { flex-shrink: 0; margin-left: var(--ms-space-4); }
+.ms-toast.orca-notice-toast .orca-notice-dismiss,
+.ms-toast.orca-notice-toast > .ms-btn { flex-shrink: 0; height: 24px; min-height: 24px; margin-left: var(--ms-space-4); }
 
 .orca-notice-text {
   min-width: 0;

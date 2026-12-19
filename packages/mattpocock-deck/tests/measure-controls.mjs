@@ -14,7 +14,7 @@ const HERE = path.dirname(new URL(import.meta.url).pathname);
 const { buildHarness, FAKE_ORCA_SOURCE, ORCA_THEME_VARS, FRAME_LIMIT_BYTES, FREEZE_CSS } = await import(`${HERE}/baseline-shots.mjs`);
 
 const BASE = process.env.MPD_BASELINE_DIR || '/tmp/orca-deck-ui/shell-controls';
-const WIDTH = 380;
+const WIDTH = Number(process.env.MPD_MEASURE_WIDTH) || 380;
 const HEIGHT = 760;
 const LOCALE = 'zh';
 
