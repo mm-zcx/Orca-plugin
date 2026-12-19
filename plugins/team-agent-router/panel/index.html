@@ -4,41 +4,109 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Team Agent Router</title>
+  <link rel="stylesheet" href="./app.css" />
   <style>
-    :root { color-scheme: light dark; }
-    body {
-      margin: 0;
-      padding: 16px;
-      background: var(--orca-background, #ffffff);
-      color: var(--orca-foreground, #1f2328);
-      font-family: var(--orca-font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+    .tar-boot {
+      box-sizing: border-box;
+      min-height: 100vh;
+      padding: 12px;
+      background: var(--orca-background, Canvas);
+      color: var(--orca-foreground, CanvasText);
+      font-family: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
       font-size: 13px;
       line-height: 1.5;
+      overflow-wrap: anywhere;
     }
-    html.dark body {
-      background: var(--orca-background, #0d1117);
-      color: var(--orca-foreground, #e6edf3);
+    .tar-boot-card {
+      border: 1px solid var(--orca-border, currentColor);
+      border-radius: calc(var(--orca-radius, 10px) + 2px);
+      background: var(--orca-card, Canvas);
+      color: var(--orca-card-foreground, CanvasText);
+      padding: 12px;
     }
-    .tar-placeholder {
-      border: 1px solid var(--orca-border, #d0d7de);
-      border-radius: 8px;
-      padding: 12px 14px;
-      background: var(--orca-card, #f6f8fa);
+    .tar-boot h1 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+    .tar-boot p { margin: 0 0 10px; color: var(--orca-muted-foreground, inherit); font-size: 12px; }
+    .tar-boot pre {
+      margin: 0 0 10px;
+      padding: 8px;
+      border-radius: calc(var(--orca-radius, 10px) - 2px);
+      border: 1px solid var(--orca-border, currentColor);
+      background: var(--orca-muted, Canvas);
+      color: inherit;
+      font-family: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+      font-size: 11px;
+      white-space: pre-wrap;
+      word-break: break-word;
     }
-    html.dark .tar-placeholder {
-      border-color: var(--orca-border, #30363d);
-      background: var(--orca-card, #161b22);
+    .tar-boot button {
+      height: 30px;
+      padding: 0 12px;
+      border: 1px solid var(--orca-border, transparent);
+      border-radius: calc(var(--orca-radius, 10px) - 2px);
+      background: var(--orca-primary, ButtonFace);
+      color: var(--orca-primary-foreground, ButtonText);
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
     }
-    h1 { margin: 0 0 6px; font-size: 14px; }
-    p { margin: 0; opacity: 0.85; }
   </style>
 </head>
 <body>
-  <main id="root">
-    <section class="tar-placeholder" data-testid="tar-panel-placeholder">
-      <h1>Team Agent Router v0.4.0</h1>
-      <p>HTML panel placeholder — replaced by the esbuild panel bundle in T5.</p>
-    </section>
-  </main>
+  <div id="root">
+    <div class="tar-boot" data-testid="tar-boot-loading">
+      <div class="tar-boot-card">
+        <h1>Team Agent Router</h1>
+        <p>正在连接插件后台并加载工作区快照…</p>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      function showBootError(kind, detail) {
+        if (window.__TAR_PANEL_BOOTED__) return;
+        var root = document.getElementById('root');
+        if (!root) return;
+        var wrap = document.createElement('div');
+        wrap.className = 'tar-boot';
+        wrap.setAttribute('role', 'alert');
+        wrap.setAttribute('data-testid', 'tar-boot-error');
+        wrap.setAttribute('data-boot-kind', kind === 'timeout' ? 'timeout' : 'error');
+        var card = document.createElement('div');
+        card.className = 'tar-boot-card';
+        var h1 = document.createElement('h1');
+        h1.textContent = kind === 'timeout'
+          ? 'Team Agent Router 启动超时'
+          : 'Team Agent Router 面板加载失败';
+        var p = document.createElement('p');
+        p.textContent = kind === 'timeout'
+          ? '面板在 15 秒内未收到插件 Worker 响应，请关闭并重新打开面板，或在 Orca 设置中重载插件。'
+          : '面板脚本未能正常初始化，请重试或在 Orca 设置中重载 Team Agent Router 插件。';
+        var pre = document.createElement('pre');
+        pre.textContent = String(detail || 'unknown');
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = '重试加载';
+        btn.onclick = function () { window.__TAR_PANEL_BOOTED__ = false; window.location.reload(); };
+        card.appendChild(h1);
+        card.appendChild(p);
+        card.appendChild(pre);
+        card.appendChild(btn);
+        wrap.appendChild(card);
+        root.replaceChildren(wrap);
+      }
+      window.__tarBootFail = showBootError;
+      window.addEventListener('error', function (ev) {
+        showBootError('error', (ev && ev.message) || 'script-error');
+      });
+      window.addEventListener('unhandledrejection', function (ev) {
+        var r = ev && ev.reason;
+        showBootError('error', (r && r.message) || String(r || 'promise-rejection'));
+      });
+      window.setTimeout(function () {
+        showBootError('timeout', 'app.js did not finish booting within 15s');
+      }, 15000);
+    })();
+  </script>
+  <script defer src="./app.js" onerror="window.__tarBootFail && window.__tarBootFail('error', 'app.js failed to load')"></script>
 </body>
 </html>

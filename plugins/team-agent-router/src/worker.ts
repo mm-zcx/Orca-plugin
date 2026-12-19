@@ -979,6 +979,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       service.getAttentionSnapshot(),
       inspectWorkspaceRulesOptIn().catch(() => null),
     ])
+    if (!skillProjectionSnapshot) {
+      await refreshSkillProjectionInspection().catch(() => null)
+    }
     cachedRosterCount = Number(catalog?.totalCatalogMembers ?? cachedRosterCount)
     const proposals = Array.isArray(listRes?.proposals) ? listRes.proposals : []
     const wantedId = input?.selectedProposalId
@@ -1092,12 +1095,14 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return res
   })
 
-  // §6.2 router.quickDispatch (zero noisy success desktop notifications per ADR-0003 §3.3)
-  orca.panels.handle('router.quickDispatch', async (input) => {
-    const res = await service.dispatchMember({ ...input, supervised: false })
+  const handleQuickDispatch = async (input: Record<string, unknown>) => {
+    const res = await service.quickDispatch(input)
     await syncStatusBar('panel:quickDispatch')
     return res
-  })
+  }
+
+  // §6.2 router.quickDispatch (zero noisy success desktop notifications per ADR-0003 §3.3)
+  orca.panels.handle('router.quickDispatch', async (input) => handleQuickDispatch(input))
 
   // §6.2 router.focusSession (Terminal -> terminal.focus; pure Chat -> workspace.open + honest hint)
   orca.panels.handle('router.focusSession', async (input) => {
@@ -1247,14 +1252,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return service.promptManage({ action: 'read_persona', agentKey: input.agentKey })
   })
 
-  const handleQuickDispatch = async (input: Record<string, unknown>) => {
-    const res = await service.quickDispatch(input)
-    await syncStatusBar('panel:quickDispatch')
-    return res
-  }
-
   orca.panels.handle('router.dispatch', async (input) => handleQuickDispatch(input))
-  orca.panels.handle('router.quickDispatch', async (input) => handleQuickDispatch(input))
 
   orca.panels.handle('router.promptManage', async (input) => {
     const res = await service.promptManage(input)
@@ -1303,33 +1301,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('router.dismissMigrationNotice', async () => {
     const migrationState = await dismissLegacyWeeklyAutomationNotice(dataDir)
     return { ok: true, migrationState }
-  })
-
-  orca.panels.handle('router.focusSession', async (input) => {
-    const terminalId = typeof input?.terminalId === 'string' ? input.terminalId.trim() : ''
-    const workspaceId = typeof input?.workspaceId === 'string' ? input.workspaceId.trim() : ''
-    if (terminalId && orca.host.has('terminal.focus')) {
-      try {
-        await orca.host.call('terminal.focus', { terminalId })
-        return { ok: true, focused: true, mode: 'terminal' }
-      } catch (err) {
-        return { ok: false, focused: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    }
-    if (workspaceId && orca.host.has('workspace.open')) {
-      try {
-        await orca.host.call('workspace.open', { workspaceId })
-        return {
-          ok: true,
-          focused: true,
-          mode: 'workspace',
-          hint: '已切换到对应工作区；Orca Host API 1.10 暂不支持直接聚焦纯 Chat 窗格。',
-        }
-      } catch (err) {
-        return { ok: false, focused: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    }
-    return { ok: false, focused: false, error: 'terminal.focus / workspace.open is unavailable on this host.' }
   })
 
   orca.panels.handle('router.focusTerminal', async (input) => {
