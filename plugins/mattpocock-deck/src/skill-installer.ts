@@ -640,10 +640,28 @@ async function writeManagedManifest(
   }
   for (const item of written) skills[item.name] = item.entry;
 
-  const mergedProjections: Record<string, ManagedSkillProjectionEntry> = {
-    ...(previous?.projections ?? {}),
-    ...(meta.projections ?? {}),
-  };
+  const mergedProjections: Record<string, ManagedSkillProjectionEntry> = {};
+  for (const [groupKey, prevProj] of Object.entries(previous?.projections ?? {})) {
+    mergedProjections[groupKey] = prevProj;
+  }
+  for (const [groupKey, nextProj] of Object.entries(meta.projections ?? {})) {
+    const prevProj = mergedProjections[groupKey];
+    if (prevProj && normalizePathForCompare(prevProj.dir) === normalizePathForCompare(nextProj.dir)) {
+      const keptPrev: string[] = [];
+      for (const name of prevProj.skills) {
+        if (nextProj.skills.includes(name)) continue;
+        if (await lstatOrNull(path.join(nextProj.dir, name))) {
+          keptPrev.push(name);
+        }
+      }
+      mergedProjections[groupKey] = {
+        ...nextProj,
+        skills: [...new Set([...keptPrev, ...nextProj.skills])].sort(compareText),
+      };
+    } else {
+      mergedProjections[groupKey] = nextProj;
+    }
+  }
   const hasProjections = Object.keys(mergedProjections).length > 0;
 
   const manifest: ManagedSkillsManifest = {

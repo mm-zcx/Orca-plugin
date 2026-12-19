@@ -1077,6 +1077,19 @@ body {
   min-width: 0;
   overflow-wrap: break-word;
 }
+.ms-dropdown-footer-reset {
+  flex: 0 0 auto;
+  padding: 2px var(--ms-space-6);
+  border-radius: var(--ms-radius-xs);
+  border: 1px solid var(--ms-control-border, var(--ms-border));
+  background: transparent;
+  color: var(--ms-fg);
+  font-size: var(--ms-text-xs);
+  cursor: pointer;
+}
+.ms-dropdown-footer-reset:hover {
+  background: var(--ms-interactive-hover);
+}
 .ms-orch-ticket-row {
   display: flex;
   align-items: center;
@@ -1113,6 +1126,9 @@ body {
   .ms-orch-ticket-agent {
     flex: 0 0 auto;
     width: 100%;
+  }
+  .orca-subview-actions > * {
+    margin-left: 0;
   }
 }
 .ms-agent-readiness-card {

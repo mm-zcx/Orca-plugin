@@ -19685,10 +19685,14 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
   function renderPathWithWbr(rawPath) {
     if (!rawPath) return "";
     const parts = rawPath.split(/([/\\])/);
-    return parts.map((segment, index) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(React4.Fragment, { children: [
-      segment,
-      segment === "/" || segment === "\\" ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("wbr", {}) : null
-    ] }, index));
+    return parts.map((segment, index) => {
+      const isLeadingSlash = (segment === "/" || segment === "\\") && (index === 0 || index === 1 && parts[0] === "");
+      const shouldBreak = (segment === "/" || segment === "\\") && !isLeadingSlash;
+      return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(React4.Fragment, { children: [
+        segment,
+        shouldBreak ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("wbr", {}) : null
+      ] }, index);
+    });
   }
   function AgentSelector({
     id,
@@ -20051,6 +20055,17 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
             }
           });
         }
+      } else if ((workspaceOverride || effectiveSource === "workspace-override") && onResetWorkspaceOverride) {
+        items.push({
+          id: "ws-reset",
+          separatorBefore: true,
+          label: isZh ? "恢复跟随全局默认" : "Reset workspace override",
+          testId: caretTestId ? `${caretTestId}-ws-reset` : void 0,
+          onSelect: () => {
+            closeMenu(false);
+            void onResetWorkspaceOverride();
+          }
+        });
       }
       if (extraItems.length > 0) {
         extraItems.forEach((extra, index) => {
@@ -20295,22 +20310,38 @@ New tickets must carry the bug label; if not yet triaged, also carry needs-triag
                       }
                     )
                   ] }, entry.id)),
-                  (effectiveAgent || defaultAgent || workspaceOverride?.agent) && /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "ms-dropdown-sep", role: "separator" }),
-                    /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-                      "div",
-                      {
-                        className: "ms-dropdown-footer",
-                        "data-testid": caretTestId ? `${caretTestId}-effective-footer` : "split-dispatch-effective-footer",
-                        children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "ms-dropdown-footer-text", children: (() => {
-                          const eff = effectiveAgent || workspaceOverride?.agent || defaultAgent || "claude";
-                          const isOverride = effectiveSource === "workspace-override" || Boolean(workspaceOverride?.agent);
-                          const src = isOverride ? isZh ? "工作区覆写" : "Workspace override" : isZh ? "全局默认" : "Global default";
-                          return isZh ? `当前生效：${eff}（${src}）` : `Effective: ${eff} (${src})`;
-                        })() })
-                      }
-                    )
-                  ] })
+                  (effectiveAgent || defaultAgent || workspaceOverride?.agent) && (() => {
+                    const eff = effectiveAgent || workspaceOverride?.agent || defaultAgent || "claude";
+                    const isOverride = effectiveSource === "workspace-override" || Boolean(workspaceOverride?.agent);
+                    const src = isOverride ? isZh ? "工作区覆写" : "Workspace override" : isZh ? "全局默认" : "Global default";
+                    return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(import_jsx_runtime4.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "ms-dropdown-sep", role: "separator" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(
+                        "div",
+                        {
+                          className: "ms-dropdown-footer",
+                          "data-testid": caretTestId ? `${caretTestId}-effective-footer` : "split-dispatch-effective-footer",
+                          children: [
+                            /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "ms-dropdown-footer-text", children: isZh ? `当前生效：${eff}（${src}）` : `Effective: ${eff} (${src})` }),
+                            isOverride && onResetWorkspaceOverride && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
+                              "button",
+                              {
+                                type: "button",
+                                className: "ms-dropdown-footer-reset",
+                                "data-testid": caretTestId ? `${caretTestId}-footer-reset` : "split-dispatch-footer-reset",
+                                onClick: (e) => {
+                                  e.stopPropagation();
+                                  closeMenu(false);
+                                  void onResetWorkspaceOverride();
+                                },
+                                children: isZh ? "恢复全局" : "Reset"
+                              }
+                            )
+                          ]
+                        }
+                      )
+                    ] });
+                  })()
                 ]
               }
             ),
@@ -23270,7 +23301,7 @@ ${desc}`;
               ) })
             ] }) }),
             status === "needs-sync" && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "ms-callout is-warning", role: "status", "data-testid": "checks-agent-state-needs-sync", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "ms-callout-body", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "ms-callout-text", children: isZh ? `${readiness.agent} 当前仅就绪 ${readiness.readyCount}/${readiness.totalCount} 个技能（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}${readiness.conflictCount > 0 ? `、冲突 ${readiness.conflictCount}` : ""}）。` : `${readiness.agent} has ${readiness.readyCount}/${readiness.totalCount} skills ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated${readiness.conflictCount > 0 ? `, ${readiness.conflictCount} conflict` : ""}).` }),
+              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "ms-callout-text", children: isZh ? `${readiness.agent} 当前仅就绪 ${readiness.readyCount}/${readiness.totalCount} 个技能（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}${readiness.conflictCount > 0 ? `、冲突 ${readiness.conflictCount}` : ""}${readiness.symlinkBlockedCount > 0 ? `、软链受阻 ${readiness.symlinkBlockedCount}` : ""}）。` : `${readiness.agent} has ${readiness.readyCount}/${readiness.totalCount} skills ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated${readiness.conflictCount > 0 ? `, ${readiness.conflictCount} conflict` : ""}${readiness.symlinkBlockedCount > 0 ? `, ${readiness.symlinkBlockedCount} symlink-blocked` : ""}).` }),
               /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "ms-callout-actions", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
                 "button",
                 {
@@ -24537,7 +24568,9 @@ ${desc}`;
     const handleLaunch = async () => {
       const chosen = tickets.filter((tk) => selectedKeys.has(tk.ticketKey)).map((tk) => {
         const overrideAgent = ticketAgents[tk.ticketKey]?.trim();
-        return overrideAgent ? { ...tk, agent: overrideAgent } : { ...tk };
+        if (overrideAgent) return { ...tk, agent: overrideAgent };
+        const { agent: _omitted, ...rest } = tk;
+        return rest;
       });
       if (chosen.length === 0) {
         setError(t("请至少选择一张工单", "Select at least one ticket"));
@@ -31135,21 +31168,52 @@ ${renderPrompt2("mapExecute")}`,
   function mergeReports(previous, next) {
     if (!previous) return next;
     const union = (a, b) => [.../* @__PURE__ */ new Set([...a, ...b])];
+    const nextMigrated = (next.syncedAgents ?? []).flatMap((a) => a.migratedSkills);
+    const resolvedSet = /* @__PURE__ */ new Set([...next.overwrittenSkills, ...nextMigrated]);
+    const mergedSynced = (() => {
+      if (!previous.syncedAgents && !next.syncedAgents) return void 0;
+      const byAgent = /* @__PURE__ */ new Map();
+      for (const item of previous.syncedAgents ?? []) byAgent.set(item.agentId, item);
+      for (const item of next.syncedAgents ?? []) {
+        const prev = byAgent.get(item.agentId);
+        if (!prev) {
+          byAgent.set(item.agentId, item);
+        } else {
+          const agentResolved = new Set(item.migratedSkills);
+          byAgent.set(item.agentId, {
+            ...item,
+            linkedSkills: union(prev.linkedSkills, item.linkedSkills),
+            migratedSkills: union(prev.migratedSkills, item.migratedSkills),
+            skippedSkills: union(prev.skippedSkills, item.skippedSkills).filter((n) => !agentResolved.has(n)),
+            conflictSkills: union(prev.conflictSkills, item.conflictSkills).filter((n) => !agentResolved.has(n)),
+            symlinkBlockedSkills: union(prev.symlinkBlockedSkills, item.symlinkBlockedSkills),
+            failed: [...prev.failed, ...item.failed]
+          });
+        }
+      }
+      return [...byAgent.values()];
+    })();
     return {
       ...next,
       copiedSkills: union(previous.copiedSkills, next.copiedSkills),
       updatedSkills: union(previous.updatedSkills, next.updatedSkills),
       overwrittenSkills: union(previous.overwrittenSkills, next.overwrittenSkills),
-      // A skill that was overwritten after it was reported as a conflict is no longer waiting for a decision.
-      conflictSkills: union(previous.conflictSkills, next.conflictSkills).filter((name) => !next.overwrittenSkills.includes(name)),
+      // A skill that was overwritten or migrated after it was reported as a conflict is no longer waiting for a decision.
+      conflictSkills: union(previous.conflictSkills, next.conflictSkills).filter((name) => !resolvedSet.has(name)),
       symlinkBlockedSkills: union(previous.symlinkBlockedSkills, next.symlinkBlockedSkills),
-      skippedSkills: union(previous.skippedSkills, next.skippedSkills).filter((name) => !next.overwrittenSkills.includes(name)),
+      skippedSkills: union(previous.skippedSkills, next.skippedSkills).filter((name) => !resolvedSet.has(name)),
       failed: [...previous.failed, ...next.failed],
       copiedFiles: previous.copiedFiles + next.copiedFiles,
       ok: previous.ok && next.ok,
-      syncedAgents: next.syncedAgents ?? previous.syncedAgents,
+      ...mergedSynced ? { syncedAgents: mergedSynced } : {},
       backupDir: next.backupDir ?? previous.backupDir
     };
+  }
+  function countReportSyncedActions(report) {
+    return (report.syncedAgents ?? []).reduce(
+      (sum, item) => sum + item.linkedSkills.length + item.migratedSkills.length,
+      0
+    );
   }
   function SkillInstallBar({ rpc, api, activeCwd, locale, flashToast, onInstalled, store }) {
     const isZh = locale !== "en";
@@ -31657,53 +31721,60 @@ ${renderPrompt2("mapExecute")}`,
             t("迁移备份：", "Migration backup: "),
             /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("code", { className: "ms-path-code", children: renderPathWithWbr(report.backupDir) })
           ] }),
-          report.copiedSkills.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-post-guidance", children: [
-            isZh ? `已安装 ${report.copiedSkills.length} 个技能${report.updatedSkills.length > 0 ? `（更新 ${report.updatedSkills.length} 个）` : ""}。请新开对话或重启当前智能体会话以加载新技能。` : `Installed ${report.copiedSkills.length} skill(s)${report.updatedSkills.length > 0 ? ` (updated ${report.updatedSkills.length})` : ""}. Start a new conversation or restart your agent session to load them.`,
-            report.conflictSkills.filter((name) => !kept.has(name)).length > 0 ? isZh ? ` 另有 ${report.conflictSkills.filter((name) => !kept.has(name)).length} 个本地修改技能已保留，点击下方可逐个处理。` : ` ${report.conflictSkills.filter((name) => !kept.has(name)).length} locally modified skill(s) kept; resolve below.` : ""
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("p", { className: "orca-field-hint", children: t("新技能通常要新开会话才生效。", "New skills usually need a new session to take effect.") }),
-          decisions,
-          /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "orca-subview-actions", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "orca-skill-install-back",
-                onClick: () => setPhase("pick"),
-                children: t("返回", "Back")
-              }
-            ),
-            report.copiedSkills.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn",
-                "data-testid": "orca-skill-install-new-session",
-                disabled: launchingSession,
-                onClick: () => void launchNewAgentSession(),
-                children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(PlaySvg, { className: "ms-icon-12" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { children: launchingSession ? t("启动中…", "Starting…") : t("新开智能体会话", "New Agent Session") })
-                ]
-              }
-            ),
-            /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
-              "button",
-              {
-                type: "button",
-                className: "ms-btn is-primary",
-                "data-testid": "orca-skill-install-done",
-                onClick: () => {
-                  const written = report.copiedSkills.length + report.updatedSkills.length + report.overwrittenSkills.length;
-                  flashToast(
-                    report.failed.length > 0 ? isZh ? `技能安装完成，${report.failed.length} 个失败` : `Skills installed, ${report.failed.length} failed` : written > 0 ? isZh ? `已处理 ${written} 个技能` : `Updated ${written} skill(s)` : isZh ? "没有技能需要安装" : "Nothing to install"
-                  );
-                  close(written > 0);
-                },
-                children: t("完成", "Done")
-              }
-            )
-          ] })
+          (() => {
+            const syncedActions = countReportSyncedActions(report);
+            const written = report.copiedSkills.length + report.updatedSkills.length + report.overwrittenSkills.length;
+            const touched = written + syncedActions;
+            const remainingConflicts = report.conflictSkills.filter((name) => !kept.has(name)).length;
+            return /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)(import_jsx_runtime36.Fragment, { children: [
+              touched > 0 ? /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "orca-report-line is-ok", "data-testid": "orca-skill-install-post-guidance", children: [
+                report.copiedSkills.length > 0 ? isZh ? `已安装 ${report.copiedSkills.length} 个技能${report.updatedSkills.length > 0 ? `（更新 ${report.updatedSkills.length} 个）` : ""}${syncedActions > 0 ? `，并同步 ${syncedActions} 项 Agent 软链/迁移` : ""}。请新开对话或重启当前智能体会话以加载新技能。` : `Installed ${report.copiedSkills.length} skill(s)${report.updatedSkills.length > 0 ? ` (updated ${report.updatedSkills.length})` : ""}${syncedActions > 0 ? ` and synced ${syncedActions} agent link(s)` : ""}. Start a new conversation or restart your agent session to load them.` : isZh ? `已同步 ${syncedActions > 0 ? `${syncedActions} 项 Agent 软链/迁移` : `${written} 个技能`}。请新开对话或重启当前智能体会话以加载新技能。` : `Synced ${syncedActions > 0 ? `${syncedActions} agent link(s)` : `${written} skill(s)`}. Start a new conversation or restart your agent session to load them.`,
+                remainingConflicts > 0 ? isZh ? ` 另有 ${remainingConflicts} 个本地修改技能已保留，点击下方可逐个处理。` : ` ${remainingConflicts} locally modified skill(s) kept; resolve below.` : ""
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("p", { className: "orca-field-hint", children: t("新技能通常要新开会话才生效。", "New skills usually need a new session to take effect.") }),
+              decisions,
+              /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)("div", { className: "orca-subview-actions", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn",
+                    "data-testid": "orca-skill-install-back",
+                    onClick: () => setPhase("pick"),
+                    children: t("返回", "Back")
+                  }
+                ),
+                touched > 0 && /* @__PURE__ */ (0, import_jsx_runtime36.jsxs)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn",
+                    "data-testid": "orca-skill-install-new-session",
+                    disabled: launchingSession,
+                    onClick: () => void launchNewAgentSession(),
+                    children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(PlaySvg, { className: "ms-icon-12" }),
+                      /* @__PURE__ */ (0, import_jsx_runtime36.jsx)("span", { children: launchingSession ? t("启动中…", "Starting…") : t("新开智能体会话", "New Agent Session") })
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ (0, import_jsx_runtime36.jsx)(
+                  "button",
+                  {
+                    type: "button",
+                    className: "ms-btn is-primary",
+                    "data-testid": "orca-skill-install-done",
+                    onClick: () => {
+                      flashToast(
+                        report.failed.length > 0 ? isZh ? `技能同步完成，${report.failed.length} 个失败` : `Skills synced, ${report.failed.length} failed` : touched > 0 ? written > 0 ? isZh ? `已处理 ${written} 个技能` : `Updated ${written} skill(s)` : isZh ? `已同步 ${syncedActions} 项 Agent 软链` : `Synced ${syncedActions} agent link(s)` : isZh ? "没有技能需要安装" : "Nothing to install"
+                      );
+                      close(touched > 0);
+                    },
+                    children: t("完成", "Done")
+                  }
+                )
+              ] })
+            ] });
+          })()
         ] })
       ] })
     ] });
@@ -32055,7 +32126,9 @@ ${renderPrompt2("mapExecute")}`,
               nextMode = "launch";
             }
             setMode(nextMode);
-            setAgent(data.defaultAgent ?? "");
+            if (!request.initialAgent?.trim() && !workspaceOverride?.agent) {
+              setAgent(data.defaultAgent ?? "");
+            }
             if (data.launchSurface) setLaunchSurface(data.launchSurface);
             if (data.workspaceOverride?.baseBranch) setBaseBranch(data.workspaceOverride.baseBranch);
             setAutoEnter(data.defaultAutoEnter === true);
@@ -32064,7 +32137,7 @@ ${renderPrompt2("mapExecute")}`,
             }
             setTerminalId(request.suggestedTerminalId || data.terminals?.[0]?.id || "");
           } else {
-            if (!restoredDraft.agent && data.defaultAgent) setAgent(data.defaultAgent);
+            if (!request.initialAgent?.trim() && !restoredDraft.agent && data.defaultAgent) setAgent(data.defaultAgent);
             if (!restoredDraft.baseBranch && data.workspaceOverride?.baseBranch) setBaseBranch(data.workspaceOverride.baseBranch);
             if (!restoredDraft.terminalId && data.terminals?.[0]?.id) setTerminalId(data.terminals[0].id);
           }
@@ -33173,13 +33246,12 @@ ${renderPrompt2("mapExecute")}`,
                   className: "ms-onb-select",
                   "aria-label": isZh ? "技能安装位置" : "Skill install target",
                   "data-testid": "onb-target-select",
-                  value: selectedTarget?.id ?? "global-claude",
+                  value: selectedTarget?.id ?? "global-shared",
                   onChange: (e) => setTargetId(e.target.value),
                   children: (targetsData?.targets ?? [
-                    { id: "global-claude", label: "~/.claude/skills" },
-                    { id: "global-agents", label: "~/.agents/skills" },
-                    { id: "workspace-claude", label: "<cwd>/.claude/skills" },
-                    { id: "workspace-agents", label: "<cwd>/.agents/skills" }
+                    { id: "global-shared", label: isZh ? "共享目录 + 同步已安装 Agent" : "Shared root + sync installed agents" },
+                    { id: "workspace-agents", label: "<cwd>/.agents/skills" },
+                    { id: "workspace-claude", label: "<cwd>/.claude/skills" }
                   ]).map((t) => /* @__PURE__ */ (0, import_jsx_runtime38.jsx)("option", { value: t.id, children: t.label }, t.id))
                 }
               ),

@@ -803,6 +803,16 @@ describe('Agent-Skills-1 (AS-01..AS-06): global-shared sync matrix, managed syml
     assert.deepEqual(second.skippedSkills, ['tdd', 'wayfinder']);
     assert.deepEqual(second.syncedAgents?.find((a) => a.agentId === 'claude')?.linkedSkills, []);
     assert.deepEqual(second.syncedAgents?.find((a) => a.agentId === 'claude')?.skippedSkills, ['tdd', 'wayfinder']);
+
+    // Follow-up single-skill sync must preserve existing projections (never shrink from 2 skills to 1)
+    const subset = await installSkills(
+      { skills: ['tdd'], targetId: 'global-shared', lang: 'en' },
+      { ...optionsFor(root), installedAgents },
+    );
+    assert.equal(subset.ok, true);
+    const manifestAfterSubset = await readManagedManifest(path.join(home, '.agents', 'skills'));
+    assert.deepEqual(manifestAfterSubset?.projections?.claude?.skills, ['tdd', 'wayfinder']);
+    assert.deepEqual(manifestAfterSubset?.projections?.antigravity?.skills, ['tdd', 'wayfinder']);
   });
 
   test('AS-03: managed symlinks resolve as ready (not symlink-blocked), while external/dangling symlinks stay symlink-blocked', async () => {

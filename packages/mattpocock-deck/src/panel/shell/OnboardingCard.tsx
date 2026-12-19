@@ -588,14 +588,13 @@ export function OnboardingCard({
                   className="ms-onb-select"
                   aria-label={isZh ? '技能安装位置' : 'Skill install target'}
                   data-testid="onb-target-select"
-                  value={selectedTarget?.id ?? 'global-claude'}
+                  value={selectedTarget?.id ?? 'global-shared'}
                   onChange={(e) => setTargetId(e.target.value as SkillTargetId)}
                 >
                   {(targetsData?.targets ?? [
-                    { id: 'global-claude', label: '~/.claude/skills' },
-                    { id: 'global-agents', label: '~/.agents/skills' },
-                    { id: 'workspace-claude', label: '<cwd>/.claude/skills' },
+                    { id: 'global-shared', label: isZh ? '共享目录 + 同步已安装 Agent' : 'Shared root + sync installed agents' },
                     { id: 'workspace-agents', label: '<cwd>/.agents/skills' },
+                    { id: 'workspace-claude', label: '<cwd>/.claude/skills' },
                   ]).map((t) => (
                     <option key={t.id} value={t.id}>{t.label}</option>
                   ))}

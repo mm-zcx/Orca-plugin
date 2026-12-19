@@ -17,6 +17,7 @@ let bundlePromise: Promise<{
   AgentReadinessCard: React.ComponentType<any>
   readSkillItems: (raw: unknown) => any[]
   mergeReports: (prev: any, next: any) => any
+  countReportSyncedActions: (report: any) => number
 }> | null = null
 
 async function loadBundle() {
@@ -29,7 +30,7 @@ async function loadBundle() {
         entry,
         [
           `export { AgentReadinessCard } from ${JSON.stringify(path.join(PANEL_ROOT, 'features/checks/AgentReadinessCard.tsx'))};`,
-          `export { readSkillItems, mergeReports } from ${JSON.stringify(path.join(PANEL_ROOT, 'features/skills/skill-install.tsx'))};`,
+          `export { readSkillItems, mergeReports, countReportSyncedActions } from ${JSON.stringify(path.join(PANEL_ROOT, 'features/skills/skill-install.tsx'))};`,
         ].join('\n'),
         'utf8',
       )
@@ -151,12 +152,12 @@ describe('Agent-Skills-3 panel SSR: AgentReadinessCard 4 states & SkillInstallBa
           outdatedCount: 0,
           unmigratedCount: 0,
           conflictCount: 0,
-          symlinkBlockedCount: 0,
+          symlinkBlockedCount: 1,
           missingNames: ['tdd'],
           outdatedNames: [],
           unmigratedNames: [],
           conflictNames: [],
-          symlinkBlockedNames: [],
+          symlinkBlockedNames: ['wizard'],
           needsSync: true,
           status: 'needs-sync',
         },
@@ -165,6 +166,7 @@ describe('Agent-Skills-3 panel SSR: AgentReadinessCard 4 states & SkillInstallBa
     assert.ok(needsSyncHtml.includes('data-readiness-status="needs-sync"'))
     assert.ok(needsSyncHtml.includes('data-testid="checks-agent-state-needs-sync"'))
     assert.ok(needsSyncHtml.includes('一键补齐 antigravity 软链（27）'))
+    assert.ok(needsSyncHtml.includes('软链受阻 1'))
 
     // 3. Dir-missing state (info Callout + create dir & sync CTA)
     const dirMissingHtml = renderToStaticMarkup(
@@ -279,8 +281,8 @@ describe('Agent-Skills-3 panel SSR: AgentReadinessCard 4 states & SkillInstallBa
     assert.ok(dshHtml.includes('.dsh'))
   })
 
-  test('AS-06 SkillInstallBar helpers: readSkillItems parses needsSync/pendingAgents and mergeReports preserves syncedAgents & backupDir', async () => {
-    const { readSkillItems, mergeReports } = await loadBundle()
+  test('AS-06 SkillInstallBar helpers: readSkillItems, countReportSyncedActions & mergeReports handle symlink-only syncs and migrated conflicts', async () => {
+    const { readSkillItems, mergeReports, countReportSyncedActions } = await loadBundle()
     const items = readSkillItems({
       skills: [
         { name: 'tdd', installed: true, status: 'ready', needsSync: true, pendingAgents: ['antigravity'] },
@@ -316,17 +318,20 @@ describe('Agent-Skills-3 panel SSR: AgentReadinessCard 4 states & SkillInstallBa
         lang: 'en',
         copiedSkills: [],
         updatedSkills: [],
-        overwrittenSkills: ['retro'],
-        skippedSkills: [],
+        overwrittenSkills: [],
+        skippedSkills: ['retro'],
         conflictSkills: [],
         symlinkBlockedSkills: [],
-        copiedFiles: 1,
+        copiedFiles: 0,
         failed: [],
+        syncedAgents: [{ agentId: 'claude', strategy: 'symlink', targetDir: '/home/.claude/skills', linkedSkills: [], migratedSkills: ['retro'], skippedSkills: [], conflictSkills: [], symlinkBlockedSkills: [], failed: [] }],
         backupDir: null,
       },
     )
-    assert.deepEqual(merged.overwrittenSkills, ['retro'])
-    assert.deepEqual(merged.conflictSkills, [])
+    assert.deepEqual(merged.conflictSkills, [], 'migrated agent conflict must be cleared from conflictSkills')
+    assert.deepEqual(merged.syncedAgents?.[0]?.migratedSkills, ['tdd', 'retro'])
+    assert.deepEqual(merged.syncedAgents?.[0]?.conflictSkills, [])
+    assert.equal(countReportSyncedActions(merged), 2)
     assert.equal(merged.backupDir, '/home/.agents/.matt-deck-backups/20261219-110000')
     assert.equal(merged.syncedAgents?.length, 1)
   })

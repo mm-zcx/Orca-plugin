@@ -98,7 +98,9 @@ export function MapOrchestrationSheet({
       .filter((tk) => selectedKeys.has(tk.ticketKey))
       .map((tk) => {
         const overrideAgent = ticketAgents[tk.ticketKey]?.trim()
-        return overrideAgent ? { ...tk, agent: overrideAgent } : { ...tk }
+        if (overrideAgent) return { ...tk, agent: overrideAgent }
+        const { agent: _omitted, ...rest } = tk
+        return rest
       })
     if (chosen.length === 0) {
       setError(t('请至少选择一张工单', 'Select at least one ticket'))

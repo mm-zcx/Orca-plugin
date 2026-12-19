@@ -129,16 +129,20 @@ export function formatAgentOptionLabel(agent: InstalledAgentInfo): string {
   return `${name} (${agent.id})`
 }
 
-/** Inserts `<wbr>` after `/` or `\` so long paths wrap cleanly at path separators without `word-break: break-all`. */
+/** Inserts `<wbr>` after non-leading `/` or `\` so long paths wrap cleanly at separators without orphaning a leading `/`. */
 export function renderPathWithWbr(rawPath: string): React.ReactNode {
   if (!rawPath) return ''
   const parts = rawPath.split(/([/\\])/)
-  return parts.map((segment, index) => (
-    <React.Fragment key={index}>
-      {segment}
-      {(segment === '/' || segment === '\\') ? <wbr /> : null}
-    </React.Fragment>
-  ))
+  return parts.map((segment, index) => {
+    const isLeadingSlash = (segment === '/' || segment === '\\') && (index === 0 || (index === 1 && parts[0] === ''))
+    const shouldBreak = (segment === '/' || segment === '\\') && !isLeadingSlash
+    return (
+      <React.Fragment key={index}>
+        {segment}
+        {shouldBreak ? <wbr /> : null}
+      </React.Fragment>
+    )
+  })
 }
 
 export function AgentSelector({

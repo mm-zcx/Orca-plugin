@@ -445,6 +445,17 @@ export function SplitDispatchButton({
           },
         })
       }
+    } else if ((workspaceOverride || effectiveSource === 'workspace-override') && onResetWorkspaceOverride) {
+      items.push({
+        id: 'ws-reset',
+        separatorBefore: true,
+        label: isZh ? '恢复跟随全局默认' : 'Reset workspace override',
+        testId: caretTestId ? `${caretTestId}-ws-reset` : undefined,
+        onSelect: () => {
+          closeMenu(false)
+          void onResetWorkspaceOverride()
+        },
+      })
     }
 
     if (extraItems.length > 0) {
@@ -703,26 +714,40 @@ export function SplitDispatchButton({
               </button>
             </React.Fragment>
           ))}
-          {(effectiveAgent || defaultAgent || workspaceOverride?.agent) && (
-            <>
-              <div className="ms-dropdown-sep" role="separator" />
-              <div
-                className="ms-dropdown-footer"
-                data-testid={caretTestId ? `${caretTestId}-effective-footer` : 'split-dispatch-effective-footer'}
-              >
-                <span className="ms-dropdown-footer-text">
-                  {(() => {
-                    const eff = effectiveAgent || workspaceOverride?.agent || defaultAgent || 'claude'
-                    const isOverride = effectiveSource === 'workspace-override' || Boolean(workspaceOverride?.agent)
-                    const src = isOverride
-                      ? (isZh ? '工作区覆写' : 'Workspace override')
-                      : (isZh ? '全局默认' : 'Global default')
-                    return isZh ? `当前生效：${eff}（${src}）` : `Effective: ${eff} (${src})`
-                  })()}
-                </span>
-              </div>
-            </>
-          )}
+          {(effectiveAgent || defaultAgent || workspaceOverride?.agent) && (() => {
+            const eff = effectiveAgent || workspaceOverride?.agent || defaultAgent || 'claude'
+            const isOverride = effectiveSource === 'workspace-override' || Boolean(workspaceOverride?.agent)
+            const src = isOverride
+              ? (isZh ? '工作区覆写' : 'Workspace override')
+              : (isZh ? '全局默认' : 'Global default')
+            return (
+              <>
+                <div className="ms-dropdown-sep" role="separator" />
+                <div
+                  className="ms-dropdown-footer"
+                  data-testid={caretTestId ? `${caretTestId}-effective-footer` : 'split-dispatch-effective-footer'}
+                >
+                  <span className="ms-dropdown-footer-text">
+                    {isZh ? `当前生效：${eff}（${src}）` : `Effective: ${eff} (${src})`}
+                  </span>
+                  {isOverride && onResetWorkspaceOverride && (
+                    <button
+                      type="button"
+                      className="ms-dropdown-footer-reset"
+                      data-testid={caretTestId ? `${caretTestId}-footer-reset` : 'split-dispatch-footer-reset'}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        closeMenu(false)
+                        void onResetWorkspaceOverride()
+                      }}
+                    >
+                      {isZh ? '恢复全局' : 'Reset'}
+                    </button>
+                  )}
+                </div>
+              </>
+            )
+          })()}
         </div>,
         portalTarget,
       )}

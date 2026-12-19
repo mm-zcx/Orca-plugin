@@ -144,6 +144,12 @@ describe('Agent-Skills-2 panel SSR: AgentSelector, PrefsSection, SplitDispatchBu
     assert.ok(fallbackHtml.includes('<input'))
     assert.ok(fallbackHtml.includes('value="antigravity"'))
     assert.ok(fallbackHtml.includes('远端工作区暂不支持探测'))
+
+    // renderPathWithWbr must NOT orphan leading / at line end, while still breaking on internal /
+    const { renderPathWithWbr } = await loadBundle()
+    const pathHtml = renderToStaticMarkup(React.createElement('code', null, renderPathWithWbr('/Users/dev/.agents/skills')))
+    assert.equal(pathHtml.startsWith('<code>/<wbr/>'), false, 'must not insert <wbr> right after leading /')
+    assert.ok(pathHtml.includes('Users/<wbr/>dev/<wbr/>.agents/<wbr/>skills'))
   })
 
   test('AG-04a PrefsSection: renders Default Launch Agent row and workspace override warning Callout with reset button', async () => {

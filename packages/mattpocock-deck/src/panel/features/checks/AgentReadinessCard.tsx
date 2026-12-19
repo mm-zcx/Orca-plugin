@@ -276,8 +276,8 @@ export function AgentReadinessCard({
               <div className="ms-callout-body">
                 <span className="ms-callout-text">
                   {isZh
-                    ? `${readiness.agent} 当前仅就绪 ${readiness.readyCount}/${readiness.totalCount} 个技能（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}${readiness.conflictCount > 0 ? `、冲突 ${readiness.conflictCount}` : ''}）。`
-                    : `${readiness.agent} has ${readiness.readyCount}/${readiness.totalCount} skills ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated${readiness.conflictCount > 0 ? `, ${readiness.conflictCount} conflict` : ''}).`}
+                    ? `${readiness.agent} 当前仅就绪 ${readiness.readyCount}/${readiness.totalCount} 个技能（缺 ${readiness.missingCount}、待更新 ${readiness.outdatedCount}${readiness.conflictCount > 0 ? `、冲突 ${readiness.conflictCount}` : ''}${readiness.symlinkBlockedCount > 0 ? `、软链受阻 ${readiness.symlinkBlockedCount}` : ''}）。`
+                    : `${readiness.agent} has ${readiness.readyCount}/${readiness.totalCount} skills ready (${readiness.missingCount} missing, ${readiness.outdatedCount} outdated${readiness.conflictCount > 0 ? `, ${readiness.conflictCount} conflict` : ''}${readiness.symlinkBlockedCount > 0 ? `, ${readiness.symlinkBlockedCount} symlink-blocked` : ''}).`}
                 </span>
                 <div className="ms-callout-actions">
                   <button

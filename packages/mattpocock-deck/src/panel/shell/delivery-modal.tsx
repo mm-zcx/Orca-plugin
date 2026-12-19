@@ -237,7 +237,9 @@ export function DeliveryModal({
             nextMode = 'launch';
           }
           setMode(nextMode);
-          setAgent(data.defaultAgent ?? '');
+          if (!request.initialAgent?.trim() && !workspaceOverride?.agent) {
+            setAgent(data.defaultAgent ?? '');
+          }
           if (data.launchSurface) setLaunchSurface(data.launchSurface);
           if (data.workspaceOverride?.baseBranch) setBaseBranch(data.workspaceOverride.baseBranch);
           setAutoEnter(data.defaultAutoEnter === true);
@@ -246,7 +248,7 @@ export function DeliveryModal({
           }
           setTerminalId(request.suggestedTerminalId || data.terminals?.[0]?.id || '');
         } else {
-          if (!restoredDraft.agent && data.defaultAgent) setAgent(data.defaultAgent);
+          if (!request.initialAgent?.trim() && !restoredDraft.agent && data.defaultAgent) setAgent(data.defaultAgent);
           if (!restoredDraft.baseBranch && data.workspaceOverride?.baseBranch) setBaseBranch(data.workspaceOverride.baseBranch);
           if (!restoredDraft.terminalId && data.terminals?.[0]?.id) setTerminalId(data.terminals[0].id);
         }
