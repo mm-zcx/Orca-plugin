@@ -1,12 +1,8 @@
 /**
- * src/panel/shell/shell-parts.tsx —— 应用壳拆分子组件（错误边界与侧栏胶囊状态条）
+ * src/panel/shell/shell-parts.tsx —— 应用壳拆分子组件（错误边界；底部状态胶囊已按 UI-fit 2-18 删除）
  */
 
 import * as React from 'react'
-
-import type { LocaleCode } from '../state/shared-prefs.js'
-import type { AppTabId, WorkspaceStatusCounts } from '../state/store.js'
-import { tr } from './i18n.js'
 
 interface ErrorBoundaryProps {
   readonly resetKey: string
@@ -70,47 +66,4 @@ export function isEditableElement(target: EventTarget | null): boolean {
     if (el.closest('[contenteditable="true"]') || el.closest('[role="textbox"]')) return true
   }
   return el.getAttribute?.('contenteditable') === 'true'
-}
-
-export interface StatusCapsuleProps {
-  readonly counts: WorkspaceStatusCounts
-  readonly locale: LocaleCode
-  readonly onNavigate: (tab: AppTabId, quickFilter?: 'ready' | 'bug' | 'triage') => void
-  readonly onRefresh: () => void
-}
-
-export function StatusCapsule({ counts, locale, onNavigate, onRefresh }: StatusCapsuleProps) {
-  return (
-    <div className="ms-capsule-row">
-      <button type="button" className="ms-capsule-chip is-ready" onClick={() => onNavigate('board', 'ready')}>
-        <span>{tr(locale, 'nav.takeable')}</span>
-        <strong className="ms-pixel-num">{counts.ready}</strong>
-      </button>
-      <button type="button" className="ms-capsule-chip is-bug" onClick={() => onNavigate('board', 'bug')}>
-        <span>{tr(locale, 'nav.bug')}</span>
-        <strong className="ms-pixel-num">{counts.bugs}</strong>
-      </button>
-      <button type="button" className="ms-capsule-chip is-triage" onClick={() => onNavigate('board', 'triage')}>
-        <span>{tr(locale, 'nav.triage')}</span>
-        <strong className="ms-pixel-num">{counts.diagnostics}</strong>
-      </button>
-      <button type="button" className="ms-capsule-chip is-env" onClick={() => onNavigate('checks')}>
-        <span>{tr(locale, 'nav.env')}</span>
-        <strong className="ms-pixel-num">{counts.checksTotal > 0 ? `${counts.checksPassed}/${counts.checksTotal}` : '--'}</strong>
-      </button>
-      <button
-        type="button"
-        className="ms-capsule-chip ms-capsule-refresh"
-        onClick={onRefresh}
-        aria-label={tr(locale, 'nav.refresh')}
-        title={tr(locale, 'nav.refreshTitle')}
-      >
-        <svg className="ms-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-          <path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3" />
-          <polyline points="11.8,2.2 12.1,4.6 9.6,4.9" strokeLinejoin="round" />
-        </svg>
-        <span className="ms-capsule-refresh-label">{tr(locale, 'nav.refresh')}</span>
-      </button>
-    </div>
-  )
 }

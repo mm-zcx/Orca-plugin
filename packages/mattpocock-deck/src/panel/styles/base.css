@@ -165,10 +165,6 @@ body {
 /* 工具条档（2.4 例外 2）：这些容器里的主钮 / 小钮一律 28 */
 .ms-topbar .ms-btn.is-primary,
 .ms-topbar .ms-btn.is-sm,
-.ms-pane-bar .ms-btn.is-primary,
-.ms-pane-bar .ms-btn.is-sm,
-.ms-capsule-row .ms-btn.is-primary,
-.ms-capsule-row .ms-btn.is-sm,
 .ms-toast .ms-btn.is-primary,
 .ms-toast .ms-btn.is-sm,
 .ms-pixel-card-hd .ms-btn.is-primary,
@@ -491,35 +487,6 @@ body {
   background: var(--ms-bg);
 }
 
-/* ── 侧栏单行状态胶囊条 ──────────────────────────────────────────────── */
-.ms-pane-bar {
-  flex-shrink: 0;
-  padding: var(--ms-space-4) var(--ms-space-8);
-  background: var(--ms-card);
-  border-color: var(--ms-border);
-}
-
-.ms-pane-bar.is-top {
-  border-bottom: 1px solid var(--ms-border);
-}
-
-.ms-pane-bar.is-bottom {
-  border-top: 1px solid var(--ms-border);
-}
-
-.ms-capsule-row {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--ms-space-4);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.ms-capsule-row::-webkit-scrollbar {
-  display: none;
-}
-
 /* 标签 chip（2-14a，宿主 Badge 形；底部状态胶囊本身已按 2-18 删除，列表快筛与技能页仍在用这个类）：22 高、透明边、--orca-secondary 底；选中 = 宿主底 + 1 px 边 */
 .ms-capsule-chip {
   display: inline-flex;
@@ -551,33 +518,6 @@ body {
   background: var(--orca-background);
   color: var(--orca-foreground);
   font-weight: 500;
-}
-
-.ms-capsule-chip.is-ready strong {
-  color: var(--ms-success-fg);
-}
-
-.ms-capsule-chip.is-bug strong {
-  color: var(--ms-danger-fg);
-}
-
-.ms-capsule-chip.is-triage strong {
-  color: var(--ms-warning-fg);
-}
-
-.ms-capsule-chip.is-env strong {
-  color: var(--ms-spec-fg);
-}
-
-.ms-capsule-refresh {
-  margin-left: auto;
-}
-
-.ms-ico {
-  width: 13px;
-  height: 13px;
-  display: inline-block;
-  flex-shrink: 0;
 }
 
 /* ── 通用空态、加载、错误卡片（2-15b：与卡片同一套容器形） ─────────────── */
@@ -622,10 +562,6 @@ body {
   color: var(--ms-card-fg);
   font-size: var(--ms-text-sm);
   box-shadow: var(--ms-shadow-md);
-}
-
-.ms-shell-root[data-pane-bar-pos="bottom"] .ms-toast {
-  bottom: 40px;
 }
 
 /* ── 无障碍仅读屏隐藏原语 ────────────────────────────────────────────── */

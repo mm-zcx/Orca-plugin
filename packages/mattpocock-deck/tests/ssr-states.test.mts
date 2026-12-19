@@ -216,9 +216,10 @@ test('panel states render in zh and en', async (t) => {
   forLocale(p, 'the shell chrome', (locale, copy, zh) => {
     const html = fixture(p, locale).render();
     const main = html.slice(html.indexOf('<main'));
-    for (const id of ['follow-toggle', 'sync-status-badge', 'refresh-btn', 'prefs-popover-btn', 'prefs-popover', 'board-filters', 'board-search-input', 'sidebar-status-capsule']) {
+    for (const id of ['follow-toggle', 'sync-status-badge', 'refresh-btn', 'prefs-popover-btn', 'prefs-popover', 'board-filters', 'board-search-input']) {
       assert.ok(hasId(html, id), `missing ${id}`);
     }
+    assert.ok(!hasId(html, 'sidebar-status-capsule'), 'the bottom status capsule is gone (UI-fit 2-18)');
     // Orca workspaces come from the top bar select: there is no directory picker, not even a hidden one.
     assert.ok(!hasId(html, 'pick-dir-btn'), 'no directory-picker button under Orca');
     assert.deepEqual([...html.matchAll(/data-tab-id="([^"]+)"/g)].map((m) => m[1]), ['board', 'map-v2', 'workroute', 'skills', 'checks', 'settings']);
@@ -280,7 +281,7 @@ test('panel states render in zh and en', async (t) => {
     expectCopy(html, copy('list.none'), ...(zh ? ['当前筛选条件下没有匹配的工单或地图。'] : ['No tickets or maps match the current filters.']), copy('list.filterClear'));
   });
 
-  forLocale(p, 'list tab: tickets, with the status capsule counting the same rows', (locale, copy, zh) => {
+  forLocale(p, 'list tab: tickets, no bottom status capsule', (locale, copy, zh) => {
     const html = fixture(p, locale, { prepare: (store, cwd) => store.applySnapshotRead(cwd, { cwd, rev: 1, backendId: 'markdown', snapshot: SNAPSHOT }) }).render();
     assert.ok(hasId(html, 'board-ticket-list'));
     // The list opens on "open", so the closed ticket is left out until the "all" filter is chosen.
@@ -294,9 +295,8 @@ test('panel states render in zh and en', async (t) => {
       store.updateWorkspaceDraft(cwd, { filterState: 'all' });
     } }).render();
     for (const key of ['m1', '01', 's1', '02', '03']) assert.ok(hasId(everything, `ticket-card-${key}`), `missing ticket-card-${key} with the all filter`);
-    const capsule = html.slice(html.indexOf('data-testid="sidebar-status-capsule"'));
-    const counts = [...capsule.matchAll(/<strong class="ms-pixel-num">([^<]*)<\/strong>/g)].map((m) => m[1]);
-    assert.deepEqual(counts, ['1', '1', '0', '--'], 'one takeable, one bug, nothing to triage, no checks run yet');
+    assert.ok(!hasId(html, 'sidebar-status-capsule'), 'UI-fit 2-18: the counts live in the host status bar, not in a panel capsule');
+    assert.ok(!html.includes('class="ms-pane-bar'), 'no pane bar footer is rendered');
     expectCopy(html, 'Standalone ticket', 'Fix login', 'Login map');
     expectNoCopy(html, copy('list.loading'), copy('list.refreshing'));
   });
@@ -330,7 +330,7 @@ test('panel states render in zh and en', async (t) => {
   forLocale(p, 'the tab error boundary turns a thrown error into a retryable alert card', (locale) => {
     const f = fixture(p, locale);
     const shell = f.render();
-    for (const id of ['follow-toggle', 'sync-status-badge', 'refresh-btn', 'sidebar-status-capsule']) assert.ok(hasId(shell, id), `missing ${id}`);
+    for (const id of ['follow-toggle', 'sync-status-badge', 'refresh-btn']) assert.ok(hasId(shell, id), `missing ${id}`);
     assert.equal((shell.match(/role="tab"/g) ?? []).length, 6);
     assert.ok(shell.includes('class="orca-tab-host"'), 'the active tab sits inside the boundary-wrapped tab host');
 
@@ -535,8 +535,7 @@ test('panel states render in zh and en', async (t) => {
     assert.ok(/data-testid="check-step-md:scratchWritable"[^>]*data-step-tone="fail"/.test(loaded), 'the failing step is drawn as failed');
     assert.ok(/data-testid="check-step-md:workspace"[^>]*data-step-tone="pass"/.test(loaded));
     expectCopy(loaded, 'EACCES', '1/2', copy('env.missing'));
-    const capsule = loaded.slice(loaded.indexOf('data-testid="sidebar-status-capsule"'));
-    assert.ok(capsule.includes('<strong class="ms-pixel-num">1/2</strong>'), 'the status capsule shows the check chain result');
+    assert.ok(!hasId(loaded, 'sidebar-status-capsule'), 'UI-fit 2-18: no status capsule on the checks tab either');
 
     const render = (component: any, props: Record<string, unknown>): string => p.renderToStaticMarkup(p.createElement(component, { ...f.props('checks'), ...props }));
     const chain = (extra: Record<string, unknown>): string => render(p.CheckChainSection, { activeBackendId: 'markdown', steps: [], passed: 0, total: 0, loading: false, running: false, assisting: false, error: null, onRecheck: () => {}, onAssistFix: () => {}, onCopyStep: () => {}, onAssistStepFix: () => {}, ...extra });

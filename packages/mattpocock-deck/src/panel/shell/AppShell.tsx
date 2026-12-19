@@ -31,7 +31,6 @@ import {
 } from '../state/shared-prefs.js'
 import {
   canonicalizeWorkspaceCwd,
-  summarizeWorkspaceCounts,
   useClientStore,
   type AppTabId,
   type WebClientStore,
@@ -40,7 +39,6 @@ import type { SyncController } from '../state/sync-controller.js'
 import type { DeliverPromptOptions, DeliverWorktreeMeta, FeatureTabProps, PromptDeliveryOutcome, TicketWorktreeActionInput } from './feature-props.js'
 import { renderPrompt, tr } from './i18n.js'
 import {
-  StatusCapsule,
   TabErrorBoundary,
   isEditableElement,
 } from './shell-parts.js'
@@ -1042,7 +1040,6 @@ export function AppShell({
           ? tr(locale, 'list.fallbackMark')
           : (locale === 'zh' ? '已同步' : 'Synced')
 
-  const counts = summarizeWorkspaceCounts(activeBucket)
   // 面板内状态条位置：v0.2 不再读旧宿主的状态条位置偏好键（规格 §3.12），固定在 v0.1 默认的底部。
   const paneBarPos = PANE_BAR_POS
   const hasActiveInList = view.workspaces.some((w) => canonicalizeWorkspaceCwd(w.cwd) === activeCanon)
@@ -1430,12 +1427,6 @@ export function AppShell({
           </TabErrorBoundary>
         )}
       </main>
-
-      {paneBarPos === 'bottom' && activeCwd && (
-        <footer className="ms-pane-bar is-bottom" data-testid="sidebar-status-capsule">
-          <StatusCapsule counts={counts} locale={locale} onNavigate={(tab, qf) => { if (qf && activeCwd) store.updateWorkspaceDraft(activeCwd, { quickFilter: qf }); store.setActiveTab(tab) }} onRefresh={() => void sync.refreshCurrent(true)} />
-        </footer>
-      )}
 
       <ToastBar hub={toastHub} locale={locale} />
       <div id="dropdown-layer" className="ms-dropdown-layer" />

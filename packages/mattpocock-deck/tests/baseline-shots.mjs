@@ -1206,7 +1206,7 @@ async function browserDriver() {
       const hasText = [...el.querySelectorAll('*')].some((node) => node.children.length === 0 && node.textContent.trim() && node.getBoundingClientRect().height > 0);
       if (hasText) clippedText.push({ element: labelOf(el), boxHeight: el.clientHeight, contentHeight: el.scrollHeight });
     }
-    const bars = ['.ms-topbar', '.ms-tabbar', '.ms-pane-bar.is-bottom', '.ms-board-quick-group'].flatMap((selector) => {
+    const bars = ['.ms-topbar', '.ms-tabbar', '.ms-board-quick-group'].flatMap((selector) => {
       const el = document.querySelector(selector);
       return el ? [{ element: selector, clientWidth: el.clientWidth, scrollWidth: el.scrollWidth, overflowX: getComputedStyle(el).overflowX }] : [];
     });
@@ -1576,11 +1576,12 @@ async function browserDriver() {
     const y = Math.max(0, Math.floor(Math.min(top.top, bar.top)));
     return { x: 0, y, width: window.innerWidth, height: Math.ceil(Math.max(top.bottom, bar.bottom)) - y };
   };
+  // UI-fit 2-18 removed the bottom status capsule; the cell now shows the strip where it used to sit (acceptance: nothing there).
   const clipStatusCapsule = () => {
-    const rect = document.querySelector('[data-testid="sidebar-status-capsule"]')?.getBoundingClientRect();
-    if (!rect || rect.height === 0) throw new Error('status capsule not rendered');
-    const y = Math.max(0, Math.floor(rect.top) - 2);
-    return { x: 0, y, width: window.innerWidth, height: Math.min(window.innerHeight - y, Math.ceil(rect.height) + 4) };
+    const main = document.querySelector('.ms-main')?.getBoundingClientRect();
+    if (!main) throw new Error('main pane not found');
+    const y = Math.max(0, Math.floor(main.bottom) - 40);
+    return { x: 0, y, width: window.innerWidth, height: Math.min(window.innerHeight - y, 44) };
   };
   const shootOne = async (surface, state, width, theme, options = {}) => {
     if (!wanted(surface, state)) return;
@@ -1677,7 +1678,7 @@ async function browserDriver() {
     // ---- shell strips (dedicated cells; they are also visible in every page shot) ----
     await ensureTab(tab.list);
     await shootCell('shell.tabs', 'content', { expect: '.ms-tabbar', clip: clipShell });
-    await shootCell('status-capsule', 'content', { expect: '[data-testid="sidebar-status-capsule"]', clip: clipStatusCapsule });
+    await shootCell('status-capsule', 'content', { expect: '.ms-main', clip: clipStatusCapsule });
     // ---- Confirm Dispatch, Quick Dispatch menu, QuickSkillFloat ----
     await shootCell('confirm-dispatch', 'content', {
       expect: '[data-testid="orca-delivery-modal"][data-orca-step="confirm"]',
@@ -1952,7 +1953,7 @@ async function browserDriver() {
   // Rows for states the matrix does not define at all (so the manifest lists every cell of the grid).
   const FRAGMENT = {
     'shell.tabs': '顶栏与标签条是外壳片段，',
-    'status-capsule': '底部状态胶囊是外壳片段，',
+    'status-capsule': '底部状态胶囊原位置（UI-fit 2-18 已删除，验收 = 不再存在），',
     'confirm-dispatch': 'Confirm Dispatch 弹层',
     'quick-dispatch-menu': 'Quick Dispatch 下拉菜单',
     'quick-skill-float': 'QuickSkillFloat 浮层',

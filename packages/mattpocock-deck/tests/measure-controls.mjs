@@ -47,6 +47,7 @@ async function driver() {
     await settle(300, 60);
   };
   const noticeControl = async (payload) => fetch(`${C.baseUrl}/__harness/notice`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
+  const onboardingControl = async (payload) => fetch(`${C.baseUrl}/__harness/onboarding`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
   const dismissToasts = async () => {
     for (let i = 0; i < 6; i += 1) {
       const left = await ev(() => { document.querySelectorAll('[data-testid="shell-toast-dismiss"], [data-testid="orca-notice-dismiss"]').forEach((b) => b.click()); return document.querySelectorAll('[data-testid="shell-toast"], [data-testid="orca-notice-toast"]').length; });
@@ -91,6 +92,8 @@ async function driver() {
     { name: 'tab', selector: '.ms-tab', index: 1 },
     { name: 'tab-active', selector: '.ms-tab.is-active' },
     { name: 'tab-count', selector: '.ms-tab-count' },
+    { name: 'topbar-more-trigger', selector: '[data-testid="topbar-more-trigger"]' },
+    { name: 'topbar-btns', selector: '.ms-topbar .ms-btn', all: true },
   ];
   const LIST = [
     { name: 'search-input', selector: 'input.ms-board-search-input' },
@@ -106,6 +109,10 @@ async function driver() {
     { name: 'pixel-chip-active', selector: '.ms-board-label-chip.is-active' },
     { name: 'scope-select', selector: '.ms-board-scope-select' },
     { name: 'ticket-card', selector: '[data-testid^="ticket-card-"]', index: 0 },
+    { name: 'ticket-cards-all', selector: '[data-testid^="ticket-card-"]', all: true },
+    { name: 'btn-outline', selector: '.ms-board-filter-actions .ms-btn.is-outline' },
+    { name: 'btn-sm', selector: '.ms-btn.is-sm' },
+    { name: 'card-more-menu', selector: '[data-testid^="ticket-card-"] .ms-more-menu', index: 0 },
     { name: 'ticket-card-title', selector: '[data-testid^="ticket-card-"] .ms-pixel-card-title', index: 0 },
     { name: 'pixel-badge', selector: '[data-testid^="ticket-card-"] .ms-pixel-badge', index: 0 },
     { name: 'split-primary', selector: '[data-testid^="ticket-card-"] .ms-split-primary', index: 0 },
@@ -122,6 +129,13 @@ async function driver() {
   const WORKROUTE = [
     { name: 'wr-subtab-primary', selector: '.ms-wr-subtab.is-primary' },
     { name: 'wr-subtab-other', selector: '.ms-wr-subtab:not(.is-primary)' },
+    { name: 'wr-pill', selector: '.ms-wr-pill', all: true },
+    { name: 'wr-row', selector: '.ms-wr-row', index: 0 },
+    { name: 'wr-row-title', selector: '.ms-wr-title', index: 0 },
+    { name: 'wr-row-key', selector: '.ms-wr-key', index: 0 },
+    { name: 'wr-row-meta', selector: '.ms-wr-meta', index: 0 },
+    { name: 'wr-presence', selector: '.ms-wr-presence', index: 0 },
+    { name: 'wr-sessions', selector: '.ms-wr-sessions', index: 0 },
   ];
   const run = async (list, bag) => { for (const spec of list) bag[spec.name] = await measure(spec); };
   let STEP = 'boot';
@@ -223,13 +237,50 @@ async function driver() {
         });
       }
       await phase(`${theme}:status-capsule`, async () => {
+        // UI-fit 2-18 removed the bottom capsule: record that it is gone instead of measuring it.
         await ensureTab('board');
         bag['pane-bar'] = await measure({ selector: '.ms-pane-bar' });
-        bag['capsule-row'] = await measure({ selector: '.ms-capsule-row' });
-        bag['capsule-chips'] = await measure({ selector: '.ms-pane-bar .ms-capsule-chip', all: true });
       });
       await phase(`${theme}:settings-subtabs`, async () => { await ensureTab('settings'); await run(SETTINGS, bag); });
       await phase(`${theme}:workroute-subtabs`, async () => { await ensureTab('workroute'); await run(WORKROUTE, bag); });
+      // Onboarding card stages 1–4 change the fake environment, so they run once (first theme) like the shot script's last group.
+      if (theme === C.themes[0]) await phase(`${theme}:onboarding`, async () => {
+        await ensureTab('board');
+        await onboardingControl({ action: 'resetStage1' });
+        await waitAttached('[data-testid="onboarding-card"][data-stage="1"]', 15000);
+        await settle(300, 60);
+        bag['onb-card'] = await measure({ selector: '[data-testid="onboarding-card"]' });
+        bag['onb-title'] = await measure({ selector: '.ms-onb-title' });
+        bag['onb-desc'] = await measure({ selector: '.ms-onb-desc' });
+        bag['onb-seg'] = await measure({ selector: '.ms-onb-seg' });
+        bag['onb-seg-current'] = await measure({ selector: '.ms-onb-seg.is-current' });
+        bag['onb-primary'] = await measure({ selector: '[data-testid="onb-install-all-btn"]' });
+        bag['onb-btn'] = await measure({ selector: '.ms-onb-actions .ms-btn:not(.is-primary):not(.is-ghost)' });
+        bag['onb-select'] = await measure({ selector: '.ms-onb-select' });
+        bag['onb-lang-seg'] = await measure({ selector: '.ms-onb-lang-seg' });
+        bag['onb-lang-btn'] = await measure({ selector: '.ms-onb-lang-btn.is-active' });
+        await click('[data-testid="onb-install-all-btn"]');
+        await waitAttached('[data-testid="onb-post-install"]', 20000);
+        await settle(300, 60);
+        bag['onb-post-install'] = await measure({ selector: '[data-testid="onb-post-install"]' });
+        await click('[data-testid="onb-continue-btn"]');
+        await waitAttached('[data-testid="onboarding-card"][data-stage="2"]', 15000);
+        bag['onb-badge'] = await measure({ selector: '.ms-onb-badge' });
+        bag['onb-backend-card'] = await measure({ selector: '.ms-backend-card' });
+        await click('[data-testid="onb-backend-markdown"]');
+        await click('[data-testid="onb-confirm-backend-btn"]');
+        await waitAttached('[data-testid="onboarding-card"][data-stage="3"]', 15000);
+        bag['onb-init-btn'] = await measure({ selector: '[data-testid="onb-init-btn"]' });
+        await onboardingControl({ action: 'writeIssueTracker' });
+        await waitAttached('[data-testid="onboarding-card"][data-stage="4"]', 15000);
+        await settle(300, 60);
+        bag['onb-check-row'] = await measure({ selector: '.ms-onb-check-row' });
+        bag['onb-check-title'] = await measure({ selector: '.ms-onb-check-title' });
+        bag['onb-check-fix-btn'] = await measure({ selector: '[data-testid^="onb-check-fix-"]' });
+        bag['onb-hint'] = await measure({ selector: '.ms-onb-hint' });
+        await click('[data-testid="onb-dismiss-btn"]');
+        await waitAttached('[data-testid="onboarding-guide-pill"]');
+      });
       await phase(`${theme}:back-to-board`, () => ensureTab('board'));
     }
     await phase('icon-audit', async () => {
