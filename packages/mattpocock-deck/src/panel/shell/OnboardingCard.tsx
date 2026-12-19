@@ -581,7 +581,8 @@ export function OnboardingCard({
                 aria-expanded={optsOpen}
                 onClick={() => setOptsOpen((prev) => !prev)}
               >
-                {isZh ? `位置与语言 ${optsOpen ? '▴' : '▾'}` : `Target & lang ${optsOpen ? '▴' : '▾'}`}
+                {isZh ? '位置与语言' : 'Target & lang'}
+                <Icon name={optsOpen ? 'chevron-up' : 'chevron-down'} size={12} className="ms-onb-caret" />
               </button>
             </div>
 

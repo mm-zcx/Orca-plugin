@@ -168,6 +168,8 @@ interface MenuEntry {
   readonly testId?: string
   readonly title?: string
   readonly checked?: boolean
+  /** Open state of a submenu this entry toggles; renders a chevron and `aria-expanded` instead of a text glyph. */
+  readonly expandsSubmenu?: boolean
   readonly disabled?: boolean
   readonly separatorBefore?: boolean
   readonly indent?: boolean
@@ -271,9 +273,8 @@ export function SplitDispatchButton({
         })
         items.push({
           id: 'ticket-worktree-more',
-          label: isZh
-            ? `${copySubmenuOpen ? '▾' : '▸'} 更多 Worktree 副本选项`
-            : `${copySubmenuOpen ? '▾' : '▸'} More worktree copy options`,
+          label: isZh ? '更多 Worktree 副本选项' : 'More worktree copy options',
+          expandsSubmenu: copySubmenuOpen,
           testId: caretTestId ? `${caretTestId}-worktree-more` : undefined,
           disabled,
           onSelect: () => {
@@ -545,7 +546,7 @@ export function SplitDispatchButton({
         {isLiveBusy ? (
           <span className="ms-dot is-pulse" aria-hidden="true" />
         ) : (
-          <span className="ms-split-icon" aria-hidden="true">▶</span>
+          <span className="ms-split-icon" aria-hidden="true"><Icon name="play" size={12} /></span>
         )}
         <span className="ms-long-cta">{effectiveLabel}</span>
         <span className="ms-short-cta">{effectiveShort}</span>
@@ -601,6 +602,7 @@ export function SplitDispatchButton({
                 title={entry.title}
                 disabled={entry.disabled}
                 aria-disabled={entry.disabled ? 'true' : undefined}
+                aria-expanded={entry.expandsSubmenu === undefined ? undefined : entry.expandsSubmenu}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (entry.disabled) return
@@ -615,6 +617,11 @@ export function SplitDispatchButton({
                     </span>
                   )}
                 </span>
+                {entry.expandsSubmenu !== undefined && (
+                  <span className="ms-dropdown-chevron" aria-hidden="true">
+                    <Icon name={entry.expandsSubmenu ? 'chevron-down' : 'chevron-right'} size={12} />
+                  </span>
+                )}
                 {entry.checked && <span className="ms-dropdown-check" aria-hidden="true"><Icon name="check" /></span>}
               </button>
             </React.Fragment>

@@ -736,6 +736,7 @@
   border-radius: var(--ms-radius-sm);
   box-shadow: var(--ms-shadow-notice);
   font-size: var(--ms-text-control);
+  line-height: 16px; /* 2-16b：高 ≤ 40 */
   min-height: 0;
 }
 
@@ -796,6 +797,12 @@
   gap: 0;
   flex-shrink: 0;
   max-width: 100%;
+}
+
+/* 主段前置的 Lucide play（文字「▶」已换图标） */
+.ms-split-icon {
+  display: inline-flex;
+  flex-shrink: 0;
 }
 
 .ms-btn.ms-split-primary {
@@ -935,10 +942,17 @@
   background: var(--orca-border);
 }
 
-.ms-dropdown-check {
+.ms-dropdown-check,
+.ms-dropdown-chevron {
   display: inline-flex;
   color: var(--orca-foreground);
   flex-shrink: 0;
+}
+
+/* 引导卡「位置与语言」折叠钮的 chevron（原 ▴/▾ 文字） */
+.ms-onb-caret {
+  margin-left: var(--ms-space-4);
+  color: var(--orca-muted-foreground);
 }
 
 .ms-dropdown-item-main {
