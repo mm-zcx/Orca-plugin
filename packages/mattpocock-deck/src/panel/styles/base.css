@@ -530,7 +530,6 @@ body {
   border-radius: var(--ms-radius-pill);
   border: 1px solid transparent;
   background: var(--orca-secondary);
-  box-shadow: var(--ms-shadow-sm);
   color: var(--orca-secondary-foreground);
   font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
@@ -591,6 +590,7 @@ body {
   border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
   background: var(--ms-card);
   color: var(--ms-card-fg);
+  box-shadow: var(--ms-shadow-sm);
 }
 
 .ms-muted-text {
@@ -1093,7 +1093,6 @@ body {
   border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
   border-radius: var(--ms-radius-xl);
   background: var(--orca-card);
-  box-shadow: var(--ms-shadow-sm);
   animation: ms-skeleton-pulse 1.5s ease-in-out infinite;
 }
 
