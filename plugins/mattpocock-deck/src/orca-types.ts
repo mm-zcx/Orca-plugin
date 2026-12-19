@@ -258,21 +258,48 @@ export interface DeliverFocusResult {
   detail?: string
 }
 
-export type SkillTargetId = 'global-claude' | 'global-agents' | 'workspace-claude' | 'workspace-agents'
+export type SkillTargetId = 'global-shared' | 'global-claude' | 'global-agents' | 'workspace-claude' | 'workspace-agents'
+
+export type AgentSyncStrategy = 'symlink' | 'reads-canonical' | 'manual-config'
+export type SkillProjectionMode = 'link' | 'copy'
+export type AgentEffectiveSource = 'workspace-override' | 'global-default' | 'fallback'
 
 // `SkillLang` (bundled tree language, independent of the panel UI locale) and `SkillInstallStatus`
 // (the five states of spec §5.5) are declared once in the RPC contract and re-exported here.
 import type { SkillInstallStatus, SkillLang, SkillListEntry } from './deck-contract.d.ts'
 export type { SkillInstallStatus, SkillLang, SkillListEntry }
 
-/** Probe level that first exposed an installed skill; the four write targets share their ids with it. */
-export type SkillProbeSource = 'workspace-claude' | 'workspace-agents' | 'workspace-agent' | 'global-claude' | 'global-agents'
+/** Probe level that first exposed an installed skill; the write targets share their ids with it. */
+export type SkillProbeSource =
+  | 'workspace-claude'
+  | 'workspace-agents'
+  | 'workspace-agent'
+  | 'global-claude'
+  | 'global-agents'
+  | 'global-gemini'
 
 export interface InstalledSkillLocation {
   name: string
   path: string
   dir: string
   source: SkillProbeSource
+}
+
+export interface AgentSyncSummary {
+  agentId: string
+  strategy: AgentSyncStrategy
+  targetDir: string
+  dirExists: boolean
+  readyCount: number
+  missingCount: number
+  unmigratedCount: number
+  conflictCount: number
+  symlinkBlockedCount: number
+  totalCount: number
+  shadowedCount?: number
+  shadowedPaths?: string[]
+  configHint?: string
+  configSnippet?: string
 }
 
 export interface SkillsTargetInfo {
@@ -284,12 +311,16 @@ export interface SkillsTargetInfo {
   installedCount: number
   /** `<targetDir>/.matt-deck-skills.json` is present. */
   hasManifest: boolean
+  /** Populated on `global-shared`: per-agent sync status for detected installed agents. */
+  agentStatuses?: AgentSyncSummary[]
+  /** Number of bundled skills requiring install, update, migration, or symlink sync for this target. */
+  pendingCount?: number
 }
 
 export interface SkillsTargetsData {
   cwd: string | null
   targets: SkillsTargetInfo[]
-  /** Resolved by spec §5.7: existing manifest → most skills → `defaultAgent`. */
+  /** Resolved default target (`global-shared` by default; workspace manifest wins when present). */
   defaultTargetId: SkillTargetId
 }
 
@@ -298,7 +329,14 @@ export interface ManagedSkillEntry {
   fileCount: number
 }
 
-/** Content of `<targetDir>/.matt-deck-skills.json` (spec §5.4). */
+export interface ManagedSkillProjectionEntry {
+  dir: string
+  mode: SkillProjectionMode
+  skills: string[]
+  updatedAt: string
+}
+
+/** Content of `<targetDir>/.matt-deck-skills.json` (spec §5.4 + AS-01 projections). */
 export interface ManagedSkillsManifest {
   schemaVersion: 1
   pluginVersion: string
@@ -306,6 +344,8 @@ export interface ManagedSkillsManifest {
   lang: SkillLang
   updatedAt: string
   skills: Record<string, ManagedSkillEntry>
+  /** Per-agent symlink/copy projection anchor recorded on `global-shared` canonical root. */
+  projections?: Record<string, ManagedSkillProjectionEntry>
 }
 
 export interface SkillsInstallRequest {
@@ -318,6 +358,21 @@ export interface SkillsInstallRequest {
   overwrite?: boolean
   /** Replace `outdated` skills (default `true`). `false` reports them in `skippedSkills` untouched. */
   updateOutdated?: boolean
+  /** Optional explicit agent IDs to project when `targetId === 'global-shared'`. */
+  syncAgents?: string[]
+}
+
+export interface AgentSyncReportItem {
+  agentId: string
+  strategy: AgentSyncStrategy
+  targetDir: string
+  mode?: SkillProjectionMode
+  linkedSkills: string[]
+  migratedSkills: string[]
+  skippedSkills: string[]
+  conflictSkills: string[]
+  symlinkBlockedSkills: string[]
+  failed: Array<{ skill: string; reason: string }>
 }
 
 export interface SkillsInstallResult {
@@ -339,6 +394,10 @@ export interface SkillsInstallResult {
   symlinkBlockedSkills: string[]
   copiedFiles: number
   failed: Array<{ skill: string; reason: string }>
+  /** Per-agent projection summary when installing into `global-shared`. */
+  syncedAgents?: AgentSyncReportItem[]
+  /** Backup directory created under `<realHome>/.agents/.matt-deck-backups/<ts>/` when legacy dirs were migrated. */
+  backupDir?: string | null
 }
 
 export interface DeckBootstrapData {
@@ -694,6 +753,9 @@ export interface OnboardingStateData {
     symlinkBlockedNames: string[]
     missingNames: string[]
     outdatedNames: string[]
+    effectiveAgent?: string
+    strategy?: AgentSyncStrategy
+    targetDir?: string
   }
   backend: {
     selectedBackendId: string | null
@@ -768,6 +830,63 @@ export interface AgentCatalogData {
   models: AgentModelInfo[]
   origin?: string
   detail?: string
+  /** Global default agent persisted in Orca host plugin settings (`orca.settings`). */
+  defaultAgent?: string
+  /** Active workspace dispatch override agent (`ui-prefs.json`), if any. */
+  workspaceOverrideAgent?: string | null
+  /** Effective agent following precedence: workspace override > global default > fallback `'claude'`. */
+  effectiveAgent?: string
+  /** Where `effectiveAgent` was resolved from. */
+  effectiveSource?: AgentEffectiveSource
+}
+
+export interface AgentSetDefaultRequest {
+  agent: string
+  cwd?: string
+}
+
+export interface AgentSetDefaultResult {
+  ok: boolean
+  defaultAgent: string
+  effectiveAgent: string
+  effectiveSource: AgentEffectiveSource
+  workspaceOverrideAgent: string | null
+  message?: string
+}
+
+export interface AgentSkillReadinessRequest {
+  agent?: string
+  cwd?: string
+}
+
+export interface AgentSkillReadinessData {
+  agent: string
+  defaultAgent: string
+  workspaceOverrideAgent: string | null
+  effectiveAgent: string
+  effectiveSource: AgentEffectiveSource
+  strategy: AgentSyncStrategy
+  canonicalDir: string
+  targetDir: string
+  dirExists: boolean
+  totalCount: number
+  canonicalReadyCount: number
+  readyCount: number
+  missingCount: number
+  outdatedCount: number
+  unmigratedCount: number
+  conflictCount: number
+  symlinkBlockedCount: number
+  missingNames: string[]
+  outdatedNames: string[]
+  unmigratedNames: string[]
+  conflictNames: string[]
+  symlinkBlockedNames: string[]
+  shadowedPaths?: string[]
+  configHint?: string
+  configSnippet?: string
+  needsSync: boolean
+  status: 'ready' | 'needs-sync' | 'dir-missing' | 'manual-config' | 'shadowed'
 }
 
 export interface ChatSendRequest {
@@ -794,6 +913,8 @@ export interface OrchestrationTicketNode {
   deps?: string[]
   url?: string
   summary?: string
+  /** Optional per-ticket Worker Agent override (AG-05); omitted means follow Coordinator Agent. */
+  agent?: string
 }
 
 export interface OrchestrationLaunchRequest {

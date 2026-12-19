@@ -12,7 +12,9 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './icons.js'
 import type {
+  AgentEffectiveSource,
   DeliveryModeSetting,
+  InstalledAgentInfo,
   WorkRouteState,
   WorkspaceDispatchOverride,
 } from '../../../../../plugins/mattpocock-deck/src/orca-types.ts'
@@ -23,6 +25,9 @@ import {
 } from '../../shared/ticket-worktree.js'
 import type { DeliverWorktreeMeta } from '../shell/feature-props.js'
 import type { LocaleCode } from '../state/shared-prefs.js'
+import { ChevronDownSvg, ChevronRightSvg, PlaySvg, formatAgentOptionLabel } from './AgentSelector.js'
+
+const MAX_INLINE_DISPATCH_AGENTS = 5
 
 export interface RectLike {
   readonly top: number
@@ -151,10 +156,15 @@ export interface SplitDispatchButtonProps {
   readonly ticketKey?: string
   readonly worktreeMeta?: DeliverWorktreeMeta | null
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
+  readonly installedAgents?: readonly InstalledAgentInfo[]
+  readonly defaultAgent?: string
+  readonly effectiveAgent?: string
+  readonly effectiveSource?: AgentEffectiveSource
   readonly extraItems?: readonly SplitDispatchExtraItem[]
   readonly onQuickDispatch: () => void
   readonly onForceNewTerminal: () => void
   readonly onConfirmDispatch: () => void
+  readonly onDispatchWithAgent?: (agent: string) => void
   readonly onTicketWorktree?: (opts?: { createCopy?: boolean }) => void
   readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => void | Promise<void>
   readonly onResetWorkspaceOverride?: () => void | Promise<void>
@@ -172,6 +182,8 @@ interface MenuEntry {
   readonly expandsSubmenu?: boolean
   readonly disabled?: boolean
   readonly separatorBefore?: boolean
+  readonly sectionHeader?: string
+  readonly chevron?: 'right' | 'down'
   readonly indent?: boolean
   readonly onSelect: () => void
 }
@@ -192,10 +204,15 @@ export function SplitDispatchButton({
   ticketKey,
   worktreeMeta = null,
   workspaceOverride = null,
+  installedAgents = [],
+  defaultAgent,
+  effectiveAgent,
+  effectiveSource,
   extraItems = [],
   onQuickDispatch,
   onForceNewTerminal,
   onConfirmDispatch,
+  onDispatchWithAgent,
   onTicketWorktree,
   onSaveWorkspaceOverride,
   onResetWorkspaceOverride,
@@ -203,6 +220,7 @@ export function SplitDispatchButton({
   const isZh = locale !== 'en'
   const [open, setOpen] = React.useState(false)
   const [copySubmenuOpen, setCopySubmenuOpen] = React.useState(false)
+  const [moreAgentsOpen, setMoreAgentsOpen] = React.useState(false)
   const [coords, setCoords] = React.useState<DropdownCoords>({ top: -9999, left: -9999, flipped: false })
   const caretRef = React.useRef<HTMLButtonElement | null>(null)
   const menuRef = React.useRef<HTMLDivElement | null>(null)
@@ -220,6 +238,7 @@ export function SplitDispatchButton({
   const closeMenu = React.useCallback((restoreFocus: boolean) => {
     setOpen(false)
     setCopySubmenuOpen(false)
+    setMoreAgentsOpen(false)
     if (restoreFocus) {
       caretRef.current?.focus()
     }
@@ -327,6 +346,62 @@ export function SplitDispatchButton({
       },
     })
 
+    // AG-04b: One-shot per-ticket Agent dispatch (never mutates global default or workspace override).
+    if (onDispatchWithAgent && installedAgents.length > 0) {
+      const resolvedEffective = effectiveAgent || workspaceOverride?.agent || defaultAgent || 'claude'
+      const inlineAgents = installedAgents.slice(0, MAX_INLINE_DISPATCH_AGENTS)
+      const overflowAgents = installedAgents.slice(MAX_INLINE_DISPATCH_AGENTS)
+      inlineAgents.forEach((ag, index) => {
+        items.push({
+          id: `dispatch-agent-${ag.id}`,
+          separatorBefore: index === 0,
+          sectionHeader: index === 0
+            ? (isZh ? '用指定 Agent 派发此票（不改默认）' : 'Dispatch this ticket with Agent (one-shot)')
+            : undefined,
+          label: formatAgentOptionLabel(ag),
+          subtitle: ag.id === resolvedEffective ? (isZh ? '当前生效' : 'Active') : undefined,
+          subtitleTone: 'muted',
+          testId: caretTestId ? `${caretTestId}-agent-${ag.id}` : `split-dispatch-agent-${ag.id}`,
+          disabled,
+          onSelect: () => {
+            closeMenu(false)
+            onDispatchWithAgent(ag.id)
+          },
+        })
+      })
+      if (overflowAgents.length > 0) {
+        items.push({
+          id: 'dispatch-agent-more',
+          label: isZh
+            ? `更多 Agent (+${overflowAgents.length})`
+            : `More agents (+${overflowAgents.length})`,
+          chevron: moreAgentsOpen ? 'down' : 'right',
+          testId: caretTestId ? `${caretTestId}-agent-more` : 'split-dispatch-agent-more',
+          disabled,
+          onSelect: () => {
+            setMoreAgentsOpen((prev) => !prev)
+          },
+        })
+        if (moreAgentsOpen) {
+          overflowAgents.forEach((ag) => {
+            items.push({
+              id: `dispatch-agent-${ag.id}`,
+              label: formatAgentOptionLabel(ag),
+              subtitle: ag.id === resolvedEffective ? (isZh ? '当前生效' : 'Active') : undefined,
+              subtitleTone: 'muted',
+              testId: caretTestId ? `${caretTestId}-agent-${ag.id}` : `split-dispatch-agent-${ag.id}`,
+              disabled,
+              indent: true,
+              onSelect: () => {
+                closeMenu(false)
+                onDispatchWithAgent(ag.id)
+              },
+            })
+          })
+        }
+      }
+    }
+
     if (onSaveWorkspaceOverride) {
       const currentMode: DeliveryModeSetting = workspaceOverride?.defaultMode ?? 'auto'
       const nextMode: DeliveryModeSetting = currentMode === 'auto'
@@ -376,6 +451,17 @@ export function SplitDispatchButton({
           },
         })
       }
+    } else if ((workspaceOverride || effectiveSource === 'workspace-override') && onResetWorkspaceOverride) {
+      items.push({
+        id: 'ws-reset',
+        separatorBefore: true,
+        label: isZh ? '恢复跟随全局默认' : 'Reset workspace override',
+        testId: caretTestId ? `${caretTestId}-ws-reset` : undefined,
+        onSelect: () => {
+          closeMenu(false)
+          void onResetWorkspaceOverride()
+        },
+      })
     }
 
     if (extraItems.length > 0) {
@@ -398,10 +484,15 @@ export function SplitDispatchButton({
     caretTestId,
     closeMenu,
     copySubmenuOpen,
+    defaultAgent,
     disabled,
+    effectiveAgent,
     extraItems,
+    installedAgents,
     isZh,
+    moreAgentsOpen,
     onConfirmDispatch,
+    onDispatchWithAgent,
     onForceNewTerminal,
     onResetWorkspaceOverride,
     onSaveWorkspaceOverride,
@@ -433,7 +524,7 @@ export function SplitDispatchButton({
       const first = menuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)')
       first?.focus()
     }
-  }, [copySubmenuOpen, open, reposition])
+  }, [copySubmenuOpen, moreAgentsOpen, open, reposition])
 
   React.useEffect(() => {
     if (!open || typeof document === 'undefined') return
@@ -594,6 +685,11 @@ export function SplitDispatchButton({
           {entries.map((entry) => (
             <React.Fragment key={entry.id}>
               {entry.separatorBefore && <div className="ms-dropdown-sep" role="separator" />}
+              {entry.sectionHeader && (
+                <div className="ms-dropdown-section-label" role="presentation">
+                  {entry.sectionHeader}
+                </div>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -610,7 +706,11 @@ export function SplitDispatchButton({
                 }}
               >
                 <span className="ms-dropdown-item-main">
-                  <span>{entry.label}</span>
+                  <span className="ms-dropdown-label-row">
+                    {entry.chevron === 'right' && <ChevronRightSvg className="ms-icon-12" />}
+                    {entry.chevron === 'down' && <ChevronDownSvg className="ms-icon-12" />}
+                    <span>{entry.label}</span>
+                  </span>
                   {entry.subtitle && (
                     <span className={`ms-dropdown-sub${entry.subtitleTone === 'warning' ? ' is-warning' : ''}`}>
                       {entry.subtitle}
@@ -626,6 +726,40 @@ export function SplitDispatchButton({
               </button>
             </React.Fragment>
           ))}
+          {(effectiveAgent || defaultAgent || workspaceOverride?.agent) && (() => {
+            const eff = effectiveAgent || workspaceOverride?.agent || defaultAgent || 'claude'
+            const isOverride = effectiveSource === 'workspace-override' || Boolean(workspaceOverride?.agent)
+            const src = isOverride
+              ? (isZh ? '工作区覆写' : 'Workspace override')
+              : (isZh ? '全局默认' : 'Global default')
+            return (
+              <>
+                <div className="ms-dropdown-sep" role="separator" />
+                <div
+                  className="ms-dropdown-footer"
+                  data-testid={caretTestId ? `${caretTestId}-effective-footer` : 'split-dispatch-effective-footer'}
+                >
+                  <span className="ms-dropdown-footer-text">
+                    {isZh ? `当前生效：${eff}（${src}）` : `Effective: ${eff} (${src})`}
+                  </span>
+                  {isOverride && onResetWorkspaceOverride && (
+                    <button
+                      type="button"
+                      className="ms-dropdown-footer-reset"
+                      data-testid={caretTestId ? `${caretTestId}-footer-reset` : 'split-dispatch-footer-reset'}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        closeMenu(false)
+                        void onResetWorkspaceOverride()
+                      }}
+                    >
+                      {isZh ? '恢复全局' : 'Reset'}
+                    </button>
+                  )}
+                </div>
+              </>
+            )
+          })()}
         </div>,
         portalTarget,
       )}

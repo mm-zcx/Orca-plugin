@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import type { SkillTargetId, SkillsInstallResult } from '../orca-types.ts';
 import {
   MANAGED_MANIFEST_FILE,
+  MATT_DECK_BACKUPS_DIR,
+  ORCA_RESERVED_SKILL_NAMES,
   hashTree,
+  inspectAgentSkillReadiness,
   installSkills,
   isValidSkillName,
   listBundledSkillNames,
@@ -185,38 +188,37 @@ afterEach(async () => {
 });
 
 describe('skill installer: targets and detection', () => {
-  test('lists the four writable targets with manifest flags and the default target', async () => {
+  test('lists the three writable targets (global-shared + 2 workspace targets) with manifest flags and default target', async () => {
     const root = await makeRoot('targets');
     await fs.mkdir(path.join(root, 'repo'));
     const cwd = path.join(root, 'repo');
     const home = path.join(root, 'home');
-    const listed = await listSkillTargets({ cwd, ...optionsFor(root), defaultAgent: 'claude' });
-    assert.deepEqual(listed, {
-      cwd,
-      defaultTargetId: 'global-claude',
-      targets: [
-        { id: 'global-claude', scope: 'global', label: 'Claude (global)', path: path.join(home, '.claude', 'skills'), exists: false, installedCount: 0, hasManifest: false },
-        { id: 'global-agents', scope: 'global', label: 'Agents (global)', path: path.join(home, '.agents', 'skills'), exists: false, installedCount: 0, hasManifest: false },
-        { id: 'workspace-claude', scope: 'workspace', label: 'Claude (workspace)', path: path.join(cwd, '.claude', 'skills'), exists: false, installedCount: 0, hasManifest: false },
-        { id: 'workspace-agents', scope: 'workspace', label: 'Agents (workspace)', path: path.join(cwd, '.agents', 'skills'), exists: false, installedCount: 0, hasManifest: false },
+    const listed = await listSkillTargets({ cwd, ...optionsFor(root), defaultAgent: 'claude', installedAgents: ['claude', 'antigravity'] });
+    assert.equal(listed.cwd, cwd);
+    assert.equal(listed.defaultTargetId, 'global-shared');
+    assert.deepEqual(
+      listed.targets.map((t) => [t.id, t.scope, t.path, t.exists, t.installedCount, t.hasManifest, t.pendingCount]),
+      [
+        ['global-shared', 'global', path.join(home, '.agents', 'skills'), false, 0, false, 27],
+        ['workspace-agents', 'workspace', path.join(cwd, '.agents', 'skills'), false, 0, false, 27],
+        ['workspace-claude', 'workspace', path.join(cwd, '.claude', 'skills'), false, 0, false, 27],
       ],
-    });
-
-    await putFile(root, 'home/.agents/skills/tdd/SKILL.md', '# tdd\n');
-    const after = await listSkillTargets({ cwd, ...optionsFor(root), defaultAgent: 'claude' });
-    assert.deepEqual(
-      after.targets.map((target) => [target.id, target.exists, target.installedCount, target.hasManifest]),
-      [['global-claude', false, 0, false], ['global-agents', true, 1, false], ['workspace-claude', false, 0, false], ['workspace-agents', false, 0, false]],
     );
-    assert.equal(after.defaultTargetId, 'global-agents', 'the target with the most skills wins over defaultAgent');
-
-    await putFile(root, 'home/.claude/skills/.matt-deck-skills.json', '{}\n');
-    const flagged = await listSkillTargets({ cwd, ...optionsFor(root), defaultAgent: 'claude' });
     assert.deepEqual(
-      flagged.targets.map((target) => [target.id, target.hasManifest]),
-      [['global-claude', true], ['global-agents', false], ['workspace-claude', false], ['workspace-agents', false]],
+      listed.targets[0]?.agentStatuses?.map((a) => [a.agentId, a.strategy, a.missingCount]),
+      [
+        ['claude', 'symlink', 27],
+        ['antigravity', 'symlink', 27],
+      ],
     );
-    assert.equal(flagged.defaultTargetId, 'global-claude', 'an existing manifest wins over the most skills');
+
+    await putFile(root, 'repo/.agents/skills/.matt-deck-skills.json', '{}\n');
+    const wsManaged = await listSkillTargets({ cwd, ...optionsFor(root), defaultAgent: 'claude' });
+    assert.equal(wsManaged.defaultTargetId, 'workspace-agents', 'workspace manifest wins when global-shared has no manifest');
+
+    await putFile(root, 'home/.agents/skills/.matt-deck-skills.json', '{}\n');
+    const globalManaged = await listSkillTargets({ cwd, ...optionsFor(root), defaultAgent: 'claude' });
+    assert.equal(globalManaged.defaultTargetId, 'global-shared', 'global-shared manifest wins over workspace manifest');
   });
 
   test('without a workspace the workspace targets are empty', async () => {
@@ -225,13 +227,12 @@ describe('skill installer: targets and detection', () => {
     assert.deepEqual(
       targets.map((target) => [target.id, target.path, target.exists, target.installedCount, target.hasManifest]),
       [
-        ['global-claude', path.join(root, 'home', '.claude', 'skills'), false, 0, false],
-        ['global-agents', path.join(root, 'home', '.agents', 'skills'), false, 0, false],
-        ['workspace-claude', '', false, 0, false],
+        ['global-shared', path.join(root, 'home', '.agents', 'skills'), false, 0, false],
         ['workspace-agents', '', false, 0, false],
+        ['workspace-claude', '', false, 0, false],
       ],
     );
-    assert.equal(defaultTargetId, 'global-claude');
+    assert.equal(defaultTargetId, 'global-shared');
     assert.equal((await locateInstalledSkill('tdd', { ...optionsFor(root) })), null);
   });
 
@@ -704,13 +705,13 @@ describe('skill installer: through the worker', () => {
   test('deck.skills.targets carries manifest flags and the default target', async () => {
     const root = await makeRoot('worker-targets');
     const { worker, home, ws } = await mountInstalledApp(root);
-    await call(worker, 'deck.skills.install', { skills: ['tdd'], targetId: 'global-agents', cwd: ws });
+    await call(worker, 'deck.skills.install', { skills: ['tdd'], targetId: 'global-shared', cwd: ws });
     const targets = (await call(worker, 'deck.skills.targets', { cwd: ws })) as { cwd: string; defaultTargetId: string; targets: Array<{ id: string; exists: boolean; installedCount: number; hasManifest: boolean }> };
     assert.equal(targets.cwd, ws);
-    assert.equal(targets.defaultTargetId, 'global-agents');
+    assert.equal(targets.defaultTargetId, 'global-shared');
     assert.deepEqual(
       targets.targets.map((target) => [target.id, target.exists, target.installedCount, target.hasManifest]),
-      [['global-claude', false, 0, false], ['global-agents', true, 1, true], ['workspace-claude', false, 0, false], ['workspace-agents', false, 0, false]],
+      [['global-shared', true, 1, true], ['workspace-agents', false, 0, false], ['workspace-claude', false, 0, false]],
     );
     assert.equal(home.length > 0, true);
   });
@@ -744,5 +745,230 @@ describe('skill installer: through the worker', () => {
     const failed = (await call(worker, 'deck.skills.install', { skills: [UNKNOWN_SKILL], targetId: 'global-agents', cwd: ws })) as SkillsInstallResult;
     assert.equal(failed.ok, false);
     assert.deepEqual(await listTree(home), [], 'no file was written under the isolated home');
+  });
+});
+
+describe('Agent-Skills-1 (AS-01..AS-06): global-shared sync matrix, managed symlinks, atomic migration & reserved guard', () => {
+  test('AS-01/AS-02: 4-class Agent sync matrix creates relative POSIX symlinks, dedups Claude family, skips DSH/Hermes, and is idempotent', async () => {
+    const root = await makeRoot('sync-matrix');
+    const home = path.join(root, 'home');
+    const installedAgents = ['claude', 'claude-agent-teams', 'antigravity', 'dsh', 'hermes'];
+
+    const res = await installSkills(
+      { skills: ['tdd', 'wayfinder'], targetId: 'global-shared', lang: 'en' },
+      { ...optionsFor(root), installedAgents },
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.targetDir, path.join(home, '.agents', 'skills'));
+    assert.deepEqual(res.copiedSkills, ['tdd', 'wayfinder']);
+
+    // Deduplication: claude + claude-agent-teams -> 1 claude entry; total 4 unique sync groups
+    assert.deepEqual(
+      res.syncedAgents?.map((a) => [a.agentId, a.strategy]),
+      [
+        ['claude', 'symlink'],
+        ['antigravity', 'symlink'],
+        ['dsh', 'reads-canonical'],
+        ['hermes', 'manual-config'],
+      ],
+    );
+
+    // Verify relative symlink targets on POSIX
+    const claudeLink = path.join(home, '.claude', 'skills', 'tdd');
+    const agyLink = path.join(home, '.gemini', 'config', 'skills', 'tdd');
+    assert.equal((await fs.lstat(claudeLink)).isSymbolicLink(), true);
+    assert.equal((await fs.lstat(agyLink)).isSymbolicLink(), true);
+    if (process.platform !== 'win32') {
+      assert.equal(await fs.readlink(claudeLink), '../../.agents/skills/tdd');
+      assert.equal(await fs.readlink(agyLink), '../../../.agents/skills/tdd');
+    }
+
+    // DSH & Hermes directories were NEVER created or mutated
+    await assert.rejects(fs.lstat(path.join(home, '.dsh')));
+    await assert.rejects(fs.lstat(path.join(home, '.hermes')));
+
+    // Manifest records projections
+    const manifest = await readManagedManifest(path.join(home, '.agents', 'skills'));
+    assert.deepEqual(manifest?.projections?.claude?.skills, ['tdd', 'wayfinder']);
+    assert.deepEqual(manifest?.projections?.antigravity?.skills, ['tdd', 'wayfinder']);
+    assert.equal(manifest?.projections?.claude?.mode, 'link');
+
+    // Second run is 100% idempotent no-op
+    const second = await installSkills(
+      { skills: ['tdd', 'wayfinder'], targetId: 'global-shared', lang: 'en' },
+      { ...optionsFor(root), installedAgents },
+    );
+    assert.equal(second.ok, true);
+    assert.deepEqual(second.copiedSkills, []);
+    assert.deepEqual(second.skippedSkills, ['tdd', 'wayfinder']);
+    assert.deepEqual(second.syncedAgents?.find((a) => a.agentId === 'claude')?.linkedSkills, []);
+    assert.deepEqual(second.syncedAgents?.find((a) => a.agentId === 'claude')?.skippedSkills, ['tdd', 'wayfinder']);
+
+    // Follow-up single-skill sync must preserve existing projections (never shrink from 2 skills to 1)
+    const subset = await installSkills(
+      { skills: ['tdd'], targetId: 'global-shared', lang: 'en' },
+      { ...optionsFor(root), installedAgents },
+    );
+    assert.equal(subset.ok, true);
+    const manifestAfterSubset = await readManagedManifest(path.join(home, '.agents', 'skills'));
+    assert.deepEqual(manifestAfterSubset?.projections?.claude?.skills, ['tdd', 'wayfinder']);
+    assert.deepEqual(manifestAfterSubset?.projections?.antigravity?.skills, ['tdd', 'wayfinder']);
+  });
+
+  test('AS-03: managed symlinks resolve as ready (not symlink-blocked), while external/dangling symlinks stay symlink-blocked', async () => {
+    const root = await makeRoot('managed-symlink');
+    const home = path.join(root, 'home');
+    await installSkills(
+      { skills: ['tdd'], targetId: 'global-shared', lang: 'en' },
+      { ...optionsFor(root), installedAgents: ['claude', 'antigravity'] },
+    );
+
+    // Managed symlink in ~/.claude/skills/tdd and ~/.gemini/config/skills/tdd -> status 'ready'!
+    const claudeRows = (await listSkillStatuses({ ...optionsFor(root), agent: 'claude' })).skills;
+    assert.equal(claudeRows.find((r) => r.name === 'tdd')?.status, 'ready');
+    const agyRows = (await listSkillStatuses({ ...optionsFor(root), agent: 'antigravity' })).skills;
+    assert.equal(agyRows.find((r) => r.name === 'tdd')?.status, 'ready');
+
+    // External symlink (e.g. ego-browser-like external path) stays symlink-blocked and untouched
+    const externalDir = path.join(root, 'external-skill');
+    await putFile(root, 'external-skill/SKILL.md', '# external\n');
+    await fs.symlink(externalDir, path.join(home, '.claude', 'skills', 'wizard'), 'dir');
+    // Dangling symlink also stays symlink-blocked
+    await fs.symlink(path.join(root, 'does-not-exist'), path.join(home, '.claude', 'skills', 'retro'), 'dir');
+
+    const syncRes = await installSkills(
+      { skills: ['wizard', 'retro'], targetId: 'global-shared', lang: 'en', overwrite: true },
+      { ...optionsFor(root), installedAgents: ['claude'] },
+    );
+    assert.deepEqual(syncRes.syncedAgents?.[0]?.symlinkBlockedSkills.sort(), ['retro', 'wizard']);
+    assert.equal(await fs.readlink(path.join(home, '.claude', 'skills', 'wizard')), externalDir);
+  });
+
+  test('AS-04: atomic migration backs up unmodified legacy copies to .matt-deck-backups, preserves local edits as conflict, rolls back on failure, and refuses EXDEV', async () => {
+    const root = await makeRoot('migration');
+    const home = path.join(root, 'home');
+
+    // Seed legacy ~/.claude/skills/ with 2 unmodified skills + 1 locally edited skill (no manifest)
+    await installSkills({ skills: ['tdd', 'wizard', 'retro'], targetId: 'global-claude', lang: 'en' }, optionsFor(root));
+    await fs.rm(path.join(home, '.claude', 'skills', MANAGED_MANIFEST_FILE));
+    await fs.appendFile(path.join(home, '.claude', 'skills', 'retro', 'SKILL.md'), '\n<!-- user edit -->\n', 'utf8');
+
+    // 1. Fault injection: migration backup fails before symlink -> original real dir is rolled back intact
+    const rollbackRes = await installSkills(
+      { skills: ['tdd'], targetId: 'global-shared', lang: 'en' },
+      { ...optionsFor(root), installedAgents: ['claude'], faultInjection: { failAfterMigrationBackup: true } },
+    );
+    assert.equal(rollbackRes.ok, false);
+    const rolledBackStat = await fs.lstat(path.join(home, '.claude', 'skills', 'tdd'));
+    assert.equal(rolledBackStat.isDirectory() && !rolledBackStat.isSymbolicLink(), true, 'original real dir must be restored on rollback');
+
+    // 2. EXDEV refusal: original real dir stays intact
+    const exdevRes = await installSkills(
+      { skills: ['wizard'], targetId: 'global-shared', lang: 'en' },
+      { ...optionsFor(root), installedAgents: ['claude'], faultInjection: { failMigrationWithExdev: true } },
+    );
+    assert.equal(exdevRes.ok, false);
+    assert.ok(exdevRes.failed.some((f) => f.reason.includes('EXDEV')));
+    const exdevStat = await fs.lstat(path.join(home, '.claude', 'skills', 'wizard'));
+    assert.equal(exdevStat.isDirectory() && !exdevStat.isSymbolicLink(), true);
+
+    // 3. Normal migration: tdd & wizard backed up to ~/.agents/.matt-deck-backups/<ts>/ and replaced with symlinks; retro preserved as conflict!
+    const migrated = await installSkills(
+      { skills: ['tdd', 'wizard', 'retro'], targetId: 'global-shared', lang: 'en' },
+      { ...optionsFor(root), installedAgents: ['claude', 'antigravity'] },
+    );
+    assert.equal(migrated.ok, true);
+    assert.ok(migrated.backupDir && migrated.backupDir.includes(MATT_DECK_BACKUPS_DIR));
+    const claudeReport = migrated.syncedAgents?.find((a) => a.agentId === 'claude');
+    assert.deepEqual(claudeReport?.migratedSkills.sort(), ['tdd', 'wizard']);
+    assert.deepEqual(claudeReport?.conflictSkills, ['retro']);
+    assert.equal((await fs.lstat(path.join(home, '.claude', 'skills', 'tdd'))).isSymbolicLink(), true);
+    assert.equal((await fs.lstat(path.join(home, '.claude', 'skills', 'retro'))).isSymbolicLink(), false);
+    assert.ok((await fs.readFile(path.join(home, '.claude', 'skills', 'retro', 'SKILL.md'), 'utf8')).includes('user edit'));
+    assert.equal((await fs.lstat(path.join(migrated.backupDir!, 'tdd', 'SKILL.md'))).isFile(), true);
+    assert.equal((await fs.lstat(path.join(home, '.gemini', 'config', 'skills', 'tdd'))).isSymbolicLink(), true);
+
+    // Post-migration global-shared list surfaces agent-level conflict cleanly instead of keeping it stuck in needsSync
+    const postList = await listSkillStatuses({
+      ...optionsFor(root),
+      targetId: 'global-shared',
+      installedAgents: ['claude', 'antigravity'],
+    });
+    const postTdd = postList.skills.find((s) => s.name === 'tdd');
+    const postRetro = postList.skills.find((s) => s.name === 'retro');
+    assert.equal(postTdd?.status, 'ready');
+    assert.equal(postTdd?.needsSync, false);
+    assert.equal(postRetro?.status, 'conflict');
+    assert.equal(postRetro?.needsSync, false);
+  });
+
+  test('AS-05: hard-refuses all 11 Orca reserved skill names and never touches .orca-skill-*', async () => {
+    const root = await makeRoot('reserved');
+    const home = path.join(root, 'home');
+    await putFile(root, 'home/.agents/.orca-skill-digests', 'untouched-digests\n');
+    await putFile(root, 'home/.agents/.orca-skill-backups/keep.txt', 'untouched-backups\n');
+
+    assert.equal(ORCA_RESERVED_SKILL_NAMES.size, 11);
+    const res = await installSkills(
+      { skills: [...ORCA_RESERVED_SKILL_NAMES], targetId: 'global-shared' },
+      { ...optionsFor(root), installedAgents: ['claude', 'antigravity'] },
+    );
+    assert.equal(res.ok, false);
+    assert.equal(res.failed.length, 11);
+    assert.equal(res.copiedSkills.length, 0);
+    assert.equal(await fs.readFile(path.join(home, '.agents', '.orca-skill-digests'), 'utf8'), 'untouched-digests\n');
+    assert.equal(await fs.readFile(path.join(home, '.agents', '.orca-skill-backups', 'keep.txt'), 'utf8'), 'untouched-backups\n');
+  });
+
+  test('AS-06: per-target listSkillStatuses is never shadowed by ~/.claude/skills and flags pending agent syncs', async () => {
+    const root = await makeRoot('per-target');
+    const cwd = path.join(root, 'repo');
+    await fs.mkdir(cwd, { recursive: true });
+    const allNames = await listBundledSkillNames(PLUGIN_ROOT, 'en');
+
+    // Fill legacy ~/.claude/skills with all 27 real dirs
+    await installSkills({ skills: allNames, targetId: 'global-claude', lang: 'en' }, optionsFor(root));
+
+    // Workspace target sees all 27 as missing (NOT masked by ~/.claude/skills!)
+    const wsList = await listSkillStatuses({ cwd, ...optionsFor(root), targetId: 'workspace-agents' });
+    assert.equal(wsList.skills.filter((s) => s.status === 'missing').length, 27);
+
+    // global-shared sees all 27 missing in canonical root AND needsSync=true for claude & antigravity
+    const sharedList = await listSkillStatuses({
+      cwd,
+      ...optionsFor(root),
+      targetId: 'global-shared',
+      installedAgents: ['claude', 'antigravity'],
+    });
+    assert.equal(sharedList.skills.filter((s) => s.status === 'missing').length, 27);
+    assert.equal(sharedList.skills.filter((s) => s.needsSync === true).length, 27);
+
+    // Workspace install NEVER creates cross-directory symlinks
+    const wsInstall = await installSkills({ skills: ['tdd'], targetId: 'workspace-agents', cwd }, optionsFor(root));
+    assert.equal(wsInstall.ok, true);
+    assert.equal(wsInstall.syncedAgents, undefined);
+    await assert.rejects(fs.lstat(path.join(cwd, '.claude', 'skills', 'tdd')));
+  });
+
+  test('DSH read-only shadow detection & Hermes manual-config readiness report', async () => {
+    const root = await makeRoot('special-agents');
+    const home = path.join(root, 'home');
+    const allNames = await listBundledSkillNames(PLUGIN_ROOT, 'en');
+    await installSkills({ skills: allNames, targetId: 'global-shared', lang: 'en' }, { ...optionsFor(root), installedAgents: ['dsh', 'hermes'] });
+
+    // Seed a legacy DSH shadow copy
+    await putFile(root, 'home/.dsh/skills/tdd/SKILL.md', '# old dsh copy\n');
+    const dshReadiness = await inspectAgentSkillReadiness({ ...optionsFor(root), agent: 'dsh' });
+    assert.equal(dshReadiness.strategy, 'reads-canonical');
+    assert.equal(dshReadiness.status, 'shadowed');
+    assert.ok(dshReadiness.shadowedPaths?.some((p) => p.endsWith(path.join('.dsh', 'skills', 'tdd'))));
+
+    // Hermes returns manual-config with config snippet and untouched ~/.hermes
+    const hermesReadiness = await inspectAgentSkillReadiness({ ...optionsFor(root), agent: 'hermes' });
+    assert.equal(hermesReadiness.strategy, 'manual-config');
+    assert.equal(hermesReadiness.status, 'manual-config');
+    assert.equal(hermesReadiness.canonicalReadyCount, 27);
+    assert.ok(hermesReadiness.configSnippet?.includes('external_dirs'));
+    await assert.rejects(fs.lstat(path.join(home, '.hermes')));
   });
 });

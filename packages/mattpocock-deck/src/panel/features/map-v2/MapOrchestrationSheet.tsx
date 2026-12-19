@@ -12,6 +12,7 @@ import type {
   OrchestrationTicketNode,
 } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { OrcaRpcClient } from '../../rpc/OrcaRpcClient.js'
+import { AgentSelector, formatAgentOptionLabel } from '../../shared/AgentSelector.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 
 export interface MapOrchestrationSheetProps {
@@ -40,6 +41,13 @@ export function MapOrchestrationSheet({
   const [selectedKeys, setSelectedKeys] = React.useState<Set<string>>(
     () => new Set(tickets.map((tk) => tk.ticketKey)),
   )
+  const [ticketAgents, setTicketAgents] = React.useState<Record<string, string>>(() => {
+    const initial: Record<string, string> = {}
+    for (const tk of tickets) {
+      if (tk.agent && tk.agent.trim()) initial[tk.ticketKey] = tk.agent.trim()
+    }
+    return initial
+  })
   const [catalog, setCatalog] = React.useState<AgentCatalogData | null>(null)
   const [agent, setAgent] = React.useState('claude')
   const [model, setModel] = React.useState('')
@@ -86,7 +94,14 @@ export function MapOrchestrationSheet({
   }
 
   const handleLaunch = async () => {
-    const chosen = tickets.filter((tk) => selectedKeys.has(tk.ticketKey))
+    const chosen: OrchestrationTicketNode[] = tickets
+      .filter((tk) => selectedKeys.has(tk.ticketKey))
+      .map((tk) => {
+        const overrideAgent = ticketAgents[tk.ticketKey]?.trim()
+        if (overrideAgent) return { ...tk, agent: overrideAgent }
+        const { agent: _omitted, ...rest } = tk
+        return rest
+      })
     if (chosen.length === 0) {
       setError(t('请至少选择一张工单', 'Select at least one ticket'))
       return
@@ -143,51 +158,73 @@ export function MapOrchestrationSheet({
       </div>
 
       <div className="orca-field">
-        <span className="orca-field-label">
-          {t(`纳入编排的工单 (${selectedKeys.size}/${tickets.length})`, `Tickets (${selectedKeys.size}/${tickets.length})`)}
+        <span className="orca-field-label" data-testid="map-orch-tickets-heading">
+          {t(`按票指定 Worker Agent (${selectedKeys.size}/${tickets.length})`, `Per-ticket Worker Agent (${selectedKeys.size}/${tickets.length})`)}
         </span>
         <div className="ms-orch-ticket-picks">
-          {tickets.map((tk) => (
-            <label key={tk.ticketKey} className="orca-check">
-              <input
-                type="checkbox"
-                checked={selectedKeys.has(tk.ticketKey)}
-                disabled={launching}
-                onChange={() => toggleTicket(tk.ticketKey)}
-              />
-              <span>
-                #{tk.ticketKey} {tk.title}
-                {tk.deps && tk.deps.length > 0 ? ` ← ${tk.deps.map((d) => `#${d}`).join(', ')}` : ''}
-              </span>
-            </label>
-          ))}
+          {tickets.map((tk) => {
+            const checked = selectedKeys.has(tk.ticketKey)
+            const pickedAgent = ticketAgents[tk.ticketKey] ?? ''
+            return (
+              <div key={tk.ticketKey} className="ms-orch-ticket-row" data-testid={`map-orch-ticket-row-${tk.ticketKey}`}>
+                <label className="orca-check ms-orch-ticket-check">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={launching}
+                    onChange={() => toggleTicket(tk.ticketKey)}
+                  />
+                  <span className="ms-orch-ticket-title">
+                    #{tk.ticketKey} {tk.title}
+                    {tk.deps && tk.deps.length > 0 ? ` ← ${tk.deps.map((d) => `#${d}`).join(', ')}` : ''}
+                  </span>
+                </label>
+                <select
+                  className="orca-input ms-orch-ticket-agent"
+                  data-testid={`map-orch-ticket-agent-${tk.ticketKey}`}
+                  aria-label={t(`工单 #${tk.ticketKey} 的 Worker Agent`, `Worker Agent for ticket #${tk.ticketKey}`)}
+                  value={pickedAgent}
+                  disabled={launching || !checked}
+                  onChange={(e) => {
+                    const nextVal = e.target.value
+                    setTicketAgents((prev) => ({ ...prev, [tk.ticketKey]: nextVal }))
+                  }}
+                >
+                  <option value="">{t('跟随领队', 'Follow Coordinator')}</option>
+                  {pickedAgent && !(catalog?.agents ?? []).some((a) => a.id === pickedAgent) && (
+                    <option value={pickedAgent}>
+                      {isZh ? `${pickedAgent}（未检测到）` : `${pickedAgent} (not detected)`}
+                    </option>
+                  )}
+                  {(catalog?.agents ?? []).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {formatAgentOptionLabel(a)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )
+          })}
         </div>
       </div>
 
       <div className="ms-orch-grid">
         <div className="orca-field">
           <label className="orca-field-label" htmlFor="ms-orch-agent">{t('领队 Agent', 'Coordinator Agent')}</label>
-          {catalog && catalog.agents.length > 0 ? (
-            <select
-              id="ms-orch-agent"
-              className="orca-input"
-              value={agent}
-              disabled={launching}
-              onChange={(e) => loadModelsForAgent(e.target.value)}
-            >
-              {catalog.agents.map((a) => (
-                <option key={a.id} value={a.id}>{a.name} ({a.id})</option>
-              ))}
-            </select>
-          ) : (
-            <input
-              id="ms-orch-agent"
-              className="orca-input"
-              value={agent}
-              disabled={launching}
-              onChange={(e) => setAgent(e.target.value)}
-            />
-          )}
+          <AgentSelector
+            id="ms-orch-agent"
+            testId="map-orch-agent"
+            value={agent}
+            agents={catalog?.agents ?? []}
+            available={Boolean(catalog?.available)}
+            locale={locale}
+            disabled={launching}
+            fallbackHint={catalog?.detail}
+            onChange={(nextAgent) => {
+              if (catalog?.available) loadModelsForAgent(nextAgent)
+              else setAgent(nextAgent)
+            }}
+          />
         </div>
 
         <div className="orca-field">

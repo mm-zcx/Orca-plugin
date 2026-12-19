@@ -148,6 +148,7 @@ export function MapV2Feature({
   onResetWorkspaceOverride,
   worktreeMeta,
   onTicketWorktree,
+  agentCatalog,
 }: FeatureTabProps) {
   const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd))
   const draft = useClientStore(store, (s) => store.getWorkspaceDraft(activeCwd))
@@ -481,6 +482,27 @@ export function MapV2Feature({
               ...(key ? { ticketKey: key } : {}),
               actionKey: `map:${key}:${facts.action}`,
               forceConfirm: true,
+            })
+          },
+          onDispatchWithAgent: (facts, chosenAgent) => {
+            const p = buildTicketPromptPayload({
+              facts,
+              row: findRow(facts),
+              effortId: selectedContainer.effortId,
+              tr,
+              renderPrompt,
+            })
+            const key = facts.rowKey || (facts.number !== null ? String(facts.number) : '')
+            void deliverPrompt(p.prompt, {
+              mode: 'new-session',
+              strategy: 'new-terminal',
+              agent: chosenAgent,
+              label: p.shortLabel,
+              title: p.semanticTitle,
+              cwd: activeCwd,
+              ...(key ? { ticketKey: key } : {}),
+              actionKey: `map:${key}:${facts.action}`,
+              forceNewTerminal: true,
             })
           },
           onWorktree: (facts, wtOpts) => {
@@ -820,6 +842,7 @@ export function MapV2Feature({
                 workspaceOverride={workspaceOverride}
                 onSaveWorkspaceOverride={onSaveWorkspaceOverride}
                 onResetWorkspaceOverride={onResetWorkspaceOverride}
+                agentCatalog={agentCatalog}
               />
             </>
           )

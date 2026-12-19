@@ -36,6 +36,11 @@ import type {
 import type {
   AgentCatalogData,
   AgentCatalogRequest,
+  AgentEffectiveSource,
+  AgentSetDefaultRequest,
+  AgentSetDefaultResult,
+  AgentSkillReadinessData,
+  AgentSkillReadinessRequest,
   ChangedDomain,
   ChatSendRequest,
   ChatSendResult,
@@ -63,6 +68,7 @@ import type {
   ReferenceAttachRequest,
   ReferenceAttachResult,
   SkillLang,
+  SkillTargetId,
   SkillsInstallRequest,
   VmEnvDoctorRequest,
   VmEnvDoctorResult,
@@ -82,7 +88,15 @@ import type { ChatRegistry } from './chat-registry.ts';
 import type { DeckCoreModule, DeckCoreRuntime } from './core-facade.ts';
 import { openFileInEditor, openOrcaChecksPanel } from './desktop-actions.ts';
 import type { DeliveryOptions, DeliveryTracker } from './delivery.ts';
-import { DeliveryError, executeChatSend, executeDelivery, focusTerminal, resolveDeliveryTargets } from './delivery.ts';
+import {
+  DeliveryError,
+  executeChatSend,
+  executeDelivery,
+  focusTerminal,
+  readWorkspaceDispatchOverride,
+  resolveDeliveryTargets,
+} from './delivery.ts';
+import { DEFAULT_AGENT_SETTING_KEY, writeDefaultAgentSetting } from './delivery-options.ts';
 import type { NavigationIntentController } from './navigation-intent.ts';
 import {
   attachReferenceViaCli,
@@ -98,14 +112,21 @@ import type { OnboardingDeps } from './onboarding.ts';
 import { evaluateOnboardingState, setOnboardingDismissed } from './onboarding.ts';
 import type { RpcChunkStore } from './rpc-chunk.ts';
 import { DeckChunkError, resolveChunkedInput } from './rpc-chunk.ts';
-import { SkillInstallerError, installSkills, listSkillStatuses, listSkillTargets } from './skill-installer.ts';
+import {
+  SkillInstallerError,
+  inspectAgentSkillReadiness,
+  installSkills,
+  isSkillTargetId,
+  listSkillStatuses,
+  listSkillTargets,
+} from './skill-installer.ts';
 import type { WorkRouteRuntime } from './work-route-runtime.ts';
 import { createTicketWorktree, openTicketWorktree } from './worktree.ts';
 import type { RemoteOrcaWorkspaceMeta, WorkspaceSyncController } from './workspace-sync.ts';
 
 export const LOCALE_PREF_KEY = 'matt-deck:locale';
-/** All 35 WEB_ROUTES from the deck contract + 31 Orca additions (v0.2 19 + v0.3 12). */
-export const DECK_RPC_HANDLER_COUNT = 66;
+/** All 35 WEB_ROUTES from the deck contract + 33 Orca additions (v0.2 19 + v0.3 12 + agent-skills 2). */
+export const DECK_RPC_HANDLER_COUNT = 68;
 
 /** Counts the worker's own work that touches the core, so shutdown can wait for it. */
 export interface InFlightTracker {
@@ -149,7 +170,10 @@ export function createInFlightTracker(): InFlightTracker {
 }
 
 export interface RpcRouterDeps {
-  readonly orca: Pick<OrcaWorkerApi, 'host' | 'panels'> & { readonly grantedCapabilities?: readonly string[] };
+  readonly orca: Pick<OrcaWorkerApi, 'host' | 'panels'> & {
+    readonly settings?: Pick<OrcaWorkerApi, 'settings'>['settings'];
+    readonly grantedCapabilities?: readonly string[];
+  };
   readonly inFlight: InFlightTracker;
   readonly core: DeckCoreModule;
   readonly runtime: DeckCoreRuntime;
@@ -411,15 +435,99 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     },
   );
 
+  const readPrefsMap = async (): Promise<Record<string, string>> => {
+    try {
+      const res = await services.settingsLogs.getPrefs();
+      return res.ok ? res.data.prefs : {};
+    } catch {
+      return {};
+    }
+  };
+
+  interface EffectiveAgentState {
+    defaultAgent: string;
+    workspaceOverrideAgent: string | null;
+    effectiveAgent: string;
+    effectiveSource: AgentEffectiveSource;
+  }
+
+  const resolveEffectiveAgentState = async (
+    cwd: string | null | undefined,
+    explicitDefaultAgent?: string,
+  ): Promise<EffectiveAgentState> => {
+    let defaultAgent = explicitDefaultAgent?.trim() || '';
+    let isExplicitGlobal = Boolean(defaultAgent);
+    if (!defaultAgent) {
+      const [delivery, rawSettings] = await Promise.all([
+        deps.readDeliveryOptions().catch(() => null),
+        orca.settings?.get ? orca.settings.get().catch(() => null) : Promise.resolve(null),
+      ]);
+      const settingVal = rawSettings && typeof rawSettings === 'object'
+        ? (rawSettings as Record<string, unknown>)[DEFAULT_AGENT_SETTING_KEY]
+        : undefined;
+      if (typeof settingVal === 'string' && settingVal.trim() !== '') {
+        defaultAgent = settingVal.trim();
+        isExplicitGlobal = true;
+      } else {
+        defaultAgent = delivery?.defaultAgent?.trim() || 'claude';
+        isExplicitGlobal = Boolean(delivery?.defaultAgent && delivery.defaultAgent.trim() !== '' && delivery.defaultAgent.trim() !== 'claude');
+      }
+    }
+    const prefs = await readPrefsMap();
+    const override = readWorkspaceDispatchOverride(prefs, cwd);
+    const workspaceOverrideAgent = override?.agent?.trim() || null;
+    if (workspaceOverrideAgent) {
+      return {
+        defaultAgent,
+        workspaceOverrideAgent,
+        effectiveAgent: workspaceOverrideAgent,
+        effectiveSource: 'workspace-override',
+      };
+    }
+    return {
+      defaultAgent,
+      workspaceOverrideAgent: null,
+      effectiveAgent: defaultAgent,
+      effectiveSource: isExplicitGlobal ? 'global-default' : 'fallback',
+    };
+  };
+
+  const detectInstalledAgentIds = async (cwd: string | null | undefined): Promise<string[] | undefined> => {
+    const canProbeCli = Boolean(deps.cliDeps) || (deps.enableCliLaunch !== false && process.env.ORCA_MPD_DISABLE_OS_OPEN !== '1');
+    if (!canProbeCli) return undefined;
+    const snapshot = workspaceSync.getSnapshot();
+    const targetCwd = cwd?.trim() || snapshot.focusedCwd;
+    const targetWs = targetCwd
+      ? snapshot.workspaces.find((w) => path.resolve(w.path) === path.resolve(targetCwd))
+      : undefined;
+    if (targetWs && !isLocalHostId(targetWs.hostId)) return undefined;
+    if (!targetWs && findRemoteWorkspace({ cwd: targetCwd ?? undefined })) return undefined;
+    const installed = await listInstalledAgentsViaCli({ worktreePath: targetCwd }, deps.cliDeps).catch(() => null);
+    if (!installed || !installed.ok || installed.agents.length === 0) return undefined;
+    return installed.agents.map((a) => a.id);
+  };
+
   on('deck.skills.list', async (input) => {
     try {
       const record = asRecord(inputOf(chunkStore, input));
       const scoped = await requireExistingCwd(record?.cwd);
       if (!scoped.ok) return scoped.err;
+      const rawTargetId = optionalString(record, 'targetId')?.trim();
+      const rawAgent = optionalString(record, 'agent')?.trim();
+      if (rawTargetId !== undefined && rawTargetId !== '' && !isSkillTargetId(rawTargetId)) {
+        throw new DeckInvalidParamsError(`unknown skill target: ${JSON.stringify(rawTargetId)}`);
+      }
+      const targetId = rawTargetId ? (rawTargetId as SkillTargetId) : undefined;
+      const installedAgents = targetId === 'global-shared'
+        ? (await detectInstalledAgentIds(scoped.cwd)) ?? [(await resolveEffectiveAgentState(scoped.cwd)).effectiveAgent]
+        : undefined;
       // `lang` is the installer's skill language only; the panel UI locale never reaches this call.
       const listed = await listSkillStatuses({
         cwd: scoped.cwd,
         lang: record?.lang as SkillLang | undefined,
+        ...(targetId ? { targetId } : {}),
+        ...(rawAgent ? { agent: rawAgent } : {}),
+        ...(installedAgents ? { installedAgents } : {}),
         realHomeDir: deps.realHomeDir,
         pluginRoot: deps.pluginRoot,
       });
@@ -469,15 +577,6 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   );
 
   // ---- Orca additions: bootstrap, T4 delivery, skill install, bidirectional chunking ----
-
-  const readPrefsMap = async (): Promise<Record<string, string>> => {
-    try {
-      const res = await services.settingsLogs.getPrefs();
-      return res.ok ? res.data.prefs : {};
-    } catch {
-      return {};
-    }
-  };
 
   const buildDeliveryOptions = async (workspaces: ReturnType<WorkspaceSyncController['getSnapshot']>['workspaces']): Promise<DeliveryOptions> => {
     const [base, prefs] = await Promise.all([deps.readDeliveryOptions(), readPrefsMap()]);
@@ -560,6 +659,7 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         realHomeDir: deps.realHomeDir,
         pluginRoot: deps.pluginRoot,
         defaultAgent: deliveryOpts.defaultAgent,
+        installedAgents: await detectInstalledAgentIds(snapshot.focusedCwd),
       }),
       ...(pendingNavigationIntent ? { pendingNavigationIntent } : {}),
     };
@@ -701,22 +801,36 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
 
   on('deck.skills.targets', async (input) => {
     const rawCwd = optionalString(asRecord(input), 'cwd');
+    const resolvedCwd = rawCwd?.trim() ? path.resolve(rawCwd) : workspaceSync.getFocusedCwd();
     return listSkillTargets({
-      cwd: rawCwd?.trim() ? path.resolve(rawCwd) : workspaceSync.getFocusedCwd(),
+      cwd: resolvedCwd,
       realHomeDir: deps.realHomeDir,
       pluginRoot: deps.pluginRoot,
       defaultAgent: (await deps.readDeliveryOptions()).defaultAgent,
+      installedAgents: await detectInstalledAgentIds(resolvedCwd),
     });
   });
 
   on('deck.skills.install', async (input) => {
     const record = asRecord(input);
+    const rawCwd = optionalString(record, 'cwd');
+    const resolvedCwd = rawCwd?.trim() ? path.resolve(rawCwd) : workspaceSync.getFocusedCwd();
+    const installedAgents = record.targetId === 'global-shared'
+      ? (await detectInstalledAgentIds(resolvedCwd)) ?? [(await resolveEffectiveAgentState(resolvedCwd)).effectiveAgent]
+      : undefined;
     const result = await installSkills(record as unknown as SkillsInstallRequest, {
       realHomeDir: deps.realHomeDir,
       pluginRoot: deps.pluginRoot,
       pluginVersion: deps.pluginVersion,
+      ...(installedAgents ? { installedAgents } : {}),
     });
-    if (result.copiedSkills.length + result.updatedSkills.length + result.overwrittenSkills.length > 0) {
+    const projectionChanged = (result.syncedAgents ?? []).some(
+      (item) => item.linkedSkills.length + item.migratedSkills.length > 0,
+    );
+    if (
+      result.copiedSkills.length + result.updatedSkills.length + result.overwrittenSkills.length > 0
+      || projectionChanged
+    ) {
       const installedCwd =
         result.targetId.startsWith('workspace-') && typeof record.cwd === 'string' && record.cwd.trim() !== ''
           ? path.resolve(record.cwd)
@@ -727,6 +841,25 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     return result;
   });
 
+  on('deck.skills.agentReadiness', async (input): Promise<AgentSkillReadinessData> => {
+    const record = asRecord(inputOf(chunkStore, input)) as unknown as AgentSkillReadinessRequest;
+    const rawCwd = optionalString(record as Record<string, unknown>, 'cwd');
+    const rawAgent = optionalString(record as Record<string, unknown>, 'agent')?.trim();
+    const resolvedCwd = rawCwd?.trim() ? path.resolve(rawCwd) : workspaceSync.getFocusedCwd();
+    const effective = await resolveEffectiveAgentState(resolvedCwd);
+    const agent = rawAgent || effective.effectiveAgent;
+    return inspectAgentSkillReadiness({
+      agent,
+      cwd: resolvedCwd,
+      realHomeDir: deps.realHomeDir,
+      pluginRoot: deps.pluginRoot,
+      defaultAgent: effective.defaultAgent,
+      workspaceOverrideAgent: effective.workspaceOverrideAgent,
+      effectiveAgent: effective.effectiveAgent,
+      effectiveSource: effective.effectiveSource,
+    });
+  });
+
   // ---- v0.2 §5.1–§5.3 / §6.7: Onboarding Card state & dismiss RPCs ----
 
   const buildOnboardingDeps = (): OnboardingDeps => ({
@@ -735,6 +868,7 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     workspaceSync,
     realHomeDir: deps.realHomeDir,
     pluginRoot: deps.pluginRoot,
+    resolveEffectiveAgent: async (cwd) => (await resolveEffectiveAgentState(cwd)).effectiveAgent,
     ...(deps.onboardingOverrides ?? {}),
   });
 
@@ -907,9 +1041,9 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     const rawCwd = optionalString(record as Record<string, unknown>, 'cwd');
     const requestedAgent = optionalString(record as Record<string, unknown>, 'agent')?.trim() ?? '';
     const includeModels = record.includeModels !== false;
-    const delivery = await deps.readDeliveryOptions().catch(() => null);
     const snapshot = workspaceSync.getSnapshot();
     const targetCwd = rawCwd?.trim() || snapshot.focusedCwd;
+    const effective = await resolveEffectiveAgentState(targetCwd);
     const targetWs = targetCwd
       ? snapshot.workspaces.find((w) => path.resolve(w.path) === path.resolve(targetCwd))
       : undefined;
@@ -919,30 +1053,38 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       ? String(targetWs.hostId)
       : remoteTarget?.hostId ?? null;
     if (remoteHostId) {
-      const selected = requestedAgent || delivery?.defaultAgent || 'claude';
+      const selected = requestedAgent || effective.effectiveAgent;
       return {
         available: false,
         agents: [],
         selectedAgent: selected,
         models: [],
+        defaultAgent: effective.defaultAgent,
+        workspaceOverrideAgent: effective.workspaceOverrideAgent,
+        effectiveAgent: effective.effectiveAgent,
+        effectiveSource: effective.effectiveSource,
         detail: `远端工作区（${remoteHostId}）暂不支持本机 CLI 探测已安装 Agent`,
       };
     }
 
     const installed = await listInstalledAgentsViaCli({ worktreePath: targetCwd }, deps.cliDeps);
     if (!installed.ok) {
-      const selected = requestedAgent || delivery?.defaultAgent || 'claude';
+      const selected = requestedAgent || effective.effectiveAgent;
       return {
         available: false,
         agents: [],
         selectedAgent: selected,
         models: [],
+        defaultAgent: effective.defaultAgent,
+        workspaceOverrideAgent: effective.workspaceOverrideAgent,
+        effectiveAgent: effective.effectiveAgent,
+        effectiveSource: effective.effectiveSource,
         detail: installed.message,
       };
     }
 
     const defaultInstalled = installed.agents.find((a) => a.isDefault)?.id ?? installed.agents[0]?.id ?? 'claude';
-    const selectedAgent = requestedAgent || delivery?.defaultAgent || defaultInstalled;
+    const selectedAgent = requestedAgent || effective.effectiveAgent || defaultInstalled;
     let models: AgentCatalogData['models'] = [];
     let origin: string | undefined;
     if (includeModels && selectedAgent) {
@@ -957,7 +1099,44 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       agents: installed.agents,
       selectedAgent,
       models,
+      defaultAgent: effective.defaultAgent,
+      workspaceOverrideAgent: effective.workspaceOverrideAgent,
+      effectiveAgent: effective.effectiveAgent,
+      effectiveSource: effective.effectiveSource,
       ...(origin ? { origin } : {}),
+    };
+  });
+
+  on('deck.agents.setDefault', async (input): Promise<AgentSetDefaultResult> => {
+    const record = asRecord(inputOf(chunkStore, input)) as unknown as AgentSetDefaultRequest;
+    const rawAgent = optionalString(record as Record<string, unknown>, 'agent');
+    const agent = typeof rawAgent === 'string' ? rawAgent.trim() : '';
+    if (!agent || agent.length > 64 || /[\x00-\x1f\x7f\s]/.test(agent)) {
+      throw new DeckInvalidParamsError('agent must be a non-empty identifier without whitespace or control characters');
+    }
+    const rawCwd = optionalString(record as Record<string, unknown>, 'cwd');
+    const targetCwd = rawCwd?.trim() || workspaceSync.getFocusedCwd();
+    if (!orca.settings?.set) {
+      return {
+        ok: false,
+        defaultAgent: agent,
+        effectiveAgent: agent,
+        effectiveSource: 'fallback',
+        workspaceOverrideAgent: null,
+        message: 'Orca host settings API is unavailable',
+      };
+    }
+    const saved = await writeDefaultAgentSetting(orca as Pick<OrcaWorkerApi, 'settings'>, agent);
+    const effective = await resolveEffectiveAgentState(targetCwd, saved);
+    if (targetCwd) {
+      workspaceSync.notifyChanged(targetCwd, 0, ['checks', 'skills']);
+    }
+    return {
+      ok: true,
+      defaultAgent: saved,
+      effectiveAgent: effective.effectiveAgent,
+      effectiveSource: effective.effectiveSource,
+      workspaceOverrideAgent: effective.workspaceOverrideAgent,
     };
   });
 

@@ -25,6 +25,7 @@ import {
 } from '../../shared/ticket-worktree.js';
 import type { DeliverPromptMode, PromptDeliveryOutcome } from './feature-props.ts';
 import type { OrcaRpcClient } from '../rpc/OrcaRpcClient.ts';
+import { AgentSelector } from '../shared/AgentSelector.js';
 import { buildDeliverSendRequest, deliveryFailureText, deliveryOutcomeOf, failureText, pickInitialMode } from './delivery-outcome.ts';
 import { dispatchDraftStore, type DispatchDraftStore, type DraftDispatchMode } from './dispatch-drafts.ts';
 
@@ -47,6 +48,7 @@ export interface DeliveryRequest {
   readonly suggestedTerminalId?: string;
   readonly initialAutoFocus?: boolean;
   readonly initialWorktreeMode?: boolean;
+  readonly initialAgent?: string;
   readonly issueUrl?: string;
 }
 
@@ -145,7 +147,7 @@ export function DeliveryModal({
   const [mode, setMode] = React.useState<DraftDispatchMode>(() => (
     restoredDraft?.mode ?? (request.initialWorktreeMode ? 'ticket-worktree' : pickInitialMode(null, request.preferredMode))
   ));
-  const [agent, setAgent] = React.useState<string>(() => restoredDraft?.agent ?? workspaceOverride?.agent ?? '');
+  const [agent, setAgent] = React.useState<string>(() => request.initialAgent ?? restoredDraft?.agent ?? workspaceOverride?.agent ?? '');
   const [launchSurface, setLaunchSurface] = React.useState<LaunchSurfaceSetting>(() => workspaceOverride?.launchSurface ?? 'auto');
   const [agentCatalog, setAgentCatalog] = React.useState<AgentCatalogData | null>(null);
   const [baseBranch, setBaseBranch] = React.useState<string>(() => restoredDraft?.baseBranch ?? workspaceOverride?.baseBranch ?? '');
@@ -237,7 +239,9 @@ export function DeliveryModal({
             nextMode = 'launch';
           }
           setMode(nextMode);
-          setAgent(data.defaultAgent ?? '');
+          if (!request.initialAgent?.trim() && !workspaceOverride?.agent) {
+            setAgent(data.defaultAgent ?? '');
+          }
           if (data.launchSurface) setLaunchSurface(data.launchSurface);
           if (data.workspaceOverride?.baseBranch) setBaseBranch(data.workspaceOverride.baseBranch);
           setAutoEnter(data.defaultAutoEnter === true);
@@ -246,7 +250,7 @@ export function DeliveryModal({
           }
           setTerminalId(request.suggestedTerminalId || data.terminals?.[0]?.id || '');
         } else {
-          if (!restoredDraft.agent && data.defaultAgent) setAgent(data.defaultAgent);
+          if (!request.initialAgent?.trim() && !restoredDraft.agent && data.defaultAgent) setAgent(data.defaultAgent);
           if (!restoredDraft.baseBranch && data.workspaceOverride?.baseBranch) setBaseBranch(data.workspaceOverride.baseBranch);
           if (!restoredDraft.terminalId && data.terminals?.[0]?.id) setTerminalId(data.terminals[0].id);
         }
@@ -663,14 +667,16 @@ export function DeliveryModal({
                 <label className="orca-field-label" htmlFor="orca-delivery-agent">
                   {t('Agent', 'Agent')}
                 </label>
-                <input
+                <AgentSelector
                   id="orca-delivery-agent"
-                  className="orca-input"
-                  data-testid="orca-delivery-agent"
-                  list="orca-installed-agents"
+                  testId="orca-delivery-agent"
                   value={agent}
-                  onChange={(event) => setAgent(event.target.value)}
-                  spellCheck={false}
+                  agents={agentCatalog?.agents ?? []}
+                  available={Boolean(agentCatalog?.available)}
+                  locale={locale}
+                  disabled={sending}
+                  fallbackHint={agentCatalog?.detail}
+                  onChange={setAgent}
                 />
                 <label className="orca-field-label" htmlFor="orca-delivery-surface">
                   {t('打开形态', 'Launch Surface')}
@@ -686,13 +692,6 @@ export function DeliveryModal({
                   <option value="chat">{t('Chat 聊天界面', 'Chat interface')}</option>
                   <option value="terminal">{t('Terminal 终端', 'Terminal CLI')}</option>
                 </select>
-                {agentCatalog && agentCatalog.agents.length > 0 && (
-                  <datalist id="orca-installed-agents">
-                    {agentCatalog.agents.map((a) => (
-                      <option key={a.id} value={a.id}>{a.name}</option>
-                    ))}
-                  </datalist>
-                )}
               </div>
             )}
 
@@ -786,13 +785,16 @@ export function DeliveryModal({
                 <label className="orca-field-label" htmlFor="orca-delivery-wt-agent">
                   {t('Agent', 'Agent')}
                 </label>
-                <input
+                <AgentSelector
                   id="orca-delivery-wt-agent"
-                  className="orca-input"
-                  data-testid="orca-delivery-agent"
+                  testId="orca-delivery-agent"
                   value={agent}
-                  onChange={(event) => setAgent(event.target.value)}
-                  spellCheck={false}
+                  agents={agentCatalog?.agents ?? []}
+                  available={Boolean(agentCatalog?.available)}
+                  locale={locale}
+                  disabled={sending}
+                  fallbackHint={agentCatalog?.detail}
+                  onChange={setAgent}
                 />
                 <label className="orca-field-label" htmlFor="orca-delivery-base-branch">
                   {t('基线分支（留空默认项目主分支）', 'Base branch (leave blank for project default)')}

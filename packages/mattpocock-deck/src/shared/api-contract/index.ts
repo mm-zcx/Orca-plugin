@@ -588,6 +588,10 @@ export interface SkillsListRequest {
   cwd?: string
   /** Bundled language to judge the five states against; omitted = each skill's own installed language. */
   lang?: 'zh' | 'en'
+  /** Optional target scope (`global-shared` | `workspace-agents` | `workspace-claude` | legacy global ids). */
+  targetId?: string
+  /** Optional agent ID to evaluate skill readiness for (e.g. `claude`, `antigravity`, `dsh`, `hermes`). */
+  agent?: string
 }
 
 /** Language of a bundled skill tree. Independent of the panel UI locale. */
@@ -600,7 +604,7 @@ export type SkillInstallStatus = 'missing' | 'ready' | 'outdated' | 'conflict' |
 export type SkillListEntry = {
   name: string
   installed: boolean
-  source: 'workspace-claude' | 'workspace-agents' | 'workspace-agent' | 'global-claude' | 'global-agents' | null
+  source: 'workspace-claude' | 'workspace-agents' | 'workspace-agent' | 'global-claude' | 'global-agents' | 'global-gemini' | null
   path: string | null
   status: SkillInstallStatus
   installedLang: SkillLang | null
@@ -609,6 +613,10 @@ export type SkillListEntry = {
   /** For `conflict`: at most five differing relative paths (present files, missing files, changed files). */
   diffFiles?: string[]
   diffCount?: number
+  /** True when `global-shared` still needs symlink sync or migration for one or more installed agents. */
+  needsSync?: boolean
+  /** Installed symlink-type agent IDs that still need sync or migration for this skill. */
+  pendingAgents?: string[]
 }
 
 export interface SkillsListData {

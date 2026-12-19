@@ -17,7 +17,7 @@ import type {
   OnboardingStateRequest,
   SkillLang,
 } from './orca-types.ts';
-import { listSkillStatuses } from './skill-installer.ts';
+import { listSkillStatuses, resolveAgentSyncProfile } from './skill-installer.ts';
 import type { WorkspaceSyncController } from './workspace-sync.ts';
 
 /**
@@ -63,7 +63,9 @@ export interface OnboardingDeps {
   readonly now?: () => number;
   readonly isIpcReady?: () => boolean;
   readonly isSqliteAvailable?: () => boolean;
-  readonly listSkills?: (opts: { cwd: string | null; realHomeDir: string; pluginRoot: string }) => Promise<{ lang: SkillLang; skills: SkillListEntry[] }>;
+  readonly listSkills?: (opts: { cwd: string | null; realHomeDir: string; pluginRoot: string; agent?: string }) => Promise<{ lang: SkillLang; skills: SkillListEntry[] }>;
+  /** Resolves the effective Agent for Stage 1 skill readiness evaluation (AS-07). Defaults to `'claude'`. */
+  readonly resolveEffectiveAgent?: (cwd: string | null) => Promise<string>;
   readonly probeBackendCli?: (backendId: 'github' | 'gitlab' | 'gitea') => Promise<OnboardingBackendCliStatus>;
 }
 
@@ -325,13 +327,22 @@ export async function evaluateOnboardingState(
       : [],
   );
 
-  // ---- Stage 1: skills:installed (5-level probe + .matt-deck-skills.json, decoupled from UI locale) ----
+  // ---- Stage 1: skills:installed (AS-07: evaluated against effective Agent's readable skill locations) ----
   let probeError: string | undefined;
   let skillEntries: SkillListEntry[] = [];
   let installedLang: SkillLang = 'en';
+  const effectiveAgent = deps.resolveEffectiveAgent
+    ? ((await deps.resolveEffectiveAgent(cwd).catch(() => 'claude'))?.trim() || 'claude')
+    : 'claude';
+  const agentProfile = resolveAgentSyncProfile(effectiveAgent, deps.realHomeDir);
   try {
     const listFn = deps.listSkills ?? ((opts) => listSkillStatuses(opts));
-    const listed = await listFn({ cwd, realHomeDir: deps.realHomeDir, pluginRoot: deps.pluginRoot });
+    const listed = await listFn({
+      cwd,
+      realHomeDir: deps.realHomeDir,
+      pluginRoot: deps.pluginRoot,
+      agent: effectiveAgent,
+    });
     skillEntries = Array.isArray(listed.skills) ? listed.skills : [];
     installedLang = listed.lang === 'zh' ? 'zh' : 'en';
   } catch (err) {
@@ -632,6 +643,9 @@ export async function evaluateOnboardingState(
       symlinkBlockedNames,
       missingNames,
       outdatedNames,
+      effectiveAgent,
+      strategy: agentProfile.strategy,
+      targetDir: agentProfile.targetDir,
     },
     backend: {
       selectedBackendId,

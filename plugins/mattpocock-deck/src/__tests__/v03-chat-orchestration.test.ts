@@ -21,6 +21,7 @@ import type { ExecFileRunner, SendTerminalPromptDeps } from '../orca-cli.ts';
 import {
   PENDING_COORDINATOR_RUN_PREFIX,
   PENDING_COORDINATOR_TTL_MS,
+  buildOrchestrationBriefMarkdown,
   createOrchestrationService,
   planOrchestrationWaves,
 } from '../orchestration.ts';
@@ -1234,5 +1235,35 @@ describe('v0.3 M3/M4/M5: Orca Checks toggle, agent.resume & throttled notificati
     } finally {
       watcher.dispose();
     }
+  });
+
+  test('AG-05: planOrchestrationWaves and buildOrchestrationBriefMarkdown preserve optional per-ticket Worker Agent', () => {
+    const plan = planOrchestrationWaves([
+      { ticketKey: '#60', title: 'Panel Agent switching', agent: 'antigravity' },
+      { ticketKey: '#61', title: 'Panel skills readiness', deps: ['#60'], agent: '  ' },
+      { ticketKey: '#62', title: 'Verify & audit', deps: ['#61'], agent: 'dsh' },
+    ]);
+    assert.equal(plan.ok, true);
+    if (!plan.ok) return;
+    assert.deepEqual(
+      plan.normalized.map((n) => [n.ticketKey, n.agent]),
+      [
+        ['60', 'antigravity'],
+        ['61', undefined],
+        ['62', 'dsh'],
+      ],
+    );
+    const md = buildOrchestrationBriefMarkdown({
+      objective: 'Ship #58',
+      workspacePath: '/tmp/repo',
+      worktreeMode: 'new-child',
+      agent: 'claude',
+      waves: plan.waves,
+      tickets: plan.normalized,
+    });
+    assert.ok(md.includes('[#60] Panel Agent switching** · 指定 Worker Agent：`antigravity`'));
+    assert.equal(md.includes('[#61] Panel skills readiness** · 指定 Worker Agent'), false);
+    assert.ok(md.includes('[#62] Verify & audit** · 指定 Worker Agent：`dsh`'));
+    assert.ok(md.includes('--agent <指定值>'));
   });
 });

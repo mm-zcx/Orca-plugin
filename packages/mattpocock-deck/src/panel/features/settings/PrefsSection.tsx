@@ -8,7 +8,9 @@
  * 已停止读写——这里不再有它们的行，`ui-prefs.json` 里残留的旧值静默忽略、零报错、不迁移。
  */
 
-import type { WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
+import * as React from 'react'
+import type { AgentCatalogData, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
+import { AgentSelector } from '../../shared/AgentSelector.js'
 import {
   PREF_KEY_LOCALE,
   type LocaleCode,
@@ -27,6 +29,8 @@ export interface PrefsSectionProps {
   readonly error?: string | null
   /** 3-25b：「全部」页只留一枚刷新 —— 为 true 时不画本卡的刷新钮 */
   readonly hideRefresh?: boolean
+  readonly agentCatalog?: AgentCatalogData | null
+  readonly onSetDefaultAgent?: (agent: string) => Promise<boolean>
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
   readonly onResetWorkspaceOverride?: () => Promise<void>
   readonly onReopenOnboarding?: () => Promise<void>
@@ -44,6 +48,8 @@ export function PrefsSection({
   refreshing,
   error = null,
   hideRefresh = false,
+  agentCatalog = null,
+  onSetDefaultAgent,
   workspaceOverride = null,
   onResetWorkspaceOverride,
   onReopenOnboarding,
@@ -53,6 +59,38 @@ export function PrefsSection({
   onRefreshPrefs,
 }: PrefsSectionProps) {
   const isZh = locale === 'zh'
+  const [savingAgent, setSavingAgent] = React.useState(false)
+  const globalDefaultAgent = agentCatalog?.defaultAgent || 'claude'
+  const [draftAgent, setDraftAgent] = React.useState(globalDefaultAgent)
+
+  React.useEffect(() => {
+    setDraftAgent(globalDefaultAgent)
+  }, [globalDefaultAgent])
+
+  const handleAgentChange = async (nextAgent: string) => {
+    setDraftAgent(nextAgent)
+    const trimmed = nextAgent.trim()
+    if (!trimmed || !onSetDefaultAgent) return
+    if (agentCatalog?.available) {
+      setSavingAgent(true)
+      try {
+        await onSetDefaultAgent(trimmed)
+      } finally {
+        setSavingAgent(false)
+      }
+    }
+  }
+
+  const handleManualAgentSave = async () => {
+    const trimmed = draftAgent.trim()
+    if (!trimmed || !onSetDefaultAgent) return
+    setSavingAgent(true)
+    try {
+      await onSetDefaultAgent(trimmed)
+    } finally {
+      setSavingAgent(false)
+    }
+  }
 
   const renderSegment = <T extends string>(
     groupLabel: string,
@@ -138,6 +176,72 @@ export function PrefsSection({
             { value: 'zh', label: '简体中文 (ZH)', testId: 'pref-locale-zh' },
             { value: 'en', label: 'English (EN)', testId: 'pref-locale-en' },
           ],
+        )}
+      </div>
+
+      <div className="ms-pref-row" data-testid="pref-default-agent-row">
+        <div className="ms-pref-row-head">
+          <label className="ms-pref-label" htmlFor="ms-pref-default-agent">
+            {isZh ? '默认启动 Agent' : 'Default Launch Agent'}
+          </label>
+          <span className="ms-muted-text">
+            {isZh ? '全局默认（Orca 插件设置）' : 'Global default (Orca plugin setting)'}
+          </span>
+        </div>
+        <div className="ms-pref-agent-control">
+          <AgentSelector
+            id="ms-pref-default-agent"
+            testId="pref-default-agent-select"
+            value={draftAgent}
+            agents={agentCatalog?.agents ?? []}
+            available={Boolean(agentCatalog?.available)}
+            locale={locale}
+            disabled={savingAgent || !onSetDefaultAgent}
+            fallbackHint={agentCatalog?.detail}
+            onChange={(next) => { void handleAgentChange(next) }}
+          />
+          {!agentCatalog?.available && onSetDefaultAgent && (
+            <button
+              type="button"
+              className="ms-btn ms-btn-sm"
+              data-testid="pref-default-agent-save"
+              disabled={savingAgent || !draftAgent.trim() || draftAgent.trim() === globalDefaultAgent}
+              onClick={() => { void handleManualAgentSave() }}
+            >
+              {savingAgent ? (isZh ? '保存中…' : 'Saving…') : (isZh ? '保存' : 'Save')}
+            </button>
+          )}
+        </div>
+        <span className="ms-muted-text ms-pref-hint">
+          {isZh
+            ? '仅影响之后新发起的派发与会话，不打断运行中会话。'
+            : 'Applies only to new dispatches and sessions; running sessions are not interrupted.'}
+        </span>
+
+        {workspaceOverride?.agent && (
+          <div
+            className="ms-callout is-warning"
+            role="status"
+            data-testid="pref-agent-override-callout"
+          >
+            <div className="ms-callout-body">
+              <span className="ms-callout-text">
+                {isZh
+                  ? `当前工作区覆写为 ${workspaceOverride.agent}（优先于全局默认 ${globalDefaultAgent}）`
+                  : `This workspace overrides Agent to ${workspaceOverride.agent} (takes precedence over global default ${globalDefaultAgent})`}
+              </span>
+              {onResetWorkspaceOverride && (
+                <button
+                  type="button"
+                  className="ms-btn ms-btn-sm"
+                  data-testid="pref-agent-override-reset"
+                  onClick={() => void onResetWorkspaceOverride()}
+                >
+                  {isZh ? '恢复跟随全局' : 'Follow global'}
+                </button>
+              )}
+            </div>
+          </div>
         )}
       </div>
 

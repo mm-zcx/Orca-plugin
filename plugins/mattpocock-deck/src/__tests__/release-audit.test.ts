@@ -370,6 +370,10 @@ describe('Release Audit (L1): static forbidden scan & legacy zero-residue gate',
       'ANTIGRAVITY_',
       'com.google.antigravity',
       '.gemini/antigravity',
+      '.gemini/config/plugins',
+      'window.confirm',
+      'terminal.close',
+      'team-agent-router',
       'ui://matt-skills-deck',
       'dsh-mattpocock-skills-deck',
       'DSH harness',
@@ -390,6 +394,37 @@ describe('Release Audit (L1): static forbidden scan & legacy zero-residue gate',
     const panelAppJs = await fs.readFile(path.join(PLUGIN_ROOT, 'panel', 'app.js'), 'utf8');
     assert.equal(panelAppJs.includes('/assets/chunks/'), false, 'panel/app.js must contain 0 /assets/chunks/ literals');
     assert.equal(panelAppJs.includes('__MSD_CLASSIC_CHUNKS__'), false);
+  });
+
+  test('architecture boundaries: node:child_process restricted to orca-cli.ts; panel forbids localStorage and node built-ins', async () => {
+    const pluginFiles = await walkSourceFiles(path.join(PLUGIN_ROOT, 'src'), { excludeDts: true });
+    const cpViolations: string[] = [];
+    for (const file of pluginFiles) {
+      const rel = path.relative(PLUGIN_ROOT, file);
+      if (rel === path.join('src', 'orca-cli.ts')) continue;
+      const code = stripJsComments(await fs.readFile(file, 'utf8'));
+      if (/['"]node:child_process['"]|['"]child_process['"]/.test(code)) {
+        cpViolations.push(rel);
+      }
+    }
+    assert.deepEqual(cpViolations, [], `node:child_process is only permitted in src/orca-cli.ts; found in: ${cpViolations.join(', ')}`);
+
+    const panelDir = path.join(PACKAGES_DIR, 'src', 'panel');
+    if (await exists(panelDir)) {
+      const panelFiles = await walkSourceFiles(panelDir, { excludeDts: true });
+      const panelViolations: string[] = [];
+      for (const file of panelFiles) {
+        const code = stripJsComments(await fs.readFile(file, 'utf8'));
+        const rel = path.relative(REPO_ROOT, file);
+        if (/\b(?:window\.)?localStorage\b/.test(code)) {
+          panelViolations.push(`${rel}: forbidden localStorage access`);
+        }
+        if (/from\s+['"]node:/.test(code) || /require\(\s*['"]node:/.test(code)) {
+          panelViolations.push(`${rel}: forbidden Node built-in import in panel`);
+        }
+      }
+      assert.deepEqual(panelViolations, [], `panel boundary violations:\n${panelViolations.join('\n')}`);
+    }
   });
 
   test('zero legacy upstream sync paths exist in packages/mattpocock-deck/', async () => {

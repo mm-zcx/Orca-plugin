@@ -7,7 +7,7 @@
 
 import * as React from 'react'
 
-import type { WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
+import type { AgentCatalogData, WorkRouteState, WorkspaceDispatchOverride } from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
 import type { DeliverWorktreeMeta } from '../../shell/feature-props.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 import type { TranslateFn } from '../../shell/i18n.js'
@@ -24,6 +24,7 @@ export interface TicketCardWallProps {
   readonly workspaceOverride?: WorkspaceDispatchOverride | null
   readonly onSaveWorkspaceOverride?: (patch: Partial<WorkspaceDispatchOverride>) => Promise<void>
   readonly onResetWorkspaceOverride?: () => Promise<void>
+  readonly agentCatalog?: AgentCatalogData | null
 }
 
 export function TicketCardWall({
@@ -36,6 +37,7 @@ export function TicketCardWall({
   workspaceOverride,
   onSaveWorkspaceOverride,
   onResetWorkspaceOverride,
+  agentCatalog = null,
 }: TicketCardWallProps) {
   const [litCardId, setLitCardId] = React.useState<string | null>(null)
 
@@ -101,6 +103,7 @@ export function TicketCardWall({
             workspaceOverride={workspaceOverride}
             onSaveWorkspaceOverride={onSaveWorkspaceOverride}
             onResetWorkspaceOverride={onResetWorkspaceOverride}
+            agentCatalog={agentCatalog}
           />
         )
       })}

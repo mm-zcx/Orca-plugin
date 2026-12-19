@@ -1107,3 +1107,353 @@ body {
     animation: none;
   }
 }
+
+/* ── AgentSelector 共用选择器与图标（AG-03） ───────────────────────────── */
+.ms-icon-12 {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.ms-icon-14 {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.ms-agent-selector {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-4);
+  width: 100%;
+  min-width: 0;
+}
+
+.ms-agent-selector.is-select {
+  display: block;
+}
+
+.ms-agent-select,
+.ms-agent-input {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  border-radius: var(--ms-radius-md);
+  box-shadow: var(--ms-shadow-xs);
+  box-sizing: border-box;
+}
+
+.ms-agent-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 28px 0 var(--ms-space-10);
+  text-overflow: ellipsis;
+}
+
+.ms-agent-select-chevron {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--ms-muted-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ms-agent-fallback-hint {
+  font-size: var(--ms-text-sm);
+  line-height: 1.4;
+  color: var(--ms-muted-fg);
+  overflow-wrap: break-word;
+}
+
+.ms-pref-agent-control {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ms-space-6);
+  width: 100%;
+  min-width: 0;
+}
+
+.ms-pref-agent-control .ms-agent-selector {
+  flex: 1 1 auto;
+}
+
+.ms-pref-hint {
+  font-size: var(--ms-text-xs);
+  line-height: 1.4;
+}
+
+/* ── 路径代码断行（按 `/` + `<wbr>`，禁用 word-break: break-all） ──────── */
+.ms-path-code {
+  display: inline;
+  padding: 1px 4px;
+  border-radius: var(--ms-radius-xs);
+  background: var(--ms-muted);
+  color: var(--ms-code-fg);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-xs);
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+/* ── SplitDispatchButton 扩展分区头、折叠图标与生效来源底栏（AG-04b） ──── */
+.ms-dropdown-section-label {
+  padding: var(--ms-space-4) var(--ms-space-8) var(--ms-space-2);
+  font-size: var(--ms-text-xs);
+  font-weight: 600;
+  color: var(--ms-muted-fg);
+  user-select: none;
+}
+
+.ms-dropdown-label-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  min-width: 0;
+}
+
+.ms-dropdown-footer {
+  padding: var(--ms-space-4) var(--ms-space-8);
+  font-size: var(--ms-text-xs);
+  color: var(--ms-muted-fg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-6);
+}
+
+.ms-dropdown-footer-text {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.ms-dropdown-footer-reset {
+  flex: 0 0 auto;
+  padding: 2px var(--ms-space-6);
+  border-radius: var(--ms-radius-xs);
+  border: 1px solid var(--ms-control-border, var(--ms-border));
+  background: transparent;
+  color: var(--ms-fg);
+  font-size: var(--ms-text-xs);
+  cursor: pointer;
+}
+
+.ms-dropdown-footer-reset:hover {
+  background: var(--ms-interactive-hover);
+}
+
+/* ── Map V2 DAG 编排按票指定 Worker Agent（AG-05） ─────────────────────── */
+.ms-orch-ticket-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-6);
+  min-width: 0;
+  padding: var(--ms-space-4) 0;
+  border-bottom: 1px solid var(--ms-border);
+}
+
+.ms-orch-ticket-row:last-child {
+  border-bottom: none;
+}
+
+.ms-orch-ticket-check {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ms-orch-ticket-title {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.ms-orch-ticket-agent {
+  flex: 0 0 132px;
+  max-width: 100%;
+  height: 28px;
+  font-size: var(--ms-text-xs);
+  border-radius: var(--ms-radius-sm);
+}
+
+@container ms-shell (max-width: 359px) {
+  .ms-orch-ticket-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ms-space-4);
+  }
+
+  .ms-orch-ticket-agent {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .orca-subview-actions > * {
+    margin-left: 0;
+  }
+}
+
+/* ── 环境检查：当前 Agent 与技能就绪卡片（AG-06） ──────────────────────── */
+.ms-agent-readiness-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-8);
+  min-width: 0;
+}
+
+.ms-agent-readiness-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-6);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.ms-agent-readiness-controls {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ms-space-6);
+  min-width: 0;
+}
+
+.ms-agent-readiness-controls .ms-agent-selector {
+  flex: 1 1 auto;
+}
+
+.ms-icon-btn-32 {
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--ms-radius-md);
+}
+
+.ms-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  padding: 2px var(--ms-space-8);
+  border-radius: var(--ms-radius-pill);
+  font-size: var(--ms-text-xs);
+  font-weight: 600;
+  border: 1px solid var(--ms-border);
+  background: var(--ms-muted);
+  color: var(--ms-fg);
+  white-space: nowrap;
+}
+
+.ms-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--ms-muted-fg);
+}
+
+.ms-status-pill.is-ready {
+  border-color: var(--ms-success-border);
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.ms-status-pill.is-ready .ms-status-dot {
+  background: var(--ms-success-accent);
+}
+
+.ms-status-pill.is-warning {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.ms-status-pill.is-warning .ms-status-dot {
+  background: var(--ms-warning-accent);
+}
+
+.ms-status-pill.is-info {
+  border-color: var(--ms-info-border);
+  background: var(--ms-info-bg);
+  color: var(--ms-info-fg);
+}
+
+.ms-status-pill.is-info .ms-status-dot {
+  background: var(--ms-info-accent);
+}
+
+.ms-agent-readiness-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ms-space-4);
+  font-size: var(--ms-text-xs);
+  color: var(--ms-muted-fg);
+  min-width: 0;
+}
+
+.ms-snippet-pre {
+  margin: var(--ms-space-4) 0 0;
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid var(--ms-border);
+  background: var(--ms-bg);
+  color: var(--ms-code-fg);
+  font-family: var(--ms-font-mono);
+  font-size: var(--ms-text-xs);
+  line-height: 1.45;
+  overflow-x: auto;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* ── 技能安装栏：多 Agent 同步状态徽章列表（AS-06） ────────────────────── */
+.ms-skill-agent-badges {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ms-space-4);
+  margin-top: var(--ms-space-4);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ms-skill-agent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ms-space-4);
+  padding: 2px var(--ms-space-6);
+  border-radius: var(--ms-radius-pill);
+  border: 1px solid var(--ms-border);
+  background: var(--ms-muted);
+  color: var(--ms-secondary-fg);
+  font-size: var(--ms-text-xs);
+  max-width: 100%;
+}
+
+.ms-skill-agent-badge.is-ready {
+  border-color: var(--ms-success-border);
+  background: var(--ms-success-bg);
+  color: var(--ms-success-fg);
+}
+
+.ms-skill-agent-badge.is-pending {
+  border-color: var(--ms-warning-border);
+  background: var(--ms-warning-bg);
+  color: var(--ms-warning-fg);
+}
+
+.ms-skill-agent-badge.is-info {
+  border-color: var(--ms-info-border);
+  background: var(--ms-info-bg);
+  color: var(--ms-info-fg);
+}
