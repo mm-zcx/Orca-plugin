@@ -86,7 +86,7 @@ _Avoid_: PR checks, Checks panel, sidebar checks
 ### Notifications
 
 **Deck Notification**:
-A desktop notification the Deck raises only when orchestration needs the person's attention.
+A throttled desktop notification the Deck raises when an Orchestration Run needs attention or a ticket session remains blocked or waiting for input — distinct from in-panel toasts for immediate UI feedback.
 _Avoid_: toast, push, system notification
 
 ### Judging a release
@@ -162,3 +162,29 @@ _Avoid_: 软链接（不区分内外）, 代理链接
 **Skill Projection (技能投影)**:
 The synchronization of bundled skills from the Canonical Skill Root into each installed agent's discovery location — creating Managed Symlinks for agents with dedicated folders (`claude`, `claude-agent-teams`, `antigravity`), recognizing canonical-root readers (`dsh`), or surfacing setup guidance for self-managed agents (`hermes`).
 _Avoid_: 技能拷贝, 多份安装, 强制同步
+
+### Workbench and dispatch presets
+
+**Workbench (工作台)**:
+The three primary high-frequency Deck tabs — Board, Map, and WorkRoute — where a person tracks tickets, explores maps, and monitors live runs during daily coding.
+_Avoid_: 主界面, 一级页签集合, 业务页
+
+**Environment & Settings (环境与设置)**:
+The single secondary operational view opened from the top bar that consolidates Deck Checks, Skill Projection, preferences, prompt templates, and diagnostic logs outside the daily Workbench.
+_Avoid_: 运维台, 后台管理页, 偏好弹窗, Config 页
+
+**Quick Skill Float (快捷技能浮层)**:
+The lightweight floating popover anchored to the top bar for searching, quick-dispatching, and reading bilingual documentation for bundled skills without hiding the underlying Workbench tab.
+_Avoid_: 技能页, 技能全屏抽屉, QuickPick 弹窗
+
+**Workspace Dispatch Preset (工作区派发预设)**:
+The workspace-scoped dispatch settings — Effective Agent, Surface, and default delivery mode — that override Global Defaults for one workspace without affecting other workspaces or requiring a dispatch to save.
+_Avoid_: 工作区覆写表单, 派发覆盖项, 局部配置
+
+**Global Default (全局默认)**:
+The plugin-wide dispatch and notification defaults owned by Orca plugin settings that apply to every workspace unless overridden by a Workspace Dispatch Preset or a One-off Dispatch.
+_Avoid_: 宿主配置副本, 本机设置, settings.yaml 默认
+
+**One-off Dispatch (单次派发)**:
+A per-action choice of agent, Surface, or target made for a single dispatch that never mutates the Workspace Dispatch Preset or Global Default.
+_Avoid_: 临时覆写, 单票覆盖, 一次性设置
