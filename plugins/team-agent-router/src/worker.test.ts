@@ -6,13 +6,20 @@ import { assert, describe, mockHost, mountWorker, test } from 'orca/testing'
 import type { MockHost, TestWorker } from 'orca/testing'
 import type { JsonValue } from 'orca/worker'
 import { SPEC_FILE_PLACEHOLDER, buildOrcaDispatchSpec, shellQuoteArg } from './core/brief-builder.js'
-import { createIpcServer, getDiscoveryFilePath } from './core/ipc-server.js'
+import { loadConfig } from './core/config.js'
+import { createIpcServer, getDataDirPointerPath, getDiscoveryFilePath, resolveEndpointDir } from './core/ipc-server.js'
+import {
+  MIGRATION_SCHEMA_VERSION,
+  TAR_SKILLS_MANIFEST_FILE_NAME,
+  WATERMARK_V2_SCHEMA_VERSION,
+  dismissLegacyWeeklyAutomationNotice,
+  getMigrationStatePath,
+  runV04Migration,
+} from './core/migration.js'
 import { resolveOrcaCliCommand, suggestDefaultTracksFromCatalog } from './core/orca-catalog.js'
 import { buildOrcaDispatchCommand, buildOrcaLaunchArgs } from './core/orca-dispatcher.js'
 import { createPromptRegistry } from './core/prompt-registry.js'
-import { SUBAGENT_IDENTITY_MARKER, TAR_PROMPT_MARKER, shouldBypassPromptGate } from './core/prompt-gate.js'
 import { createRouterService } from './core/router-service.js'
-import { buildWeeklyAutomationTemplate, resolveSystemTimezone } from './core/skillopt/automation-template.js'
 import { evaluateProposalGates, generateUnifiedDiff } from './core/skillopt/gate-evaluator.js'
 import { harvestOrcaObservations, readEventTimeMs } from './core/skillopt/harvester.js'
 import { resolveApplyTarget } from './core/skillopt/overlay-manager.js'
@@ -96,6 +103,7 @@ const MOCK_CATALOG = {
 const ISOLATED_ENV_KEYS = [
   'ORCA_TAR_DATA_DIR',
   'ORCA_TAR_ENDPOINT_DIR',
+  'ORCA_TAR_REAL_HOME',
   'ORCA_TAR_DISABLE_IPC',
   'ORCA_TAR_SKILLS_DIR',
   'ORCA_TAR_DISABLE_CLI_PROBE',
@@ -129,6 +137,7 @@ async function withTempDir(fn: (dir: TestDir) => Promise<void>): Promise<void> {
     ORCA_TAR_DATA_DIR: path.join(root, 'data'),
     ORCA_TAR_SKILLS_DIR: path.join(root, 'skills'),
     ORCA_TAR_ENDPOINT_DIR: undefined,
+    ORCA_TAR_REAL_HOME: path.join(root, 'home'),
     ORCA_TAR_DISABLE_IPC: '1',
     ORCA_TAR_DISABLE_CLI_PROBE: '1',
     ORCA_TAR_DISABLE_CLI_DISPATCH: '1',
@@ -624,76 +633,21 @@ test('zero-config catalog discovery derives (agent, model, effort, worktreeMode)
   assert.ok(supArgs.args.includes('--spec-file'))
 })
 
-test('worker searches builtin CJK roster, toggles workspace mode, and protects subagent prompts', async () => {
+test('worker searches builtin CJK roster and registers v0.4 commands cleanly', async () => {
   await withTempDir(async (ctx) => {
     await withApp(ctx, {}, async ({ worker }) => {
       const searchRes = await worker.request('router.catalogSearch', { query: '审查' })
       assert.equal(searchRes.ok, true)
       assert.ok(searchRes.members.some((m) => m.key === 'builtin/reviewer'))
 
-      const mentionDecision = await worker.hooks.fire('agent.prompt.before', {
-        agent: 'claude',
-        terminalId: 'term-1',
-        prompt: '请让 @builtin/reviewer 审查这段 diff',
-        inputKind: 'driving',
-      })
-      assert.equal(mentionDecision.kind, 'continue')
-      assert.match(mentionDecision.event.prompt, /\[Team Agent Router\] 单轮点名 @builtin\/reviewer/)
+      const targetRes = await worker.command('team-router.openStatusTarget')
+      assert.match(String(targetRes), /Navigation target:/)
 
-      await worker.command('team-router.toggleWorkspaceMode')
-      const onDecision = await worker.hooks.fire('agent.prompt.before', {
-        agent: 'claude',
-        terminalId: 'term-1',
-        prompt: '重构整个路由层并补单测',
-        inputKind: 'driving',
-      })
-      assert.equal(onDecision.kind, 'continue')
-      assert.match(onDecision.event.prompt, /\[Team Agent Router\] 团队模式已开启/)
+      const reloadRes = await worker.command('team-router.reloadCatalog')
+      assert.match(String(reloadRes), /Role roster reloaded/)
 
-      const subagentPrompt = '# 团队成员身份：系统架构师 (builtin/architect)\n\n请评估接口边界'
-      const subDecision = await worker.hooks.fire('agent.prompt.before', {
-        agent: 'claude',
-        terminalId: 'term-2',
-        prompt: subagentPrompt,
-        inputKind: 'launch',
-      })
-      assert.equal(subDecision.kind, 'continue')
-      assert.equal(subDecision.event.prompt, subagentPrompt)
-
-      assert.deepEqual(worker.refusals, [])
-    })
-  })
-})
-
-test('worker dispatches members via Orca host fallback and creates disabled weekly automation', async () => {
-  await withTempDir(async (ctx) => {
-    await withApp(ctx, { results: { ...LAUNCH_RESULTS, 'automation.create': { automationId: 'auto-weekly-1' } } }, async (app) => {
-      const { worker, host } = app
-      const launchRes = await worker.request('router.dispatch', {
-        agentKey: 'builtin/reviewer',
-        taskDescription: '审查插件目录结构',
-        worktreeMode: 'current',
-      })
-      assert.equal(launchRes.ok, true)
-      assert.equal(launchRes.dispatch?.agent, 'claude')
-      assert.equal(launchRes.dispatch?.terminalId, 'term-launched-1')
-
-      const wtRes = await worker.request('router.dispatch', {
-        agentKey: 'builtin/implementer',
-        taskDescription: '实现新功能并补充单测',
-        worktreeMode: 'new-child',
-      })
-      assert.equal(wtRes.ok, true)
-      assert.equal(wtRes.dispatch?.workspaceId, 'ws-child-1')
-
-      const autoRes = await worker.request('router.automations', {
-        action: 'create_weekly',
-        agent: 'claude',
-        schedule: '0 9 * * 1',
-      })
-      assert.equal(autoRes.ok, true)
-      const createCalls = host.callsOf('automation.create') as Array<{ enabled: boolean }>
-      assert.equal(createCalls[0].enabled, false)
+      const syncRes = await worker.command('team-router.syncSkills')
+      assert.match(String(syncRes), /Skill sync/)
 
       assert.deepEqual(worker.refusals, [])
     })
@@ -802,12 +756,12 @@ test('SkillLens $0 harvest, 3-dim AB/BA Gate 3 staging, Tier overlay adopt, and 
   })
 })
 
-test('mcp-server.mjs exposes all 9 tar_* tools including tar_config discover via Worker IPC', async () => {
+test('mcp-server.mjs exposes tar_* tools (without tar_session_mode) including tar_config discover via Worker IPC', async () => {
   await withTempDir(async (ctx) => {
     const service = makeService(ctx)
     const ipcOptions = {
       dataDir: ctx.dataDir,
-      pluginVersion: '0.3.0',
+      pluginVersion: '0.4.0',
       onExec: ({ tool, args }: { tool: string; args: Json }) => service.executeTool(tool, args),
     }
     const ipc = createIpcServer(ipcOptions)
@@ -819,7 +773,8 @@ test('mcp-server.mjs exposes all 9 tar_* tools including tar_config discover via
         const init = await mcp.send('initialize', { protocolVersion: '2025-06-18' })
         assert.equal(init.result?.protocolVersion, '2025-06-18')
         const tools = (await mcp.send('tools/list')).result?.tools ?? []
-        assert.equal(tools.length, 9)
+        assert.equal(tools.length, 8)
+        assert.equal(tools.some((t) => t.name === 'tar_session_mode'), false)
 
         const search = await mcp.callTool('tar_catalog_search', { query: '架构' })
         assert.equal(search.data.ok, true)
@@ -874,11 +829,10 @@ describe('P0 · MCP endpoint decoupling and discovery file safety', () => {
         assert.match(discovery.token, /^[0-9a-f]{64}$/)
         assert.equal((await fs.stat(discoveryPath)).mode & 0o777, 0o600, 'the discovery file holds the bearer token')
 
-        // Config, session state and the event log belong to the data dir alone
-        assert.equal(await worker.request('router.sessionMode', { action: 'on', scope: 'global' }).then((r) => r.enabled), true)
+        // Config, migration state and the event log belong to the data dir alone
         await worker.request('router.configSet', { patch: { routing: { defaultAgent: 'claude' } } })
         const dataFiles = await fs.readdir(dataDir)
-        for (const name of ['config.json', 'sessions.json', 'tar.ndjson']) {
+        for (const name of ['config.json', 'migration-state.json', 'tar.ndjson']) {
           assert.ok(dataFiles.includes(name), `${name} must be written to the data dir`)
           assert.equal(await exists(path.join(endpointDir, name)), false, `${name} must not be written to the endpoint dir`)
         }
@@ -892,13 +846,11 @@ describe('P0 · MCP endpoint decoupling and discovery file safety', () => {
         // As Orca launches it: the copy in the endpoint dir, finding the worker through its own dir
         const mcp = await startMcpClient(path.join(endpointDir, 'mcp-server.mjs'), endpointDir)
         try {
-          assert.equal((await mcp.send('tools/list')).result?.tools?.length, 9)
+          assert.equal((await mcp.send('tools/list')).result?.tools?.length, 8)
           const statusTool = await mcp.callTool('tar_status')
           assert.equal(statusTool.message.result?.isError, false)
           assert.equal(statusTool.data.ok, true)
           assert.equal(statusTool.data.dataDir, dataDir)
-          const mode = await mcp.callTool('tar_session_mode', { action: 'status' })
-          assert.equal(mode.data.enabled, true)
         } finally {
           await mcp.close()
         }
@@ -1189,11 +1141,11 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
       })
     })
 
-    test('a supervised dispatch refused before launch is never degraded to an unsupervised launch; an unsupervised one falls back', async () => {
+    test('a CLI dispatch refused before launch never falls back to removed host capabilities', async () => {
       await withTempDir(async (ctx) => {
         const cli = await installFakeCli(ctx)
         cli.setMode('unknown-flag')
-        await withApp(ctx, { results: LAUNCH_RESULTS }, async (app) => {
+        await withApp(ctx, {}, async (app) => {
           const refused = await app.worker.request('router.dispatch', {
             agentKey: 'builtin/implementer',
             taskDescription: '实现功能',
@@ -1204,37 +1156,32 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           assert.equal(refused.code, 'unknown_flag')
           assert.equal(refused.uncertain, false)
           assert.equal(app.hostCalls('agent.launch').length, 0)
+          assert.equal(app.hostCalls('workspace.create').length, 0)
 
-          const fallback = await app.worker.request('router.dispatch', {
+          const plain = await app.worker.request('router.dispatch', {
             agentKey: 'builtin/implementer',
             taskDescription: '实现功能',
             worktreeMode: 'current',
           })
-          assert.equal(fallback.ok, true, JSON.stringify(fallback))
-          assert.equal(app.hostCalls('agent.launch').length, 1)
-          assert.equal(fallback.dispatch?.terminalId, 'term-launched-1')
-          assert.match(String(fallback.dispatch?.promptWarning), /宿主 API 派发（Orca CLI 回落）/)
-          assert.equal(fallback.dispatch?.promptDelivered, null)
+          assert.equal(plain.ok, false)
+          assert.equal(plain.code, 'unknown_flag')
+          assert.equal(plain.uncertain, false)
+          assert.equal(app.hostCalls('agent.launch').length, 0)
+          assert.deepEqual(app.worker.refusals, [])
         })
 
-        // A CLI that cannot even be spawned is the same pre-launch refusal
+        // A CLI that cannot even be spawned fails cleanly without host fallback
         ctx.setEnv({ ORCA_CLI_COMMAND: path.join(ctx.root, 'no-such-orca') })
-        await withApp(ctx, { results: LAUNCH_RESULTS }, async (app) => {
-          const fallback = await app.worker.request('router.dispatch', {
+        await withApp(ctx, {}, async (app) => {
+          const plain = await app.worker.request('router.dispatch', {
             agentKey: 'builtin/implementer',
             taskDescription: '实现功能',
             worktreeMode: 'current',
           })
-          assert.equal(fallback.ok, true, JSON.stringify(fallback))
-          const supervised = await app.worker.request('router.dispatch', {
-            agentKey: 'builtin/implementer',
-            taskDescription: '实现功能',
-            worktreeMode: 'current',
-            supervised: true,
-          })
-          assert.equal(supervised.ok, false)
-          assert.equal(supervised.uncertain, false)
-          assert.equal(app.hostCalls('agent.launch').length, 1)
+          assert.equal(plain.ok, false)
+          assert.equal(plain.uncertain, false)
+          assert.equal(app.hostCalls('agent.launch').length, 0)
+          assert.deepEqual(app.worker.refusals, [])
         })
       })
     })
@@ -1300,23 +1247,21 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
       })
     })
 
-    test('a remote host skips the local CLI, goes through the host API and is annotated', async () => {
+    test('a remote host skips the local CLI and refuses dispatch cleanly without host fallback', async () => {
       await withTempDir(async (ctx) => {
         const cli = await installFakeCli(ctx)
-        // Any CLI call would fail, so a clean result proves the CLI was skipped
         cli.setMode('timeout')
-        await withApp(ctx, { results: LAUNCH_RESULTS, hostId: 'ssh:box' }, async (app) => {
+        await withApp(ctx, { hostId: 'ssh:box' }, async (app) => {
           const res = await app.worker.request('router.dispatch', {
             agentKey: 'builtin/implementer',
             taskDescription: '实现功能',
             worktreeMode: 'current',
           })
-          assert.equal(res.ok, true, JSON.stringify(res))
+          assert.equal(res.ok, false)
+          assert.equal(res.code, 'REMOTE_HOST_DISPATCH_UNSUPPORTED')
           assert.equal((await cli.calls()).length, 0)
-          assert.equal(app.hostCalls('agent.launch').length, 1)
-          assert.equal(res.dispatch?.mode, 'launch')
-          assert.equal(res.dispatch?.remoteHost, 'ssh:box')
-          assert.match(String(res.dispatch?.promptWarning), /远程主机 ssh:box/)
+          assert.equal(app.hostCalls('agent.launch').length, 0)
+          assert.deepEqual(app.worker.refusals, [])
 
           const supervised = await app.worker.request('router.dispatch', {
             agentKey: 'builtin/implementer',
@@ -1327,7 +1272,7 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
           assert.equal(supervised.ok, false)
           assert.equal(supervised.code, 'REMOTE_HOST_DISPATCH_UNSUPPORTED')
           assert.equal(supervised.uncertain, false)
-          assert.equal(app.hostCalls('agent.launch').length, 1)
+          assert.equal(app.hostCalls('agent.launch').length, 0)
         })
       })
     })
@@ -1437,42 +1382,107 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
         })
       }
     })
-  }
+    test('defaultWorkspaceIsolation (and legacy defaultDispatchMode) reaches only writers whose track does not already isolate them', async () => {
+      // [settings, member, request, expected mode]
+      const matrix = [
+        [{ defaultWorkspaceIsolation: 'current' }, 'builtin/implementer', {}, 'worktree'],
+        [{ defaultWorkspaceIsolation: 'new-child' }, 'builtin/implementer', {}, 'worktree'],
+        [{ defaultWorkspaceIsolation: 'current' }, 'builtin/reviewer', {}, 'launch'],
+        [{ defaultWorkspaceIsolation: 'new-child' }, 'builtin/reviewer', {}, 'launch'],
+        [{ defaultWorkspaceIsolation: 'new-child' }, 'builtin/implementer', { track: 'balanced' }, 'worktree'],
+        [{ defaultWorkspaceIsolation: 'current' }, 'builtin/implementer', { track: 'balanced' }, 'launch'],
+        // Legacy defaultDispatchMode setting still maps cleanly via migration/compat
+        [{ defaultDispatchMode: 'worktree' }, 'builtin/implementer', { track: 'balanced' }, 'worktree'],
+        [{ defaultDispatchMode: 'launch' }, 'builtin/implementer', { track: 'balanced' }, 'launch'],
+        // Explicit choice wins over the setting
+        [{ defaultWorkspaceIsolation: 'new-child' }, 'builtin/implementer', { worktreeMode: 'current' }, 'launch'],
+        [{ defaultWorkspaceIsolation: 'current' }, 'builtin/reviewer', { worktreeMode: 'new-child' }, 'worktree'],
+        // Unknown setting falls back to 'current'
+        [{ defaultWorkspaceIsolation: 'bogus' }, 'builtin/implementer', { track: 'balanced' }, 'launch'],
+      ] as const
+      for (const [settings, agentKey, request, expectedMode] of matrix) {
+        await withTempDir(async (ctx) => {
+          const cli = await installFakeCli(ctx)
+          cli.setMode('ok-terminal')
+          await withApp(ctx, { settings: { ...settings } }, async (app) => {
+            const res = await app.worker.request('router.dispatch', { agentKey, taskDescription: '实现功能', ...request })
+            assert.equal(res.ok, true, `settings=${JSON.stringify(settings)}: ${JSON.stringify(res)}`)
+            assert.equal(res.dispatch?.mode, expectedMode, `settings=${JSON.stringify(settings)} ${agentKey} ${JSON.stringify(request)}`)
+            assert.deepEqual(app.worker.refusals, [])
+          })
+        })
+      }
+    })
 
-  test('defaultDispatchMode reaches only writers whose track does not already isolate them, and never overrides an explicit choice', async () => {
-    // [setting, member, request, expected mode]
-    const matrix = [
-      // The execution track isolates its writers whether the setting says launch or worktree
-      ['launch', 'builtin/implementer', {}, 'worktree'],
-      ['worktree', 'builtin/implementer', {}, 'worktree'],
-      // A read-only member stays in the current workspace
-      ['launch', 'builtin/reviewer', {}, 'launch'],
-      ['worktree', 'builtin/reviewer', {}, 'launch'],
-      // A writer on a track that does not isolate takes the setting
-      ['worktree', 'builtin/implementer', { track: 'balanced' }, 'worktree'],
-      ['launch', 'builtin/implementer', { track: 'balanced' }, 'launch'],
-      // An explicit choice wins over the setting
-      ['worktree', 'builtin/implementer', { worktreeMode: 'current' }, 'launch'],
-      ['launch', 'builtin/reviewer', { worktreeMode: 'new-child' }, 'worktree'],
-      // A value the setting does not define behaves as the default, launch
-      ['bogus', 'builtin/implementer', { track: 'balanced' }, 'launch'],
-    ] as const
-    for (const [setting, agentKey, request, expectedMode] of matrix) {
+    test('agent.status.changed is attributed to the member this plugin dispatched, and never to a terminal it did not', async () => {
       await withTempDir(async (ctx) => {
-        await withApp(ctx, { settings: { defaultDispatchMode: setting }, results: LAUNCH_RESULTS }, async (app) => {
-          const res = await app.worker.request('router.dispatch', { agentKey, taskDescription: '实现功能', ...request })
-          assert.equal(res.ok, true, `defaultDispatchMode=${setting}: ${JSON.stringify(res)}`)
-          assert.equal(res.dispatch?.mode, expectedMode, `defaultDispatchMode=${setting} ${agentKey} ${JSON.stringify(request)}`)
-          assert.equal(app.hostCalls(expectedMode === 'worktree' ? 'workspace.create' : 'agent.launch').length, 1)
-          assert.equal(app.hostCalls(expectedMode === 'worktree' ? 'agent.launch' : 'workspace.create').length, 0)
+        const cli = await installFakeCli(ctx)
+        cli.setMode('ok-terminal')
+        await withApp(ctx, {}, async (app) => {
+          const res = await app.worker.request('router.dispatch', { agentKey: 'builtin/reviewer', taskDescription: '审查' })
+          assert.equal(res.ok, true, JSON.stringify(res))
+          assert.equal(res.dispatch?.terminalId, 'term-cli-1')
+
+          await app.worker.emit('agent.status.changed', {
+            workspaceId: 'ws-1',
+            paneKey: 'pane-1',
+            terminalId: 'term-cli-1',
+            state: 'working',
+            receivedAt: Date.now(),
+          })
+          await settle()
+          let events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
+          assert.equal(events.length, 1)
+          assert.equal(events[0].state, 'working')
+          assert.equal(events[0].memberKey, 'builtin/reviewer')
+          assert.equal(events[0].dispatchId, res.dispatch?.id)
+          assert.equal(typeof events[0].t, 'string')
+
+          // The same state reported again is not logged twice
+          await app.worker.emit('agent.status.changed', {
+            workspaceId: 'ws-1',
+            paneKey: 'pane-1',
+            terminalId: 'term-cli-1',
+            state: 'working',
+            receivedAt: Date.now(),
+          })
+          await settle()
+          assert.equal((await app.tarEvents()).filter((e) => e.event === 'agent_status').length, 1)
+
+          await app.worker.emit('agent.status.changed', {
+            workspaceId: 'ws-1',
+            paneKey: 'pane-2',
+            terminalId: 'term-human',
+            state: 'working',
+            receivedAt: Date.now(),
+            sessionId: 'sess-human',
+          })
+          await settle()
+          events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
+          assert.equal(events.length, 2)
+          assert.equal(events[1].terminalId, 'term-human')
+          assert.equal('memberKey' in events[1], false)
+          assert.equal('dispatchId' in events[1], false)
+
+          // A tar_* tool call is logged with the terminal it ran in, so the harvester can link it to a dispatch
+          await app.worker.hooks.fire('agent.tool.after', { agent: 'claude', workspaceId: 'ws-1', terminalId: 'term-cli-1', tool: 'tar_status', input: {} })
+          await settle()
+          const toolEvents = (await app.tarEvents()).filter((e) => e.event === 'tool_after')
+          assert.equal(toolEvents.length, 1)
+          assert.equal(toolEvents[0].tool, 'tar_status')
+          assert.equal(toolEvents[0].terminalId, 'term-cli-1')
+
+          const snap = await app.worker.request('router.status', {})
+          assert.deepEqual(snap.dispatches.map((d) => [d.id, d.memberKey]), [[res.dispatch?.id, 'builtin/reviewer']])
+          assert.deepEqual(app.worker.refusals, [])
         })
       })
-    }
-  })
+    })
+  }
 
   test('with the CLI dispatch unavailable, a supervised request is refused instead of degraded to the host API', async () => {
     await withTempDir(async (ctx) => {
-      await withApp(ctx, { results: LAUNCH_RESULTS }, async (app) => {
+      await withApp(ctx, {}, async (app) => {
         const res = await app.worker.request('router.dispatch', {
           agentKey: 'builtin/implementer',
           taskDescription: '实现功能',
@@ -1484,68 +1494,7 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
         assert.equal(res.uncertain, false)
         assert.equal(app.hostCalls('agent.launch').length, 0)
         assert.equal(app.hostCalls('workspace.create').length, 0)
-      })
-    })
-  })
-
-  test('agent.status.changed is attributed to the member this plugin dispatched, and never to a terminal it did not', async () => {
-    await withTempDir(async (ctx) => {
-      await withApp(ctx, { results: LAUNCH_RESULTS }, async (app) => {
-        const res = await app.worker.request('router.dispatch', { agentKey: 'builtin/reviewer', taskDescription: '审查' })
-        assert.equal(res.ok, true, JSON.stringify(res))
-        assert.equal(res.dispatch?.terminalId, 'term-launched-1')
-
-        await app.worker.emit('agent.status.changed', {
-          workspaceId: 'ws-1',
-          paneKey: 'pane-1',
-          terminalId: 'term-launched-1',
-          state: 'working',
-          receivedAt: Date.now(),
-        })
-        await settle()
-        let events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
-        assert.equal(events.length, 1)
-        assert.equal(events[0].state, 'working')
-        assert.equal(events[0].memberKey, 'builtin/reviewer')
-        assert.equal(events[0].dispatchId, res.dispatch?.id)
-        assert.equal(typeof events[0].t, 'string')
-
-        // The same state reported again is not logged twice
-        await app.worker.emit('agent.status.changed', {
-          workspaceId: 'ws-1',
-          paneKey: 'pane-1',
-          terminalId: 'term-launched-1',
-          state: 'working',
-          receivedAt: Date.now(),
-        })
-        await settle()
-        assert.equal((await app.tarEvents()).filter((e) => e.event === 'agent_status').length, 1)
-
-        await app.worker.emit('agent.status.changed', {
-          workspaceId: 'ws-1',
-          paneKey: 'pane-2',
-          terminalId: 'term-human',
-          state: 'working',
-          receivedAt: Date.now(),
-          sessionId: 'sess-human',
-        })
-        await settle()
-        events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
-        assert.equal(events.length, 2)
-        assert.equal(events[1].terminalId, 'term-human')
-        assert.equal('memberKey' in events[1], false)
-        assert.equal('dispatchId' in events[1], false)
-
-        // A tar_* tool call is logged with the terminal it ran in, so the harvester can link it to a dispatch
-        await app.worker.hooks.fire('agent.tool.after', { agent: 'claude', workspaceId: 'ws-1', terminalId: 'term-launched-1', tool: 'tar_status', input: {} })
-        await settle()
-        const toolEvents = (await app.tarEvents()).filter((e) => e.event === 'tool_after')
-        assert.equal(toolEvents.length, 1)
-        assert.equal(toolEvents[0].tool, 'tar_status')
-        assert.equal(toolEvents[0].terminalId, 'term-launched-1')
-
-        const snap = await app.worker.request('router.status', {})
-        assert.deepEqual(snap.dispatches.map((d) => [d.id, d.memberKey]), [[res.dispatch?.id, 'builtin/reviewer']])
+        assert.deepEqual(app.worker.refusals, [])
       })
     })
   })
@@ -1834,36 +1783,6 @@ describe('P1 · Privileged gate and Tier B safety boundary', () => {
         const viaWorkspace = await app.ipc('tar_prompt_manage', { action: 'export_override', agentKey: 'builtin/reviewer', workspace: overlayRepo })
         assert.equal(viaWorkspace.data?.ok, true, JSON.stringify(viaWorkspace))
         await landed('workspace')
-      })
-    })
-  })
-
-  test('a reserved scope key is refused as a conversationId, so it cannot overwrite the global default', async () => {
-    await withTempDir(async (ctx) => {
-      ctx.setEnv({ ORCA_TAR_DISABLE_IPC: undefined, ORCA_TAR_ENDPOINT_DIR: ctx.endpointDir })
-      await withApp(ctx, {}, async (app) => {
-        // The store returns the same flat statusCode envelope as other invalid scope errors.
-        const failure = async (args: Json): Promise<Json> => {
-          const reply = await app.ipc('tar_session_mode', args)
-          assert.equal(reply.data?.ok, false, JSON.stringify(reply))
-          return reply.data as Json
-        }
-        for (const conversationId of ['global', ' global ', 'ws:/tmp/somewhere', 'host:box|ws:/tmp/somewhere']) {
-          const refused = await failure({ action: 'on', conversationId })
-          assert.equal(refused.ok, false, `${conversationId}: ${JSON.stringify(refused)}`)
-          assert.equal(refused.statusCode, 400)
-          assert.equal(refused.code, 'INVALID_CONVERSATION_ID')
-          assert.match(String(refused.error), /保留键/)
-        }
-        // A read with a reserved key is refused the same way
-        assert.equal((await failure({ action: 'status', conversationId: 'global' })).code, 'INVALID_CONVERSATION_ID')
-
-        // The global entry itself is untouched, and a real conversation id still works
-        assert.equal((await app.ipc('tar_session_mode', { action: 'status', scope: 'global' })).data?.enabled, false)
-        const mine = await app.ipc('tar_session_mode', { action: 'on', conversationId: 'orca_session_id:abc' })
-        assert.equal(mine.data?.ok, true, JSON.stringify(mine.data))
-        assert.equal((await app.ipc('tar_session_mode', { action: 'status', scope: 'global' })).data?.enabled, false)
-        assert.equal((await app.ipc('tar_session_mode', { action: 'status', conversationId: 'orca_session_id:abc' })).data?.enabled, true)
       })
     })
   })
@@ -2206,85 +2125,6 @@ describe('P1 · SkillLens closed loop, hook gate and directory import budget', (
     assert.ok(performance.now() - startedAgain < 2000)
   })
 
-  test('the weekly automation template resolves the system timezone and names no slash command', async () => {
-    await withTempDir(async (ctx) => {
-      const systemTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-      assert.equal(resolveSystemTimezone(), systemTimezone || 'Asia/Shanghai')
-
-      const template = buildWeeklyAutomationTemplate({ agent: 'claude', schedule: '0 9 * * 1' })
-      assert.equal(template.automationSpec.timezone, systemTimezone || 'Asia/Shanghai')
-      assert.equal(template.automationSpec.enabled, false)
-      assert.ok(!JSON.stringify(template).includes('/skillopt-review'))
-      assert.ok(template.automationSpec.prompt.includes('tar_skillopt(action="harvest"'))
-      assert.equal(buildWeeklyAutomationTemplate({ timezone: ' Europe/Berlin ' }).automationSpec.timezone, 'Europe/Berlin')
-
-      // The worker hands the same spec to the host, disabled, with a deterministic creation key
-      await withApp(ctx, { results: { 'automation.create': { automationId: 'auto-1' } } }, async (app) => {
-        const res = await app.worker.request('router.automations', { action: 'create_weekly' })
-        assert.equal(res.ok, true, JSON.stringify(res))
-        const [created] = app.hostCalls('automation.create') as Array<Record<string, unknown>>
-        assert.equal(created.enabled, false)
-        assert.equal(created.timezone, systemTimezone || 'Asia/Shanghai')
-        assert.ok(!String(created.prompt).includes('/skillopt-review'))
-        assert.equal(created.creationKey, 'team-agent-router:skillopt-weekly:proj-1')
-      })
-    })
-  })
-
-  test('the prompt hook short-circuits stamped and orchestration prompts with no host call and no log write', async () => {
-    await withTempDir(async (ctx) => {
-      await withApp(ctx, {}, async (app) => {
-        const { worker, host, dataDir } = app
-        const logFile = path.join(dataDir, 'tar.ndjson')
-        const logBefore = await fs.readFile(logFile, 'utf8').catch(() => '')
-        const callsBefore = host.calls.length
-
-        const stamped = '# 团队成员身份：系统架构师 (builtin/architect)\n\n请评估接口边界'
-        const stampedDecision = await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 'term-1', prompt: stamped, inputKind: 'launch' })
-        assert.equal(stampedDecision.kind, 'continue')
-        assert.equal(stampedDecision.event.prompt, stamped)
-
-        const marked = `${TAR_PROMPT_MARKER} 团队模式已开启：请先规划。\n\n重构整个路由层`
-        const markedDecision = await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 'term-1', prompt: marked, inputKind: 'driving' })
-        assert.equal(markedDecision.kind, 'continue')
-        assert.equal(markedDecision.event.prompt, marked)
-
-        const plain = '重构整个路由层并补单测'
-        const orchestration = await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 'term-1', prompt: plain, inputKind: 'orchestration' })
-        assert.equal(orchestration.kind, 'continue')
-        assert.equal(orchestration.event.prompt, plain)
-
-        assert.equal(host.calls.length, callsBefore)
-        // Turn team mode on: a stamped or orchestration prompt still never reaches the host
-        await worker.command('team-router.toggleWorkspaceMode')
-        const callsWithModeOn = host.calls.length
-        const logWithModeOn = await fs.readFile(logFile, 'utf8')
-        const orchestrationOn = await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 'term-1', prompt: plain, inputKind: 'orchestration' })
-        assert.equal(orchestrationOn.kind, 'continue')
-        assert.equal(orchestrationOn.event.prompt, plain)
-        const stampedOn = await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 'term-1', prompt: stamped, inputKind: 'launch' })
-        assert.equal(stampedOn.kind, 'continue')
-        assert.equal(stampedOn.event.prompt, stamped)
-
-        assert.equal(host.calls.length, callsWithModeOn)
-        await settle()
-        assert.equal(await fs.readFile(logFile, 'utf8'), logWithModeOn)
-
-        // ...while a prompt a person drives is still gated, which is what makes the bypass above meaningful
-        const driving = await worker.hooks.fire('agent.prompt.before', { agent: 'claude', terminalId: 'term-1', prompt: plain, inputKind: 'driving' })
-        assert.equal(driving.kind, 'continue')
-        assert.match(driving.event.prompt, /团队模式已开启/)
-        await settle()
-        assert.ok((await fs.readFile(logFile, 'utf8')).includes('"event":"prompt_gate"'))
-
-        assert.deepEqual(shouldBypassPromptGate(plain, { inputKind: 'driving' }), { bypass: false, reason: 'not_stamped' })
-        assert.equal(shouldBypassPromptGate(stamped).reason, 'already_stamped')
-        assert.equal(shouldBypassPromptGate(plain, { inputKind: 'orchestration' }).reason, 'orchestration_worker')
-        assert.equal(SUBAGENT_IDENTITY_MARKER, '# 团队成员身份：')
-      })
-    })
-  })
-
   test('a directory import stops at its budget of 500 files and reports IMPORT_DIR_TRUNCATED', async () => {
     await withTempDir(async (ctx) => {
       const big = path.join(ctx.root, 'big')
@@ -2316,6 +2156,399 @@ describe('P1 · SkillLens closed loop, hook gate and directory import budget', (
       const withinBudget = await registry.manageSource({ action: 'preview', path: small })
       assert.equal(withinBudget.count, 1)
       assert.equal(withinBudget.warnings.length, 0)
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T1: Manifest 9->6 convergence, persistSourcesToConfig fix, unified dataDir/endpointDir,
+//     and idempotent v0.3 -> v0.4 data migration
+// ---------------------------------------------------------------------------
+
+describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDir, and v0.3->v0.4 migration', () => {
+  test('orca-plugin.json and package.json match v0.4.0 6-capability HTML-panel contract', async () => {
+    const manifest = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'orca-plugin.json'), 'utf8')) as {
+      version: string
+      engines: { orca: string }
+      contributes: {
+        panels: Array<{ id: string; title: string; icon: string; entry: string; ui: string }>
+        hooks: Array<{ event: string; onError: string }>
+        statusBarItems: Array<{ id: string; text: string; icon: string; tone: string; alignment: string; command: string }>
+        commands: Array<{ id: string }>
+        settings: Array<{ key: string; enum?: string[]; default?: unknown }>
+      }
+      capabilities: Array<{ kind: string }>
+    }
+    const pkg = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'package.json'), 'utf8')) as { version: string }
+
+    assert.equal(manifest.version, '0.4.0')
+    assert.equal(pkg.version, '0.4.0')
+    assert.equal(manifest.engines.orca, '>=1.4.314')
+    assert.deepEqual(manifest.contributes.panels, [
+      { id: 'router', title: 'Team Agent Router', icon: 'bot', entry: 'panel/index.html', ui: 'html' },
+    ])
+    assert.equal(await exists(path.join(PLUGIN_ROOT, 'panel', 'index.html')), true)
+    assert.deepEqual(
+      manifest.capabilities.map((c) => c.kind).sort(),
+      ['agent:read', 'history:read', 'notifications:show', 'settings:own', 'workspace:read', 'workspace:write'],
+    )
+    assert.deepEqual(manifest.contributes.hooks, [{ event: 'agent.tool.after', onError: 'pass' }])
+    assert.equal(manifest.contributes.statusBarItems.length, 1)
+    assert.equal(manifest.contributes.statusBarItems[0].id, 'tar-status')
+    assert.equal(manifest.contributes.statusBarItems[0].text, 'TAR: 就绪')
+    assert.equal(manifest.contributes.statusBarItems[0].command, 'team-router.openStatusTarget')
+    assert.deepEqual(
+      manifest.contributes.commands.map((c) => c.id),
+      [
+        'team-router.openStatusTarget',
+        'team-router.syncSkills',
+        'team-router.reloadCatalog',
+        'team-router.runSkilloptHarvest',
+      ],
+    )
+    assert.deepEqual(manifest.contributes.settings.map((s) => s.key), ['dataDir', 'defaultWorkspaceIsolation'])
+    assert.deepEqual(manifest.contributes.settings[1].enum, ['current', 'new-child'])
+    assert.equal(manifest.contributes.settings[1].default, 'current')
+  })
+
+  test('persistSourcesToConfig writes imported prompt sources directly to config.json and drops config.selection', async () => {
+    await withTempDir(async (ctx) => {
+      const packDir = path.join(ctx.root, 'team-pack')
+      await fs.mkdir(packDir, { recursive: true })
+      await fs.writeFile(path.join(packDir, 'security.md'), '---\nname: Security\n---\nCheck auth boundaries.\n')
+
+      // Seed a v0.3 config.json with deprecated `selection`
+      await fs.mkdir(ctx.dataDir, { recursive: true })
+      await fs.writeFile(
+        path.join(ctx.dataDir, 'config.json'),
+        JSON.stringify({
+          version: 4,
+          selection: { mode: 'rule-table', fallback: 'default', defaultAgent: 'builtin/implementer' },
+          prompts: { fallbackMode: 'always-include', sources: [] },
+          routing: { defaultAgent: 'claude' },
+        }),
+      )
+
+      // No custom configProvider: exercises the built-in loadConfig/mergeConfigPatch/saveConfig path
+      const registry = createRegistry({ dataDir: ctx.dataDir })
+      const imported = await registry.manageSource({ action: 'import', path: packDir, mode: 'link' })
+      assert.equal(imported.ok, true, JSON.stringify(imported))
+
+      const persisted = JSON.parse(await fs.readFile(path.join(ctx.dataDir, 'config.json'), 'utf8')) as {
+        selection?: unknown
+        defaultWorkspaceIsolation?: string
+        prompts: { sources: Array<{ mode: string; path?: string }> }
+      }
+      assert.equal('selection' in persisted, false, 'deprecated config.selection must be removed')
+      assert.equal(persisted.defaultWorkspaceIsolation, 'current')
+      assert.equal(persisted.prompts.sources.length, 1)
+      assert.equal(persisted.prompts.sources[0].mode, 'link')
+      assert.equal(persisted.prompts.sources[0].path, packDir)
+
+      // loadConfig also returns the normalized shape directly
+      const loaded = await loadConfig(ctx.dataDir)
+      assert.equal(loaded.prompts.sources.length, 1)
+      assert.equal('selection' in loaded, false)
+    })
+  })
+
+  test('custom settings.dataDir unifies endpointDir and MCP discovery via data-dir.json pointer', async () => {
+    await withTempDir(async (ctx) => {
+      const fakeHome = path.join(ctx.root, 'real-home')
+      const customDataDir = path.join(ctx.root, 'custom-tar-dir')
+      await fs.mkdir(fakeHome, { recursive: true })
+
+      // Clear env overrides so worker resolves dataDir from settings.dataDir alone
+      ctx.setEnv({
+        ORCA_TAR_REAL_HOME: fakeHome,
+        ORCA_TAR_DATA_DIR: undefined,
+        ORCA_TAR_ENDPOINT_DIR: undefined,
+        ORCA_TAR_DISABLE_IPC: undefined,
+      })
+
+      await withApp(ctx, { settings: { dataDir: customDataDir } }, async (app) => {
+        const pointerPath = getDataDirPointerPath(fakeHome)
+        assert.equal(await exists(pointerPath), true, 'data-dir.json pointer must be written under default home')
+        const pointer = JSON.parse(await fs.readFile(pointerPath, 'utf8')) as { dataDir: string }
+        assert.equal(pointer.dataDir, customDataDir)
+
+        // Worker IPC discovery file, synced mcp-server.mjs, and migration-state.json all live in customDataDir
+        assert.equal(await exists(path.join(customDataDir, 'worker-ipc.json')), true)
+        assert.equal(await exists(path.join(customDataDir, 'mcp-server.mjs')), true)
+        assert.equal(await exists(path.join(customDataDir, 'migration-state.json')), true)
+        assert.equal(await exists(path.join(fakeHome, '.orca', 'team-agent-router', 'worker-ipc.json')), false)
+
+        // resolveEndpointDir follows pointer when env vars are unset
+        assert.equal(resolveEndpointDir({ env: { ORCA_TAR_REAL_HOME: fakeHome }, homeDir: fakeHome }), customDataDir)
+
+        // Spawn synced mcp-server.mjs with ONLY ORCA_TAR_REAL_HOME (no ORCA_TAR_ENDPOINT_DIR / ORCA_TAR_DATA_DIR)
+        const childEnv: Record<string, string> = {}
+        for (const [k, v] of Object.entries(process.env)) {
+          if (v !== undefined && k !== 'ORCA_TAR_ENDPOINT_DIR' && k !== 'ORCA_TAR_DATA_DIR') childEnv[k] = v
+        }
+        childEnv.ORCA_TAR_REAL_HOME = fakeHome
+        const mcpEntry = path.join(customDataDir, 'mcp-server.mjs')
+        const child = spawn(process.execPath, [mcpEntry], { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] }) as ChildLike
+        const reply = await new Promise<JsonRpcMessage>((resolve, reject) => {
+          let buf = ''
+          const timer = setTimeout(() => reject(new Error('MCP pointer call timed out')), 10_000)
+          child.stdout.setEncoding('utf8')
+          child.stdout.on('data', (chunk: string) => {
+            buf += chunk
+            const idx = buf.indexOf('\n')
+            if (idx !== -1) {
+              clearTimeout(timer)
+              resolve(JSON.parse(buf.slice(0, idx)) as JsonRpcMessage)
+            }
+          })
+          child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'tar_status', arguments: {} } })}\n`)
+        })
+        child.stdin.end()
+        child.kill()
+
+        const toolData = JSON.parse(reply.result?.content?.[0]?.text ?? '{}') as { ok?: boolean; dataDir?: string }
+        assert.equal(toolData.ok, true)
+        assert.equal(toolData.dataDir, customDataDir)
+        assert.deepEqual(app.worker.refusals, [])
+      })
+    })
+  })
+
+  test('v0.3->v0.4 migration merges orphan registry.json, relocates .tar-origin.json, marks evolved skills, maps config, archives sessions, upgrades watermark, and is idempotent', async () => {
+    await withTempDir(async (ctx) => {
+      const dataDir = ctx.dataDir
+      const globalSkillsDir = path.join(ctx.root, 'real-home', '.agents', 'skills')
+      const workspaceDir = path.join(ctx.root, 'project-ws')
+      const oldDataDir = path.join(ctx.root, 'old-data-dir')
+
+      // 1. Seed P0 orphan registry.json + config.json + preserved packs/overrides/workspace prompts
+      const packTarget = path.join(dataDir, 'prompts', 'packs', 'orphan-pack')
+      const overrideFile = path.join(dataDir, 'prompts', 'overrides', 'builtin', 'reviewer.md')
+      const wsPromptFile = path.join(workspaceDir, '.tar', 'prompts', 'team', 'helper.md')
+      await Promise.all([
+        fs.mkdir(packTarget, { recursive: true }),
+        fs.mkdir(path.dirname(overrideFile), { recursive: true }),
+        fs.mkdir(path.dirname(wsPromptFile), { recursive: true }),
+        fs.mkdir(path.join(dataDir, 'skillopt'), { recursive: true }),
+        fs.mkdir(path.join(globalSkillsDir, 'team-router'), { recursive: true }),
+        fs.mkdir(path.join(globalSkillsDir, 'corrupt-skill'), { recursive: true }),
+        fs.mkdir(path.join(workspaceDir, '.agents', 'skills', 'ws-skill'), { recursive: true }),
+      ])
+      await Promise.all([
+        fs.writeFile(path.join(packTarget, 'alpha.md'), '# Alpha\n'),
+        fs.writeFile(overrideFile, '# Preserved L2 override\n'),
+        fs.writeFile(wsPromptFile, '# Preserved L3 workspace prompt\n'),
+        fs.writeFile(
+          path.join(dataDir, 'config.json'),
+          JSON.stringify({
+            version: 4,
+            defaultDispatchMode: 'worktree',
+            selection: { mode: 'rule-table', fallback: 'reject', defaultAgent: 'builtin/implementer', rulesFile: null },
+            prompts: {
+              fallbackMode: 'always-include',
+              sources: [
+                { id: 'cfg-src', mode: 'link', enabled: true, path: '/tmp/existing-link', namespace: 'cfg' },
+              ],
+            },
+            routing: { defaultAgent: 'claude' },
+          }, null, 2),
+        ),
+        fs.writeFile(
+          path.join(dataDir, 'prompts', 'registry.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            generation: 2,
+            sources: [
+              { id: 'cfg-src', mode: 'link', enabled: true, path: '/tmp/existing-link', namespace: 'cfg' },
+              {
+                id: 'orphan-snap',
+                mode: 'snapshot',
+                enabled: true,
+                path: '/tmp/orig-pack',
+                snapshotDir: path.join(oldDataDir, 'prompts', 'packs', 'orphan-pack'),
+                namespace: 'team',
+              },
+            ],
+            snapshotIndex: {
+              'orphan-snap': path.join(oldDataDir, 'prompts', 'packs', 'orphan-pack'),
+            },
+          }, null, 2),
+        ),
+        // 2. Seed legacy .tar-origin.json in global bundled skill + workspace skill + corrupt sidecar
+        fs.writeFile(
+          path.join(globalSkillsDir, 'team-router', 'SKILL.md'),
+          '# Evolved team-router\n',
+        ),
+        fs.writeFile(
+          path.join(globalSkillsDir, 'team-router', '.tar-origin.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            runId: 'run-legacy-global',
+            proposalId: 'prop-router-evolved',
+            active: true,
+            targetType: 'skill',
+            targetName: 'team-router',
+            targetKey: 'skill:team-router',
+            targetPath: path.join(globalSkillsDir, 'team-router', 'SKILL.md'),
+            targetDir: path.join(globalSkillsDir, 'team-router'),
+            scope: 'global',
+            candidateSha256: 'abc123evolved',
+            metadataPath: path.join(globalSkillsDir, 'team-router', '.tar-origin.json'),
+            adoptedAt: '2026-12-10T00:00:00.000Z',
+          }, null, 2),
+        ),
+        fs.writeFile(
+          path.join(workspaceDir, '.agents', 'skills', 'ws-skill', '.tar-origin.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            runId: 'run-legacy-ws',
+            proposalId: 'prop-ws-1',
+            active: true,
+            targetType: 'skill',
+            targetName: 'ws-skill',
+            scope: 'workspace',
+            metadataPath: path.join(workspaceDir, '.agents', 'skills', 'ws-skill', '.tar-origin.json'),
+          }, null, 2),
+        ),
+        fs.writeFile(
+          path.join(globalSkillsDir, 'corrupt-skill', '.tar-origin.json'),
+          '{ invalid json',
+        ),
+        // 3. Seed legacy sessions.json and v1 watermark.json
+        fs.writeFile(
+          path.join(dataDir, 'sessions.json'),
+          JSON.stringify({ schemaVersion: 1, defaultEnabled: true, sessions: {} }),
+        ),
+        fs.writeFile(
+          path.join(dataDir, 'skillopt', 'watermark.json'),
+          JSON.stringify({ schemaVersion: 1, lastRunAt: '2026-12-15T12:00:00.000Z', lastEventCount: 42 }),
+        ),
+      ])
+
+      // Also verify symlinks are never traversed during sidecar relocation
+      const symlinkTarget = path.join(ctx.root, 'external-real-skill')
+      await fs.mkdir(symlinkTarget, { recursive: true })
+      await fs.writeFile(path.join(symlinkTarget, '.tar-origin.json'), JSON.stringify({ runId: 'r-sym', proposalId: 'p-sym' }))
+      await fs.symlink(symlinkTarget, path.join(globalSkillsDir, 'symlinked-skill')).catch(() => {})
+
+      const first = await runV04Migration({
+        dataDir,
+        globalSkillsDir,
+        workspacePath: workspaceDir,
+        previousDataDir: oldDataDir,
+      })
+
+      // Because corrupt-skill/.tar-origin.json failed parse, status is partial and corrupt source is preserved!
+      assert.equal(first.state.schemaVersion, MIGRATION_SCHEMA_VERSION)
+      assert.equal(first.state.status, 'partial')
+      assert.equal(first.state.upgradedFromV03, true)
+      assert.equal(first.state.showLegacyWeeklyAutomationNotice, true)
+      assert.equal(await exists(path.join(globalSkillsDir, 'corrupt-skill', '.tar-origin.json')), true, 'corrupt sidecar must never be deleted')
+      assert.equal(await exists(path.join(symlinkTarget, '.tar-origin.json')), true, 'symlinked skill must never be traversed')
+
+      // P0.1: prompts/registry.json U config.json merged + snapshotDir rewritten + packs/overrides/ws preserved
+      const migratedCfg = JSON.parse(await fs.readFile(path.join(dataDir, 'config.json'), 'utf8')) as {
+        selection?: unknown
+        defaultDispatchMode?: unknown
+        defaultWorkspaceIsolation: string
+        prompts: { sources: Array<{ id: string; snapshotDir?: string }> }
+      }
+      assert.equal('selection' in migratedCfg, false)
+      assert.equal('defaultDispatchMode' in migratedCfg, false)
+      assert.equal(migratedCfg.defaultWorkspaceIsolation, 'new-child')
+      assert.deepEqual(migratedCfg.prompts.sources.map((s) => s.id), ['cfg-src', 'orphan-snap'])
+      assert.equal(migratedCfg.prompts.sources[1].snapshotDir, packTarget)
+      assert.equal(await fs.readFile(overrideFile, 'utf8'), '# Preserved L2 override\n')
+      assert.equal(await fs.readFile(wsPromptFile, 'utf8'), '# Preserved L3 workspace prompt\n')
+      assert.equal(await fs.readFile(path.join(packTarget, 'alpha.md'), 'utf8'), '# Alpha\n')
+
+      // P0.2: valid .tar-origin.json relocated to dataDir/skillopt/origins with metadataPath=null & source removed
+      const globalCanonPath = path.join(dataDir, 'skillopt', 'origins', 'run-legacy-global', 'prop-router-evolved', 'origin.json')
+      const wsCanonPath = path.join(dataDir, 'skillopt', 'origins', 'run-legacy-ws', 'prop-ws-1', 'origin.json')
+      assert.equal(await exists(globalCanonPath), true)
+      assert.equal(await exists(wsCanonPath), true)
+      assert.equal(await exists(path.join(globalSkillsDir, 'team-router', '.tar-origin.json')), false)
+      assert.equal(await exists(path.join(workspaceDir, '.agents', 'skills', 'ws-skill', '.tar-origin.json')), false)
+      const globalCanon = JSON.parse(await fs.readFile(globalCanonPath, 'utf8')) as { metadataPath: unknown; targetName: string }
+      assert.equal(globalCanon.metadataPath, null)
+      assert.equal(globalCanon.targetName, 'team-router')
+
+      // P0.3: active origin targeting TAR bundled skill auto-marks evolved: true in .tar-skills.json
+      const skillsManifest = JSON.parse(
+        await fs.readFile(path.join(globalSkillsDir, TAR_SKILLS_MANIFEST_FILE_NAME), 'utf8'),
+      ) as { schemaVersion: number; skills: Record<string, { ownership: string; evolved: boolean; evolvedSha256?: string; originRef?: string }> }
+      assert.equal(skillsManifest.schemaVersion, 1)
+      assert.equal(skillsManifest.skills['team-router']?.evolved, true)
+      assert.equal(skillsManifest.skills['team-router']?.evolvedSha256, 'abc123evolved')
+      assert.equal(skillsManifest.skills['team-router']?.originRef, 'run-legacy-global/prop-router-evolved')
+
+      // P2.1: sessions.json archived -> sessions.v03.bak.json
+      assert.equal(await exists(path.join(dataDir, 'sessions.json')), false)
+      assert.equal(await exists(path.join(dataDir, 'sessions.v03.bak.json')), true)
+
+      // P2.2: watermark.json upgraded v1 -> v2 preserving v1 values
+      const wm = JSON.parse(await fs.readFile(path.join(dataDir, 'skillopt', 'watermark.json'), 'utf8')) as {
+        schemaVersion: number
+        lastRunAt: string
+        lastEventCount: number
+        tarLogOffset: number
+        orchestrationCursors: Record<string, unknown>
+        referencedPlanIds: string[]
+        notifiedKeys: { regressions: Record<string, unknown>; proposals: Record<string, unknown> }
+      }
+      assert.equal(wm.schemaVersion, WATERMARK_V2_SCHEMA_VERSION)
+      assert.equal(wm.lastRunAt, '2026-12-15T12:00:00.000Z')
+      assert.equal(wm.lastEventCount, 42)
+      assert.equal(wm.tarLogOffset, 0)
+      assert.deepEqual(wm.orchestrationCursors, {})
+      assert.deepEqual(wm.referencedPlanIds, [])
+      assert.deepEqual(wm.notifiedKeys, { regressions: {}, proposals: {} })
+
+      // Remove corrupt sidecar, re-run -> completes cleanly and persists migration-state.json
+      await fs.unlink(path.join(globalSkillsDir, 'corrupt-skill', '.tar-origin.json'))
+      const completed = await runV04Migration({ dataDir, globalSkillsDir, workspacePath: workspaceDir })
+      assert.equal(completed.ok, true)
+      assert.equal(completed.state.status, 'completed')
+      assert.equal(await exists(getMigrationStatePath(dataDir)), true)
+
+      // Dismiss one-time legacy weekly automation notice and verify persistence across idempotent re-entry
+      const dismissed = await dismissLegacyWeeklyAutomationNotice(dataDir)
+      assert.equal(dismissed.showLegacyWeeklyAutomationNotice, false)
+      assert.ok(dismissed.legacyWeeklyAutomationNoticeDismissedAt)
+
+      const rerun = await runV04Migration({ dataDir, globalSkillsDir, workspacePath: workspaceDir })
+      assert.equal(rerun.ok, true)
+      assert.equal(rerun.alreadyMigrated, true)
+      assert.equal(rerun.state.showLegacyWeeklyAutomationNotice, false)
+      assert.equal(rerun.state.legacyWeeklyAutomationNoticeDismissedAt, dismissed.legacyWeeklyAutomationNoticeDismissedAt)
+    })
+  })
+
+  test('worker activate runs migration automatically and exposes router.dismissMigrationNotice', async () => {
+    await withTempDir(async (ctx) => {
+      await fs.mkdir(ctx.dataDir, { recursive: true })
+      await fs.writeFile(path.join(ctx.dataDir, 'sessions.json'), JSON.stringify({ schemaVersion: 1, defaultEnabled: false, sessions: {} }))
+      await fs.writeFile(
+        path.join(ctx.dataDir, 'config.json'),
+        JSON.stringify({ version: 4, defaultDispatchMode: 'launch', selection: { mode: 'self-judge' } }),
+      )
+
+      await withApp(ctx, {}, async ({ worker }) => {
+        const snap = await worker.request('router.status', {})
+        assert.equal(snap.defaultWorkspaceIsolation, 'current')
+        assert.equal(snap.migrationState?.schemaVersion, 4)
+        assert.equal(snap.migrationState?.showLegacyWeeklyAutomationNotice, true)
+        assert.equal(await exists(path.join(ctx.dataDir, 'sessions.v03.bak.json')), true)
+        assert.equal(await exists(path.join(ctx.dataDir, 'sessions.json')), false)
+
+        const dismissed = await worker.request('router.dismissMigrationNotice', {})
+        assert.equal(dismissed.ok, true)
+        assert.equal(dismissed.migrationState.showLegacyWeeklyAutomationNotice, false)
+
+        const snapAfter = await worker.request('router.status', {})
+        assert.equal(snapAfter.migrationState?.showLegacyWeeklyAutomationNotice, false)
+        assert.deepEqual(worker.refusals, [])
+      })
     })
   })
 })

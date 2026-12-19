@@ -64,7 +64,6 @@ type FixtureOptions = {
 const UNCERTAIN_NOTICE = '派发结果不确定，请先核对状态，勿盲目重复派发'
 
 function makeFixture(opts: FixtureOptions = {}) {
-  let teamEnabled = false
   let proposalStatus = opts.proposalStatus ?? 'staged'
   const agentCatalog: OrcaAgentCatalog = {
     probedAt: Date.now(),
@@ -121,8 +120,8 @@ function makeFixture(opts: FixtureOptions = {}) {
 
   const config: RouterConfigData = {
     version: 4,
+    defaultWorkspaceIsolation: 'current',
     prompts: { fallbackMode: 'always-include', sources: [] },
-    selection: { mode: 'self-judge', fallback: 'reject', defaultAgent: 'builtin/implementer', rulesFile: null },
     routing: {
       autoInitialized: true,
       defaultAgent: 'claude',
@@ -177,7 +176,7 @@ function makeFixture(opts: FixtureOptions = {}) {
 
   const statusSnapshot = (): RouterStatusSnapshot => ({
     ok: true,
-    pluginVersion: '0.3.0',
+    pluginVersion: '0.4.0',
     dataDir: '/tmp/tar',
     ipcPort: 19999,
     focusedWorkspace: {
@@ -188,8 +187,7 @@ function makeFixture(opts: FixtureOptions = {}) {
       branch: 'main',
       path: '/tmp/orca-plugin',
     },
-    mode: { enabled: teamEnabled, source: 'workspace' },
-    globalDefaultEnabled: false,
+    defaultWorkspaceIsolation: 'current',
     catalogSummary: {
       totalMembers: members.length,
       divisions: [{ name: 'builtin', label: '内置角色', labelEn: 'Builtin', tagline: null, count: 2 }],
@@ -269,10 +267,6 @@ function makeFixture(opts: FixtureOptions = {}) {
         members: members.filter((m) => !query || m.name.includes(query) || m.key.includes(query)),
       }),
       'router.configGet': () => ({ ok: true, config, agentCatalog }),
-      'router.sessionMode': ({ action }) => {
-        teamEnabled = action === 'on'
-        return { ok: true, enabled: teamEnabled, scope: 'workspace' }
-      },
       'router.dispatch': (input) => {
         if (opts.dispatch) return opts.dispatch(input)
         dispatched.push({ agentKey: input.agentKey, taskDescription: input.taskDescription })
@@ -329,9 +323,6 @@ test('panel covers 4 tabs with dynamic (agent, model, effort) 3-track routing, S
 
   assert.ok(view.find({ text: /Team Agent Router/ }))
   assert.ok(view.find({ text: /glm-5\.4\[1m\]/ }))
-
-  await view.toggle({ label: '本仓库常开团队模式' })
-  assert.ok(view.find({ text: 'ON' }))
 
   await view.type({ label: '子任务描述' }, '审查路由配置实现')
   await view.press({ text: '立即派发' })
@@ -425,7 +416,7 @@ test('observe tab renders worker facts, live agents and flagged dispatch records
 
   const facts = view.findAll({ type: 'KeyValue' })
   assert.equal(facts.length, 1)
-  for (const expected of ['插件版本 0.3.0', '就绪 Agent 1 / 2', 'Loopback IPC 127.0.0.1:19999', '数据目录 /tmp/tar']) {
+  for (const expected of ['插件版本 0.4.0', '就绪 Agent 1 / 2', 'Loopback IPC 127.0.0.1:19999', '数据目录 /tmp/tar']) {
     assert.ok(facts[0].text.includes(expected), `worker facts do not show: ${expected}`)
   }
 
@@ -618,18 +609,16 @@ test('the one-click rollback on a P1 regression card asks the same question; can
   await view.unmount()
 })
 
-test('no tab names the /skillopt-review slash command, and team mode is described as a gate on Orca-submitted prompts', async () => {
+test('no tab names the /skillopt-review slash command or legacy team mode switches', async () => {
   const { host } = makeFixture()
   const view = await mount(panel, { host })
-
-  assert.ok(view.find({ text: /团队模式门控作用于 Orca 触发或提交的 prompt/ }))
-  assert.ok(view.find({ text: /不拦截人工在终端内直接键入的 prompt/ }))
 
   for (const tab of ['members', 'routing', 'skillopt', 'observe']) {
     await view.select({ type: 'Tabs' }, tab)
     assert.equal(view.valueOf({ type: 'Tabs' }), tab)
     const texts = textsOf(view.tree())
     assert.ok(!texts.some((t) => t.includes('/skillopt-review')), `${tab} still names the slash command`)
+    assert.ok(!texts.some((t) => t.includes('本仓库常开团队模式')), `${tab} still renders retired team mode switch`)
     expectCleanPanel(view)
   }
 

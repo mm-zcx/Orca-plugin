@@ -2,7 +2,7 @@ export {}
 
 export type TrackKey = 'deep' | 'balanced' | 'execution'
 export type WorktreeMode = 'current' | 'new-child'
-export type DispatchMode = 'launch' | 'worktree'
+export type WorkspaceIsolation = WorktreeMode
 
 export type OrcaModelInfo = {
   id: string
@@ -73,6 +73,7 @@ export type MemberRouteOverride = {
 
 export type RouterConfigData = {
   version: number
+  defaultWorkspaceIsolation: WorkspaceIsolation
   prompts: {
     fallbackMode: string
     sources: Array<{
@@ -85,12 +86,6 @@ export type RouterConfigData = {
       snapshotDir?: string
     }>
   }
-  selection: {
-    mode: string
-    fallback: string
-    defaultAgent: string
-    rulesFile: string | null
-  }
   routing: {
     autoInitialized: boolean
     defaultAgent: string
@@ -100,23 +95,17 @@ export type RouterConfigData = {
   }
 }
 
-export type SessionModeState = {
-  enabled: boolean
-  scope?: string
-  scopeKey?: string
-  matchedBy?: string
-  workspaceEnabled?: boolean
-  workspaceScopeKey?: string | null
-  requestedScope?: string
-  scopeFallback?: boolean
-  scopeFallbackReason?: string
-  entry?: {
-    enabled: boolean
-    updatedAt: string
-    updatedBy: string
-    workspace?: string
-  } | null
-  source?: string
+export type MigrationState = {
+  schemaVersion: number
+  fromVersion?: string
+  toVersion?: string
+  completedAt?: string
+  status?: string
+  upgradedFromV03?: boolean
+  showLegacyWeeklyAutomationNotice?: boolean
+  legacyWeeklyAutomationNoticeDismissedAt?: string | null
+  steps?: Record<string, unknown>
+  auditLog?: Array<{ at: string; step: string; action: string; detail: string }>
 }
 
 export type FocusedWorkspaceInfo = {
@@ -256,8 +245,8 @@ export type RouterStatusSnapshot = {
   dataDir: string
   ipcPort: number | null
   focusedWorkspace: FocusedWorkspaceInfo | null
-  mode: SessionModeState
-  globalDefaultEnabled: boolean
+  defaultWorkspaceIsolation: WorkspaceIsolation
+  migrationState?: MigrationState | null
   catalogSummary: {
     totalMembers: number
     divisions: DivisionSummary[]
@@ -312,24 +301,6 @@ declare module 'orca' {
       input: { workspace?: string }
       output: RouterStatusSnapshot
     }
-    'router.sessionMode': {
-      input: {
-        action: 'on' | 'off' | 'status'
-        scope?: 'conversation' | 'workspace' | 'global'
-        workspace?: string
-      }
-      output: {
-        ok: boolean
-        enabled?: boolean
-        scope?: string
-        scopeKey?: string
-        matchedBy?: string
-        workspaceEnabled?: boolean
-        workspaceScopeKey?: string | null
-        code?: string
-        error?: string
-      }
-    }
     'router.catalogSearch': {
       input: {
         query?: string
@@ -365,7 +336,7 @@ declare module 'orca' {
         model?: string
         effort?: string
         worktreeMode?: WorktreeMode
-        dispatchMode?: DispatchMode
+        workspaceIsolation?: WorkspaceIsolation
         supervised?: boolean
         files?: string[]
       }
@@ -428,7 +399,7 @@ declare module 'orca' {
     }
     'router.skillopt': {
       input: {
-        action: 'harvest' | 'list_proposals' | 'get_proposal' | 'stage_proposal' | 'reject_proposal' | 'automation_template'
+        action: 'harvest' | 'list_proposals' | 'get_proposal' | 'stage_proposal' | 'reject_proposal'
         windowDays?: number
         minTriggers?: number
         maxTargets?: number
@@ -436,9 +407,6 @@ declare module 'orca' {
         proposalId?: string
         status?: string
         reason?: string
-        schedule?: string
-        timezone?: string
-        agent?: string
         targetType?: 'skill' | 'prompt'
         assetClass?: string
         targetName?: string
@@ -467,40 +435,28 @@ declare module 'orca' {
       }
       output: { ok: boolean; error?: string; [key: string]: unknown }
     }
-    'router.automations': {
-      input: {
-        action: 'list' | 'create_weekly'
-        agent?: string
-        schedule?: string
-        timezone?: string
-      }
-      output: {
-        ok: boolean
-        automations?: Array<{
-          id: string
-          name: string
-          agent: string
-          schedule: string | null
-          enabled: boolean
-          createdByThisPlugin: boolean
-        }>
-        automationId?: string
-        error?: string
-      }
+    'router.dismissMigrationNotice': {
+      input: Record<string, never>
+      output: { ok: boolean; migrationState: MigrationState }
     }
-    // Needs host method `terminal.focus`; the worker answers `{ ok: false, focused: false }` without it.
     'router.focusTerminal': {
       input: { terminalId: string }
-      output: { ok: boolean; focused: boolean }
+      output: { ok: boolean; focused: boolean; error?: string }
     }
   }
 
   interface PluginPanelEvents {
     'router.updated': {
       reason: string
-      enabled: boolean
       workspaceName: string | null
       regressionCount: number
+    }
+    'router.navigate': {
+      id: string
+      view: string
+      filter?: string
+      createdAt: number
+      expiresAt: number
     }
   }
 }

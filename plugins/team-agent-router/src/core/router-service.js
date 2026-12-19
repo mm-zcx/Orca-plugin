@@ -29,15 +29,7 @@ import {
   normalizeWorktreeMode,
   resolveOrcaRoute,
 } from './routing.js';
-import { loadRuleTable, selectMember } from './rules.js';
-import {
-  LOCAL_HOST_ID,
-  getSessionMode,
-  normalizeWorkspace,
-  readSessionStore,
-  setSessionMode,
-} from './session-store.js';
-import { buildWeeklyAutomationTemplate } from './skillopt/automation-template.js';
+import { readMigrationState } from './migration.js';
 import { harvestOrcaObservations } from './skillopt/harvester.js';
 import {
   adoptProposal,
@@ -61,6 +53,7 @@ import {
 } from './workspace-manifest.js';
 
 const MAX_TRACKED_DISPATCHES = 50;
+const LOCAL_HOST_ID = 'local';
 
 function compactMember(member, config, agentCatalog = null) {
   const route = resolveOrcaRoute({ member, config, agentCatalog });
@@ -157,6 +150,7 @@ function makeSlugForBranch(memberKey, taskDescription) {
  * @property {() => Promise<unknown[]>} [listAgents]
  * @property {() => Promise<unknown[]>} [listSessions]
  * @property {(options?: object) => Promise<object>} [probeAgentCatalog]
+ * @property {() => ('current' | 'new-child' | string)} [getDefaultWorkspaceIsolation]
  * @property {() => ('launch' | 'worktree' | string)} [getDefaultDispatchMode]
  * @property {(request: HostDispatchRequest) => Promise<HostDispatchSuccess | HostDispatchFailure>} [dispatch]
  */
@@ -173,7 +167,7 @@ function makeSlugForBranch(memberKey, taskDescription) {
 export function createRouterService({
   pluginRoot,
   dataDir,
-  pluginVersion = '0.3.0',
+  pluginVersion = '0.4.0',
   globalSkillsDir = '',
   hostBridge = {},
 } = {}) {
@@ -234,16 +228,6 @@ export function createRouterService({
     return { config, agentCatalog };
   }
 
-  async function resolveRules(config) {
-    const rulesFile = config?.selection?.rulesFile
-      || path.join(pluginRoot, 'rules', 'runbooks.json');
-    try {
-      return await loadRuleTable(rulesFile);
-    } catch {
-      return { rules: [] };
-    }
-  }
-
   async function resolveWorkspacePath(explicitWorkspace = '') {
     if (typeof explicitWorkspace === 'string' && explicitWorkspace.trim()) {
       return explicitWorkspace.trim();
@@ -253,40 +237,6 @@ export function createRouterService({
       if (focused?.path) return focused.path;
     }
     return '';
-  }
-
-  /** @returns {Promise<import('orca').PluginRequests['router.sessionMode']['output']>} */
-  async function sessionMode(args = {}) {
-    const action = String(args.action || 'status').trim().toLowerCase();
-    const conversationId = typeof args.conversationId === 'string' ? args.conversationId.trim() : '';
-    const workspace = await resolveWorkspacePath(args.workspace);
-    const hostId = typeof args.hostId === 'string' ? args.hostId.trim() : '';
-    // Without an explicit scope, widen straight to what the store would fall back to instead of reporting a fallback
-    const scope = typeof args.scope === 'string' && args.scope.trim()
-      ? args.scope.trim()
-      : (conversationId ? 'conversation' : (workspace ? 'workspace' : 'global'));
-
-    if (action === 'on' || action === 'off') {
-      const enabled = action === 'on';
-      const result = await setSessionMode(dataDir, {
-        enabled,
-        scope,
-        conversationId,
-        workspace,
-        hostId,
-      });
-      if (!result?.ok) return result;
-      await appendTarEvent(dataDir, {
-        event: 'session_mode',
-        action,
-        scope: result.scope,
-        enabled: result.enabled,
-        workspace: normalizeWorkspace(workspace) || undefined,
-      }).catch(() => {});
-      return result;
-    }
-
-    return getSessionMode(dataDir, { conversationId, workspace, scope, hostId });
   }
 
   /** @returns {Promise<import('orca').PluginRequests['router.catalogSearch']['output']>} */
@@ -356,7 +306,7 @@ export function createRouterService({
     };
   }
 
-  async function resolveSingleTask(task, { config, agentCatalog, roster, rulesTable, defaultWorkspacePath }) {
+  async function resolveSingleTask(task, { config, agentCatalog, roster, defaultWorkspacePath }) {
     let member = null;
     let selectionSource = 'direct';
 
@@ -368,24 +318,10 @@ export function createRouterService({
     }
 
     if (!member) {
-      const selected = selectMember({
-        catalog: roster,
-        rules: rulesTable?.rules || [],
-        mode: config.selection?.mode || 'self-judge',
-        fallback: config.selection?.fallback || 'default',
-        defaultAgent: config.selection?.defaultAgent || 'builtin/implementer',
-        taskDescription: task.taskDescription || '',
-        prompt: task.taskDescription || '',
-      });
-      if (selected?.member) {
-        member = selected.member;
-        selectionSource = selected.source || 'rule-table';
-      } else {
-        member = roster.agents.get('builtin/implementer')
-          || [...roster.agents.values()][0]
-          || null;
-        selectionSource = 'fallback-default';
-      }
+      member = roster.agents.get('builtin/implementer')
+        || [...roster.agents.values()][0]
+        || null;
+      selectionSource = 'fallback-default';
     }
 
     if (!member) {
@@ -485,7 +421,6 @@ export function createRouterService({
     const { config, agentCatalog } = await loadEffectiveConfig();
     const defaultWorkspacePath = await resolveWorkspacePath(args.workspace);
     const roster = await registry.resolveActiveRoster({ workspace: defaultWorkspacePath });
-    const rulesTable = await resolveRules(config);
 
     if (Array.isArray(args.tasks)) {
       if (args.tasks.length < 1 || args.tasks.length > MAX_TASKS_PER_BATCH) {
@@ -503,7 +438,6 @@ export function createRouterService({
           config,
           agentCatalog,
           roster,
-          rulesTable,
           defaultWorkspacePath,
         });
         if (!item.ok) return item;
@@ -576,7 +510,6 @@ export function createRouterService({
       config,
       agentCatalog,
       roster,
-      rulesTable,
       defaultWorkspacePath,
     });
     if (single.ok) {
@@ -626,15 +559,17 @@ export function createRouterService({
       };
     }
 
-    // Explicit > the track's `new-child` isolation > the `defaultDispatchMode` setting for writers; read-only
-    // members stay put. A track's isolation survives the setting's default 'launch', while a `worktree`
+    // Explicit > the track's `new-child` isolation > `defaultWorkspaceIsolation` for writers; read-only
+    // members stay put. A track's isolation survives the default 'current', while a `new-child`
     // setting still applies to writers whose track does not isolate.
-    const configuredDefaultMode = typeof hostBridge.getDefaultDispatchMode === 'function'
-      ? normalizeWorktreeMode(hostBridge.getDefaultDispatchMode())
-      : null;
+    const configuredDefaultMode = typeof hostBridge.getDefaultWorkspaceIsolation === 'function'
+      ? normalizeWorktreeMode(hostBridge.getDefaultWorkspaceIsolation())
+      : (typeof hostBridge.getDefaultDispatchMode === 'function'
+          ? normalizeWorktreeMode(hostBridge.getDefaultDispatchMode())
+          : null);
     const trackIsolates = resolved.enableWriteTools
       && normalizeWorktreeMode(resolved.route?.worktreeMode) === 'new-child';
-    const worktreeMode = normalizeWorktreeMode(args.worktreeMode || args.dispatchMode)
+    const worktreeMode = normalizeWorktreeMode(args.workspaceIsolation || args.worktreeMode || args.dispatchMode)
       || (trackIsolates ? 'new-child' : null)
       || (resolved.enableWriteTools ? configuredDefaultMode : null)
       || 'current';
@@ -1025,20 +960,6 @@ export function createRouterService({
       return res;
     }
 
-    if (action === 'automation_template') {
-      const focused = typeof hostBridge.getFocusedWorkspace === 'function'
-        ? await hostBridge.getFocusedWorkspace().catch(() => null)
-        : null;
-      return buildWeeklyAutomationTemplate({
-        name: args.name,
-        agent: args.agent || 'claude',
-        schedule: args.schedule || args.cron || '0 9 * * 1',
-        timezone: args.timezone,
-        projectId: args.projectId || focused?.projectId || null,
-        workspaceId: args.workspaceId || focused?.workspaceId || null,
-      });
-    }
-
     return { ok: false, error: `Unsupported skillopt action: ${action}` };
   }
 
@@ -1116,11 +1037,7 @@ export function createRouterService({
       : null;
     const workspacePath = args.workspace || focused?.path || '';
     const roster = await registry.resolveActiveRoster({ workspace: workspacePath });
-    const mode = await getSessionMode(dataDir, {
-      workspace: workspacePath,
-      hostId: typeof focused?.hostId === 'string' ? focused.hostId : '',
-    });
-    const sessionStore = await readSessionStore(dataDir);
+    const migrationState = await readMigrationState(dataDir).catch(() => null);
     const events = await readTarEvents(dataDir, { limit: 40 }).catch(() => []);
     const stats = summarizeTarStats(events);
     const liveAgents = typeof hostBridge.listAgents === 'function'
@@ -1141,13 +1058,19 @@ export function createRouterService({
       };
     });
 
+    const effectiveIsolation = (typeof hostBridge.getDefaultWorkspaceIsolation === 'function'
+      ? normalizeWorktreeMode(hostBridge.getDefaultWorkspaceIsolation())
+      : null)
+      || config.defaultWorkspaceIsolation
+      || 'current';
+
     return {
       ok: true,
       pluginVersion,
       dataDir,
       focusedWorkspace: focused,
-      mode,
-      globalDefaultEnabled: Boolean(sessionStore.defaultEnabled),
+      defaultWorkspaceIsolation: effectiveIsolation,
+      migrationState,
       catalogSummary: {
         totalMembers: roster.agents.size,
         divisions: listDivisions(roster).divisions,
@@ -1172,8 +1095,6 @@ export function createRouterService({
 
   async function executeTool(toolName, args = {}) {
     switch (toolName) {
-      case 'tar_session_mode':
-        return sessionMode(args);
       case 'tar_catalog_search':
         return catalogSearch(args);
       case 'tar_resolve_member':
@@ -1201,7 +1122,6 @@ export function createRouterService({
     registry,
     getAgentCatalog,
     loadEffectiveConfig,
-    sessionMode,
     catalogSearch,
     resolveMember,
     dispatchMember,

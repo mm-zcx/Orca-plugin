@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import fsSync, { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -11,7 +11,8 @@ export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze(['2025-06-18', '2025-03
 export const DEFAULT_ENDPOINT_DIR = path.join(os.homedir(), '.orca', 'team-agent-router');
 export const IPC_DISCOVERY_SCHEMA_VERSION = 1;
 const DISCOVERY_FILE_NAME = 'worker-ipc.json';
-const SERVER_INFO = { name: 'team-agent-router', version: '0.3.0' };
+const DATA_DIR_POINTER_FILE = 'data-dir.json';
+const SERVER_INFO = { name: 'team-agent-router', version: '0.4.0' };
 
 export class WorkerUnavailableError extends Error {
   constructor(code, message) {
@@ -22,7 +23,6 @@ export class WorkerUnavailableError extends Error {
 }
 
 const NON_IDEMPOTENT_WRITES = new Set([
-  'tar_session_mode',
   'tar_dispatch',
   'tar_prompt_manage',
   'tar_config',
@@ -31,20 +31,6 @@ const NON_IDEMPOTENT_WRITES = new Set([
 ]);
 
 export const TOOL_DEFINITIONS = [
-  {
-    name: 'tar_session_mode',
-    description: '开关或查询当前工作区/全局的 Team Agent Router 团队模式状态。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', enum: ['on', 'off', 'status'] },
-        scope: { type: 'string', enum: ['conversation', 'workspace', 'global'] },
-        conversationId: { type: 'string' },
-        workspace: { type: 'string' },
-      },
-      required: ['action'],
-    },
-  },
   {
     name: 'tar_catalog_search',
     description: '中文/英文倒排检索活跃团队成员名录（内置 7 角色兜底 + 用户导入包），返回每个成员推荐的 (agent, model, effort, worktreeMode) 四元组。',
@@ -177,13 +163,13 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'tar_skillopt',
-    description: 'SkillLens $0 增量诊断与 SkillOpt 暂存区管理（harvest / list_proposals / get_proposal / stage_proposal / reject_proposal / automation_template）。仅限暂存，绝不落盘。',
+    description: 'SkillLens $0 增量诊断与 SkillOpt 暂存区管理（harvest / list_proposals / get_proposal / stage_proposal / reject_proposal）。仅限暂存，绝不落盘。',
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['harvest', 'list_proposals', 'get_proposal', 'stage_proposal', 'reject_proposal', 'automation_template'],
+          enum: ['harvest', 'list_proposals', 'get_proposal', 'stage_proposal', 'reject_proposal'],
         },
         windowDays: { type: 'integer', minimum: 1, maximum: 30 },
         minTriggers: { type: 'integer', minimum: 1 },
@@ -235,7 +221,20 @@ export function resolveEndpointDir() {
       return path.resolve(raw.trim());
     }
   }
-  return DEFAULT_ENDPOINT_DIR;
+  const realHome = typeof process.env.ORCA_TAR_REAL_HOME === 'string' && process.env.ORCA_TAR_REAL_HOME.trim()
+    ? path.resolve(process.env.ORCA_TAR_REAL_HOME.trim())
+    : os.homedir();
+  const baseDir = path.join(realHome, '.orca', 'team-agent-router');
+  try {
+    const raw = fsSync.readFileSync(path.join(baseDir, DATA_DIR_POINTER_FILE), 'utf8').replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.dataDir === 'string' && parsed.dataDir.trim()) {
+      return path.resolve(parsed.dataDir.trim());
+    }
+  } catch {
+    // Missing or invalid pointer falls back to default dir
+  }
+  return baseDir;
 }
 
 function isPidAlive(pid) {
@@ -289,12 +288,11 @@ export async function readDiscovery(endpointDir = resolveEndpointDir()) {
 
 function isWriteCall(tool, args = {}) {
   if (!NON_IDEMPOTENT_WRITES.has(tool)) return false;
-  if (tool === 'tar_session_mode' && args.action === 'status') return false;
   if (tool === 'tar_config' && (args.action === 'get' || args.action === 'discover')) return false;
   if (tool === 'tar_prompt_manage' && (args.action === 'list' || args.action === 'read_persona' || args.action === 'preview')) {
     return false;
   }
-  if (tool === 'tar_skillopt' && (args.action === 'list_proposals' || args.action === 'get_proposal' || args.action === 'automation_template')) {
+  if (tool === 'tar_skillopt' && (args.action === 'list_proposals' || args.action === 'get_proposal')) {
     return false;
   }
   if (tool === 'tar_skillopt_apply' && args.action === 'check_drift') {
