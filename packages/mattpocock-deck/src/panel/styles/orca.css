@@ -25,7 +25,7 @@
   --border: var(--orca-border, #e2e6ec);
   --card-border: var(--orca-border, #e2e6ec);
   --input: var(--orca-input, #cfd6e0);
-  --ring: var(--orca-ring, #4f46e5);
+  --ring: var(--orca-ring, #a1a1a1);
 
   --font-family: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --font-sans: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
@@ -52,7 +52,7 @@
   --border: var(--orca-border, #2a2d35);
   --card-border: var(--orca-border, #3a3f4a);
   --input: var(--orca-input, #3a3f4a);
-  --ring: var(--orca-ring, #818cf8);
+  --ring: var(--orca-ring, #737373);
 
   --font-family: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
   --font-sans: var(--orca-font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
@@ -67,8 +67,9 @@
   --ms-primary: var(--orca-primary, #2563eb);
   --ms-primary-hover: color-mix(in oklab, var(--orca-primary, #2563eb) 88%, var(--orca-foreground, #1f2328));
   --ms-primary-fg: var(--orca-primary-foreground, #ffffff);
-  /* Spec §7.6: WCAG 2.1 SC 1.4.11 >= 3.0:1 control border (3.47:1 light / 3.73:1 dark) */
-  --ms-control-border: color-mix(in srgb, var(--orca-border, #d0d7de) 30%, var(--orca-muted-foreground, #59636e));
+  /* UI-fit W-01 (#48): the control border is the host's own border (--orca-border, #e5e5e5 / #ffffff12), replacing
+     the #22 WCAG 3:1 mix. Input rules move to var(--input) in slice 2. */
+  --ms-control-border: var(--orca-border, #e5e5e5);
   --ms-popover: var(--popover, var(--ms-card));
   --ms-popover-fg: var(--popover-foreground, var(--ms-card-fg));
 
@@ -78,16 +79,20 @@
   --ms-danger-border: var(--orca-destructive, #dc2626);
   --ms-danger-fg: color-mix(in oklab, var(--orca-destructive, #dc2626) 78%, var(--orca-foreground, #1f2328));
   --ms-danger-bg: color-mix(in oklab, var(--orca-destructive, #dc2626) 10%, var(--orca-background, #ffffff));
+  /* Text on a solid danger surface (.ms-btn.is-danger, Callout danger): the host's destructive-foreground (#450a0a / #fff). */
+  --ms-on-destructive: var(--orca-destructive-foreground, #fff);
 }
 
 :root:not([data-theme="dark"]) {
   --ms-link-fg: #0969da;
-  --ms-control-border: color-mix(in srgb, var(--orca-border, #d0d7de) 30%, var(--orca-muted-foreground, #59636e));
+  --ms-control-border: var(--orca-border, #e5e5e5);
 }
 
 :root[data-theme="dark"] {
-  --ms-link-fg: #79c0ff;
-  --ms-control-border: color-mix(in srgb, var(--orca-border, #30363d) 30%, var(--orca-muted-foreground, #8b949e));
+  --ms-link-fg: #4493f8;
+  --ms-control-border: var(--orca-border, #ffffff12);
+  /* UI-fit W-06 (#48): the dark panel sits on the host card surface (--orca-card, #171717) instead of the app canvas (#0a0a0a). */
+  --ms-bg: var(--orca-card);
 }
 
 /* ── 2. Zero nested scrolling: `.ms-main` is the only vertical scroller ───────────────────── */
@@ -1142,7 +1147,7 @@
   border: 1px solid var(--ms-spec-border);
   background: var(--ms-spec-bg);
   color: var(--ms-spec-fg);
-  font-size: 10px;
+  font-size: var(--ms-text-xs);
   font-weight: 600;
   line-height: 1;
 }
@@ -1547,7 +1552,7 @@
 .ms-onb-sm {
   height: 24px;
   padding: 0 7px;
-  font-size: 11.5px;
+  font-size: var(--ms-text-control);
 }
 
 .ms-onboarding .ms-btn:not(.is-primary):not(.is-ghost) {

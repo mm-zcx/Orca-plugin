@@ -68,6 +68,8 @@
 3. **卡片里的次要文字**：保留 12 px，不跟宿主列表的 13–14 px，理由同上。审查里建议改成 13 px 的几处（P-03、P-16、P-48、P-55）一律落到 12（次要）或 14（标题）。
 4. **底部胶囊去掉后计数不挂页签**（粗样 #46 定）：宿主状态栏本来就有同样四个数（可接 / 故障 / 诊断、环境 p/t），挂到页签是第三次重复，且 380 px 下「配置」页签会被挤出可视区。页签不加任何新计数；WorkRoute 页签原有的「需处理」计数保留，是全界面唯一一处（16 px 中性小徽章）。
 
+5. **控件边框不守 3:1 对比度**（切片 1 实施时定，2026-12-19）：控件边框按宿主取 `--orca-border` / `--orca-input`（明主题 `#e5e5e5`，对白底约 1.26:1）。这与 v0.2「#22 窄栏与无障碍闭合」里定的 WCAG 1.4.11 边框 ≥ 3:1 相反：那条要求是把边框调深到 `#8e8e8e` 的来源，也是面板看起来比宿主重的原因。以贴合为准——边框跟宿主走，焦点可见性由 3 px 焦点环（W-08）保证，文字对比度 ≥ 4.5:1 的要求不变。随之改写两处门禁（`packages/mattpocock-deck/tests/browser-harness.mjs`，归切片 2，见 2-13d）。维护者若更看重无障碍，可以只对输入类边界（输入框、文本域、选择器、单选卡、caret）恢复 3:1，代价是这几处比宿主显得重。
+
 ### 2.5 不变红线（全切片强制遵守）
 
 1. 精确 8 项能力、1 个只观测 Hook、11 个 MCP 工具面与 v0.3.0 冻结契约逐字节一致；`plugins/mattpocock-deck/orca-plugin.json` 的 `capabilities`、`statusBarItems` 声明与 `settings` 不改。
@@ -130,7 +132,8 @@
 
 ### 3.6 改完后不再被引用的令牌（只列清单，本波不删）
 
-- 现在就没有任何文件引用的 8 个（`grep -rhoE 'var\(--ms-…'` 对 `panel/` 全量）：`--ms-blocked`（`tokens.css:84`）、`--ms-blocked-accent`（`:117`）、`--ms-error`（`orca.css:76`）、`--ms-info`（`tokens.css:83`）、`--ms-interactive-active`（`:44`）、`--ms-placeholder`（`:31`）、`--ms-radius-lg`（`:63`，W-03 后开始被引用）、`--ms-shadow-sm`（`:74`，W-15 后开始被引用）。
+- 现在就没有任何文件引用的 8 个（`grep -rhoE 'var\(--ms-…'` 对 `panel/` 全量；2026-12-19 切片 1 #48 改完后复核，行号按改后的 `tokens.css` 计）：`--ms-blocked`（`tokens.css:97`）、`--ms-blocked-accent`（`:130`）、`--ms-error`（`orca.css:77`）、`--ms-info`（`tokens.css:96`）、`--ms-interactive-active`（`:44`）、`--ms-placeholder`（`:31`）、`--ms-radius-lg`（`:64`；切片 1 只改值，页签行、分段容器的规则在切片 2 换用后才开始被引用）、`--ms-shadow-sm`（`:79`，W-15 后开始被引用）。
+- 切片 1（#48）新增、等切片 2、3 的规则换用后才被引用的 8 个：`--ms-radius-xl`（卡片，W-15）、`--ms-motion`（写死时长处，W-12 起）、`--ms-control-h-sm` / `--ms-control-h` / `--ms-control-h-lg`（按钮、输入、菜单项，W-12、W-13、W-17）、`--ms-shadow-floating`（菜单、浮层，W-17）、`--ms-shadow-notice`（toast，W-16）、`--ms-on-destructive`（`.is-danger` 与 Callout danger，W-12、W-16）。
 - 预计本波后不再被引用、由切片 4 用同一脚本确认：`--ms-spec-bg`、`--ms-spec-border`、`--ms-info-bg`、`--ms-info-border`、`--ms-map-bg`、`--ms-map-border`、`--ms-blocked-bg`、`--ms-blocked-border`、`--ms-warning-bg`、`--ms-danger-bg`、`--ms-primary-hover`（`orca.css:68`，W-12 后 hover 走 opacity）。
 
 ## 4. 外壳与通用控件改法（切片 2：W-09…W-19、W-26、W-28）
@@ -180,6 +183,7 @@
 | 2-13a | S-14 | `base.css:77–90`（`.ms-path-input`）；`orca.css:315–328`（`.orca-input`）、`:2039`（`.ms-quick-skill-input`） | 高 32、圆角 8、`padding: 0 12px`、边 `var(--input)`、`box-shadow: var(--ms-shadow-xs)`、透明底、字 `--ms-text-control`（页面文件里的搜索框由切片 3 套同一规则：P-16、P-17、P-45、P-68） | `list--content--w380--light`；`host--left-sidebar--light`；`quick-skill-float--content--w380--light` | 实测 32 / 8 / `#e5e5e5`、`#ffffff26` / 阴影 xs |
 | 2-13b | S-16 | `base.css:527–538`（`.ms-textarea`）；`orca.css:422–436`（`.orca-highlight-input`）、`:1956`（`.ms-demand-textarea`）、`:2221`（`.ms-orch-textarea`） | 圆角 8、边 `var(--input)`、`padding: 8px 12px`、字 `--ms-text-control`；代码内容保持等宽 | `confirm-dispatch--content--w380--light` | 实测圆角 8、边 `#e5e5e5` |
 | 2-13c | S-17 | `base.css:179–216`（`.ms-segmented-group`、`.ms-seg-btn`、`.is-active`） | 组 `padding: 3px`、圆角 `--ms-radius-lg` 10、去边框、底 `var(--orca-muted)`；段圆角 8、`padding: 4px 8px`、`--ms-text-control`/500、透明边；激活底 `var(--orca-background)` + 1px `var(--orca-border)`、去阴影、字重 500 | `list--content--w380--light` | 实测组 28、激活段 1 px `#e5e5e5`、`box-shadow: none` |
+| 2-13d | 例外 5（S-01 余波） | `packages/mattpocock-deck/tests/browser-harness.mjs:3406`（门禁 `control-border-contrast`）、`:3420`（门禁 `dark-link-fg`） | 两条 #22 门禁随规格改写：`control-border-contrast` 不再要求 ≥ 3:1，改为断言被审控件的边框色等于 `--orca-border` / `--orca-input` 的计算值；`dark-link-fg` 的链接色字面量由 `#79c0ff` 改为 `#4493f8`，明主题 `#0969da` 与「文字对比度 ≥ 4.5:1」的断言保留 | —（门禁，无截图） | `npm run test:deck` 的这两条门禁按本行通过；文字对比度门禁不变 |
 
 ### W-14 chip 与徽标
 
@@ -445,7 +449,7 @@
 | 切片 | 内容 | 独占文件 | 依赖 | 实施票 |
 | --- | --- | --- | --- | --- |
 | 1 令牌层 | W-01…W-08：第 3.1–3.5 节的令牌改值；`orca.css` 里三处写死字号 | `styles/tokens.css`、`styles/orca.css`（只动 `:1–95` 别名块与 `:733`、`:1145`、`.ms-onb-sm` 的字号） | 无 | #48 |
-| 2 外壳与通用控件 | W-09…W-19、W-26a、W-28；第 4 节全部行，含标「代改」的 2-11c、2-14a、2-15a、2-15c | `styles/base.css`、`styles/orca.css`、`styles/narrow-pane.css`、`styles/pixel-cards.css`、`panel/shell/AppShell.tsx`、`shell-parts.tsx`、`ToastBar.tsx`、`OnboardingCard.tsx`、`QuickSkillFloat.tsx`、`panel/shared/SplitDispatchButton.tsx`、`CardMoreMenu.tsx`、新 `shared/Callout.tsx`、新 `shared/icons.tsx`、`plugins/mattpocock-deck/src/status-bar.ts`、`notifications.ts`、外壳测试（`tests/v03-panel-ui.test.mts` 等引用 `sidebar-status` 的用例） | 切片 1 | #49 |
+| 2 外壳与通用控件 | W-09…W-19、W-26a、W-28；第 4 节全部行，含标「代改」的 2-11c、2-14a、2-15a、2-15c | `styles/base.css`、`styles/orca.css`、`styles/narrow-pane.css`、`styles/pixel-cards.css`、`panel/shell/AppShell.tsx`、`shell-parts.tsx`、`ToastBar.tsx`、`OnboardingCard.tsx`、`QuickSkillFloat.tsx`、`panel/shared/SplitDispatchButton.tsx`、`CardMoreMenu.tsx`、新 `shared/Callout.tsx`、新 `shared/icons.tsx`、`plugins/mattpocock-deck/src/status-bar.ts`、`notifications.ts`、`tests/browser-harness.mjs`（只改 2-13d 的两处门禁）、外壳测试（`tests/v03-panel-ui.test.mts` 等引用 `sidebar-status` 的用例） | 切片 1 | #49 |
 | 3 六个功能页 | W-20…W-25、W-26b、W-27：第 5 节全部行；C1（粗样 #46 已确认） | `styles/board.css`、`map-v2.css`、`skills.css`、`checks-settings.css`、`panel/features/**`（全部 `.tsx` / `.ts`）、`panel/shell/i18n.ts`（新增文案键）、`BoardFilters` 测试 | 切片 1；W-26b 依赖 2-26a 先合 | #50 |
 | 4 同屏验收 | 第 8 节全部；更新推迟清单（第 2.3 节）与不再引用令牌清单（第 3.6 节）；补拍格进台架 | `docs/research/ui-fit/harness/*`（`triptych.py` 新、`baseline-shots.mjs` 加 `--lang` 与 `prefs-popover` 格）、`docs/research/ui-fit/triptychs/`、本规格的验收表 | 切片 2、3 | #51 |
 

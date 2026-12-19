@@ -39,8 +39,8 @@
   --ms-primary-hover: #1d4ed8;
   --ms-primary-fg: #ffffff;
   --ms-error: var(--error, #dc2626);
-  --ms-ring: var(--ring, var(--color-ring-primary, #4f46e5));
-  --ms-interactive-hover: rgba(15, 23, 42, 0.06);
+  --ms-ring: var(--ring, var(--color-ring-primary, #a1a1a1));
+  --ms-interactive-hover: var(--orca-accent);
   --ms-interactive-active: rgba(37, 99, 235, 0.12);
 
   /* ── 字体栈（退役旧像素字体变量，数字统一等宽 tabular-nums） ──────────── */
@@ -58,27 +58,40 @@
   --ms-space-16: 16px;
 
   --ms-radius-xs: 4px;
-  --ms-radius-sm: 6px;
-  --ms-radius-md: 8px;
-  --ms-radius-lg: 12px;
+  /* Radius follows the host base --orca-radius (10 px): controls sm/md 8, tab row and segmented group lg 10, cards xl 14. */
+  --ms-radius-sm: calc(var(--orca-radius, 10px) - 2px);
+  --ms-radius-md: calc(var(--orca-radius, 10px) - 2px);
+  --ms-radius-lg: var(--orca-radius, 10px);
+  --ms-radius-xl: calc(var(--orca-radius, 10px) + 4px);
   --ms-radius-pill: 999px;
 
-  --ms-text-xs: 11px;
+  --ms-text-xs: 12px;
   --ms-text-sm: 12px;
-  --ms-text-base: 13px;
+  --ms-text-base: 14px;
   --ms-text-md: 14px;
   --ms-text-lg: 16px;
+  /* Control text (buttons, inputs, tabs, segmented): 12 px, 14 px from a 600 px wide sidebar (media query under #root). */
+  --ms-text-control: 12px;
 
   --ms-shadow-none: none;
-  --ms-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --ms-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.08);
+  /* xs / sm / floating / notice are the host's measured shadows and are the same in both themes; md stays the sheet's own. */
+  --ms-shadow-xs: 0 1px 2px #0000000d;
+  --ms-shadow-sm: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a;
   --ms-shadow-md: 0 6px 18px rgba(15, 23, 42, 0.14);
+  --ms-shadow-floating: 0 10px 24px #0000002e;
+  --ms-shadow-notice: 0 16px 40px -8px #00000047, 0 3px 8px #0000001f;
+  /* Motion and control heights follow the host: 150 ms default transition; toolbar 28, default 32,
+     Confirm Dispatch 36 (exception 2 of the UI-fit spec). Same value in both themes. */
+  --ms-motion: 150ms cubic-bezier(.4, 0, .2, 1);
+  --ms-control-h-sm: 28px;
+  --ms-control-h: 32px;
+  --ms-control-h-lg: 36px;
 
   /* ── 词典与语义基准常量 ──────────────────────────────────────────────── */
   --ms-map-purple: #c084fc;
   --ms-spec-blue: #1D4ED8;
   --ms-success: #16a34a;
-  --ms-warning: #d97706;
+  --ms-warning: #ca8a04;
   --ms-danger: var(--error, #dc2626);
   --ms-info: #0284c7;
   --ms-blocked: #ea580c;
@@ -99,7 +112,7 @@
   --ms-success-bg: #f0fdf4;
   --ms-success-border: #15803d;
 
-  --ms-warning-accent: #d97706;
+  --ms-warning-accent: #ca8a04;
   --ms-warning-fg: #b45309;
   --ms-warning-bg: #fffbeb;
   --ms-warning-border: #b45309;
@@ -145,20 +158,28 @@
   --ms-primary-hover: #1d4ed8;
   --ms-primary-fg: #ffffff;
   --ms-error: var(--error, #f87171);
-  --ms-ring: var(--ring, var(--color-ring-primary, #818cf8));
-  --ms-interactive-hover: rgba(255, 255, 255, 0.08);
+  --ms-ring: var(--ring, var(--color-ring-primary, #737373));
+  --ms-interactive-hover: var(--orca-accent);
   --ms-interactive-active: rgba(59, 130, 246, 0.18);
 
   --ms-shadow-none: none;
-  --ms-shadow-xs: none;
-  --ms-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --ms-shadow-xs: 0 1px 2px #0000000d;
+  --ms-shadow-sm: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a;
   --ms-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --ms-shadow-floating: 0 10px 24px #0000002e;
+  --ms-shadow-notice: 0 16px 40px -8px #00000047, 0 3px 8px #0000001f;
+  /* Motion and control heights follow the host: 150 ms default transition; toolbar 28, default 32,
+     Confirm Dispatch 36 (exception 2 of the UI-fit spec). Same value in both themes. */
+  --ms-motion: 150ms cubic-bezier(.4, 0, .2, 1);
+  --ms-control-h-sm: 28px;
+  --ms-control-h: 32px;
+  --ms-control-h-lg: 36px;
 
   /* ── 词典与语义基准常量 ──────────────────────────────────────────────── */
   --ms-map-purple: #c084fc;
   --ms-spec-blue: #1D4ED8;
   --ms-success: #4ade80;
-  --ms-warning: #f59e0b;
+  --ms-warning: #eab308;
   --ms-danger: var(--error, #f87171);
   --ms-info: #38bdf8;
   --ms-blocked: #fb923c;
@@ -179,7 +200,7 @@
   --ms-success-bg: rgba(74, 222, 128, 0.12);
   --ms-success-border: #22c55e;
 
-  --ms-warning-accent: #f59e0b;
+  --ms-warning-accent: #eab308;
   --ms-warning-fg: #fbbf24;
   --ms-warning-bg: rgba(245, 158, 11, 0.14);
   --ms-warning-border: #d97706;
@@ -207,6 +228,14 @@
   font-family: var(--ms-font-sans);
   font-size: var(--ms-text-base);
   line-height: 1.45;
+}
+
+/* Control text steps up to 14 px from a 600 px wide sidebar. The panel viewport is the sidebar width, and the
+   container root (.ms-shell-root.ms-shell) cannot query its own container, so this is a media query (spec 3.2). */
+@media (min-width: 600px) {
+  #root {
+    --ms-text-control: 14px;
+  }
 }
 
 #root .ms-pixel-font,
