@@ -27,6 +27,7 @@ const ORCA_INCREMENT_RPCS = [
   'deck.worktree.open',
   'deck.skills.targets',
   'deck.skills.install',
+  'deck.skills.agentReadiness',
   'deck.onboarding.state',
   'deck.onboarding.dismiss',
   'deck.workroute.snapshot',
@@ -36,6 +37,7 @@ const ORCA_INCREMENT_RPCS = [
   'deck.workroute.release',
   'deck.workroute.resume',
   'deck.agents.catalog',
+  'deck.agents.setDefault',
   'deck.chat.send',
   'deck.orchestration.launch',
   'deck.orchestration.snapshot',
@@ -185,6 +187,10 @@ import type {
 import type {
   AgentCatalogData,
   AgentCatalogRequest,
+  AgentSetDefaultRequest,
+  AgentSetDefaultResult,
+  AgentSkillReadinessData,
+  AgentSkillReadinessRequest,
   ChatSendRequest,
   ChatSendResult,
   DeckBootstrapData,
@@ -301,6 +307,7 @@ declare module 'orca' {
     'deck.worktree.open':               { input: MaybeChunkedInput<WorktreeOpenRequest>;             output: WorktreeOpenResult }
     'deck.skills.targets':              { input: { cwd?: string };                                   output: SkillsTargetsData }
     'deck.skills.install':              { input: SkillsInstallRequest;                               output: SkillsInstallResult }
+    'deck.skills.agentReadiness':       { input: AgentSkillReadinessRequest | undefined;             output: AgentSkillReadinessData }
     'deck.onboarding.state':            { input: MaybeChunkedInput<OnboardingStateRequest> | undefined; output: MaybeChunkedOutput<OnboardingStateData> }
     'deck.onboarding.dismiss':          { input: MaybeChunkedInput<OnboardingDismissRequest>;        output: OnboardingDismissResult }
     'deck.workroute.snapshot':          { input: WorkRouteSnapshotRequest | undefined;               output: MaybeChunkedOutput<WorkRouteSnapshotData> }
@@ -310,6 +317,7 @@ declare module 'orca' {
     'deck.workroute.release':           { input: WorkRouteReleaseRequest;                            output: WorkRouteReleaseResult }
     'deck.workroute.resume':            { input: WorkRouteResumeRequest;                             output: WorkRouteResumeResult }
     'deck.agents.catalog':              { input: AgentCatalogRequest | undefined;                    output: AgentCatalogData }
+    'deck.agents.setDefault':           { input: AgentSetDefaultRequest;                             output: AgentSetDefaultResult }
     'deck.chat.send':                   { input: MaybeChunkedInput<ChatSendRequest>;                 output: ChatSendResult }
     'deck.orchestration.launch':        { input: MaybeChunkedInput<OrchestrationLaunchRequest>;      output: OrchestrationLaunchResult }
     'deck.orchestration.snapshot':      { input: OrchestrationSnapshotRequest | undefined;           output: MaybeChunkedOutput<OrchestrationSnapshotData> }

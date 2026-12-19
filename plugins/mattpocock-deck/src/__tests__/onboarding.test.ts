@@ -360,6 +360,49 @@ describe('v0.2 §5 Onboarding Card worker evaluation & dismiss persistence', () 
     assert.equal(prefs[key1!], undefined, 'auto-graduation MUST clear dismiss record');
   });
 
+  test('AS-07: Stage 1 evaluates against effective Agent readable skills (claude vs antigravity vs dsh)', async () => {
+    const allNames = await listBundledSkillNames(PLUGIN_ROOT, 'en');
+    // Install ONLY to legacy ~/.claude/skills
+    await installSkills(
+      { skills: allNames, targetId: 'global-claude', lang: 'en' },
+      { realHomeDir: realHome, pluginRoot: PLUGIN_ROOT, pluginVersion: '0.3.0' },
+    );
+
+    // Effective agent = claude -> Stage 1 passes
+    const claudeHarness = createOnboardingHarness({ cwd: wsDir, realHomeDir: realHome });
+    const claudeState = await evaluateOnboardingState(
+      { ...claudeHarness.deps, resolveEffectiveAgent: async () => 'claude' },
+      { cwd: wsDir },
+    );
+    assert.equal(claudeState.stages[0].status, 'passed');
+    assert.equal(claudeState.skills.effectiveAgent, 'claude');
+
+    // Switch effective agent = antigravity -> Stage 1 fails because ~/.gemini/config/skills has 0 symlinks
+    const agyStateBefore = await evaluateOnboardingState(
+      { ...claudeHarness.deps, resolveEffectiveAgent: async () => 'antigravity' },
+      { cwd: wsDir },
+    );
+    assert.equal(agyStateBefore.stages[0].status, 'pending');
+    assert.equal(agyStateBefore.skills.missingCount, 27);
+    assert.equal(agyStateBefore.skills.effectiveAgent, 'antigravity');
+
+    // Sync via global-shared for claude + antigravity -> BOTH claude, antigravity, and dsh pass Stage 1!
+    const syncRes = await installSkills(
+      { skills: allNames, targetId: 'global-shared', lang: 'en' },
+      { realHomeDir: realHome, pluginRoot: PLUGIN_ROOT, pluginVersion: '0.3.0', installedAgents: ['claude', 'antigravity', 'dsh'] },
+    );
+    assert.equal(syncRes.ok, true);
+
+    for (const agent of ['claude', 'antigravity', 'dsh'] as const) {
+      const st = await evaluateOnboardingState(
+        { ...claudeHarness.deps, resolveEffectiveAgent: async () => agent },
+        { cwd: wsDir },
+      );
+      assert.equal(st.stages[0].status, 'passed', `Stage 1 should pass for ${agent} after global-shared sync`);
+      assert.equal(st.skills.readyCount, 27);
+    }
+  });
+
   test('Legacy probe path cleanup (S5 DoD): .gemini/config/plugins count === 0 in built bundles', () => {
     const bundleFiles = [
       path.join(PLUGIN_ROOT, 'bundle', 'core.mjs'),

@@ -4,12 +4,19 @@ import crypto from 'node:crypto';
 import type { Stats } from 'node:fs';
 import type { SkillListEntry } from './deck-contract.d.ts';
 import type {
+  AgentEffectiveSource,
+  AgentSkillReadinessData,
+  AgentSyncReportItem,
+  AgentSyncStrategy,
+  AgentSyncSummary,
   InstalledSkillLocation,
   ManagedSkillEntry,
+  ManagedSkillProjectionEntry,
   ManagedSkillsManifest,
   SkillInstallStatus,
   SkillLang,
   SkillProbeSource,
+  SkillProjectionMode,
   SkillTargetId,
   SkillsInstallRequest,
   SkillsInstallResult,
@@ -23,18 +30,53 @@ export const MAX_SKILLS_PER_REQUEST = 64;
 /** Managed manifest written inside every target directory (spec §5.4). */
 export const MANAGED_MANIFEST_FILE = '.matt-deck-skills.json';
 export const MANAGED_MANIFEST_SCHEMA_VERSION = 1;
+/** Plugin-owned migration backup root under `<realHome>/.agents/` (AS-04; never touches Orca's `.orca-skill-*`). */
+export const MATT_DECK_BACKUPS_DIR = '.matt-deck-backups';
 /** At most this many differing relative paths travel with a `conflict` row (spec §5.5). */
 export const MAX_DIFF_FILES = 5;
 /** Bundled skill trees per language, relative to the plugin root. */
 export const SKILL_LANG_DIRS: Readonly<Record<SkillLang, string>> = { en: 'skills', zh: 'skills-zh' };
 
+/** Orca built-in reserved skill names that this plugin must never write or overwrite (AS-05). */
+export const ORCA_RESERVED_SKILL_NAMES: ReadonlySet<string> = new Set([
+  'jira-tickets',
+  'linear-tickets',
+  'orca-cli',
+  'orca-computer-use',
+  'orca-emulator',
+  'orca-emulator-android',
+  'orca-jira',
+  'orca-linear',
+  'orca-per-workspace-env',
+  'orca-plugin-authoring',
+  'orchestration',
+]);
+
+export const HERMES_CONFIG_HINT = '~/.hermes/config.yaml';
+export const HERMES_CONFIG_SNIPPET = 'skills:\n  external_dirs:\n    - ~/.agents/skills';
+
 const SKILL_FILE = 'SKILL.md';
 const SKILL_LANGS: readonly SkillLang[] = ['en', 'zh'];
-const SKILL_TARGETS: ReadonlyArray<{ id: SkillTargetId; scope: 'global' | 'workspace'; label: string; segments: string[] }> = [
+
+interface SkillTargetDescriptor {
+  id: SkillTargetId;
+  scope: 'global' | 'workspace';
+  label: string;
+  segments: string[];
+}
+
+const PUBLIC_SKILL_TARGETS: ReadonlyArray<SkillTargetDescriptor> = [
+  { id: 'global-shared', scope: 'global', label: 'Shared root + sync installed agents', segments: ['.agents', 'skills'] },
+  { id: 'workspace-agents', scope: 'workspace', label: 'Agents (workspace)', segments: ['.agents', 'skills'] },
+  { id: 'workspace-claude', scope: 'workspace', label: 'Claude (workspace)', segments: ['.claude', 'skills'] },
+];
+
+const ALL_SKILL_TARGETS: ReadonlyArray<SkillTargetDescriptor> = [
+  { id: 'global-shared', scope: 'global', label: 'Shared root + sync installed agents', segments: ['.agents', 'skills'] },
   { id: 'global-claude', scope: 'global', label: 'Claude (global)', segments: ['.claude', 'skills'] },
   { id: 'global-agents', scope: 'global', label: 'Agents (global)', segments: ['.agents', 'skills'] },
-  { id: 'workspace-claude', scope: 'workspace', label: 'Claude (workspace)', segments: ['.claude', 'skills'] },
   { id: 'workspace-agents', scope: 'workspace', label: 'Agents (workspace)', segments: ['.agents', 'skills'] },
+  { id: 'workspace-claude', scope: 'workspace', label: 'Claude (workspace)', segments: ['.claude', 'skills'] },
 ];
 
 export class SkillInstallerError extends Error {
@@ -49,9 +91,25 @@ export class SkillInstallerError extends Error {
   }
 }
 
+export interface AgentSyncProfile {
+  /** Normalized agent ID as requested (e.g. `claude`, `claude-agent-teams`, `antigravity`, `dsh`, `hermes`). */
+  agentId: string;
+  /** Deduplication group key (`claude` & `claude-agent-teams` share `'claude'`). */
+  groupKey: string;
+  strategy: AgentSyncStrategy;
+  /** Global directory scanned by this agent (for `reads-canonical`, equals canonical `~/.agents/skills`). */
+  targetDir: string;
+  /** Workspace-local directory scanned by this agent. */
+  workspaceSegments: readonly string[];
+  globalProbeSource: SkillProbeSource;
+  configHint?: string;
+  configSnippet?: string;
+}
+
 export interface SkillLocateOptions {
   cwd?: string | null;
   realHomeDir: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface SkillInstallerOptions {
@@ -59,28 +117,52 @@ export interface SkillInstallerOptions {
   pluginRoot: string;
   /** Written into the managed manifest so a target records which plugin version last touched it. */
   pluginVersion?: string;
+  /** Optional process env override for `CLAUDE_CONFIG_DIR` / `HERMES_HOME`. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface ListSkillTargetsOptions extends SkillInstallerOptions {
   cwd?: string | null;
   skillNames?: readonly string[];
-  /** Manifest setting `defaultAgent`; decides the default target when nothing is installed yet. */
+  /** Manifest setting `defaultAgent`; used as fallback when listing legacy target sets. */
   defaultAgent?: string | null;
+  /** Installed agent IDs discovered via `orca agent installed --json`. */
+  installedAgents?: readonly string[];
 }
 
 export interface ListSkillStatusesOptions extends SkillInstallerOptions {
   cwd?: string | null;
   /** Evaluate every skill against this bundled language; omitted = each skill's own installed language. */
   lang?: SkillLang;
+  /** Optional target scope to evaluate independently (`global-shared` | `workspace-*` | legacy global ids). */
+  targetId?: SkillTargetId;
+  /** Optional agent ID whose readable skill locations should be evaluated (Onboarding Stage 1 / checks). */
+  agent?: string;
+  /** Installed agent IDs discovered via `orca agent installed --json` (used when `targetId === 'global-shared'`). */
+  installedAgents?: readonly string[];
 }
 
-/** Test seam: fail right after the live directory was moved aside, to prove the restore path. */
+/** Test seams for deterministic rollback and fallback verification. */
 export interface InstallFaultInjection {
   failAfterBackup?: boolean;
+  failAfterMigrationBackup?: boolean;
+  failMigrationWithExdev?: boolean;
+  forceCopyFallback?: boolean;
 }
 
 export interface InstallSkillsOptions extends SkillInstallerOptions {
+  /** Installed agent IDs discovered via `orca agent installed --json` (used when `targetId === 'global-shared'`). */
+  installedAgents?: readonly string[];
   faultInjection?: InstallFaultInjection;
+}
+
+export interface InspectAgentSkillReadinessOptions extends SkillInstallerOptions {
+  agent: string;
+  cwd?: string | null;
+  defaultAgent?: string;
+  workspaceOverrideAgent?: string | null;
+  effectiveAgent?: string;
+  effectiveSource?: AgentEffectiveSource;
 }
 
 export interface SkillState {
@@ -116,6 +198,7 @@ interface BundledCatalog {
 }
 
 type InstallOutcome = { copied: number } | 'skipped';
+type EntryKind = 'missing' | 'real-dir' | 'managed-symlink' | 'unmanaged-symlink' | 'non-dir';
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -127,12 +210,35 @@ function isENOENT(err: unknown): boolean {
   return (err as NodeJS.ErrnoException).code === 'ENOENT';
 }
 
+function isSymlinkUnsupportedError(err: unknown): boolean {
+  const code = (err as NodeJS.ErrnoException)?.code;
+  return code === 'EPERM' || code === 'EACCES' || code === 'ENOTSUP' || code === 'EINVAL' || code === 'EROFS';
+}
+
 function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function normalizePathForCompare(target: string): string {
+  const normalized = path.normalize(target);
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+function isInsideOrEqual(root: string, candidate: string): boolean {
+  const rel = path.relative(root, candidate);
+  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+}
+
+export function canonicalSkillRootFor(realHomeDir: string): string {
+  return path.join(path.resolve(realHomeDir), '.agents', 'skills');
+}
+
 export function isValidSkillName(name: unknown): name is string {
   return typeof name === 'string' && SKILL_NAME_PATTERN.test(name);
+}
+
+export function isOrcaReservedSkillName(name: string): boolean {
+  return ORCA_RESERVED_SKILL_NAMES.has(name);
 }
 
 export function isSkillLang(value: unknown): value is SkillLang {
@@ -140,7 +246,94 @@ export function isSkillLang(value: unknown): value is SkillLang {
 }
 
 export function isSkillTargetId(value: unknown): value is SkillTargetId {
-  return SKILL_TARGETS.some((target) => target.id === value);
+  return ALL_SKILL_TARGETS.some((target) => target.id === value);
+}
+
+/**
+ * Resolves the 4-class Agent sync matrix (AS-02):
+ *   1. `claude` / `claude-agent-teams` -> `$CLAUDE_CONFIG_DIR/skills` or `~/.claude/skills` (symlink, deduplicated)
+ *   2. `antigravity` -> `~/.gemini/config/skills` (symlink; constructed via path.join)
+ *   3. `hermes` -> `$HERMES_HOME/skills` or `~/.hermes/skills` (`manual-config`, never auto-linked)
+ *   4. `dsh`, `codex`, `gemini`, `opencode`, `droid`, etc. -> `~/.agents/skills` (`reads-canonical`, no redundant symlinks)
+ */
+export function resolveAgentSyncProfile(
+  rawAgentId: string,
+  realHomeDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): AgentSyncProfile {
+  const home = path.resolve(realHomeDir);
+  const canonicalRoot = canonicalSkillRootFor(home);
+  const agentId = (typeof rawAgentId === 'string' && rawAgentId.trim() ? rawAgentId.trim().toLowerCase() : 'claude');
+
+  if (agentId === 'claude' || agentId === 'claude-agent-teams') {
+    const customClaudeDir = typeof env.CLAUDE_CONFIG_DIR === 'string' ? env.CLAUDE_CONFIG_DIR.trim() : '';
+    const targetDir = customClaudeDir ? path.join(path.resolve(customClaudeDir), 'skills') : path.join(home, '.claude', 'skills');
+    return {
+      agentId,
+      groupKey: 'claude',
+      strategy: 'symlink',
+      targetDir,
+      workspaceSegments: ['.claude', 'skills'],
+      globalProbeSource: 'global-claude',
+    };
+  }
+
+  if (agentId === 'antigravity') {
+    return {
+      agentId,
+      groupKey: 'antigravity',
+      strategy: 'symlink',
+      targetDir: path.join(home, '.gemini', 'config', 'skills'),
+      workspaceSegments: ['.agents', 'skills'],
+      globalProbeSource: 'global-gemini',
+    };
+  }
+
+  if (agentId === 'hermes') {
+    const customHermesHome = typeof env.HERMES_HOME === 'string' ? env.HERMES_HOME.trim() : '';
+    const targetDir = customHermesHome ? path.join(path.resolve(customHermesHome), 'skills') : path.join(home, '.hermes', 'skills');
+    return {
+      agentId,
+      groupKey: 'hermes',
+      strategy: 'manual-config',
+      targetDir,
+      workspaceSegments: ['.agents', 'skills'],
+      globalProbeSource: 'global-agents',
+      configHint: HERMES_CONFIG_HINT,
+      configSnippet: HERMES_CONFIG_SNIPPET,
+    };
+  }
+
+  return {
+    agentId,
+    groupKey: agentId,
+    strategy: 'reads-canonical',
+    targetDir: canonicalRoot,
+    workspaceSegments: ['.agents', 'skills'],
+    globalProbeSource: 'global-agents',
+  };
+}
+
+/** Deduplicates installed agents by sync group (`claude` + `claude-agent-teams` -> single Claude projection). */
+export function resolveUniqueAgentProfiles(
+  installedAgents: readonly string[] | undefined,
+  realHomeDir: string,
+  env: NodeJS.ProcessEnv = process.env,
+): AgentSyncProfile[] {
+  const input = Array.isArray(installedAgents) && installedAgents.length > 0 ? installedAgents : ['claude'];
+  const seen = new Set<string>();
+  const profiles: AgentSyncProfile[] = [];
+  for (const rawId of input) {
+    if (typeof rawId !== 'string' || !rawId.trim()) continue;
+    const profile = resolveAgentSyncProfile(rawId, realHomeDir, env);
+    if (seen.has(profile.groupKey)) continue;
+    seen.add(profile.groupKey);
+    profiles.push(profile);
+  }
+  if (profiles.length === 0) {
+    profiles.push(resolveAgentSyncProfile('claude', realHomeDir, env));
+  }
+  return profiles;
 }
 
 async function statOrNull(target: string): Promise<Stats | null> {
@@ -163,6 +356,14 @@ async function lstatOrNull(target: string): Promise<Stats | null> {
 
 async function isFile(target: string): Promise<boolean> {
   return (await statOrNull(target))?.isFile() === true;
+}
+
+async function realpathOrNull(target: string): Promise<string | null> {
+  try {
+    return await fs.realpath(target);
+  } catch {
+    return null;
+  }
 }
 
 function requireHomeDir(opts: { realHomeDir?: unknown }): string {
@@ -199,6 +400,60 @@ function compareText(a: string, b: string): number {
 
 function toAbs(root: string, rel: string): string {
   return path.join(root, ...rel.split('/'));
+}
+
+/**
+ * Classifies `<dir>/<name>` against the canonical root (AS-03):
+ *   - `'managed-symlink'` iff `lstat` is symlink, `realpath(destDir) === realpath(canonicalSkillDir)`,
+ *     the canonical entry itself is a real directory (not a second symlink), and contains `SKILL.md`.
+ *   - Any other symlink (external target like `ego-browser`, dangling link, traversal, non-dir) is `'unmanaged-symlink'`.
+ */
+export async function inspectSkillEntryKind(destDir: string, canonicalSkillDir: string | null): Promise<EntryKind> {
+  const dest = await lstatOrNull(destDir);
+  if (!dest) return 'missing';
+  if (dest.isSymbolicLink()) {
+    if (!canonicalSkillDir) return 'unmanaged-symlink';
+    const canonicalStat = await lstatOrNull(canonicalSkillDir);
+    if (!canonicalStat || !canonicalStat.isDirectory() || canonicalStat.isSymbolicLink()) {
+      return 'unmanaged-symlink';
+    }
+    if (!(await isFile(path.join(canonicalSkillDir, SKILL_FILE)))) {
+      return 'unmanaged-symlink';
+    }
+    const [destReal, canonicalReal] = await Promise.all([
+      realpathOrNull(destDir),
+      realpathOrNull(canonicalSkillDir),
+    ]);
+    if (!destReal || !canonicalReal) return 'unmanaged-symlink';
+    return normalizePathForCompare(destReal) === normalizePathForCompare(canonicalReal)
+      ? 'managed-symlink'
+      : 'unmanaged-symlink';
+  }
+  if (dest.isDirectory()) return 'real-dir';
+  return 'non-dir';
+}
+
+/**
+ * Read-only detection of DSH legacy directories that shadow Rank 500 `~/.agents/skills` (AS-02).
+ * Never mutates `~/.dsh/`.
+ */
+export async function detectDshShadowedPaths(realHomeDir: string, skillNames: readonly string[]): Promise<string[]> {
+  const home = path.resolve(realHomeDir);
+  const hits: string[] = [];
+  const dshSkillsDir = path.join(home, '.dsh', 'skills');
+  if ((await statOrNull(dshSkillsDir))?.isDirectory()) {
+    for (const name of skillNames) {
+      const candidate = path.join(dshSkillsDir, name);
+      if (await lstatOrNull(candidate)) {
+        hits.push(candidate);
+      }
+    }
+  }
+  const legacyPluginDir = path.join(home, '.dsh', 'agent-skills', 'mattpocock');
+  if (await lstatOrNull(legacyPluginDir)) {
+    hits.push(legacyPluginDir);
+  }
+  return hits;
 }
 
 /**
@@ -315,6 +570,31 @@ export function parseManagedManifest(raw: unknown): ManagedSkillsManifest | null
       skills[name] = { treeSha256: entry.treeSha256, fileCount: entry.fileCount as number };
     }
   }
+  let projections: Record<string, ManagedSkillProjectionEntry> | undefined;
+  if (record.projections && typeof record.projections === 'object' && !Array.isArray(record.projections)) {
+    const parsed: Record<string, ManagedSkillProjectionEntry> = {};
+    for (const [groupKey, value] of Object.entries(asRecord(record.projections))) {
+      const entry = asRecord(value);
+      const mode = entry.mode === 'link' || entry.mode === 'copy' ? entry.mode : null;
+      if (
+        typeof entry.dir === 'string'
+        && entry.dir.trim() !== ''
+        && mode
+        && Array.isArray(entry.skills)
+        && typeof entry.updatedAt === 'string'
+      ) {
+        parsed[groupKey] = {
+          dir: entry.dir,
+          mode,
+          skills: entry.skills.filter(isValidSkillName).sort(compareText),
+          updatedAt: entry.updatedAt,
+        };
+      }
+    }
+    if (Object.keys(parsed).length > 0) {
+      projections = parsed;
+    }
+  }
   return {
     schemaVersion: MANAGED_MANIFEST_SCHEMA_VERSION,
     pluginVersion: record.pluginVersion,
@@ -322,6 +602,7 @@ export function parseManagedManifest(raw: unknown): ManagedSkillsManifest | null
     lang: record.lang,
     updatedAt: record.updatedAt,
     skills,
+    ...(projections ? { projections } : {}),
   };
 }
 
@@ -344,7 +625,12 @@ async function writeManagedManifest(
   targetDir: string,
   previous: ManagedSkillsManifest | null,
   written: ReadonlyArray<{ name: string; entry: ManagedSkillEntry }>,
-  meta: { lang: SkillLang; pluginVersion: string; skillsVersion: string },
+  meta: {
+    lang: SkillLang;
+    pluginVersion: string;
+    skillsVersion: string;
+    projections?: Record<string, ManagedSkillProjectionEntry>;
+  },
 ): Promise<void> {
   const skills: Record<string, ManagedSkillEntry> = {};
   const replaced = new Set(written.map((item) => item.name));
@@ -353,6 +639,13 @@ async function writeManagedManifest(
     if (await lstatOrNull(path.join(targetDir, name))) skills[name] = entry;
   }
   for (const item of written) skills[item.name] = item.entry;
+
+  const mergedProjections: Record<string, ManagedSkillProjectionEntry> = {
+    ...(previous?.projections ?? {}),
+    ...(meta.projections ?? {}),
+  };
+  const hasProjections = Object.keys(mergedProjections).length > 0;
+
   const manifest: ManagedSkillsManifest = {
     schemaVersion: MANAGED_MANIFEST_SCHEMA_VERSION,
     pluginVersion: meta.pluginVersion,
@@ -360,6 +653,13 @@ async function writeManagedManifest(
     lang: meta.lang,
     updatedAt: new Date().toISOString(),
     skills: Object.fromEntries(Object.entries(skills).sort(([a], [b]) => compareText(a, b))),
+    ...(hasProjections
+      ? {
+          projections: Object.fromEntries(
+            Object.entries(mergedProjections).sort(([a], [b]) => compareText(a, b)),
+          ),
+        }
+      : {}),
   };
   await atomicWriteJson(path.join(targetDir, MANAGED_MANIFEST_FILE), manifest, { spaces: 2 });
 }
@@ -371,7 +671,7 @@ export async function locateInstalledSkill(name: string, opts: SkillLocateOption
   const home = requireHomeDir(opts);
   const cwd = await resolveExistingDir(opts.cwd);
 
-  for (const candidate of probeCandidates(cwd, home)) {
+  for (const candidate of probeCandidates(cwd, home, opts.env)) {
     const file = path.join(candidate.root, name, SKILL_FILE);
     if (await isFile(file)) {
       return { name, path: file, dir: path.dirname(file), source: candidate.source };
@@ -380,8 +680,12 @@ export async function locateInstalledSkill(name: string, opts: SkillLocateOption
   return null;
 }
 
-// The five probe levels of spec §5.7, in priority order. `<cwd>/.agent/skills` is read-only compat: it is never a write target.
-function probeCandidates(cwd: string | null, home: string): Array<{ root: string; source: SkillProbeSource }> {
+// The probe levels in priority order. `<cwd>/.agent/skills` is read-only compat: it is never a write target.
+function probeCandidates(
+  cwd: string | null,
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Array<{ root: string; source: SkillProbeSource }> {
   const candidates: Array<{ root: string; source: SkillProbeSource }> = [];
   if (cwd) {
     candidates.push(
@@ -390,20 +694,21 @@ function probeCandidates(cwd: string | null, home: string): Array<{ root: string
       { root: path.join(cwd, '.agent', 'skills'), source: 'workspace-agent' },
     );
   }
+  const claudeGlobal = resolveAgentSyncProfile('claude', home, env).targetDir;
   candidates.push(
-    { root: path.join(home, '.claude', 'skills'), source: 'global-claude' },
-    { root: path.join(home, '.agents', 'skills'), source: 'global-agents' },
+    { root: claudeGlobal, source: 'global-claude' },
+    { root: canonicalSkillRootFor(home), source: 'global-agents' },
   );
   return candidates;
 }
 
-/**
- * A `<level>/<name>` entry that exists without a `SKILL.md` (a leftover directory, or a symlink / file).
- * It is not an installed skill, but it still blocks a plain copy into that level, so the list reports it as
- * a conflict or symlink-blocked instead of "missing".
- */
-async function locateForeignSkillDir(name: string, cwd: string | null, home: string): Promise<{ dir: string; source: SkillProbeSource } | null> {
-  for (const candidate of probeCandidates(cwd, home)) {
+async function locateForeignSkillDir(
+  name: string,
+  cwd: string | null,
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ dir: string; source: SkillProbeSource } | null> {
+  for (const candidate of probeCandidates(cwd, home, env)) {
     const dir = path.join(candidate.root, name);
     const entry = await lstatOrNull(dir);
     if (entry) return { dir, source: candidate.source };
@@ -412,11 +717,20 @@ async function locateForeignSkillDir(name: string, cwd: string | null, home: str
 }
 
 /**
- * Default target (spec §5.7): ① an existing managed manifest, global before the current workspace →
- * ② the most installed skills, ties in target order → ③ `defaultAgent` (`claude` → `global-claude`).
+ * Default target resolution (AS-01):
+ *   - When `global-shared` is present: `global-shared` wins by default (unless a workspace target has an explicit
+ *     manifest while `global-shared` does not).
+ *   - When only legacy target IDs are passed (compatibility): existing manifest → most skills → `defaultAgent`.
  */
 export function pickDefaultTargetId(targets: readonly SkillsTargetInfo[], defaultAgent?: string | null): SkillTargetId {
-  const rank = (id: SkillTargetId): number => SKILL_TARGETS.findIndex((target) => target.id === id);
+  const shared = targets.find((t) => t.id === 'global-shared');
+  if (shared) {
+    if (shared.hasManifest) return 'global-shared';
+    const wsManaged = targets.find((t) => t.scope === 'workspace' && t.hasManifest);
+    if (wsManaged) return wsManaged.id;
+    return 'global-shared';
+  }
+  const rank = (id: SkillTargetId): number => ALL_SKILL_TARGETS.findIndex((target) => target.id === id);
   const ordered = [...targets].sort((a, b) => rank(a.id) - rank(b.id));
   const managed = ordered.find((target) => target.hasManifest);
   if (managed) return managed.id;
@@ -425,37 +739,7 @@ export function pickDefaultTargetId(targets: readonly SkillsTargetInfo[], defaul
     if (target.installedCount > best.installedCount) best = target;
   }
   if (best && best.installedCount > 0) return best.id;
-  // the plugin's own default for `defaultAgent` is `claude`
   return defaultAgent === undefined || defaultAgent === null || defaultAgent === 'claude' ? 'global-claude' : 'global-agents';
-}
-
-export async function listSkillTargets(opts: ListSkillTargetsOptions): Promise<SkillsTargetsData> {
-  const home = requireHomeDir(opts);
-  const pluginRoot = requirePluginRoot(opts);
-  const cwd = await resolveExistingDir(opts.cwd);
-  const skillNames = (opts.skillNames ?? (await listBundledSkillNames(pluginRoot))).filter(isValidSkillName);
-
-  const targets: SkillsTargetInfo[] = [];
-  for (const target of SKILL_TARGETS) {
-    const base = target.scope === 'global' ? home : cwd;
-    if (!base) {
-      targets.push({ id: target.id, scope: target.scope, label: target.label, path: '', exists: false, installedCount: 0, hasManifest: false });
-      continue;
-    }
-    const dir = path.join(base, ...target.segments);
-    const exists = (await statOrNull(dir))?.isDirectory() === true;
-    let installedCount = 0;
-    if (exists) {
-      for (const name of skillNames) {
-        if (await isFile(path.join(dir, name, SKILL_FILE))) {
-          installedCount += 1;
-        }
-      }
-    }
-    const hasManifest = await isFile(path.join(dir, MANAGED_MANIFEST_FILE));
-    targets.push({ id: target.id, scope: target.scope, label: target.label, path: dir, exists, installedCount, hasManifest });
-  }
-  return { cwd, targets, defaultTargetId: pickDefaultTargetId(targets, opts.defaultAgent) };
 }
 
 function blockedState(): SkillState {
@@ -468,10 +752,14 @@ async function diffTrees(bundled: BundledSkill, current: TreeHash): Promise<{ di
   return { diffFiles: diffs.slice(0, MAX_DIFF_FILES), diffCount: diffs.length };
 }
 
+function isUnmodifiedBundledHash(name: string, sha256: string, catalog: BundledCatalog): boolean {
+  return catalog.skills.en[name]?.sha256 === sha256 || catalog.skills.zh[name]?.sha256 === sha256;
+}
+
 /**
- * Five-state decision for one skill directory (spec §5.5). `requestedLang` is the language the user
- * selected in the installer; when omitted a skill is judged against its own installed language, so
- * switching the panel UI locale can never mark it `outdated`.
+ * Five-state decision for one skill directory (spec §5.5 + AS-03).
+ * When `canonicalRoot` is provided and `<skillsDir>/<name>` is a valid managed symlink pointing to
+ * `<canonicalRoot>/<name>`, evaluates the canonical directory instead of falsely reporting `symlink-blocked`.
  */
 export async function evaluateSkillState(
   name: string,
@@ -479,22 +767,39 @@ export async function evaluateSkillState(
   manifest: ManagedSkillsManifest | null,
   catalog: BundledCatalog,
   requestedLang?: SkillLang,
+  canonicalRoot?: string | null,
+  canonicalManifest?: ManagedSkillsManifest | null,
 ): Promise<SkillState> {
   const destDir = path.join(skillsDir, name);
   const dest = await lstatOrNull(destDir);
   if (!dest) return { status: 'missing', installedLang: null, installedVersion: null };
-  if (!dest.isDirectory()) return blockedState();
-  if (!(await isFile(path.join(destDir, SKILL_FILE)))) {
+
+  let evalDir = destDir;
+  let evalManifest = manifest;
+
+  if (dest.isSymbolicLink()) {
+    const canonicalSkillDir = canonicalRoot ? path.join(canonicalRoot, name) : null;
+    const kind = await inspectSkillEntryKind(destDir, canonicalSkillDir);
+    if (kind !== 'managed-symlink' || !canonicalSkillDir) {
+      return blockedState();
+    }
+    evalDir = canonicalSkillDir;
+    evalManifest = canonicalManifest !== undefined ? canonicalManifest : manifest;
+  } else if (!dest.isDirectory()) {
+    return blockedState();
+  }
+
+  if (!(await isFile(path.join(evalDir, SKILL_FILE)))) {
     return { status: 'conflict', installedLang: null, installedVersion: null, diffFiles: [SKILL_FILE], diffCount: 1 };
   }
   let current: TreeHash;
   try {
-    current = await hashTree(destDir);
+    current = await hashTree(evalDir);
   } catch (err) {
     if (err instanceof SkillInstallerError) return blockedState();
     throw err;
   }
-  const entry = manifest?.skills[name];
+  const entry = evalManifest?.skills[name];
   const en = catalog.skills.en[name]?.sha256;
   const zh = catalog.skills.zh[name]?.sha256;
   let own: SkillLang | null = null;
@@ -505,29 +810,262 @@ export async function evaluateSkillState(
   } else if (zh !== undefined && current.treeSha256 === zh) {
     own = 'zh';
     installedVersion = catalog.version;
-  } else if (entry && manifest) {
-    own = manifest.lang;
-    installedVersion = manifest.skillsVersion;
+  } else if (entry && evalManifest) {
+    own = evalManifest.lang;
+    installedVersion = evalManifest.skillsVersion;
   }
   const lang = requestedLang ?? own ?? 'en';
   const selected = catalog.skills[lang][name];
   const base: SkillState = { status: 'ready', installedLang: own, installedVersion };
   if (selected && current.treeSha256 === selected.sha256) return base;
-  if (entry && manifest && current.treeSha256 === entry.treeSha256) return { ...base, status: 'outdated' };
+  if (entry && evalManifest && current.treeSha256 === entry.treeSha256) return { ...base, status: 'outdated' };
   const bundled = selected ?? catalog.skills.en[name] ?? catalog.skills.zh[name];
   const diff = bundled ? await diffTrees(bundled, current) : { diffFiles: [], diffCount: 0 };
   return { ...base, status: 'conflict', ...diff };
 }
 
-/** Status of every bundled skill for the first probe level that has it (spec §5.8 list extension). */
+async function inspectAgentSyncSummary(
+  profile: AgentSyncProfile,
+  canonicalRoot: string,
+  catalog: BundledCatalog,
+  canonicalManifest: ManagedSkillsManifest | null,
+  realHomeDir: string,
+): Promise<AgentSyncSummary> {
+  const totalCount = catalog.names.length;
+  const dirExists = (await statOrNull(profile.targetDir))?.isDirectory() === true;
+
+  if (profile.strategy === 'reads-canonical') {
+    let readyCount = 0;
+    let missingCount = 0;
+    let conflictCount = 0;
+    let symlinkBlockedCount = 0;
+    for (const name of catalog.names) {
+      const st = await evaluateSkillState(name, canonicalRoot, canonicalManifest, catalog);
+      if (st.status === 'ready') readyCount += 1;
+      else if (st.status === 'missing') missingCount += 1;
+      else if (st.status === 'symlink-blocked') symlinkBlockedCount += 1;
+      else if (st.status === 'conflict') conflictCount += 1;
+    }
+    const shadowedPaths = profile.agentId === 'dsh' ? await detectDshShadowedPaths(realHomeDir, catalog.names) : [];
+    return {
+      agentId: profile.agentId,
+      strategy: profile.strategy,
+      targetDir: profile.targetDir,
+      dirExists,
+      readyCount,
+      missingCount,
+      unmigratedCount: 0,
+      conflictCount,
+      symlinkBlockedCount,
+      totalCount,
+      ...(shadowedPaths.length > 0 ? { shadowedCount: shadowedPaths.length, shadowedPaths } : {}),
+    };
+  }
+
+  if (profile.strategy === 'manual-config') {
+    let readyCount = 0;
+    let missingCount = 0;
+    let conflictCount = 0;
+    let symlinkBlockedCount = 0;
+    for (const name of catalog.names) {
+      const st = await evaluateSkillState(name, canonicalRoot, canonicalManifest, catalog);
+      if (st.status === 'ready') readyCount += 1;
+      else if (st.status === 'missing') missingCount += 1;
+      else if (st.status === 'symlink-blocked') symlinkBlockedCount += 1;
+      else if (st.status === 'conflict') conflictCount += 1;
+    }
+    return {
+      agentId: profile.agentId,
+      strategy: profile.strategy,
+      targetDir: profile.targetDir,
+      dirExists,
+      readyCount,
+      missingCount,
+      unmigratedCount: 0,
+      conflictCount,
+      symlinkBlockedCount,
+      totalCount,
+      ...(profile.configHint ? { configHint: profile.configHint } : {}),
+      ...(profile.configSnippet ? { configSnippet: profile.configSnippet } : {}),
+    };
+  }
+
+  // `symlink` strategy (`claude` / `antigravity`):
+  let readyCount = 0;
+  let missingCount = 0;
+  let unmigratedCount = 0;
+  let conflictCount = 0;
+  let symlinkBlockedCount = 0;
+  const agentManifest = dirExists ? await readManagedManifest(profile.targetDir).catch(() => null) : null;
+  for (const name of catalog.names) {
+    const destDir = path.join(profile.targetDir, name);
+    const canonicalSkillDir = path.join(canonicalRoot, name);
+    const kind = await inspectSkillEntryKind(destDir, canonicalSkillDir);
+    if (kind === 'managed-symlink') {
+      const st = await evaluateSkillState(name, canonicalRoot, canonicalManifest, catalog);
+      if (st.status === 'ready') readyCount += 1;
+      else if (st.status === 'conflict') conflictCount += 1;
+      else missingCount += 1;
+    } else if (kind === 'missing') {
+      missingCount += 1;
+    } else if (kind === 'unmanaged-symlink' || kind === 'non-dir') {
+      symlinkBlockedCount += 1;
+    } else {
+      // `real-dir`: determine if unmodified bundled (unmigrated) vs locally modified (conflict)
+      try {
+        const hashed = await hashTree(destDir);
+        const matchesManifest = agentManifest?.skills[name]?.treeSha256 === hashed.treeSha256;
+        if (isUnmodifiedBundledHash(name, hashed.treeSha256, catalog) || matchesManifest) {
+          unmigratedCount += 1;
+        } else {
+          conflictCount += 1;
+        }
+      } catch {
+        symlinkBlockedCount += 1;
+      }
+    }
+  }
+  return {
+    agentId: profile.agentId,
+    strategy: profile.strategy,
+    targetDir: profile.targetDir,
+    dirExists,
+    readyCount,
+    missingCount,
+    unmigratedCount,
+    conflictCount,
+    symlinkBlockedCount,
+    totalCount,
+  };
+}
+
+export async function listSkillTargets(opts: ListSkillTargetsOptions): Promise<SkillsTargetsData> {
+  const home = requireHomeDir(opts);
+  const pluginRoot = requirePluginRoot(opts);
+  const env = opts.env ?? process.env;
+  const cwd = await resolveExistingDir(opts.cwd);
+  const catalog = await loadBundledCatalog(pluginRoot);
+  const skillNames = (opts.skillNames ?? catalog.names).filter(isValidSkillName);
+  const canonicalRoot = canonicalSkillRootFor(home);
+  const canonicalManifest = await readManagedManifest(canonicalRoot).catch(() => null);
+  const agentProfiles = resolveUniqueAgentProfiles(opts.installedAgents, home, env);
+
+  const targets: SkillsTargetInfo[] = [];
+  for (const target of PUBLIC_SKILL_TARGETS) {
+    const base = target.scope === 'global' ? home : cwd;
+    if (!base) {
+      targets.push({
+        id: target.id,
+        scope: target.scope,
+        label: target.label,
+        path: '',
+        exists: false,
+        installedCount: 0,
+        hasManifest: false,
+        pendingCount: skillNames.length,
+      });
+      continue;
+    }
+    const dir = path.join(base, ...target.segments);
+    const exists = (await statOrNull(dir))?.isDirectory() === true;
+    const manifest = exists ? await readManagedManifest(dir).catch(() => null) : null;
+    let installedCount = 0;
+    let pendingCount = 0;
+
+    if (target.id === 'global-shared') {
+      const symlinkProfiles = agentProfiles.filter((p) => p.strategy === 'symlink');
+      for (const name of skillNames) {
+        if (exists && (await isFile(path.join(dir, name, SKILL_FILE)))) {
+          installedCount += 1;
+        }
+        const canonicalState = await evaluateSkillState(name, dir, manifest, catalog);
+        let skillPending = canonicalState.status !== 'ready';
+        if (!skillPending) {
+          for (const profile of symlinkProfiles) {
+            const kind = await inspectSkillEntryKind(path.join(profile.targetDir, name), path.join(canonicalRoot, name));
+            if (kind !== 'managed-symlink') {
+              skillPending = true;
+              break;
+            }
+          }
+        }
+        if (skillPending) pendingCount += 1;
+      }
+      const agentStatuses = await Promise.all(
+        agentProfiles.map((profile) => inspectAgentSyncSummary(profile, canonicalRoot, catalog, canonicalManifest, home)),
+      );
+      targets.push({
+        id: target.id,
+        scope: target.scope,
+        label: target.label,
+        path: dir,
+        exists,
+        installedCount,
+        hasManifest: await isFile(path.join(dir, MANAGED_MANIFEST_FILE)),
+        agentStatuses,
+        pendingCount,
+      });
+    } else {
+      for (const name of skillNames) {
+        if (exists && (await isFile(path.join(dir, name, SKILL_FILE)))) {
+          installedCount += 1;
+        }
+        const st = await evaluateSkillState(name, dir, manifest, catalog, undefined, canonicalRoot, canonicalManifest);
+        if (st.status !== 'ready') pendingCount += 1;
+      }
+      targets.push({
+        id: target.id,
+        scope: target.scope,
+        label: target.label,
+        path: dir,
+        exists,
+        installedCount,
+        hasManifest: await isFile(path.join(dir, MANAGED_MANIFEST_FILE)),
+        pendingCount,
+      });
+    }
+  }
+  return { cwd, targets, defaultTargetId: pickDefaultTargetId(targets, opts.defaultAgent) };
+}
+
+function targetDirForId(
+  targetId: SkillTargetId,
+  cwd: string | null,
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { dir: string | null; source: SkillProbeSource } {
+  if (targetId === 'global-shared' || targetId === 'global-agents') {
+    return { dir: canonicalSkillRootFor(home), source: 'global-agents' };
+  }
+  if (targetId === 'global-claude') {
+    return { dir: resolveAgentSyncProfile('claude', home, env).targetDir, source: 'global-claude' };
+  }
+  if (targetId === 'workspace-agents') {
+    return { dir: cwd ? path.join(cwd, '.agents', 'skills') : null, source: 'workspace-agents' };
+  }
+  return { dir: cwd ? path.join(cwd, '.claude', 'skills') : null, source: 'workspace-claude' };
+}
+
+/**
+ * Status of every bundled skill:
+ *   - If `opts.targetId` is given: evaluated independently for that target (AS-06), so global files never mask workspace
+ *     targets and `global-shared` flags missing symlinks / unmigrated legacy directories via `needsSync` & `pendingAgents`.
+ *   - Else if `opts.agent` is given: evaluated across the directories that specific agent actually reads (AS-07).
+ *   - Else: legacy 5-level probe, now recognizing managed symlinks pointing to `~/.agents/skills/<name>` (AS-03).
+ */
 export async function listSkillStatuses(opts: ListSkillStatusesOptions): Promise<{ lang: SkillLang; skills: SkillListEntry[] }> {
   const home = requireHomeDir(opts);
   const pluginRoot = requirePluginRoot(opts);
+  const env = opts.env ?? process.env;
   if (opts.lang !== undefined && !isSkillLang(opts.lang)) {
     throw new SkillInstallerError('lang must be "en" or "zh"');
   }
+  if (opts.targetId !== undefined && !isSkillTargetId(opts.targetId)) {
+    throw new SkillInstallerError(`unknown skill target: ${JSON.stringify(opts.targetId)}`);
+  }
   const cwd = await resolveExistingDir(opts.cwd);
   const catalog = await loadBundledCatalog(pluginRoot);
+  const canonicalRoot = canonicalSkillRootFor(home);
   const manifests = new Map<string, Promise<ManagedSkillsManifest | null>>();
   const manifestFor = (skillsDir: string): Promise<ManagedSkillsManifest | null> => {
     let pending = manifests.get(skillsDir);
@@ -537,26 +1075,315 @@ export async function listSkillStatuses(opts: ListSkillStatusesOptions): Promise
     }
     return pending;
   };
+  const canonicalManifest = await manifestFor(canonicalRoot);
 
-  const skills: SkillListEntry[] = [];
-  for (const name of catalog.names) {
-    const located = await locateInstalledSkill(name, { cwd, realHomeDir: home }).catch(() => null);
-    if (!located) {
-      const foreign = await locateForeignSkillDir(name, cwd, home);
-      if (!foreign) {
-        skills.push({ name, installed: false, source: null, path: null, status: 'missing', installedLang: null, installedVersion: null, bundledVersion: catalog.version });
+  // Mode 1: Scoped to a specific install target (AS-06)
+  if (opts.targetId) {
+    const { dir, source } = targetDirForId(opts.targetId, cwd, home, env);
+    const symlinkProfiles = opts.targetId === 'global-shared'
+      ? resolveUniqueAgentProfiles(opts.installedAgents, home, env).filter((p) => p.strategy === 'symlink')
+      : [];
+    const targetManifest = dir ? await manifestFor(dir) : null;
+    const skills: SkillListEntry[] = [];
+    for (const name of catalog.names) {
+      if (!dir) {
+        skills.push({
+          name,
+          installed: false,
+          source: null,
+          path: null,
+          status: 'missing',
+          installedLang: null,
+          installedVersion: null,
+          bundledVersion: catalog.version,
+        });
         continue;
       }
-      const state = await evaluateSkillState(name, path.dirname(foreign.dir), await manifestFor(path.dirname(foreign.dir)), catalog, opts.lang);
+      const state = await evaluateSkillState(name, dir, targetManifest, catalog, opts.lang, canonicalRoot, canonicalManifest);
+      const skillFile = path.join(dir, name, SKILL_FILE);
+      const installed = state.status !== 'missing' && (await isFile(skillFile));
+      let needsSync: boolean | undefined;
+      let pendingAgents: string[] | undefined;
+      if (opts.targetId === 'global-shared' && symlinkProfiles.length > 0) {
+        const missingForAgents: string[] = [];
+        for (const profile of symlinkProfiles) {
+          const kind = await inspectSkillEntryKind(path.join(profile.targetDir, name), path.join(canonicalRoot, name));
+          if (kind !== 'managed-symlink') {
+            missingForAgents.push(profile.agentId);
+          }
+        }
+        if (missingForAgents.length > 0) {
+          needsSync = true;
+          pendingAgents = missingForAgents;
+        } else {
+          needsSync = false;
+        }
+      }
+      skills.push({
+        name,
+        installed,
+        source: state.status === 'missing' ? null : source,
+        path: installed ? skillFile : null,
+        ...state,
+        bundledVersion: catalog.version,
+        ...(needsSync !== undefined ? { needsSync } : {}),
+        ...(pendingAgents && pendingAgents.length > 0 ? { pendingAgents } : {}),
+      });
+    }
+    const lang = opts.lang ?? skills.find((skill) => skill.installedLang !== null)?.installedLang ?? 'en';
+    return { lang, skills };
+  }
+
+  // Mode 2: Scoped to a specific agent's readable skill locations (AS-07)
+  if (typeof opts.agent === 'string' && opts.agent.trim() !== '') {
+    const profile = resolveAgentSyncProfile(opts.agent, home, env);
+    const agentCandidates: Array<{ root: string; source: SkillProbeSource }> = [];
+    if (cwd) {
+      agentCandidates.push({
+        root: path.join(cwd, ...profile.workspaceSegments),
+        source: profile.workspaceSegments[0] === '.claude' ? 'workspace-claude' : 'workspace-agents',
+      });
+    }
+    const globalRoot = profile.strategy === 'manual-config' ? canonicalRoot : profile.targetDir;
+    agentCandidates.push({ root: globalRoot, source: profile.globalProbeSource });
+
+    const skills: SkillListEntry[] = [];
+    for (const name of catalog.names) {
+      let matched: { root: string; source: SkillProbeSource; hasFile: boolean } | null = null;
+      for (const candidate of agentCandidates) {
+        const dir = path.join(candidate.root, name);
+        const stat = await lstatOrNull(dir);
+        if (!stat) continue;
+        const hasFile = await isFile(path.join(dir, SKILL_FILE));
+        matched = { root: candidate.root, source: candidate.source, hasFile };
+        break;
+      }
+      if (!matched) {
+        skills.push({
+          name,
+          installed: false,
+          source: null,
+          path: null,
+          status: 'missing',
+          installedLang: null,
+          installedVersion: null,
+          bundledVersion: catalog.version,
+        });
+        continue;
+      }
+      const state = await evaluateSkillState(
+        name,
+        matched.root,
+        await manifestFor(matched.root),
+        catalog,
+        opts.lang,
+        canonicalRoot,
+        canonicalManifest,
+      );
+      skills.push({
+        name,
+        installed: matched.hasFile && state.status !== 'symlink-blocked',
+        source: matched.source,
+        path: matched.hasFile ? path.join(matched.root, name, SKILL_FILE) : null,
+        ...state,
+        bundledVersion: catalog.version,
+      });
+    }
+    const lang = opts.lang ?? skills.find((skill) => skill.installedLang !== null)?.installedLang ?? 'en';
+    return { lang, skills };
+  }
+
+  // Mode 3: Default 5-level probe (AS-03: recognizes managed symlinks)
+  const skills: SkillListEntry[] = [];
+  for (const name of catalog.names) {
+    const located = await locateInstalledSkill(name, { cwd, realHomeDir: home, env }).catch(() => null);
+    if (!located) {
+      const foreign = await locateForeignSkillDir(name, cwd, home, env);
+      if (!foreign) {
+        skills.push({
+          name,
+          installed: false,
+          source: null,
+          path: null,
+          status: 'missing',
+          installedLang: null,
+          installedVersion: null,
+          bundledVersion: catalog.version,
+        });
+        continue;
+      }
+      const skillsDir = path.dirname(foreign.dir);
+      const state = await evaluateSkillState(name, skillsDir, await manifestFor(skillsDir), catalog, opts.lang, canonicalRoot, canonicalManifest);
       skills.push({ name, installed: false, source: foreign.source, path: null, ...state, bundledVersion: catalog.version });
       continue;
     }
     const skillsDir = path.dirname(located.dir);
-    const state = await evaluateSkillState(name, skillsDir, await manifestFor(skillsDir), catalog, opts.lang);
-    skills.push({ name, installed: true, source: located.source, path: located.path, ...state, bundledVersion: catalog.version });
+    const state = await evaluateSkillState(name, skillsDir, await manifestFor(skillsDir), catalog, opts.lang, canonicalRoot, canonicalManifest);
+    skills.push({
+      name,
+      installed: true,
+      source: located.source,
+      path: located.path,
+      ...state,
+      bundledVersion: catalog.version,
+    });
   }
   const lang = opts.lang ?? skills.find((skill) => skill.installedLang !== null)?.installedLang ?? 'en';
   return { lang, skills };
+}
+
+/**
+ * Inspects readiness for one specific Agent (`deck.skills.agentReadiness`, AG-02 / AG-06).
+ * Reports exact counts, directory existence, unmigrated real copies, DSH shadowing, and Hermes config guidance.
+ */
+export async function inspectAgentSkillReadiness(opts: InspectAgentSkillReadinessOptions): Promise<AgentSkillReadinessData> {
+  const home = requireHomeDir(opts);
+  const pluginRoot = requirePluginRoot(opts);
+  const env = opts.env ?? process.env;
+  const cwd = await resolveExistingDir(opts.cwd);
+  const catalog = await loadBundledCatalog(pluginRoot);
+  const canonicalDir = canonicalSkillRootFor(home);
+  const canonicalManifest = await readManagedManifest(canonicalDir).catch(() => null);
+
+  const profile = resolveAgentSyncProfile(opts.agent, home, env);
+  const dirExists = (await statOrNull(profile.targetDir))?.isDirectory() === true;
+  const agentManifest = profile.strategy === 'symlink' && dirExists
+    ? await readManagedManifest(profile.targetDir).catch(() => null)
+    : null;
+
+  let canonicalReadyCount = 0;
+  let readyCount = 0;
+  const missingNames: string[] = [];
+  const outdatedNames: string[] = [];
+  const unmigratedNames: string[] = [];
+  const conflictNames: string[] = [];
+  const symlinkBlockedNames: string[] = [];
+
+  for (const name of catalog.names) {
+    const canonicalState = await evaluateSkillState(name, canonicalDir, canonicalManifest, catalog);
+    if (canonicalState.status === 'ready') canonicalReadyCount += 1;
+
+    if (profile.strategy === 'reads-canonical' || profile.strategy === 'manual-config') {
+      // Check workspace first if available
+      let effectiveState = canonicalState;
+      if (cwd) {
+        const wsDir = path.join(cwd, ...profile.workspaceSegments);
+        if (await lstatOrNull(path.join(wsDir, name))) {
+          const wsManifest = await readManagedManifest(wsDir).catch(() => null);
+          effectiveState = await evaluateSkillState(name, wsDir, wsManifest, catalog, undefined, canonicalDir, canonicalManifest);
+        }
+      }
+      if (effectiveState.status === 'ready') readyCount += 1;
+      else if (effectiveState.status === 'missing') missingNames.push(name);
+      else if (effectiveState.status === 'outdated') outdatedNames.push(name);
+      else if (effectiveState.status === 'conflict') conflictNames.push(name);
+      else symlinkBlockedNames.push(name);
+      continue;
+    }
+
+    // `symlink` strategy (`claude`, `claude-agent-teams`, `antigravity`)
+    const destDir = path.join(profile.targetDir, name);
+    const canonicalSkillDir = path.join(canonicalDir, name);
+    const kind = await inspectSkillEntryKind(destDir, canonicalSkillDir);
+    if (kind === 'managed-symlink') {
+      if (canonicalState.status === 'ready') readyCount += 1;
+      else if (canonicalState.status === 'outdated') outdatedNames.push(name);
+      else if (canonicalState.status === 'conflict') conflictNames.push(name);
+      else missingNames.push(name);
+    } else if (kind === 'missing') {
+      // Check workspace copy as fallback for readiness
+      if (cwd) {
+        const wsDir = path.join(cwd, ...profile.workspaceSegments);
+        if (await lstatOrNull(path.join(wsDir, name))) {
+          const wsManifest = await readManagedManifest(wsDir).catch(() => null);
+          const wsState = await evaluateSkillState(name, wsDir, wsManifest, catalog, undefined, canonicalDir, canonicalManifest);
+          if (wsState.status === 'ready') {
+            readyCount += 1;
+            continue;
+          }
+        }
+      }
+      missingNames.push(name);
+    } else if (kind === 'unmanaged-symlink' || kind === 'non-dir') {
+      symlinkBlockedNames.push(name);
+    } else {
+      // `real-dir`: readable right now if unmodified, but flagged as unmigrated if canonical sync hasn't linked it
+      const st = await evaluateSkillState(name, profile.targetDir, agentManifest, catalog);
+      if (st.status === 'ready') {
+        readyCount += 1;
+        unmigratedNames.push(name);
+      } else if (st.status === 'outdated') {
+        outdatedNames.push(name);
+      } else if (st.status === 'conflict') {
+        conflictNames.push(name);
+      } else {
+        symlinkBlockedNames.push(name);
+      }
+    }
+  }
+
+  const shadowedPaths = profile.agentId === 'dsh'
+    ? await detectDshShadowedPaths(home, catalog.names)
+    : [];
+
+  const totalCount = catalog.names.length;
+  const missingCount = missingNames.length;
+  const outdatedCount = outdatedNames.length;
+  const unmigratedCount = unmigratedNames.length;
+  const conflictCount = conflictNames.length;
+  const symlinkBlockedCount = symlinkBlockedNames.length;
+
+  const needsSync = profile.strategy === 'manual-config'
+    ? canonicalReadyCount < totalCount
+    : (missingCount > 0 || outdatedCount > 0 || unmigratedCount > 0 || conflictCount > 0 || symlinkBlockedCount > 0 || canonicalReadyCount < totalCount);
+
+  let status: AgentSkillReadinessData['status'];
+  if (profile.strategy === 'manual-config') {
+    status = 'manual-config';
+  } else if (!dirExists && readyCount < totalCount) {
+    status = 'dir-missing';
+  } else if (missingCount > 0 || outdatedCount > 0 || conflictCount > 0 || symlinkBlockedCount > 0) {
+    status = 'needs-sync';
+  } else if (shadowedPaths.length > 0) {
+    status = 'shadowed';
+  } else {
+    status = 'ready';
+  }
+
+  const defaultAgent = opts.defaultAgent?.trim() || 'claude';
+  const workspaceOverrideAgent = opts.workspaceOverrideAgent?.trim() || null;
+  const effectiveAgent = opts.effectiveAgent?.trim() || workspaceOverrideAgent || defaultAgent;
+  const effectiveSource: AgentEffectiveSource = opts.effectiveSource ?? (workspaceOverrideAgent ? 'workspace-override' : 'global-default');
+
+  return {
+    agent: profile.agentId,
+    defaultAgent,
+    workspaceOverrideAgent,
+    effectiveAgent,
+    effectiveSource,
+    strategy: profile.strategy,
+    canonicalDir,
+    targetDir: profile.targetDir,
+    dirExists,
+    totalCount,
+    canonicalReadyCount,
+    readyCount,
+    missingCount,
+    outdatedCount,
+    unmigratedCount,
+    conflictCount,
+    symlinkBlockedCount,
+    missingNames,
+    outdatedNames,
+    unmigratedNames,
+    conflictNames,
+    symlinkBlockedNames,
+    ...(shadowedPaths.length > 0 ? { shadowedPaths } : {}),
+    ...(profile.configHint ? { configHint: profile.configHint } : {}),
+    ...(profile.configSnippet ? { configSnippet: profile.configSnippet } : {}),
+    needsSync,
+    status,
+  };
 }
 
 function parseSkillNames(value: unknown): string[] {
@@ -590,6 +1417,7 @@ function assertInside(root: string, target: string): void {
 }
 
 async function assertNoSymlinkComponents(root: string, target: string): Promise<void> {
+  if (!isInsideOrEqual(root, target)) return;
   let current = root;
   for (const segment of path.relative(root, target).split(path.sep).filter(Boolean)) {
     current = path.join(current, segment);
@@ -673,11 +1501,243 @@ async function installOneSkill(
   }
 }
 
+function formatBackupTimestamp(now: Date = new Date()): string {
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
+async function createManagedProjectionEntry(
+  canonicalSkillDir: string,
+  agentSkillsDir: string,
+  skillName: string,
+  faultInjection?: InstallFaultInjection,
+): Promise<{ mode: SkillProjectionMode }> {
+  const destDir = path.join(agentSkillsDir, skillName);
+  assertInside(agentSkillsDir, destDir);
+
+  if (faultInjection?.failAfterMigrationBackup) {
+    throw new SkillInstallerError('injected failure after migration backup');
+  }
+
+  if (!faultInjection?.forceCopyFallback) {
+    try {
+      if (process.platform === 'win32') {
+        await fs.symlink(path.resolve(canonicalSkillDir), destDir, 'junction');
+      } else {
+        const [realParent, realCanonical] = await Promise.all([
+          fs.realpath(agentSkillsDir),
+          fs.realpath(canonicalSkillDir),
+        ]);
+        const rel = path.relative(realParent, realCanonical);
+        await fs.symlink(rel, destDir, 'dir');
+      }
+      return { mode: 'link' };
+    } catch (err) {
+      if (!isSymlinkUnsupportedError(err)) throw err;
+    }
+  }
+
+  // Fallback to atomic copy when symlink creation is not permitted on this platform/filesystem.
+  const srcStat = await lstatOrNull(canonicalSkillDir);
+  if (!srcStat?.isDirectory()) {
+    throw new SkillInstallerError(`canonical skill missing for copy fallback: ${canonicalSkillDir}`);
+  }
+  const stagingDir = await fs.mkdtemp(path.join(agentSkillsDir, `.${skillName}.copy-`));
+  try {
+    await copySkillTree(canonicalSkillDir, srcStat.mode, stagingDir);
+    await fs.rename(stagingDir, destDir);
+    return { mode: 'copy' };
+  } finally {
+    await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function syncGlobalSharedProjections(params: {
+  names: readonly string[];
+  canonicalRoot: string;
+  realHomeDir: string;
+  profiles: readonly AgentSyncProfile[];
+  catalog: BundledCatalog;
+  overwrite: boolean;
+  faultInjection?: InstallFaultInjection;
+}): Promise<{
+  syncedAgents: AgentSyncReportItem[];
+  projections: Record<string, ManagedSkillProjectionEntry>;
+  backupDir: string | null;
+  failed: Array<{ skill: string; reason: string }>;
+  conflictSkills: string[];
+  symlinkBlockedSkills: string[];
+}> {
+  const { names, canonicalRoot, realHomeDir, profiles, catalog, overwrite, faultInjection } = params;
+  const syncedAgents: AgentSyncReportItem[] = [];
+  const projections: Record<string, ManagedSkillProjectionEntry> = {};
+  const failed: Array<{ skill: string; reason: string }> = [];
+  const conflictSkills: string[] = [];
+  const symlinkBlockedSkills: string[] = [];
+
+  let backupDir: string | null = null;
+  const ensureBackupDir = async (): Promise<string> => {
+    if (backupDir) return backupDir;
+    const agentsRoot = path.join(realHomeDir, '.agents');
+    await assertNoSymlinkComponents(realHomeDir, agentsRoot);
+    const backupsParent = path.join(agentsRoot, MATT_DECK_BACKUPS_DIR);
+    await ensureDir(backupsParent, 0o700);
+    const stamp = formatBackupTimestamp();
+    let candidate = path.join(backupsParent, stamp);
+    if (await lstatOrNull(candidate)) {
+      candidate = path.join(backupsParent, `${stamp}-${crypto.randomBytes(2).toString('hex')}`);
+    }
+    await ensureDir(candidate, 0o700);
+    if (process.platform !== 'win32') {
+      await fs.chmod(backupsParent, 0o700).catch(() => {});
+      await fs.chmod(candidate, 0o700).catch(() => {});
+    }
+    backupDir = candidate;
+    return candidate;
+  };
+
+  for (const profile of profiles) {
+    const report: AgentSyncReportItem = {
+      agentId: profile.agentId,
+      strategy: profile.strategy,
+      targetDir: profile.targetDir,
+      linkedSkills: [],
+      migratedSkills: [],
+      skippedSkills: [],
+      conflictSkills: [],
+      symlinkBlockedSkills: [],
+      failed: [],
+    };
+
+    if (profile.strategy !== 'symlink') {
+      report.skippedSkills.push(...names);
+      syncedAgents.push(report);
+      continue;
+    }
+
+    try {
+      const parentCheckRoot = isInsideOrEqual(realHomeDir, profile.targetDir)
+        ? realHomeDir
+        : path.dirname(profile.targetDir);
+      await assertNoSymlinkComponents(parentCheckRoot, profile.targetDir);
+      await ensureDir(profile.targetDir);
+    } catch (err) {
+      const reason = describeError(err);
+      for (const name of names) {
+        report.failed.push({ skill: name, reason });
+        failed.push({ skill: `${profile.agentId}:${name}`, reason });
+      }
+      syncedAgents.push(report);
+      continue;
+    }
+
+    const agentManifest = await readManagedManifest(profile.targetDir).catch(() => null);
+    let observedMode: SkillProjectionMode = 'link';
+    const projectedSkills: string[] = [];
+
+    for (const name of names) {
+      const canonicalSkillDir = path.join(canonicalRoot, name);
+      if (!(await isFile(path.join(canonicalSkillDir, SKILL_FILE)))) {
+        continue;
+      }
+      const destDir = path.join(profile.targetDir, name);
+      try {
+        const kind = await inspectSkillEntryKind(destDir, canonicalSkillDir);
+        if (kind === 'managed-symlink') {
+          report.skippedSkills.push(name);
+          projectedSkills.push(name);
+          continue;
+        }
+        if (kind === 'unmanaged-symlink' || kind === 'non-dir') {
+          report.symlinkBlockedSkills.push(name);
+          if (!symlinkBlockedSkills.includes(name)) symlinkBlockedSkills.push(name);
+          continue;
+        }
+        if (kind === 'missing') {
+          const { mode } = await createManagedProjectionEntry(canonicalSkillDir, profile.targetDir, name, faultInjection);
+          observedMode = mode;
+          report.linkedSkills.push(name);
+          projectedSkills.push(name);
+          continue;
+        }
+
+        // `real-dir`: migrate unmodified bundled copy atomically via backup -> symlink -> rollback on failure (AS-04)
+        let currentHash: TreeHash;
+        try {
+          currentHash = await hashTree(destDir);
+        } catch (err) {
+          if (err instanceof SkillInstallerError) {
+            report.symlinkBlockedSkills.push(name);
+            if (!symlinkBlockedSkills.includes(name)) symlinkBlockedSkills.push(name);
+            continue;
+          }
+          throw err;
+        }
+        const unmodified =
+          isUnmodifiedBundledHash(name, currentHash.treeSha256, catalog)
+          || (agentManifest?.skills[name]?.treeSha256 === currentHash.treeSha256);
+
+        if (!unmodified && !overwrite) {
+          report.conflictSkills.push(name);
+          if (!conflictSkills.includes(name)) conflictSkills.push(name);
+          continue;
+        }
+
+        const runBackupDir = await ensureBackupDir();
+        let backupTarget = path.join(runBackupDir, name);
+        if (await lstatOrNull(backupTarget)) {
+          backupTarget = path.join(runBackupDir, `${profile.groupKey}-${name}`);
+        }
+
+        try {
+          if (faultInjection?.failMigrationWithExdev) {
+            throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' });
+          }
+          await fs.rename(destDir, backupTarget);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === 'EXDEV') {
+            throw new SkillInstallerError(`cross-device rename (EXDEV) refused for ${destDir}; original directory preserved`);
+          }
+          throw err;
+        }
+
+        try {
+          const { mode } = await createManagedProjectionEntry(canonicalSkillDir, profile.targetDir, name, faultInjection);
+          observedMode = mode;
+          report.migratedSkills.push(name);
+          projectedSkills.push(name);
+        } catch (err) {
+          await fs.rename(backupTarget, destDir).catch(() => {});
+          throw err;
+        }
+      } catch (err) {
+        const reason = describeError(err);
+        report.failed.push({ skill: name, reason });
+        failed.push({ skill: `${profile.agentId}:${name}`, reason });
+      }
+    }
+
+    report.mode = observedMode;
+    syncedAgents.push(report);
+    if (projectedSkills.length > 0) {
+      projections[profile.groupKey] = {
+        dir: profile.targetDir,
+        mode: observedMode,
+        skills: [...new Set(projectedSkills)].sort(compareText),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  return { syncedAgents, projections, backupDir, failed, conflictSkills, symlinkBlockedSkills };
+}
+
 /**
- * Installs or updates skills into one target directory. `missing` skills are copied, `outdated` skills
- * are replaced silently (unless `updateOutdated: false`), `conflict` skills are kept unless the request
- * says `overwrite: true`, and `symlink-blocked` skills are always refused. A managed manifest is
- * rewritten atomically after the first successful write.
+ * Installs or updates skills into one target directory.
+ *   - `global-shared`: writes canonical `~/.agents/skills/` and projects relative symlinks to installed Agents
+ *     (`claude`/`claude-agent-teams` deduplicated, `antigravity`), skipping `reads-canonical` (`dsh`, etc.) and `hermes`.
+ *   - `workspace-agents` / `workspace-claude`: writes strictly inside the workspace, ZERO cross-directory symlinks.
+ *   - Legacy `global-claude` / `global-agents`: preserved for direct backwards compatibility.
  */
 export async function installSkills(req: SkillsInstallRequest, opts: InstallSkillsOptions): Promise<SkillsInstallResult> {
   const record = asRecord(req);
@@ -691,14 +1751,19 @@ export async function installSkills(req: SkillsInstallRequest, opts: InstallSkil
 
   const home = requireHomeDir(opts);
   const pluginRoot = requirePluginRoot(opts);
-  const target = SKILL_TARGETS.find((item) => item.id === targetId) as (typeof SKILL_TARGETS)[number];
+  const env = opts.env ?? process.env;
+  const target = ALL_SKILL_TARGETS.find((item) => item.id === targetId) as SkillTargetDescriptor;
   const cwd = await resolveExistingDir(record.cwd);
   if (target.scope === 'workspace' && !cwd) {
     throw new SkillInstallerError('cwd must be an existing directory for a workspace skill target');
   }
 
   const base = target.scope === 'global' ? home : (cwd as string);
-  const targetDir = path.join(base, ...target.segments);
+  const targetDir = targetId === 'global-claude'
+    ? resolveAgentSyncProfile('claude', home, env).targetDir
+    : path.join(base, ...target.segments);
+  const canonicalRoot = canonicalSkillRootFor(home);
+
   const result: SkillsInstallResult = {
     ok: true,
     targetId,
@@ -716,13 +1781,15 @@ export async function installSkills(req: SkillsInstallRequest, opts: InstallSkil
 
   let targetError: string | null = null;
   try {
-    await assertNoSymlinkComponents(base, targetDir);
+    const checkRoot = isInsideOrEqual(base, targetDir) ? base : path.dirname(targetDir);
+    await assertNoSymlinkComponents(checkRoot, targetDir);
     await ensureDir(targetDir);
   } catch (err) {
     targetError = describeError(err);
   }
 
   const manifest = targetError ? null : await readManagedManifest(targetDir).catch(() => null);
+  const canonicalManifest = targetDir === canonicalRoot ? manifest : await readManagedManifest(canonicalRoot).catch(() => null);
   let catalog: BundledCatalog | null = null;
   let catalogError = targetError;
   if (!catalogError) {
@@ -735,19 +1802,35 @@ export async function installSkills(req: SkillsInstallRequest, opts: InstallSkil
 
   let lang: SkillLang = isSkillLang(record.lang) ? record.lang : (manifest?.lang ?? 'en');
   const written: Array<{ name: string; entry: ManagedSkillEntry }> = [];
+  const syncEligibleNames: string[] = [];
+
   for (const name of names) {
+    // AS-05: hard-refuse Orca 11 reserved skill names before touching disk
+    if (isOrcaReservedSkillName(name)) {
+      result.failed.push({ skill: name, reason: `refusing to write Orca reserved skill: ${name}` });
+      continue;
+    }
     if (!catalog || catalogError) {
       result.failed.push({ skill: name, reason: catalogError ?? 'bundled skills are unavailable' });
       continue;
     }
     try {
-      const state = await evaluateSkillState(name, targetDir, manifest, catalog, isSkillLang(record.lang) ? record.lang : undefined);
+      const state = await evaluateSkillState(
+        name,
+        targetDir,
+        manifest,
+        catalog,
+        isSkillLang(record.lang) ? record.lang : undefined,
+        canonicalRoot,
+        canonicalManifest,
+      );
       if (state.status === 'symlink-blocked') {
         result.symlinkBlockedSkills.push(name);
         continue;
       }
       if (state.status === 'ready') {
         result.skippedSkills.push(name);
+        syncEligibleNames.push(name);
         continue;
       }
       if (state.status === 'conflict' && !overwrite) {
@@ -756,6 +1839,7 @@ export async function installSkills(req: SkillsInstallRequest, opts: InstallSkil
       }
       if (state.status === 'outdated' && !updateOutdated) {
         result.skippedSkills.push(name);
+        syncEligibleNames.push(name);
         continue;
       }
       const effectiveLang: SkillLang = isSkillLang(record.lang) ? record.lang : (state.installedLang ?? lang);
@@ -767,10 +1851,12 @@ export async function installSkills(req: SkillsInstallRequest, opts: InstallSkil
       const outcome = await installOneSkill(name, sourceDir, targetDir, state.status !== 'missing', opts.faultInjection);
       if (outcome === 'skipped') {
         result.skippedSkills.push(name);
+        syncEligibleNames.push(name);
         continue;
       }
       if (written.length === 0) lang = effectiveLang;
       written.push({ name, entry: { treeSha256: bundled.sha256, fileCount: bundled.fileCount } });
+      syncEligibleNames.push(name);
       result.copiedFiles += outcome.copied;
       if (state.status === 'missing') result.copiedSkills.push(name);
       else if (state.status === 'outdated') result.updatedSkills.push(name);
@@ -780,13 +1866,44 @@ export async function installSkills(req: SkillsInstallRequest, opts: InstallSkil
     }
   }
 
+  let projections: Record<string, ManagedSkillProjectionEntry> | undefined;
+  if (targetId === 'global-shared' && catalog && !catalogError && syncEligibleNames.length > 0) {
+    const requestedAgents = Array.isArray(record.syncAgents)
+      ? record.syncAgents.filter((a): a is string => typeof a === 'string' && a.trim() !== '')
+      : undefined;
+    const profiles = resolveUniqueAgentProfiles(requestedAgents ?? opts.installedAgents, home, env);
+    const syncRes = await syncGlobalSharedProjections({
+      names: syncEligibleNames,
+      canonicalRoot,
+      realHomeDir: home,
+      profiles,
+      catalog,
+      overwrite,
+      faultInjection: opts.faultInjection,
+    });
+    result.syncedAgents = syncRes.syncedAgents;
+    result.backupDir = syncRes.backupDir;
+    for (const c of syncRes.conflictSkills) {
+      if (!result.conflictSkills.includes(c)) result.conflictSkills.push(c);
+    }
+    for (const b of syncRes.symlinkBlockedSkills) {
+      if (!result.symlinkBlockedSkills.includes(b)) result.symlinkBlockedSkills.push(b);
+    }
+    result.failed.push(...syncRes.failed);
+    if (Object.keys(syncRes.projections).length > 0) {
+      projections = syncRes.projections;
+    }
+  }
+
   result.lang = lang;
-  if (written.length > 0 && catalog) {
+  const shouldWriteManifest = (written.length > 0 || (projections && Object.keys(projections).length > 0)) && catalog && !catalogError;
+  if (shouldWriteManifest && catalog) {
     try {
       await writeManagedManifest(targetDir, manifest, written, {
         lang,
         pluginVersion: opts.pluginVersion ?? 'unknown',
         skillsVersion: catalog.version,
+        ...(projections ? { projections } : {}),
       });
     } catch (err) {
       result.failed.push({ skill: MANAGED_MANIFEST_FILE, reason: describeError(err) });

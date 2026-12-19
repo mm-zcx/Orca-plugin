@@ -247,7 +247,8 @@ describe('worker smoke', () => {
     assert.equal(bootstrap.delivery.defaultMode, 'type');
     assert.equal(bootstrap.delivery.defaultAutoEnter, true);
     assert.deepEqual(bootstrap.delivery.terminals, [{ id: 'term-1', title: 'zsh' }]);
-    assert.equal(bootstrap.skills.targets.length, 4);
+    assert.equal(bootstrap.skills.targets.length, 3);
+    assert.equal(bootstrap.skills.defaultTargetId, 'global-shared');
     assert.ok(worker.posts.some((post) => post.event === 'deck.focus.changed' && (post.payload as { cwd?: string }).cwd === ws));
     assert.deepEqual([...new Set(host.calls.map((entry) => entry.method))].sort(), [...ALLOWED_HOST_METHODS].sort());
     assert.equal(worker.refusals.length, 0);

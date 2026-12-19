@@ -93,6 +93,7 @@ export function planOrchestrationWaves(tickets: readonly OrchestrationTicketNode
         : [],
       ...(typeof item.url === 'string' && item.url.trim() ? { url: item.url.trim() } : {}),
       ...(typeof item.summary === 'string' && item.summary.trim() ? { summary: item.summary.trim() } : {}),
+      ...(typeof item.agent === 'string' && item.agent.trim() ? { agent: item.agent.trim() } : {}),
     });
     order.push(key);
   }
@@ -186,11 +187,12 @@ export function buildOrchestrationBriefMarkdown(input: {
     for (const key of wave) {
       const node = byKey.get(key);
       if (!node) continue;
+      const agentText = node.agent ? ` · 指定 Worker Agent：\`${node.agent}\`` : '';
       const depsText = node.deps && node.deps.length > 0
         ? ` · 依赖：${node.deps.map((d) => `#${d}`).join(', ')}`
         : ' · 无前置依赖';
       const urlText = node.url ? ` · ${node.url}` : '';
-      lines.push(`- **[#${node.ticketKey}] ${node.title}**${depsText}${urlText}`);
+      lines.push(`- **[#${node.ticketKey}] ${node.title}**${agentText}${depsText}${urlText}`);
       if (node.summary) {
         lines.push(`  - 摘要：${node.summary.replace(/\s+/g, ' ').slice(0, 400)}`);
       }
@@ -205,7 +207,7 @@ export function buildOrchestrationBriefMarkdown(input: {
     `2. 创建编排 Run：\`orca orchestration run-create --environment local --objective "${input.objective.replace(/"/g, '\\"')}" --json\``,
     '3. 按上方拓扑顺序为每张工单创建 Task（标题务必保留 `[#<ticketKey>]` 前缀，便于 Deck WorkRoute 实时关联；有依赖的票传 `--deps \'["<upstream_task_id>"]\'`）：',
     '   `orca orchestration task-create --environment local --task-title "[#<key>] <标题>" --spec-file <spec.md> [--deps ...] --json`',
-    `4. 每次通过 \`orca orchestration task-list --environment local --ready --brief\` 查看就绪任务，并发（每批 ≤ 4）启动 Worker（\`--worktree ${input.worktreeMode}\`）；启动后立即结束本轮发言，等待 Orca 自动唤醒（严禁轮询 \`check\`）。`,
+    `4. 每次通过 \`orca orchestration task-list --environment local --ready --brief\` 查看就绪任务，并发（每批 ≤ 4）启动 Worker（\`--worktree ${input.worktreeMode}\`；若某张工单标注了「指定 Worker Agent」，启动该 Worker 时务必传入 \`--agent <指定值>\`，未标注则沿用领队引擎 \`${input.agent}\`）；启动后立即结束本轮发言，等待 Orca 自动唤醒（严禁轮询 \`check\`）。`,
     '5. 每个 Worker 的 spec 中需明确要求：开工与结单时调用 `deck_issue_get` / `deck_issue_report` 同步工单状态，并在完成时回报 `orca orchestration send --type worker_done --outcome succeeded|failed ...`。',
     '6. 收到 `question` / `decision_gate` 时，能由上下文决定的直接 `reply` / `gate-resolve`；需要人工拍板的直接向用户提问并保持 Worker 等待。',
   );

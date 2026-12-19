@@ -45,12 +45,12 @@ const UPSTREAM_ROUTES: readonly string[] = [
 ];
 // What the Orca port adds: bootstrap, delivery (+ focus), Ticket Worktree, skill install, onboarding, WorkRoute & navigation intent, and the two-way chunk transport.
 const ORCA_ROUTES: readonly string[] = [
-  'deck.agents.catalog', 'deck.bootstrap', 'deck.chat.send', 'deck.checks.vmDoctor', 'deck.chunk.append', 'deck.chunk.begin', 'deck.chunk.read',
+  'deck.agents.catalog', 'deck.agents.setDefault', 'deck.bootstrap', 'deck.chat.send', 'deck.checks.vmDoctor', 'deck.chunk.append', 'deck.chunk.begin', 'deck.chunk.read',
   'deck.deliver.focus', 'deck.deliver.send', 'deck.deliver.targets', 'deck.desktop.openChecks',
   'deck.intent.ack', 'deck.onboarding.dismiss', 'deck.onboarding.state',
   'deck.orchestration.launch', 'deck.orchestration.snapshot', 'deck.orchestration.steer',
   'deck.orchestration.workerRead', 'deck.orchestration.workerRelease', 'deck.orchestration.workerStop',
-  'deck.reference.attach', 'deck.skills.install', 'deck.skills.targets',
+  'deck.reference.attach', 'deck.skills.agentReadiness', 'deck.skills.install', 'deck.skills.targets',
   'deck.workroute.dismiss', 'deck.workroute.focus', 'deck.workroute.release', 'deck.workroute.reopen', 'deck.workroute.resume', 'deck.workroute.snapshot',
   'deck.worktree.create', 'deck.worktree.open',
 ];
@@ -464,12 +464,12 @@ afterEach(async () => {
 });
 
 describe('rpc router: registration', () => {
-  test('registers the 35 contract routes and the 31 Orca additions, and nothing else', async () => {
+  test('registers the 35 contract routes and the 33 Orca additions, and nothing else', async () => {
     const root = await makeRoot('registration');
     const router = await mountRouter(root);
     assert.equal(UPSTREAM_ROUTES.length, 35);
     assert.equal(router.handled().length, DECK_RPC_HANDLER_COUNT);
-    assert.equal(ORCA_ROUTES.length, 31);
+    assert.equal(ORCA_ROUTES.length, 33);
     assert.deepEqual(router.handled().sort(), [...UPSTREAM_ROUTES, ...ORCA_ROUTES].sort());
     for (const name of ABSENT_ROUTES) {
       assert.equal(router.handled().includes(name), false, name);
@@ -1529,5 +1529,98 @@ describe('Fix-2: RPC router F2 worktree param passthrough, vmDoctor --path/check
 
     assert.equal(cliCalls.length, callsBeforeRemote, 'F4: remote workspace must NEVER invoke local CLI');
     workspaceSync.dispose();
+  });
+
+  test('AG-01/AG-02: deck.agents.setDefault persists to orca.settings (not settings.yaml), respects workspace override, and powers deck.skills.agentReadiness', async () => {
+    const { worker, host, wsA } = await mountDeckApp();
+
+    // 1. Set global default agent -> writes to host orca.settings, never deck.settings.set
+    const setRes = (await call(worker, 'deck.agents.setDefault', { agent: 'antigravity', cwd: wsA })) as {
+      ok: boolean;
+      defaultAgent: string;
+      effectiveAgent: string;
+      effectiveSource: string;
+      workspaceOverrideAgent: string | null;
+    };
+    assert.deepEqual(setRes, {
+      ok: true,
+      defaultAgent: 'antigravity',
+      effectiveAgent: 'antigravity',
+      effectiveSource: 'global-default',
+      workspaceOverrideAgent: null,
+    });
+    assert.ok(
+      host.callsOf('settings.set').some((c) => c.key === 'defaultAgent' && c.value === 'antigravity'),
+      'deck.agents.setDefault must write defaultAgent to orca.settings',
+    );
+
+    // 2. Reject invalid agent IDs cleanly
+    await assert.rejects(
+      call(worker, 'deck.agents.setDefault', { agent: '   ' }),
+      (error: unknown) => hostErrorCode(error) === 'invalid_params',
+    );
+
+    // 3. deck.skills.agentReadiness reflects antigravity dir-missing before sync
+    const readinessBefore = (await call(worker, 'deck.skills.agentReadiness', { cwd: wsA })) as {
+      agent: string;
+      strategy: string;
+      dirExists: boolean;
+      readyCount: number;
+      totalCount: number;
+      status: string;
+      needsSync: boolean;
+    };
+    assert.equal(readinessBefore.agent, 'antigravity');
+    assert.equal(readinessBefore.strategy, 'symlink');
+    assert.equal(readinessBefore.dirExists, false);
+    assert.equal(readinessBefore.readyCount, 0);
+    assert.equal(readinessBefore.totalCount, 27);
+    assert.equal(readinessBefore.status, 'dir-missing');
+    assert.equal(readinessBefore.needsSync, true);
+
+    // 4. Sync all 27 via global-shared (explicit syncAgents: ['claude', 'antigravity']) -> antigravity becomes ready
+    const installed = (await call(worker, 'deck.skills.install', {
+      skills: [...BUNDLED_SKILLS],
+      targetId: 'global-shared',
+      syncAgents: ['claude', 'antigravity'],
+      cwd: wsA,
+    })) as { ok: boolean; syncedAgents?: Array<{ agentId: string; linkedSkills: string[] }> };
+    assert.equal(installed.ok, true);
+    assert.equal(installed.syncedAgents?.find((a) => a.agentId === 'antigravity')?.linkedSkills.length, 27);
+
+    const readinessAfter = (await call(worker, 'deck.skills.agentReadiness', { cwd: wsA })) as {
+      agent: string;
+      dirExists: boolean;
+      readyCount: number;
+      totalCount: number;
+      status: string;
+      needsSync: boolean;
+    };
+    assert.equal(readinessAfter.agent, 'antigravity');
+    assert.equal(readinessAfter.dirExists, true);
+    assert.equal(readinessAfter.readyCount, 27);
+    assert.equal(readinessAfter.status, 'ready');
+    assert.equal(readinessAfter.needsSync, false);
+
+    // 5. Workspace override takes precedence over global default without clearing global default
+    const wsHashKey = (await import('../delivery.ts')).dispatchOverridePrefKeyForPath(wsA);
+    await call(worker, 'deck.prefs.set', {
+      key: wsHashKey,
+      value: JSON.stringify({ workspacePath: wsA, agent: 'dsh', updatedAt: Date.now() }),
+    });
+    const setGlobalAgain = (await call(worker, 'deck.agents.setDefault', { agent: 'claude', cwd: wsA })) as {
+      ok: boolean;
+      defaultAgent: string;
+      effectiveAgent: string;
+      effectiveSource: string;
+      workspaceOverrideAgent: string | null;
+    };
+    assert.deepEqual(setGlobalAgain, {
+      ok: true,
+      defaultAgent: 'claude',
+      effectiveAgent: 'dsh',
+      effectiveSource: 'workspace-override',
+      workspaceOverrideAgent: 'dsh',
+    });
   });
 });

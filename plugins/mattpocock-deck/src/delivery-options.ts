@@ -103,6 +103,8 @@ export interface DeliverySettingsSnapshot {
   options: DeliveryOptions;
   /** 读取时是否遇到了 v0.1 旧值（用于写回）。 */
   legacyMode: 'launch' | 'type' | null;
+  /** `defaultAgent` 是否由宿主设置显式配置（否则为默认回退 `'claude'`）。 */
+  defaultAgentExplicit?: boolean;
 }
 
 type SettingsReader = Pick<OrcaWorkerApi, 'settings'>['settings'];
@@ -125,10 +127,11 @@ export async function readDeliverySettings(orca: Pick<OrcaWorkerApi, 'settings'>
   const values = await readAll(orca.settings);
   const mode = migrateDeliveryModeSetting(values[DELIVERY_MODE_SETTING_KEY]);
   const agent = values[DEFAULT_AGENT_SETTING_KEY];
+  const defaultAgentExplicit = typeof agent === 'string' && agent.trim() !== '';
   return {
     options: {
       workspaces: [],
-      defaultAgent: typeof agent === 'string' && agent.trim() !== '' ? agent : DEFAULT_AGENT,
+      defaultAgent: defaultAgentExplicit ? agent.trim() : DEFAULT_AGENT,
       defaultMode: toDeliverMode(mode),
       defaultAutoEnter: migrateDeliveryAutoEnter(values[DELIVERY_AUTO_ENTER_SETTING_KEY]),
       dispatchAutoFocus: migrateDispatchAutoFocus(values[DISPATCH_AUTO_FOCUS_SETTING_KEY]),
@@ -139,7 +142,21 @@ export async function readDeliverySettings(orca: Pick<OrcaWorkerApi, 'settings'>
       notificationsEnabled: normalizeNotificationsEnabled(values[NOTIFICATIONS_ENABLED_SETTING_KEY]),
     },
     legacyMode: isLegacyDeliveryMode(values[DELIVERY_MODE_SETTING_KEY]) ? values[DELIVERY_MODE_SETTING_KEY] : null,
+    defaultAgentExplicit,
   };
+}
+
+/** 写入全局默认 Agent 到 Orca 宿主插件设置（严禁写入遗留 `settings.yaml`）。 */
+export async function writeDefaultAgentSetting(
+  orca: Pick<OrcaWorkerApi, 'settings'>,
+  agent: string,
+): Promise<string> {
+  const trimmed = typeof agent === 'string' ? agent.trim() : '';
+  if (!trimmed) {
+    throw new Error('agent must be a non-empty string');
+  }
+  await orca.settings.set(DEFAULT_AGENT_SETTING_KEY, trimmed);
+  return trimmed;
 }
 
 /**
