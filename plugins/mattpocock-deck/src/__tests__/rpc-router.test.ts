@@ -643,14 +643,14 @@ describe('rpc router: change announcements', () => {
     }
     assert.equal(router.posts.length, 0);
 
-    // Of the preference writes, only a change of language repaints the status bar.
+    // Of the preference writes, setting or removing matt-deck:locale repaints the status bar (FS-08 Follow Orca).
     router.set('settingsLogs.setPrefs', apiOk({ prefs: {} }));
     router.set('settingsLogs.removePrefs', apiOk({ prefs: {} }));
     await router.invoke('deck.prefs.set', { key: 'matt-deck:locale', value: 'en' });
     await router.invoke('deck.prefs.set', { key: 'matt-deck:other', value: 'x' });
     await router.invoke('deck.prefs.remove', { key: 'matt-deck:other' });
     await router.invoke('deck.prefs.remove', { key: 'matt-deck:locale' });
-    assert.equal(router.statusRefreshes(), 6);
+    assert.equal(router.statusRefreshes(), 7);
     assert.equal(router.noted.length, 5);
   });
 });
@@ -1541,6 +1541,7 @@ describe('Fix-2: RPC router F2 worktree param passthrough, vmDoctor --path/check
       effectiveAgent: string;
       effectiveSource: string;
       workspaceOverrideAgent: string | null;
+      autoProjection?: { status: string; agentId: string; linkedCount: number };
     };
     assert.deepEqual(setRes, {
       ok: true,
@@ -1548,6 +1549,14 @@ describe('Fix-2: RPC router F2 worktree param passthrough, vmDoctor --path/check
       effectiveAgent: 'antigravity',
       effectiveSource: 'global-default',
       workspaceOverrideAgent: null,
+      autoProjection: {
+        agentId: 'antigravity',
+        strategy: 'symlink',
+        status: 'skipped-empty-canonical',
+        linkedCount: 0,
+        conflictCount: 0,
+        symlinkBlockedCount: 0,
+      },
     });
     assert.ok(
       host.callsOf('settings.set').some((c) => c.key === 'defaultAgent' && c.value === 'antigravity'),
@@ -1614,6 +1623,7 @@ describe('Fix-2: RPC router F2 worktree param passthrough, vmDoctor --path/check
       effectiveAgent: string;
       effectiveSource: string;
       workspaceOverrideAgent: string | null;
+      autoProjection?: { agentId: string; status: string };
     };
     assert.deepEqual(setGlobalAgain, {
       ok: true,
@@ -1621,6 +1631,64 @@ describe('Fix-2: RPC router F2 worktree param passthrough, vmDoctor --path/check
       effectiveAgent: 'dsh',
       effectiveSource: 'workspace-override',
       workspaceOverrideAgent: 'dsh',
+      autoProjection: {
+        agentId: 'dsh',
+        strategy: 'reads-canonical',
+        status: 'up-to-date',
+        linkedCount: 0,
+        conflictCount: 0,
+        symlinkBlockedCount: 0,
+      },
     });
+  });
+
+  test('FS-08 / FS-09 / FS-18: hostLocale caching, settings.onDidChange hot-sync, dispatch override auto-projection & logs.export includeContent', async () => {
+    const { worker, host, wsA, home } = await mountDeckApp();
+
+    // 1. FS-08: deck.bootstrap({ locale: 'en-US' }) caches hostLocale for status bar when no explicit matt-deck:locale pref is set
+    await call(worker, 'deck.bootstrap', { locale: 'en-US' });
+    await new Promise((r) => setTimeout(r, 40));
+    const statusCallsAfterEn = host.callsOf('statusBar.update') as Array<{ id: string; text: string }>;
+    const lastWorkRouteEn = [...statusCallsAfterEn].reverse().find((c) => c.id === 'deck-workroute');
+    assert.ok(lastWorkRouteEn && lastWorkRouteEn.text.includes('Ready'), `expected English status bar from cached hostLocale, got: ${lastWorkRouteEn?.text}`);
+
+    // 2. FS-09: deck.logs.export({ includeContent: true }) returns sanitized UTF-8 content and safe suggestedName
+    const exportRes = (await call(worker, 'deck.logs.export', { cwd: wsA, includeContent: true })) as {
+      ok: boolean;
+      data?: { exportPath: string; sizeBytes: number; content?: string; suggestedName?: string; contentOmitted?: boolean };
+    };
+    assert.equal(exportRes.ok, true);
+    assert.equal(typeof exportRes.data?.content, 'string');
+    assert.ok((exportRes.data?.content?.length ?? 0) > 0);
+    assert.equal(exportRes.data?.contentOmitted, false);
+    assert.match(exportRes.data?.suggestedName ?? '', /^[a-zA-Z0-9._-]+$/);
+
+    // 3. FS-18: Install into global-shared (dsh only, so antigravity has 0 symlinks), then switch via deck.prefs.set dispatch override -> auto-projects!
+    await call(worker, 'deck.skills.install', {
+      skills: ['tdd', 'wayfinder'],
+      targetId: 'global-shared',
+      syncAgents: ['dsh'],
+      cwd: wsA,
+    });
+    const agySkillsDir = path.join(home, '.gemini', 'config', 'skills');
+    await assert.rejects(fs.lstat(path.join(agySkillsDir, 'tdd')));
+
+    const wsHashKey = (await import('../delivery.ts')).dispatchOverridePrefKeyForPath(wsA);
+    await call(worker, 'deck.prefs.set', {
+      key: wsHashKey,
+      value: JSON.stringify({ workspacePath: wsA, agent: 'antigravity', launchSurface: 'chat', updatedAt: Date.now() }),
+    });
+    assert.equal((await fs.lstat(path.join(agySkillsDir, 'tdd'))).isSymbolicLink(), true, 'dispatch override to antigravity must auto-project symlinks');
+    assert.equal((await fs.lstat(path.join(agySkillsDir, 'wayfinder'))).isSymbolicLink(), true);
+
+    // Clear workspace override -> reverts to global default (claude) and auto-projects claude symlinks!
+    await call(worker, 'deck.prefs.remove', { key: wsHashKey });
+    assert.equal((await fs.lstat(path.join(home, '.claude', 'skills', 'tdd'))).isSymbolicLink(), true, 'clearing override back to claude must auto-project claude symlinks');
+
+    // 4. FS-08: external orca.settings.onDidChange for dataDir logs reload warning without crashing
+    if (typeof (host as unknown as { setSetting?: (k: string, v: unknown) => void }).setSetting === 'function') {
+      (host as unknown as { setSetting: (k: string, v: unknown) => void }).setSetting('dataDir', '/tmp/other');
+      await new Promise((r) => setTimeout(r, 20));
+    }
   });
 });

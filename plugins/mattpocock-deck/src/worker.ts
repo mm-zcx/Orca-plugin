@@ -8,21 +8,32 @@ import type { ChatRegistry } from './chat-registry.ts';
 import type { CreateDeckCoreOptions, DeckCoreModule, DeckCoreRuntime } from './core-facade.ts';
 import { loadDeckCoreModule, loadDeckCoreRuntime } from './core-facade.ts';
 import { dataDirPointerPath, defaultDataDir, resolveDataDir, resolveRealHomeDir, syncDataDirPointer } from './data-dir.ts';
-import { cleanupOldPromptFiles, createDeliveryTracker } from './delivery.ts';
+import { cleanupOldPromptFiles, createDeliveryTracker, readWorkspaceDispatchOverride } from './delivery.ts';
 import type { DeliveryTracker } from './delivery.ts';
-import { readDeliveryOptions, readDeliverySettings, writeBackDeliveryMode } from './delivery-options.ts';
+import {
+  DEFAULT_AGENT_SETTING_KEY,
+  DELIVERY_MODE_SETTING_KEY,
+  NOTIFICATIONS_ENABLED_SETTING_KEY,
+  readDeliveryOptions,
+  readDeliverySettings,
+  writeBackDeliveryMode,
+} from './delivery-options.ts';
 import { syncMcpServerBundle } from './mcp-sync.ts';
 import type { NavigationIntentController } from './navigation-intent.ts';
 import { createNavigationIntentController } from './navigation-intent.ts';
 import { createNotificationController } from './notifications.ts';
 import type { NotificationController } from './notifications.ts';
+import { createOnboardingFileWatcher } from './onboarding.ts';
+import type { OnboardingFileWatcher } from './onboarding.ts';
 import { cleanupOldOrchestrationBriefs, createOrchestrationService } from './orchestration.ts';
 import type { OrchestrationService } from './orchestration.ts';
+import { isLocalHostId } from './orca-cli.ts';
 import type { DeckNoticeEvent, StatusBarCountsSnapshot } from './orca-types.ts';
 import { createRpcChunkStore } from './rpc-chunk.ts';
 import type { RpcChunkStore } from './rpc-chunk.ts';
 import { createInFlightTracker, LOCALE_PREF_KEY, registerDeckRpcHandlers } from './rpc-router.ts';
 import type { InFlightTracker } from './rpc-router.ts';
+import { ensureAgentSkillProjection } from './skill-installer.ts';
 import type { EnvHintController, StatusBarLocale } from './status-bar.ts';
 import { createEnvHintController, syncStatusBar } from './status-bar.ts';
 import { createWorkRouteRuntime } from './work-route-runtime.ts';
@@ -40,6 +51,7 @@ interface WorkerState {
   readonly notifications: NotificationController;
   readonly orchestration: OrchestrationService;
   readonly orchestrationWatcher: OrchestrationBackgroundWatcher;
+  readonly onboardingWatcher: OnboardingFileWatcher;
   readonly navigationIntent: NavigationIntentController;
   readonly envHint: EnvHintController;
   readonly chunkStore: RpcChunkStore;
@@ -67,6 +79,7 @@ export interface OrchestrationBackgroundWatcherDeps {
 
 export interface OrchestrationBackgroundWatcher {
   wake(): void;
+  stop(): void;
   probeOnce(): Promise<void>;
   tick(): Promise<void>;
   isWatching(): boolean;
@@ -195,6 +208,11 @@ export function createOrchestrationBackgroundWatcher(
     }
   }
 
+  function stop(): void {
+    consecutiveIdle = 0;
+    stopTimer();
+  }
+
   function dispose(): void {
     disposed = true;
     consecutiveIdle = 0;
@@ -203,6 +221,7 @@ export function createOrchestrationBackgroundWatcher(
 
   return {
     wake,
+    stop,
     probeOnce,
     tick,
     isWatching: () => timer !== null,
@@ -243,13 +262,21 @@ async function readCoreVersion(pluginRoot: string): Promise<string> {
   return `sha256-${crypto.createHash('sha256').update(bundle).digest('hex').slice(0, 12)}`;
 }
 
-async function readLocale(runtime: DeckCoreRuntime): Promise<StatusBarLocale> {
+async function readLocale(
+  runtime: DeckCoreRuntime,
+  cachedHostLocale: StatusBarLocale | null = null,
+): Promise<StatusBarLocale> {
   try {
     const res = await runtime.services.settingsLogs.getPrefs();
-    return res.ok && res.data.prefs[LOCALE_PREF_KEY] === 'en' ? 'en' : 'zh';
+    if (res.ok) {
+      const pref = res.data.prefs[LOCALE_PREF_KEY];
+      if (pref === 'en') return 'en';
+      if (pref === 'zh') return 'zh';
+    }
   } catch {
-    return 'zh';
+    // fall through to cachedHostLocale
   }
+  return cachedHostLocale ?? 'zh';
 }
 
 async function readCounts(runtime: DeckCoreRuntime, cwd: string | null): Promise<StatusBarCountsSnapshot> {
@@ -334,6 +361,7 @@ function dropHandlers(current: WorkerState): void {
 }
 
 async function teardown(current: WorkerState): Promise<void> {
+  current.onboardingWatcher.dispose();
   current.orchestrationWatcher.dispose();
   current.navigationIntent.dispose();
   current.envHint.dispose();
@@ -352,6 +380,7 @@ export async function deactivate(): Promise<void> {
   state = null;
   dropHandlers(current);
   // Stop timers before settling so nothing reschedules during shutdown.
+  current.onboardingWatcher.dispose();
   current.orchestrationWatcher.dispose();
   current.navigationIntent.dispose();
   current.envHint.dispose();
@@ -421,6 +450,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   }
 
   let refreshing = false;
+  let cachedHostLocale: StatusBarLocale | null = null;
   const envHint = createEnvHintController(() => {
     void refreshStatusBar();
   });
@@ -430,12 +460,20 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       void refreshStatusBar();
     },
   });
+  const onboardingWatcher = createOnboardingFileWatcher({
+    onArtifactChanged: (cwd) => {
+      workspaceSync.notifyChanged(cwd, 0, ['checks', 'snapshot']);
+      void refreshStatusBar();
+    },
+  });
   const cliLaunchEnabled = process.env.ORCA_MPD_DISABLE_OS_OPEN !== '1' && process.env.ORCA_MPD_DISABLE_CLI_LAUNCH !== '1';
   const cliPollEnabled = process.env.ORCA_MPD_DISABLE_OS_OPEN !== '1' && process.env.ORCA_MPD_DISABLE_CLI_POLL !== '1';
   const chatRegistry = createChatRegistry();
+  const isNotificationsEnabled = async (): Promise<boolean> =>
+    (await readDeliveryOptions(orca)).notificationsEnabled !== false;
   const notifications = createNotificationController({
     orca,
-    isEnabled: async () => (await readDeliveryOptions(orca)).notificationsEnabled !== false,
+    isEnabled: isNotificationsEnabled,
   });
   let orchestrationWatcherRef: OrchestrationBackgroundWatcher | null = null;
   const orchestration = createOrchestrationService({
@@ -457,10 +495,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         orchestrationWatcherRef?.wake();
       }
     },
+    onSnapshotChanged: () => {
+      void refreshStatusBar();
+    },
   });
   const orchestrationWatcher = createOrchestrationBackgroundWatcher({
     orchestration,
-    isEnabled: async () => (await readDeliveryOptions(orca)).notificationsEnabled !== false,
+    isEnabled: isNotificationsEnabled,
     intervalMs: resolveOrchestrationWatchIntervalMs(),
   });
   orchestrationWatcherRef = orchestrationWatcher;
@@ -472,6 +513,10 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     setEnvHint: (reason, durationMs) => envHint.set(reason, durationMs),
     chatRegistry,
     cliPollEnabled,
+    notifications,
+    getOrchestrationSnapshot: () => orchestration.getCachedSnapshot(),
+    isNotificationsEnabled,
+    navigationIntent,
   });
   onWorkRouteMutatedRef = (info) => {
     workRouteRuntime.handleWorkRouteMutated(info);
@@ -489,6 +534,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     notifications,
     orchestration,
     orchestrationWatcher,
+    onboardingWatcher,
     navigationIntent,
     envHint,
     chunkStore: createRpcChunkStore(),
@@ -513,12 +559,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         try {
           const [snapshot, locale, workRoute] = await Promise.all([
             readCounts(runtime, workspaceSync.getFocusedCwd()),
-            readLocale(runtime),
+            readLocale(runtime, cachedHostLocale),
             workRouteRuntime.getSnapshot().catch(() => null),
           ]);
           if (state === current) {
             await syncStatusBar(orca, snapshot, locale, {
               workRoute,
+              orchestration: orchestration.getCachedSnapshot(),
               focusedWorkspaceId: workspaceSync.getFocusedWorkspaceId(),
               refreshing,
               envHint: envHint.current(locale),
@@ -537,7 +584,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   current.refreshStatusBar = refreshStatusBar;
 
   const refreshStatusCommand = async (): Promise<string> => {
-    const inZh = (await readLocale(runtime)) !== 'en';
+    const inZh = (await readLocale(runtime, cachedHostLocale)) !== 'en';
     const cwd = workspaceSync.getFocusedCwd();
     if (!cwd) {
       envHint.set({ zh: '无聚焦工作区', en: 'No workspace' });
@@ -576,7 +623,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   };
 
   const runChecksCommand = async (): Promise<string> => {
-    const locale = await readLocale(runtime);
+    const locale = await readLocale(runtime, cachedHostLocale);
     const cwd = workspaceSync.getFocusedCwd();
     if (!cwd) {
       envHint.set({ zh: '无聚焦工作区', en: 'No workspace' });
@@ -633,6 +680,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         deliveryTracker,
         chatRegistry,
         orchestration,
+        onboardingWatcher,
+        onHostLocale: (nextLocale) => {
+          if (cachedHostLocale !== nextLocale) {
+            cachedHostLocale = nextLocale;
+            void refreshStatusBar();
+          }
+        },
         enableCliLaunch: cliLaunchEnabled,
         navigationIntent,
         chunkStore: current.chunkStore,
@@ -657,6 +711,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       workspaceSync
         .refreshFromHost()
         .then(async (snapshot) => {
+          onboardingWatcher.switchWorkspace(snapshot.focusedCwd);
           await workRouteRuntime.syncAndReconcile().catch(() => {});
           if (snapshot.changed) await refreshStatusBar();
         })
@@ -670,12 +725,77 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         onWorkspaceEvent();
       }),
       orca.events.on('agent.status.changed', (payload) => {
+        onboardingWatcher.handleAgentStatusChanged(payload);
         workRouteRuntime.handleAgentStatusChanged(payload);
       }),
     );
     if (typeof orca.hooks?.on === 'function') {
       current.disposables.push(
-        orca.hooks.on('agent.tool.after', workRouteRuntime.handleToolAfterHook),
+        orca.hooks.on('agent.tool.after', (event, next) => {
+          // M7-pure O(1) dirty flag for Layer 2 Onboarding auto-graduation, then WorkRoute hook.
+          onboardingWatcher.markToolAfterDirty();
+          return workRouteRuntime.handleToolAfterHook(event, next);
+        }),
+      );
+    }
+    if (typeof orca.settings?.onDidChange === 'function') {
+      current.disposables.push(
+        orca.settings.onDidChange((change) => {
+          if (state !== current) return;
+          const key = typeof change?.key === 'string' ? change.key : '';
+          if (key === 'dataDir') {
+            log('[deck] setting dataDir changed; reload the plugin for the new directory to take effect');
+            return;
+          }
+          void (async () => {
+            try {
+              if (key === DELIVERY_MODE_SETTING_KEY) {
+                await writeBackDeliveryMode(orca, await readDeliverySettings(orca), log).catch(() => {});
+              } else if (key === DEFAULT_AGENT_SETTING_KEY) {
+                const focusedCwd = workspaceSync.getFocusedCwd();
+                const deliveryOpts = await readDeliveryOptions(orca);
+                const prefsRes = await runtime.services.settingsLogs.getPrefs().catch(() => null);
+                const wsOverride = prefsRes?.ok ? readWorkspaceDispatchOverride(prefsRes.data.prefs, focusedCwd) : null;
+                const effectiveAgent = wsOverride?.agent?.trim() || deliveryOpts.defaultAgent;
+                const focusedWs = focusedCwd
+                  ? workspaceSync.getWorkspaces().find((w) => path.resolve(w.path) === path.resolve(focusedCwd))
+                  : undefined;
+                const isRemote = focusedWs
+                  ? !isLocalHostId(focusedWs.hostId)
+                  : Boolean(workspaceSync.getFocusedRemoteWorkspace?.());
+                if (!isRemote) {
+                  await ensureAgentSkillProjection({
+                    agent: effectiveAgent,
+                    cwd: focusedCwd,
+                    realHomeDir,
+                    pluginRoot,
+                    pluginVersion,
+                    isRemoteWorkspace: false,
+                  }).catch(() => {});
+                }
+                if (focusedCwd) {
+                  workspaceSync.notifyChanged(focusedCwd, 0, ['checks', 'skills']);
+                }
+              } else if (key === NOTIFICATIONS_ENABLED_SETTING_KEY) {
+                const enabled = await isNotificationsEnabled().catch(() => false);
+                if (enabled) {
+                  orchestrationWatcher.wake();
+                  if (cliPollEnabled && !orchestrationWatcher.isWatching()) {
+                    void orchestrationWatcher.probeOnce().catch(() => {});
+                  }
+                } else {
+                  orchestrationWatcher.stop();
+                }
+                await workRouteRuntime.refreshDwellNotifications().catch(() => {});
+              }
+              if (state === current) {
+                await refreshStatusBar();
+              }
+            } catch {
+              // settings hot-sync is best-effort and must never throw unhandled rejections
+            }
+          })();
+        }),
       );
     }
     await within(refreshStatusBar(), STARTUP_STATUS_BUDGET_MS);

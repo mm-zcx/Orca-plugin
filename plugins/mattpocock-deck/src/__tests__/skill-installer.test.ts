@@ -7,8 +7,12 @@ import {
   MANAGED_MANIFEST_FILE,
   MATT_DECK_BACKUPS_DIR,
   ORCA_RESERVED_SKILL_NAMES,
+  SKILL_LANG_PREF_KEY,
+  classifyAgentSkillReadinessStatus,
+  ensureAgentSkillProjection,
   hashTree,
   inspectAgentSkillReadiness,
+  inspectHermesExternalDirsConfig,
   installSkills,
   isValidSkillName,
   listBundledSkillNames,
@@ -17,6 +21,7 @@ import {
   locateInstalledSkill,
   pickDefaultTargetId,
   readManagedManifest,
+  resolveEffectiveSkillLang,
 } from '../skill-installer.ts';
 import * as workerMod from '../worker.ts';
 import { afterEach, assert, beforeEach, describe, mockHost, mountWorker, test } from 'orca/testing';
@@ -967,8 +972,176 @@ describe('Agent-Skills-1 (AS-01..AS-06): global-shared sync matrix, managed syml
     const hermesReadiness = await inspectAgentSkillReadiness({ ...optionsFor(root), agent: 'hermes' });
     assert.equal(hermesReadiness.strategy, 'manual-config');
     assert.equal(hermesReadiness.status, 'manual-config');
+    assert.equal(hermesReadiness.hermesConfigState, 'not-configured');
     assert.equal(hermesReadiness.canonicalReadyCount, 27);
     assert.ok(hermesReadiness.configSnippet?.includes('external_dirs'));
     await assert.rejects(fs.lstat(path.join(home, '.hermes')));
+  });
+});
+
+describe('FS-18: auto silent Skill Projection, single SkillLang truth & Hermes external_dirs parser', () => {
+  test('ensureAgentSkillProjection skips remote & empty canonical, auto-links missing symlinks, preserves conflicts/unmanaged, and serializes concurrent groupKey calls', async () => {
+    const root = await makeRoot('auto-projection');
+    const home = path.join(root, 'home');
+
+    // 1. Remote workspace -> skipped-remote without touching disk
+    const remoteRes = await ensureAgentSkillProjection({
+      ...optionsFor(root),
+      agent: 'antigravity',
+      isRemoteWorkspace: true,
+    });
+    assert.equal(remoteRes.status, 'skipped-remote');
+    assert.equal(remoteRes.linkedCount, 0);
+
+    // 2. Empty canonical root -> skipped-empty-canonical (never fresh-installs)
+    const emptyRes = await ensureAgentSkillProjection({
+      ...optionsFor(root),
+      agent: 'antigravity',
+    });
+    assert.equal(emptyRes.status, 'skipped-empty-canonical');
+    await assert.rejects(fs.lstat(path.join(home, '.gemini', 'config', 'skills')));
+
+    // 3. Populate canonical root with 3 skills (no antigravity projection yet)
+    await installSkills(
+      { skills: ['tdd', 'wayfinder', 'grilling'], targetId: 'global-shared', lang: 'en', syncAgents: ['dsh'] },
+      optionsFor(root),
+    );
+    // Pre-seed a real-dir conflict on `wayfinder` and an unmanaged symlink on `grilling` under antigravity
+    await putFile(root, 'home/.gemini/config/skills/wayfinder/SKILL.md', '# user custom real dir\n');
+    const externalDir = path.join(root, 'external-skill');
+    await fs.mkdir(externalDir, { recursive: true });
+    await fs.writeFile(path.join(externalDir, 'SKILL.md'), '# external\n', 'utf8');
+    await fs.symlink(externalDir, path.join(home, '.gemini', 'config', 'skills', 'grilling'), 'dir');
+
+    const projRes = await ensureAgentSkillProjection({
+      ...optionsFor(root),
+      agent: 'antigravity',
+    });
+    assert.equal(projRes.status, 'symlink-blocked');
+    assert.equal(projRes.linkedCount, 1, 'tdd should be auto-linked');
+    assert.equal(projRes.conflictCount, 1, 'wayfinder real-dir must be preserved untouched');
+    assert.equal(projRes.symlinkBlockedCount, 1, 'grilling unmanaged symlink must be preserved untouched');
+    assert.equal((await fs.lstat(path.join(home, '.gemini', 'config', 'skills', 'tdd'))).isSymbolicLink(), true);
+    assert.equal(
+      await fs.readFile(path.join(home, '.gemini', 'config', 'skills', 'wayfinder', 'SKILL.md'), 'utf8'),
+      '# user custom real dir\n',
+    );
+    assert.equal(
+      await fs.realpath(path.join(home, '.gemini', 'config', 'skills', 'grilling')),
+      await fs.realpath(externalDir),
+    );
+
+    // 4. Concurrent single-flight mutex safety for claude + claude-agent-teams (same groupKey 'claude')
+    const [r1, r2, r3] = await Promise.all([
+      ensureAgentSkillProjection({ ...optionsFor(root), agent: 'claude' }),
+      ensureAgentSkillProjection({ ...optionsFor(root), agent: 'claude-agent-teams' }),
+      ensureAgentSkillProjection({ ...optionsFor(root), agent: 'claude' }),
+    ]);
+    const totalLinked = r1.linkedCount + r2.linkedCount + r3.linkedCount;
+    assert.equal(totalLinked, 3, 'concurrent calls on shared groupKey must serialize cleanly without race errors');
+    assert.ok([r1, r2, r3].every((r) => r.status === 'projected' || r.status === 'up-to-date'));
+
+    // 5. Hermes & DSH: zero disk writes
+    const hermesRes = await ensureAgentSkillProjection({ ...optionsFor(root), agent: 'hermes' });
+    assert.equal(hermesRes.status, 'manual-config');
+    assert.equal(hermesRes.hermesConfigState, 'not-configured');
+    await assert.rejects(fs.lstat(path.join(home, '.hermes')));
+
+    await putFile(root, 'home/.dsh/skills/tdd/SKILL.md', '# old dsh\n');
+    const dshRes = await ensureAgentSkillProjection({ ...optionsFor(root), agent: 'dsh' });
+    assert.equal(dshRes.status, 'shadowed');
+    assert.equal(dshRes.shadowedCount, 1);
+  });
+
+  test('resolveEffectiveSkillLang enforces explicit > pref > manifest > en and keeps evaluationLang undefined when unspecified', () => {
+    assert.deepEqual(
+      resolveEffectiveSkillLang({ explicitLang: 'zh', prefs: { [SKILL_LANG_PREF_KEY]: 'en' }, manifestLang: 'en' }),
+      { effectiveLang: 'zh', evaluationLang: 'zh', source: 'explicit' },
+    );
+    assert.deepEqual(
+      resolveEffectiveSkillLang({ prefs: { [SKILL_LANG_PREF_KEY]: 'zh' }, manifestLang: 'en' }),
+      { effectiveLang: 'zh', evaluationLang: 'zh', source: 'pref' },
+    );
+    assert.deepEqual(
+      resolveEffectiveSkillLang({ prefs: {}, manifestLang: 'zh' }),
+      { effectiveLang: 'zh', evaluationLang: undefined, source: 'manifest' },
+    );
+    assert.deepEqual(
+      resolveEffectiveSkillLang({ prefs: {}, manifestLang: undefined }),
+      { effectiveLang: 'en', evaluationLang: undefined, source: 'default' },
+    );
+  });
+
+  test('inspectHermesExternalDirsConfig parses block & flow YAML, comments, ~/$HOME, unreadable, and classifyAgentSkillReadinessStatus aligns all states', async () => {
+    const root = await makeRoot('hermes-config');
+    const home = path.join(root, 'home');
+    await fs.mkdir(path.join(home, '.agents', 'skills'), { recursive: true });
+
+    // Missing config.yaml -> not-configured
+    assert.equal((await inspectHermesExternalDirsConfig(home)).state, 'not-configured');
+
+    // Commented out line must NOT count as configured
+    await putFile(root, 'home/.hermes/config.yaml', 'skills:\n  external_dirs:\n    # - ~/.agents/skills\n    - /other/path\n');
+    assert.equal((await inspectHermesExternalDirsConfig(home)).state, 'not-configured');
+
+    // Flow array with $HOME expansion -> configured
+    await putFile(root, 'home/.hermes/config.yaml', 'skills:\n  external_dirs: ["/other", "$HOME/.agents/skills"] # trailing\n');
+    assert.equal((await inspectHermesExternalDirsConfig(home)).state, 'configured');
+
+    // Block list with ~ expansion -> configured
+    await putFile(root, 'home/.hermes/config.yaml', 'skills:\n  external_dirs:\n    - ~/.agents/skills\n');
+    assert.equal((await inspectHermesExternalDirsConfig(home)).state, 'configured');
+
+    // Unreadable (directory at config.yaml path) -> unreadable
+    await fs.rm(path.join(home, '.hermes', 'config.yaml'));
+    await fs.mkdir(path.join(home, '.hermes', 'config.yaml'), { recursive: true });
+    assert.equal((await inspectHermesExternalDirsConfig(home)).state, 'unreadable');
+
+    // classifyAgentSkillReadinessStatus matrix
+    assert.equal(
+      classifyAgentSkillReadinessStatus({
+        strategy: 'manual-config',
+        dirExists: false,
+        totalCount: 27,
+        readyCount: 27,
+        missingCount: 0,
+        outdatedCount: 0,
+        conflictCount: 0,
+        symlinkBlockedCount: 0,
+        shadowedCount: 0,
+        hermesConfigState: 'configured',
+      }),
+      'ready',
+    );
+    assert.equal(
+      classifyAgentSkillReadinessStatus({
+        strategy: 'manual-config',
+        dirExists: false,
+        totalCount: 27,
+        readyCount: 20,
+        missingCount: 7,
+        outdatedCount: 0,
+        conflictCount: 0,
+        symlinkBlockedCount: 0,
+        shadowedCount: 0,
+        hermesConfigState: 'configured',
+      }),
+      'needs-sync',
+    );
+    assert.equal(
+      classifyAgentSkillReadinessStatus({
+        strategy: 'manual-config',
+        dirExists: false,
+        totalCount: 27,
+        readyCount: 0,
+        missingCount: 27,
+        outdatedCount: 0,
+        conflictCount: 0,
+        symlinkBlockedCount: 0,
+        shadowedCount: 0,
+        hermesConfigState: 'not-configured',
+      }),
+      'manual-config',
+    );
   });
 });

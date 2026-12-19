@@ -32,6 +32,7 @@ import type {
 import { loadDeckCoreModule, loadDeckCoreRuntime } from '../core-facade.ts';
 import { createNavigationIntentController, NAVIGATION_ACK_WINDOW_MS, NAVIGATION_INTENT_TTL_MS } from '../navigation-intent.ts';
 import {
+  computeWorkRouteUrgencyCounts,
   createEnvHintController,
   formatStatusBarItems,
   pickMostUrgentTicket,
@@ -41,8 +42,13 @@ import {
   type StatusBarTone,
 } from '../status-bar.ts';
 import { createChatRegistry, opaqueChatRefForSessionId, resumableSessionsPathForDataDir } from '../chat-registry.ts';
+import {
+  createNotificationController,
+  formatTicketDwellNotification,
+  isTicketCoveredByOrchestration,
+} from '../notifications.ts';
 import type { ExecFileRunner, SendTerminalPromptDeps } from '../orca-cli.ts';
-import { createWorkRouteRuntime, normalizeHookToolName } from '../work-route-runtime.ts';
+import { createWorkRouteRuntime, normalizeHookToolName, pickMostUrgentRuntimeTarget } from '../work-route-runtime.ts';
 import * as workerMod from '../worker.ts';
 import { handshake, PLUGIN_ROOT, startMcpClient } from './mcp-test-client.ts';
 
@@ -1130,8 +1136,14 @@ describe('WorkRoute: blind-spot 3-source degradation & focus-active-ticket comma
     await waitUntil(() => (lastStatusBarEntries(host)['deck-workroute']?.text ?? '').includes('#md04'), 'blind-spot status bar reflects worktree ticket');
     assert.equal(lastStatusBarEntries(host)['deck-workroute']?.text, 'Deck #md04 待输入 · 1运行');
 
-    const focused = (await worker.command('mattpocock-deck.focus-active-ticket')) as { focused: boolean; terminalId?: string; ticketKey?: string };
-    assert.deepEqual(focused, { focused: true, terminalId: 'term-ssh', ticketKey: 'md04' });
+    const focused = (await worker.command('mattpocock-deck.focus-active-ticket')) as {
+      focused: boolean;
+      targetKind?: string;
+      terminalId?: string;
+      ticketKey?: string;
+      workspaceId?: string;
+    };
+    assert.deepEqual(focused, { focused: true, targetKind: 'terminal', terminalId: 'term-ssh', ticketKey: 'md04', workspaceId: 'ws-wt' });
     assert.deepEqual(host.callsOf('terminal.focus'), [{ terminalId: 'term-ssh' }]);
   });
 
@@ -1170,15 +1182,19 @@ describe('WorkRoute: blind-spot 3-source degradation & focus-active-ticket comma
     );
     assert.equal(pickedNone, null);
 
-    // 2. End-to-end command with NO live active terminals -> sets 15s danger hint on deck-env
+    // 2. End-to-end command with NO live active sessions -> sets 15s danger hint on deck-env
     const { worker, host } = await mountWorkRouteApp({
       agentsByWorkspace: { 'ws-a': [] },
       includeTicketWorktree: false,
     });
-    const noLive = (await worker.command('mattpocock-deck.focus-active-ticket')) as { focused: boolean; reason?: string };
-    assert.deepEqual(noLive, { focused: false, reason: 'no_live_terminal' });
+    const noLive = (await worker.command('mattpocock-deck.focus-active-ticket')) as {
+      focused: boolean;
+      targetKind?: string;
+      reason?: string;
+    };
+    assert.deepEqual(noLive, { focused: false, targetKind: 'none', reason: 'no_active_session' });
     assert.equal(host.callsOf('terminal.focus').length, 0);
-    assert.equal(lastStatusBarEntries(host)['deck-env']?.text, '命令失败 · 无存活终端');
+    assert.equal(lastStatusBarEntries(host)['deck-env']?.text, '命令失败 · 无活跃在办会话');
     assert.equal(lastStatusBarEntries(host)['deck-env']?.tone, 'danger');
     assert.equal(lastStatusBarEntries(host)['deck-env']?.icon, 'error');
 
@@ -2300,6 +2316,450 @@ describe('Fix-2: WorkRoute F1 cross-source alignment, R1/R2/R4/R6 resume lifecyc
       assert.equal(snapL2.tickets.find((t) => t.ticketKey === '9')?.state, 'stale');
       assert.equal(snapL2.tickets.find((t) => t.ticketKey === '21')?.state, 'stale');
     } finally {
+      await runtime.dispose();
+    }
+  });
+});
+
+describe('FS-20 / FS-21 / FS-22: status-bar P0-P6 with pendingGates, single-ticket dwell notifications & multi-target focus', () => {
+  test('FS-20: status-bar P0-P6 includes pendingGates at P1 above blocked/waiting/working and matches shared urgency counts', () => {
+    const counts = {
+      cwd: '/repo/deck',
+      workspaceName: 'deck',
+      backendId: 'github',
+      ready: 5,
+      bugs: 1,
+      diagnostics: 2,
+      checksPassed: 4,
+      checksTotal: 4,
+      degraded: false,
+    };
+    const workRoute: WorkRouteSnapshotData = {
+      at: Date.now(),
+      workspaceId: 'ws-1',
+      workspaceName: 'deck',
+      rootKey: 'rk',
+      liveStatusAvailable: true,
+      tickets: [
+        {
+          ticketKey: '84',
+          state: 'blocked',
+          presence: 'live',
+          live: true,
+          lastActivityAt: Date.now(),
+          workspaceIds: ['ws-1'],
+          terminalIds: ['term-1'],
+          sessionLabels: ['Agent'],
+          sources: ['reported'],
+          correlated: true,
+        },
+      ],
+      counts: { blocked: 1, waiting: 0, working: 0, done: 0, stale: 0, activeSessions: 1, idleTerminals: 0 },
+      idleTerminals: [],
+    };
+    const orchestration = {
+      at: Date.now(),
+      available: true,
+      runs: [
+        {
+          runId: 'run-1',
+          objective: 'Flow wave',
+          coordinatorWorkspaceId: 'ws-1',
+          tasks: [{ id: 't1', title: '[#84] Flow-1', status: 'in_progress', ticketKey: '84' }],
+          workers: [
+            {
+              dispatchId: 'd1',
+              taskId: 't1',
+              ticketKey: '84',
+              runId: 'run-1',
+              state: 'running',
+              liveness: 'live',
+              terminalState: 'active',
+              isChatWorker: true,
+            },
+          ],
+          gates: [{ id: 'g1', taskId: 't1', runId: 'run-1', status: 'pending', question: 'Ship now?' }],
+          counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 1, pendingGates: 1 },
+        },
+      ],
+      totalActiveWorkers: 1,
+      totalPendingGates: 1,
+      tarDetected: false,
+    };
+
+    assert.deepEqual(computeWorkRouteUrgencyCounts(workRoute, orchestration), {
+      pendingGates: 1,
+      blocked: 1,
+      waiting: 0,
+      working: 0,
+      totalAttention: 2,
+      totalActive: 2,
+    });
+
+    // P0 (hint) beats P1 (pendingGates)
+    const [p0Zh] = formatStatusBarItems(counts, 'zh', {
+      workRoute,
+      orchestration,
+      workRouteHint: { label: '打开 WorkRoute', view: 'workroute' },
+    });
+    assert.equal(p0Zh.icon, 'layers');
+    assert.equal(p0Zh.tone, 'accent');
+
+    // P1 (pendingGates) beats P2 (blocked)
+    const [p1Zh] = formatStatusBarItems(counts, 'zh', { workRoute, orchestration });
+    const [p1En] = formatStatusBarItems(counts, 'en', { workRoute, orchestration });
+    assert.equal(p1Zh.icon, 'warning');
+    assert.equal(p1Zh.tone, 'danger');
+    assert.match(p1Zh.text, /1 待裁决/);
+    assert.equal(p1En.icon, 'warning');
+    assert.equal(p1En.tone, 'danger');
+    assert.match(p1En.text, /1 gate/);
+    assert.ok(p1Zh.text.length <= STATUS_BAR_TEXT_MAX_LENGTH);
+    assert.ok(p1En.text.length <= STATUS_BAR_TEXT_MAX_LENGTH);
+  });
+
+  test('FS-21: single-ticket 45s/90s dwell notifications enforce all 4 anti-spam guardrails, single .unref() timer & W-19 copy hygiene', async () => {
+    // Copy hygiene (W-19): zero "MattPocock Deck · " prefix, zero English status codes, zero raw sessionId
+    const blockedCopy = formatTicketDwellNotification({
+      ticketKey: '#84',
+      state: 'blocked',
+      title: 'Fix orca_session_id:588efafc-1a6f-44e2-b3ec-bf980fe3aefe auth',
+    });
+    assert.equal(blockedCopy.kind, 'ticket_blocked');
+    assert.equal(blockedCopy.title.includes('MattPocock Deck'), false);
+    assert.doesNotMatch(blockedCopy.title + blockedCopy.body, /blocked|waiting|orca_session_id|588efafc/i);
+
+    const waitingCopy = formatTicketDwellNotification({ ticketKey: '85', state: 'waiting', title: 'Review plan' });
+    assert.equal(waitingCopy.kind, 'ticket_waiting');
+    assert.equal(waitingCopy.title.includes('MattPocock Deck'), false);
+    assert.doesNotMatch(waitingCopy.title + waitingCopy.body, /blocked|waiting/i);
+
+    // Orchestration coverage helper
+    assert.equal(
+      isTicketCoveredByOrchestration('84', {
+        at: 1,
+        available: true,
+        runs: [
+          {
+            runId: 'r1',
+            objective: 'obj',
+            tasks: [{ id: 't1', title: '[#84] task', status: 'in_progress', ticketKey: '84' }],
+            workers: [],
+            gates: [{ id: 'g1', taskId: 't1', runId: 'r1', status: 'pending', question: 'Confirm?' }],
+            counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 0, pendingGates: 1 },
+          },
+        ],
+        totalActiveWorkers: 0,
+        totalPendingGates: 1,
+        tarDetected: false,
+      }),
+      true,
+    );
+
+    // End-to-end runtime dwell test covering all 4 guardrails
+    const root = await makeRoot('dwell');
+    const dataDir = path.join(root, 'data');
+    const ws = path.join(root, 'repo');
+    await fs.mkdir(ws, { recursive: true });
+    const runtime = await loadDeckCoreRuntime({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir,
+      pluginVersion: '0.3.0',
+      disableIpc: true,
+    });
+
+    const shown: Array<{ title: string; body?: string }> = [];
+    let currentNow = 1_000_000;
+    let orchSnapshot: Parameters<typeof isTicketCoveredByOrchestration>[1] = null;
+    let notifEnabled = true;
+
+    const fakeOrca = {
+      grantedCapabilities: ['agent:read', 'workspace:write', 'notifications:show'],
+      host: {
+        has: (m: string) => m === 'notifications.show' || m === 'agents.list',
+        call: async (m: string, params?: Record<string, unknown>) => {
+          if (m === 'notifications.show') {
+            shown.push({ title: String(params?.title ?? ''), body: typeof params?.body === 'string' ? params.body : undefined });
+            return { delivered: true };
+          }
+          if (m === 'agents.list') return { agents: [] };
+          return {};
+        },
+      },
+      panels: { post: () => {} },
+    };
+
+    const notifications = createNotificationController({
+      orca: fakeOrca as never,
+      isEnabled: () => notifEnabled,
+      now: () => currentNow,
+    });
+
+    const workspaceSync = {
+      filePath: path.join(dataDir, 'host-workspace.json'),
+      getWorkspaces: () => [
+        { id: 'ws-1', kind: 'worktree' as const, name: 'repo', projectId: 'p1', path: ws, branch: 'main', hostId: 'local' },
+      ],
+      getFocusedCwd: () => ws,
+      getFocusedWorkspaceId: () => 'ws-1',
+    };
+
+    const wrRuntime = createWorkRouteRuntime({
+      orca: fakeOrca as never,
+      engine: runtime.workRoute,
+      workspaceSync: workspaceSync as never,
+      refreshStatusBar: async () => {},
+      setEnvHint: () => {},
+      now: () => currentNow,
+      statusDebounceMs: 5,
+      notifications,
+      getOrchestrationSnapshot: () => orchSnapshot,
+      isNotificationsEnabled: () => notifEnabled,
+      blockedDwellMs: 40,
+      waitingDwellMs: 80,
+    });
+
+    try {
+      await runtime.workRoute.syncWorkspaces([
+        { id: 'ws-1', kind: 'worktree', name: 'repo', projectId: 'p1', path: ws, branch: 'main', hostId: 'local' },
+      ]);
+      // Guardrail 1: Ticket #10 is ALREADY blocked at activation baseline -> must NOT fire notification!
+      runtime.workRoute.observeAgents('ws-1', [
+        { terminalId: 't-10', title: 'Old blocked', agent: 'claude', state: 'blocked', stateStartedAt: currentNow, sessionId: 's-10' },
+      ], currentNow);
+      runtime.workRoute.bind({ ticketKey: '10', terminalId: 't-10', workspaceId: 'ws-1', source: 'runtime-bind', at: currentNow });
+      await wrRuntime.refreshDwellNotifications();
+      assert.equal(shown.length, 0, 'Guardrail 1: baseline blocked ticket must be silenced');
+      assert.equal(wrRuntime.hasActiveDwellTimer(), false, 'no dwell timer when only baseline tickets exist');
+
+      // Ticket #11 enters blocked AFTER startup -> schedules single dwell timer and fires ONCE after 40ms
+      runtime.workRoute.observeAgents('ws-1', [
+        { terminalId: 't-10', title: 'Old blocked', agent: 'claude', state: 'blocked', stateStartedAt: currentNow, sessionId: 's-10' },
+        { terminalId: 't-11', title: 'New blocked', agent: 'claude', state: 'blocked', stateStartedAt: currentNow, sessionId: 's-11' },
+      ], currentNow);
+      runtime.workRoute.bind({ ticketKey: '11', terminalId: 't-11', workspaceId: 'ws-1', source: 'runtime-bind', at: currentNow });
+      await wrRuntime.refreshDwellNotifications();
+      assert.equal(wrRuntime.hasActiveDwellTimer(), true, 'single dwellTimer active for #11');
+      assert.equal(shown.length, 0);
+
+      // Advance clock past 40ms threshold and trigger dwell check
+      currentNow += 45;
+      await wrRuntime.refreshDwellNotifications();
+      assert.equal(shown.length, 1);
+      assert.match(shown[0]!.title, /#11/);
+      assert.equal(wrRuntime.hasActiveDwellTimer(), false, 'timer cleared once all active episodes are notified');
+
+      // Guardrail 2: Staying blocked in the same episode NEVER fires a second time
+      currentNow += 60_000;
+      await wrRuntime.refreshDwellNotifications();
+      assert.equal(shown.length, 1, 'Guardrail 2: same episode notifies at most once');
+
+      // Guardrail 3: Ticket #12 enters waiting while covered by orchestration Pending Gate -> suppressed!
+      orchSnapshot = {
+        at: currentNow,
+        available: true,
+        runs: [
+          {
+            runId: 'r-dedup',
+            objective: 'Dedup run',
+            tasks: [{ id: 'task-12', title: '[#12] dedup', status: 'in_progress', ticketKey: '12' }],
+            workers: [],
+            gates: [{ id: 'gate-12', taskId: 'task-12', runId: 'r-dedup', status: 'pending', question: 'Approve?' }],
+            counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 0, pendingGates: 1 },
+          },
+        ],
+        totalActiveWorkers: 0,
+        totalPendingGates: 1,
+        tarDetected: false,
+      };
+      runtime.workRoute.observeAgents('ws-1', [
+        { terminalId: 't-12', title: 'Covered waiting', agent: 'claude', state: 'waiting', stateStartedAt: currentNow, sessionId: 's-12' },
+      ], currentNow);
+      runtime.workRoute.bind({ ticketKey: '12', terminalId: 't-12', workspaceId: 'ws-1', source: 'runtime-bind', at: currentNow });
+      await wrRuntime.refreshDwellNotifications();
+      currentNow += 100;
+      await wrRuntime.refreshDwellNotifications();
+      assert.equal(shown.length, 1, 'Guardrail 3: orchestration-covered ticket must not double-notify');
+
+      // Guardrail 4: Disabling notifications immediately cancels dwell timer
+      orchSnapshot = null;
+      runtime.workRoute.observeAgents('ws-1', [
+        { terminalId: 't-13', title: 'Wait 13', agent: 'claude', state: 'waiting', stateStartedAt: currentNow, sessionId: 's-13' },
+      ], currentNow);
+      runtime.workRoute.bind({ ticketKey: '13', terminalId: 't-13', workspaceId: 'ws-1', source: 'runtime-bind', at: currentNow });
+      await wrRuntime.refreshDwellNotifications();
+      assert.equal(wrRuntime.hasActiveDwellTimer(), true);
+      notifEnabled = false;
+      await wrRuntime.refreshDwellNotifications();
+      assert.equal(wrRuntime.hasActiveDwellTimer(), false, 'disabling notifications must stop dwellTimer immediately');
+    } finally {
+      wrRuntime.dispose();
+      await runtime.dispose();
+    }
+  });
+
+  test('FS-22: pickMostUrgentRuntimeTarget & focusActiveTicket route Pending Gate (Tier 1) and Chat Session (Tier 2) without requireTerminal', async () => {
+    const now = Date.now();
+    const chatWorkRoute: WorkRouteSnapshotData = {
+      at: now,
+      workspaceId: 'ws-chat',
+      workspaceName: 'repo',
+      rootKey: 'rk',
+      liveStatusAvailable: true,
+      tickets: [
+        {
+          ticketKey: '84',
+          state: 'waiting',
+          presence: 'live',
+          live: true,
+          lastActivityAt: now,
+          workspaceIds: ['ws-chat'],
+          terminalIds: [],
+          sessionLabels: ['Chat #84'],
+          sources: ['orca-chat-cli'],
+          correlated: true,
+          sessionKind: 'chat',
+          chatRef: 'chat-ref-84',
+          chatTitle: '工单 #84 Chat',
+        },
+      ],
+      counts: { blocked: 0, waiting: 1, working: 0, done: 0, stale: 0, activeSessions: 1, idleTerminals: 0 },
+      idleTerminals: [],
+    };
+    const gateOrch = {
+      at: now,
+      available: true,
+      runs: [
+        {
+          runId: 'run-gate',
+          objective: 'Flow Wave',
+          coordinatorWorkspaceId: 'ws-coord',
+          tasks: [{ id: 'task-84', title: '[#84] Flow-1', status: 'in_progress', ticketKey: '84' }],
+          workers: [],
+          gates: [{ id: 'gate-1', taskId: 'task-84', runId: 'run-gate', status: 'pending', question: 'Proceed?' }],
+          counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 0, pendingGates: 1 },
+        },
+      ],
+      totalActiveWorkers: 0,
+      totalPendingGates: 1,
+      tarDetected: false,
+    };
+
+    // Tier 1: Pending Gate beats waiting Chat Session
+    const pickedGate = pickMostUrgentRuntimeTarget(chatWorkRoute, gateOrch, 'ws-chat');
+    assert.deepEqual(pickedGate, {
+      kind: 'gate',
+      runId: 'run-gate',
+      gateId: 'gate-1',
+      ticketKey: '84',
+      workspaceId: 'ws-coord',
+      question: 'Proceed?',
+    });
+
+    // Tier 2: When no Pending Gate, waiting Chat Session (0 terminalIds) is still picked!
+    const pickedChat = pickMostUrgentRuntimeTarget(chatWorkRoute, null, 'ws-chat');
+    assert.deepEqual(pickedChat, {
+      kind: 'chat',
+      ticketKey: '84',
+      workspaceId: 'ws-chat',
+      chatRef: 'chat-ref-84',
+      chatTitle: '工单 #84 Chat',
+      state: 'waiting',
+    });
+
+    // End-to-end focusActiveTicket on Pending Gate opens coordinatorWorkspaceId + dispatches workroute attention intent + posts notice
+    const root = await makeRoot('focus-multi');
+    const dataDir = path.join(root, 'data');
+    const ws = path.join(root, 'repo');
+    await fs.mkdir(ws, { recursive: true });
+    const runtime = await loadDeckCoreRuntime({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir,
+      pluginVersion: '0.3.0',
+      disableIpc: true,
+    });
+    const openedWorkspaces: string[] = [];
+    const postedEvents: Array<{ event: string; payload: unknown }> = [];
+    const fakeOrca = {
+      grantedCapabilities: ['workspace:read', 'workspace:write', 'agent:read'],
+      host: {
+        has: (m: string) => m === 'workspace.open' || m === 'terminal.focus',
+        call: async (m: string, params?: Record<string, unknown>) => {
+          if (m === 'workspace.open') {
+            openedWorkspaces.push(String(params?.workspaceId ?? ''));
+            return { opened: true };
+          }
+          return { focused: true };
+        },
+      },
+      panels: {
+        post: (event: string, payload: unknown) => {
+          postedEvents.push({ event, payload });
+        },
+      },
+    };
+    const navIntent = createNavigationIntentController({ orca: fakeOrca as never, onHintChange: () => {} });
+    const chatRegistry = createChatRegistry();
+    let currentOrch: typeof gateOrch | null = gateOrch;
+
+    const wrRuntime = createWorkRouteRuntime({
+      orca: fakeOrca as never,
+      engine: runtime.workRoute,
+      workspaceSync: {
+        filePath: path.join(dataDir, 'host-workspace.json'),
+        getWorkspaces: () => [
+          { id: 'ws-chat', kind: 'worktree', name: 'repo', projectId: 'p1', path: ws, branch: 'main', hostId: 'local' },
+        ],
+        getFocusedCwd: () => ws,
+        getFocusedWorkspaceId: () => 'ws-chat',
+      } as never,
+      refreshStatusBar: async () => {},
+      setEnvHint: () => {},
+      chatRegistry,
+      navigationIntent: navIntent,
+      getOrchestrationSnapshot: () => currentOrch,
+    });
+
+    try {
+      const gateFocus = await wrRuntime.focusActiveTicket();
+      assert.equal(gateFocus.focused, true);
+      assert.equal(gateFocus.targetKind, 'gate');
+      assert.equal(gateFocus.runId, 'run-gate');
+      assert.equal(gateFocus.gateId, 'gate-1');
+      assert.equal(gateFocus.workspaceId, 'ws-coord');
+      assert.deepEqual(openedWorkspaces, ['ws-coord']);
+      const navGate = postedEvents.find((e) => e.event === 'deck.navigate')?.payload as NavigationIntent;
+      assert.equal(navGate.view, 'workroute');
+      assert.equal(navGate.filter, 'attention');
+      assert.equal(navGate.ticketKey, '84');
+
+      // Now clear Pending Gate and register an active waiting Chat Session -> focusActiveTicket routes Chat cleanly!
+      currentOrch = null;
+      postedEvents.length = 0;
+      openedWorkspaces.length = 0;
+      chatRegistry.registerChat({
+        orcaSessionId: 'sess-chat-84',
+        title: '工单 #84 讨论',
+        agent: 'claude',
+        state: 'waiting',
+        workspaceId: 'ws-chat',
+        ticketKey: '84',
+        updatedAt: now,
+      });
+      const chatFocus = await wrRuntime.focusActiveTicket();
+      assert.equal(chatFocus.focused, true);
+      assert.equal(chatFocus.targetKind, 'chat');
+      assert.equal(chatFocus.ticketKey, '84');
+      assert.equal(chatFocus.workspaceId, 'ws-chat');
+      assert.deepEqual(openedWorkspaces, ['ws-chat']);
+      assert.ok(postedEvents.some((e) => e.event === 'deck.notice'));
+      const navChat = postedEvents.find((e) => e.event === 'deck.navigate')?.payload as NavigationIntent;
+      assert.equal(navChat.view, 'workroute');
+      assert.equal(navChat.filter, 'attention');
+      assert.equal(navChat.ticketKey, '84');
+    } finally {
+      navIntent.dispose();
+      wrRuntime.dispose();
       await runtime.dispose();
     }
   });

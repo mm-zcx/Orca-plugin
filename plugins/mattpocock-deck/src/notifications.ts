@@ -13,7 +13,12 @@ import type { OrchestrationSnapshotData } from './orca-types.ts';
 export const NOTIFICATION_KEY_COOLDOWN_MS = 30_000;
 export const NOTIFICATION_BURST_WINDOW_MS = 60_000;
 export const NOTIFICATION_BURST_MAX = 3;
+/** FS-21：单票 `blocked` 驻留桌面通知阈值（45 秒）。 */
+export const TICKET_BLOCKED_DWELL_MS = 45_000;
+/** FS-21：单票 `waiting` 驻留桌面通知阈值（90 秒）。 */
+export const TICKET_WAITING_DWELL_MS = 90_000;
 const PENDING_COORDINATOR_RUN_PREFIX = 'pending-coordinator:';
+const RAW_SESSION_ID_RE = /\b(?:orca_session_id|orca-term|orca-mcp|structworker):?[A-Za-z0-9._-]{4,}/gi;
 
 /** Worker 状态码 → 通知正文用的中文；未列出的状态原值返回。 */
 export function formatWorkerStateLabel(state: string): string {
@@ -33,7 +38,89 @@ export type DeckNotificationKind =
   | 'orchestration_failed'
   | 'orchestration_gate'
   | 'orchestration_waiting'
-  | 'orchestration_worker_exited';
+  | 'orchestration_worker_exited'
+  | 'ticket_blocked'
+  | 'ticket_waiting';
+
+function normalizeTicketKeyForDedup(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^#+/, '').trim().toLowerCase();
+}
+
+function sanitizeTicketTitleForNotification(rawTitle: string | undefined, ticketKey: string): string {
+  if (!rawTitle || typeof rawTitle !== 'string') return '';
+  const cleaned = rawTitle
+    .replace(RAW_SESSION_ID_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned === `#${ticketKey}` || cleaned === ticketKey) return '';
+  return cleaned.slice(0, 64);
+}
+
+/**
+ * FS-21 / W-19：格式化单票驻留桌面通知文案（零 `MattPocock Deck · ` 前缀、零英文状态码、零原始 `sessionId`）。
+ */
+export function formatTicketDwellNotification(input: {
+  readonly ticketKey: string;
+  readonly state: 'blocked' | 'waiting';
+  readonly title?: string;
+}): { readonly kind: 'ticket_blocked' | 'ticket_waiting'; readonly title: string; readonly body: string } {
+  const cleanKey = input.ticketKey.trim().replace(/^#+/, '');
+  const safeTitle = sanitizeTicketTitleForNotification(input.title, cleanKey);
+  const label = safeTitle ? `#${cleanKey} ${safeTitle}` : `工单 #${cleanKey}`;
+  if (input.state === 'blocked') {
+    return {
+      kind: 'ticket_blocked',
+      title: `工单 #${cleanKey} 阻塞中`,
+      body: `${label} 已阻塞，需要人工处理`,
+    };
+  }
+  return {
+    kind: 'ticket_waiting',
+    title: `工单 #${cleanKey} 等待输入`,
+    body: `${label} 正等待你的回复`,
+  };
+}
+
+/**
+ * FS-21 防骚扰护栏 3：判断工单是否已被活跃编排 Pending Gate 或等待/异常 Worker 覆盖，避免同票双弹窗。
+ */
+export function isTicketCoveredByOrchestration(
+  ticketKey: string,
+  orchestration: OrchestrationSnapshotData | null | undefined,
+): boolean {
+  const norm = normalizeTicketKeyForDedup(ticketKey);
+  if (!norm || !orchestration || !orchestration.available || !Array.isArray(orchestration.runs)) {
+    return false;
+  }
+  for (const run of orchestration.runs) {
+    if (!run || run.legacy || run.runId.startsWith(PENDING_COORDINATOR_RUN_PREFIX)) continue;
+    const taskKeyById = new Map<string, string>();
+    for (const task of run.tasks ?? []) {
+      if (task?.id && task.ticketKey) {
+        taskKeyById.set(task.id, normalizeTicketKeyForDedup(task.ticketKey));
+      }
+    }
+    for (const gate of run.gates ?? []) {
+      if (gate?.status !== 'pending') continue;
+      const gateTicket = gate.taskId ? taskKeyById.get(gate.taskId) : '';
+      if (gateTicket === norm) return true;
+    }
+    for (const worker of run.workers ?? []) {
+      const workerKey = normalizeTicketKeyForDedup(worker?.ticketKey ?? (worker?.taskId ? taskKeyById.get(worker.taskId) : ''));
+      if (workerKey !== norm) continue;
+      if (
+        worker.waitingOnHuman === 'blocked'
+        || worker.waitingOnHuman === 'waiting'
+        || worker.state === 'failed'
+        || worker.state === 'lost'
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 export interface SendNotificationInput {
   readonly kind: DeckNotificationKind;

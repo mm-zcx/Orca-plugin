@@ -105,7 +105,7 @@
         "key": "defaultDeliveryMode",
         "title": "Default Delivery Mode",
         "type": "string",
-        "description": "Default mode in the prompt delivery confirmation view. Auto picks an existing terminal when one fits and falls back to a new terminal; legacy values (launch, type) migrate automatically.",
+        "description": "Default dispatch mode. Auto reuses an idle terminal for safe single-line prompts and launches a new session for multiline prompts or ticket work; legacy values (launch, type) migrate automatically.",
         "default": "auto",
         "enum": ["auto", "new-terminal", "ticket-worktree"],
         "enumLabels": ["Auto", "New Terminal (agent.launch)", "Ticket Worktree"]
@@ -154,7 +154,7 @@
         "key": "notificationsEnabled",
         "title": "Desktop Notifications for Orchestration & Gates",
         "type": "boolean",
-        "description": "Show throttled desktop notifications when an orchestration Run finishes, a Decision Gate or human wait appears, or a supervised worker exits unexpectedly.",
+        "description": "Show throttled desktop notifications when an orchestration Run finishes, a Decision Gate or human wait appears, a supervised worker exits unexpectedly, or a ticket session remains blocked or waiting for input.",
         "default": true
       }
     ],

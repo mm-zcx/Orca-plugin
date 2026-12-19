@@ -18,9 +18,19 @@ import type { HookContinue, OrcaWorkerApi, PluginEvents, PluginHooks } from 'orc
 import { resumableSessionsPathForDataDir } from './chat-registry.ts';
 import type { ChatRegistry } from './chat-registry.ts';
 import type { DeckWorkRouteEngine } from './core-facade.ts';
+import type { NavigationIntentController } from './navigation-intent.ts';
+import type { NotificationController } from './notifications.ts';
+import {
+  formatTicketDwellNotification,
+  isTicketCoveredByOrchestration,
+  NOTIFICATION_KEY_COOLDOWN_MS,
+  TICKET_BLOCKED_DWELL_MS,
+  TICKET_WAITING_DWELL_MS,
+} from './notifications.ts';
 import { listLiveAgentsViaCli, listWorktreePsViaCli, stripOrcaSessionPrefix } from './orca-cli.ts';
 import type { CliWorktreePsEntry, SendTerminalPromptDeps } from './orca-cli.ts';
 import type {
+  OrchestrationSnapshotData,
   TicketLiveBinding,
   WorkRouteDismissResult,
   WorkRouteFocusRequest,
@@ -80,13 +90,189 @@ export interface WorkRouteRuntimeDeps {
   readonly cliPollEnabled?: boolean;
   /** 可选数据目录，用于 `<dataDir>/work-route/resumable-sessions.json` 持久化（缺省时从 `workspaceSync.filePath` 推导）。 */
   readonly dataDir?: string;
+  /** FS-21：单票阻塞/待输入驻留桌面通知控制器。 */
+  readonly notifications?: NotificationController;
+  /** FS-21 / FS-22：只读读取缓存的编排快照（用于同票去重与 Gate 优先聚焦，零额外 CLI 轮询）。 */
+  readonly getOrchestrationSnapshot?: () => OrchestrationSnapshotData | null;
+  /** FS-21：实时判定桌面通知是否启用（供 `orca.settings.onDidChange` 启停驻留定时器）。 */
+  readonly isNotificationsEnabled?: () => boolean | Promise<boolean>;
+  /** FS-21：测试可覆写的阻塞驻留阈值（默认 45,000 ms）。 */
+  readonly blockedDwellMs?: number;
+  /** FS-21：测试可覆写的待输入驻留阈值（默认 90,000 ms）。 */
+  readonly waitingDwellMs?: number;
+  /** FS-22：用于将 Pending Gate 与 Chat 会话路由至 WorkRoute 面板行内接管。 */
+  readonly navigationIntent?: NavigationIntentController;
 }
+
+export type UrgentRuntimeTarget =
+  | {
+      readonly kind: 'gate';
+      readonly runId: string;
+      readonly gateId: string;
+      readonly ticketKey?: string;
+      readonly workspaceId?: string;
+      readonly question: string;
+    }
+  | {
+      readonly kind: 'terminal';
+      readonly ticketKey: string;
+      readonly terminalId: string;
+      readonly workspaceId?: string;
+      readonly state: 'blocked' | 'waiting' | 'working';
+    }
+  | {
+      readonly kind: 'chat';
+      readonly ticketKey?: string;
+      readonly workspaceId?: string;
+      readonly chatRef?: string;
+      readonly chatTitle?: string;
+      readonly runId?: string;
+      readonly state: 'blocked' | 'waiting' | 'working';
+    };
 
 export interface FocusActiveTicketResult {
   focused: boolean;
   terminalId?: string;
   ticketKey?: string;
   reason?: string;
+  /** FS-22 增量可选字段：命中目标类型、所属工作区与编排 Run/Gate ID。 */
+  targetKind?: 'gate' | 'terminal' | 'chat' | 'none';
+  workspaceId?: string;
+  runId?: string;
+  gateId?: string;
+}
+
+/**
+ * FS-22 升级版多目标紧急度挑选纯函数（保留 `pickMostUrgentTicket` 导出防回归）：
+ *   Tier 1：活跃编排 Pending Decision Gate（优先当前聚焦工作区）
+ *   Tier 2：`blocked` > `waiting` 存活会话（Terminal 或 Chat）或待人工介入/失败未释放编排 Worker
+ *   Tier 3：`working` 存活会话（Terminal 或 Chat）或活跃编排 Worker
+ */
+export function pickMostUrgentRuntimeTarget(
+  workRoute: WorkRouteSnapshotData | null | undefined,
+  orchestration: OrchestrationSnapshotData | null | undefined,
+  focusedWorkspaceId: string | null,
+): UrgentRuntimeTarget | null {
+  const activeRuns = orchestration && orchestration.available && Array.isArray(orchestration.runs)
+    ? orchestration.runs.filter((r) => r && !r.legacy && !r.runId.startsWith('pending-coordinator:'))
+    : [];
+
+  // Tier 1: Pending Decision Gates (prefer focused workspace coordinator first)
+  let bestGate: Extract<UrgentRuntimeTarget, { kind: 'gate' }> | null = null;
+  let bestGateFocused = -1;
+  for (const run of activeRuns) {
+    const taskKeyById = new Map<string, string>();
+    for (const task of run.tasks ?? []) {
+      if (task?.id && task.ticketKey) taskKeyById.set(task.id, task.ticketKey);
+    }
+    const focused = focusedWorkspaceId !== null && run.coordinatorWorkspaceId === focusedWorkspaceId ? 1 : 0;
+    for (const gate of run.gates ?? []) {
+      if (gate?.status !== 'pending') continue;
+      if (bestGate === null || focused > bestGateFocused) {
+        const ticketKey = gate.taskId ? taskKeyById.get(gate.taskId) : undefined;
+        bestGate = {
+          kind: 'gate',
+          runId: run.runId,
+          gateId: gate.id,
+          ...(ticketKey ? { ticketKey } : {}),
+          ...(run.coordinatorWorkspaceId ? { workspaceId: run.coordinatorWorkspaceId } : {}),
+          question: gate.question,
+        };
+        bestGateFocused = focused;
+      }
+    }
+  }
+  if (bestGate) return bestGate;
+
+  const tickets = Array.isArray(workRoute?.tickets) ? workRoute.tickets : [];
+  const toTicketTarget = (
+    ticket: WorkRouteSnapshotTicket,
+  ): Extract<UrgentRuntimeTarget, { kind: 'terminal' | 'chat' }> => {
+    const state = ticket.state as 'blocked' | 'waiting' | 'working';
+    const workspaceId = ticket.workspaceIds[0];
+    if (ticket.terminalIds.length > 0 && ticket.sessionKind !== 'chat') {
+      return {
+        kind: 'terminal',
+        ticketKey: ticket.ticketKey,
+        terminalId: ticket.terminalIds[0]!,
+        ...(workspaceId ? { workspaceId } : {}),
+        state,
+      };
+    }
+    if (ticket.terminalIds.length > 0 && !ticket.chatRef) {
+      return {
+        kind: 'terminal',
+        ticketKey: ticket.ticketKey,
+        terminalId: ticket.terminalIds[0]!,
+        ...(workspaceId ? { workspaceId } : {}),
+        state,
+      };
+    }
+    return {
+      kind: 'chat',
+      ticketKey: ticket.ticketKey,
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(ticket.chatRef ? { chatRef: ticket.chatRef } : {}),
+      ...(ticket.chatTitle ? { chatTitle: ticket.chatTitle } : {}),
+      state,
+    };
+  };
+
+  // Tier 2: blocked > waiting (without requireTerminal: true)
+  const attentionTickets = tickets.filter((t) => t.live && (t.state === 'blocked' || t.state === 'waiting'));
+  const urgentAttention = pickMostUrgentTicket(attentionTickets, focusedWorkspaceId);
+  if (urgentAttention) return toTicketTarget(urgentAttention);
+
+  // Tier 2 fallback: blocked/waiting/failed orchestration workers not represented in WorkRoute tickets
+  let bestOrchAttention: Extract<UrgentRuntimeTarget, { kind: 'chat' }> | null = null;
+  let bestOrchRank = -1;
+  for (const run of activeRuns) {
+    for (const worker of run.workers ?? []) {
+      const isBlocked =
+        worker.waitingOnHuman === 'blocked'
+        || ((worker.state === 'failed' || worker.state === 'lost') && worker.terminalState !== 'released');
+      const isWaiting = worker.waitingOnHuman === 'waiting';
+      if (!isBlocked && !isWaiting) continue;
+      const rank = isBlocked ? 2 : 1;
+      if (bestOrchAttention === null || rank > bestOrchRank) {
+        bestOrchAttention = {
+          kind: 'chat',
+          ...(worker.ticketKey ? { ticketKey: worker.ticketKey } : {}),
+          ...(run.coordinatorWorkspaceId ? { workspaceId: run.coordinatorWorkspaceId } : {}),
+          ...(run.coordinatorChatRef ? { chatRef: run.coordinatorChatRef } : {}),
+          ...(run.coordinatorTitle ? { chatTitle: run.coordinatorTitle } : {}),
+          runId: run.runId,
+          state: isBlocked ? 'blocked' : 'waiting',
+        };
+        bestOrchRank = rank;
+      }
+    }
+  }
+  if (bestOrchAttention) return bestOrchAttention;
+
+  // Tier 3: working live tickets (Terminal or Chat)
+  const workingTickets = tickets.filter((t) => t.live && t.state === 'working');
+  const urgentWorking = pickMostUrgentTicket(workingTickets, focusedWorkspaceId);
+  if (urgentWorking) return toTicketTarget(urgentWorking);
+
+  // Tier 3 fallback: any active orchestration worker
+  for (const run of activeRuns) {
+    for (const worker of run.workers ?? []) {
+      if (worker.liveness === 'live' || worker.terminalState === 'active') {
+        return {
+          kind: 'chat',
+          ...(worker.ticketKey ? { ticketKey: worker.ticketKey } : {}),
+          ...(run.coordinatorWorkspaceId ? { workspaceId: run.coordinatorWorkspaceId } : {}),
+          ...(run.coordinatorChatRef ? { chatRef: run.coordinatorChatRef } : {}),
+          ...(run.coordinatorTitle ? { chatTitle: run.coordinatorTitle } : {}),
+          runId: run.runId,
+          state: 'working',
+        };
+      }
+    }
+  }
+
+  return null;
 }
 
 export interface WorkRouteRuntime {
@@ -115,6 +301,10 @@ export interface WorkRouteRuntime {
     opts?: { autoFocus?: boolean },
   ): Promise<WorkRouteResumeResult>;
   syncCliSources(): Promise<void>;
+  /** FS-21：重新评估或停止单票阻塞/待输入驻留定时器（例如 `notificationsEnabled` 变更后）。 */
+  refreshDwellNotifications(): Promise<void>;
+  /** 测试辅助：判断当前是否挂有活跃的单票驻留定时器（无阻塞/待输入票时必须为 false）。 */
+  hasActiveDwellTimer(): boolean;
   dismissTicket(ticketKey: string, cwd?: string): Promise<WorkRouteDismissResult>;
   releaseTicket(ticketKey: string, cwd?: string): Promise<WorkRouteReleaseResult>;
   dispose(): void;
@@ -293,6 +483,28 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
   let pushDueAt = 0;
   let disposed = false;
 
+  // FS-21：单票 blocked (45s) / waiting (90s) 驻留通知状态机与唯一 .unref() 定时器
+  interface DwellEpisode {
+    ticketKey: string;
+    state: 'blocked' | 'waiting';
+    enteredAt: number;
+    title?: string;
+    notified: boolean;
+    nextRetryAt?: number;
+  }
+  const blockedDwellMs =
+    typeof deps.blockedDwellMs === 'number' && Number.isFinite(deps.blockedDwellMs) && deps.blockedDwellMs >= 0
+      ? Math.floor(deps.blockedDwellMs)
+      : TICKET_BLOCKED_DWELL_MS;
+  const waitingDwellMs =
+    typeof deps.waitingDwellMs === 'number' && Number.isFinite(deps.waitingDwellMs) && deps.waitingDwellMs >= 0
+      ? Math.floor(deps.waitingDwellMs)
+      : TICKET_WAITING_DWELL_MS;
+  const dwellEpisodes = new Map<string, DwellEpisode>();
+  let hasObservedDwellBaseline = false;
+  let dwellTimer: NodeJS.Timeout | undefined;
+  let dwellTickInFlight = false;
+
   // v0.3 第 5 数据源缓存：按 Host workspaceId 与规范化路径双索引的 worktree ps 元数据（linkedPR / linkedIssue）。
   const linkedByWorkspace = new Map<string, { pr: WorktreeLinkedRef | null; issue: WorktreeLinkedRef | null; ticketKey?: string }>();
   const linkedByCanonicalPath = new Map<string, { pr: WorktreeLinkedRef | null; issue: WorktreeLinkedRef | null; ticketKey?: string }>();
@@ -412,12 +624,176 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
     }
   }
 
+  function clearDwellTimer(): void {
+    if (dwellTimer !== undefined) {
+      clearTimeout(dwellTimer);
+      dwellTimer = undefined;
+    }
+  }
+
+  function thresholdForDwellState(state: 'blocked' | 'waiting'): number {
+    return state === 'blocked' ? blockedDwellMs : waitingDwellMs;
+  }
+
+  function scheduleNextDwellTick(): void {
+    clearDwellTimer();
+    if (disposed || !deps.notifications) return;
+    const ts = now();
+    let earliestDueAt = Number.POSITIVE_INFINITY;
+    for (const ep of dwellEpisodes.values()) {
+      if (ep.notified) continue;
+      const baseDue = ep.enteredAt + thresholdForDwellState(ep.state);
+      const dueAt = ep.nextRetryAt !== undefined ? Math.max(baseDue, ep.nextRetryAt) : baseDue;
+      if (dueAt < earliestDueAt) earliestDueAt = dueAt;
+    }
+    if (!Number.isFinite(earliestDueAt)) return;
+    const delay = Math.max(0, earliestDueAt - ts);
+    dwellTimer = setTimeout(() => {
+      dwellTimer = undefined;
+      void runDwellCheck();
+    }, delay);
+    dwellTimer.unref?.();
+  }
+
+  async function evaluateDwellFromSnapshot(snapshot: WorkRouteSnapshotData): Promise<void> {
+    if (disposed || !deps.notifications) {
+      clearDwellTimer();
+      return;
+    }
+    if (deps.isNotificationsEnabled) {
+      const enabled = await Promise.resolve(deps.isNotificationsEnabled()).catch(() => false);
+      if (disposed || !enabled) {
+        clearDwellTimer();
+        return;
+      }
+    }
+
+    const ts = now();
+    const liveAttentionKeys = new Set<string>();
+
+    // Guardrail 1: first observation after activation seeds baseline silently so existing blocked/waiting tickets do not spam on startup.
+    if (!hasObservedDwellBaseline) {
+      hasObservedDwellBaseline = true;
+      for (const ticket of snapshot.tickets) {
+        if (!ticket.live || (ticket.state !== 'blocked' && ticket.state !== 'waiting')) continue;
+        const normKey = ticket.ticketKey.trim().replace(/^#+/, '').toLowerCase();
+        if (!normKey) continue;
+        dwellEpisodes.set(normKey, {
+          ticketKey: ticket.ticketKey,
+          state: ticket.state,
+          enteredAt: ts,
+          ...(ticket.title ? { title: ticket.title } : {}),
+          notified: true,
+        });
+      }
+      clearDwellTimer();
+      return;
+    }
+
+    for (const ticket of snapshot.tickets) {
+      if (!ticket.live || (ticket.state !== 'blocked' && ticket.state !== 'waiting')) continue;
+      const normKey = ticket.ticketKey.trim().replace(/^#+/, '').toLowerCase();
+      if (!normKey) continue;
+      liveAttentionKeys.add(normKey);
+      const existing = dwellEpisodes.get(normKey);
+      if (!existing || existing.state !== ticket.state) {
+        dwellEpisodes.set(normKey, {
+          ticketKey: ticket.ticketKey,
+          state: ticket.state,
+          enteredAt: ts,
+          ...(ticket.title ? { title: ticket.title } : {}),
+          notified: false,
+        });
+      } else if (ticket.title && !existing.title) {
+        existing.title = ticket.title;
+      }
+    }
+
+    // Remove tickets that left blocked/waiting (new future block/wait will start a fresh episode).
+    for (const key of dwellEpisodes.keys()) {
+      if (!liveAttentionKeys.has(key)) {
+        dwellEpisodes.delete(key);
+      }
+    }
+
+    if (dwellEpisodes.size === 0) {
+      clearDwellTimer();
+      return;
+    }
+
+    const orchestrationSnap = deps.getOrchestrationSnapshot?.() ?? null;
+    for (const [normKey, ep] of dwellEpisodes) {
+      if (ep.notified) continue;
+      const dueAt = ep.enteredAt + thresholdForDwellState(ep.state);
+      const readyAt = ep.nextRetryAt !== undefined ? Math.max(dueAt, ep.nextRetryAt) : dueAt;
+      if (ts < readyAt) continue;
+
+      // Guardrail 3: suppress if ticket is already covered by an active orchestration Pending Gate or waiting/failed Worker.
+      if (isTicketCoveredByOrchestration(ep.ticketKey, orchestrationSnap)) {
+        ep.notified = true;
+        continue;
+      }
+
+      // Guardrail 2 + Guardrail 4: once per episode, throttled by shared 30s cooldown & 60s/3 burst limit.
+      const formatted = formatTicketDwellNotification({
+        ticketKey: ep.ticketKey,
+        state: ep.state,
+        title: ep.title,
+      });
+      const res = await deps.notifications.notify({
+        kind: formatted.kind,
+        key: normKey,
+        title: formatted.title,
+        body: formatted.body,
+      });
+      if (disposed) return;
+      if (res.delivered || res.suppressed === 'disabled' || res.suppressed === 'unavailable') {
+        ep.notified = true;
+      } else if (res.suppressed === 'cooldown' || res.suppressed === 'burst_limit') {
+        ep.nextRetryAt = ts + NOTIFICATION_KEY_COOLDOWN_MS;
+      }
+    }
+
+    scheduleNextDwellTick();
+  }
+
+  async function runDwellCheck(): Promise<void> {
+    if (disposed || dwellTickInFlight || !deps.notifications) return;
+    dwellTickInFlight = true;
+    try {
+      const snapshot = await getSnapshot();
+      if (!disposed) {
+        await evaluateDwellFromSnapshot(snapshot);
+      }
+    } catch {
+      // ignore transient errors; next state update retries
+    } finally {
+      dwellTickInFlight = false;
+    }
+  }
+
+  async function refreshDwellNotifications(): Promise<void> {
+    if (disposed || !deps.notifications) {
+      clearDwellTimer();
+      return;
+    }
+    if (deps.isNotificationsEnabled) {
+      const enabled = await Promise.resolve(deps.isNotificationsEnabled()).catch(() => false);
+      if (disposed || !enabled) {
+        clearDwellTimer();
+        return;
+      }
+    }
+    await runDwellCheck();
+  }
+
   async function emitSnapshot(): Promise<void> {
     if (disposed) return;
     try {
       const snapshot = await getSnapshot();
       if (disposed) return;
       orca.panels.post('deck.workroute.changed', snapshot);
+      await evaluateDwellFromSnapshot(snapshot).catch(() => {});
     } catch {
       // 面板推送失败不影响后续更新
     }
@@ -654,6 +1030,12 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
       })),
     );
     await reconcileAgents(workspaces.map((ws) => ws.id));
+    if (!disposed && deps.notifications) {
+      const snap = await getSnapshot().catch(() => null);
+      if (snap && !disposed) {
+        await evaluateDwellFromSnapshot(snap).catch(() => {});
+      }
+    }
   }
 
   async function getSnapshot(cwdOverride?: string | null): Promise<WorkRouteSnapshotData> {
@@ -924,32 +1306,118 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
   }
 
   async function focusActiveTicket(): Promise<FocusActiveTicketResult> {
-    if (disposed) return { focused: false, reason: 'disposed' };
+    if (disposed) return { focused: false, targetKind: 'none', reason: 'disposed' };
     const focusedWorkspaceId = workspaceSync.getFocusedWorkspaceId();
     const snapshot = await getSnapshot();
-    const target = pickMostUrgentTicket(snapshot.tickets, focusedWorkspaceId, { requireTerminal: true });
-    if (!target || target.terminalIds.length === 0) {
-      setEnvHint({ zh: '无存活终端', en: 'No live terminal' });
+    const orchestrationSnap = deps.getOrchestrationSnapshot?.() ?? null;
+    const target = pickMostUrgentRuntimeTarget(snapshot, orchestrationSnap, focusedWorkspaceId);
+    if (!target) {
+      setEnvHint({ zh: '无活跃在办会话', en: 'No active session' });
       await refreshStatusBar().catch(() => {});
-      return { focused: false, reason: 'no_live_terminal' };
+      return { focused: false, targetKind: 'none', reason: 'no_active_session' };
     }
-    const terminalId = target.terminalIds[0];
+
+    if (target.kind === 'gate') {
+      if (target.workspaceId && orca.host.has('workspace.open') && hasCapability(orca, 'workspace:write')) {
+        await orca.host.call('workspace.open', { workspaceId: target.workspaceId }).catch(() => {});
+      }
+      deps.navigationIntent?.dispatch({
+        view: 'workroute',
+        filter: 'attention',
+        ...(target.ticketKey ? { ticketKey: target.ticketKey } : {}),
+        showWorkRouteHint: true,
+      });
+      const gateLabel = target.ticketKey ? `#${target.ticketKey} ` : '';
+      try {
+        orca.panels.post('deck.notice', {
+          level: 'info',
+          message: `已定位待裁决项 ${gateLabel}，请在 WorkRoute 中直接裁决`,
+          action: { kind: 'switchTab', tab: 'workroute' },
+        });
+      } catch {
+        // ignore
+      }
+      return {
+        focused: true,
+        targetKind: 'gate',
+        runId: target.runId,
+        gateId: target.gateId,
+        ...(target.ticketKey ? { ticketKey: target.ticketKey } : {}),
+        ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+      };
+    }
+
+    if (target.kind === 'chat') {
+      if (target.workspaceId && orca.host.has('workspace.open') && hasCapability(orca, 'workspace:write')) {
+        await orca.host.call('workspace.open', { workspaceId: target.workspaceId }).catch(() => {});
+      }
+      deps.navigationIntent?.dispatch({
+        view: 'workroute',
+        ...(target.state !== 'working' ? { filter: 'attention' } : {}),
+        ...(target.ticketKey ? { ticketKey: target.ticketKey } : {}),
+        showWorkRouteHint: true,
+      });
+      const chatLabel = target.chatTitle
+        ? `「${target.chatTitle}」`
+        : target.ticketKey
+          ? `工单 #${target.ticketKey} 的 Chat 会话`
+          : '对应 Chat 会话';
+      try {
+        orca.panels.post('deck.notice', {
+          level: 'info',
+          message: `已切换到工作区并在 WorkRoute 定位 ${chatLabel}（可直接行内回复或打开 Chat 页签）`,
+          action: { kind: 'switchTab', tab: 'workroute' },
+        });
+      } catch {
+        // ignore
+      }
+      return {
+        focused: true,
+        targetKind: 'chat',
+        ...(target.ticketKey ? { ticketKey: target.ticketKey } : {}),
+        ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+        ...(target.runId ? { runId: target.runId } : {}),
+      };
+    }
+
+    // target.kind === 'terminal'
+    const terminalId = target.terminalId;
     if (
       !orca.host.has('terminal.focus')
       || (Array.isArray(orca.grantedCapabilities) && !orca.grantedCapabilities.includes('workspace:write'))
     ) {
       setEnvHint({ zh: '当前不支持切焦', en: 'Focus unavailable' });
       await refreshStatusBar().catch(() => {});
-      return { focused: false, terminalId, ticketKey: target.ticketKey, reason: 'unavailable' };
+      return {
+        focused: false,
+        targetKind: 'terminal',
+        terminalId,
+        ticketKey: target.ticketKey,
+        ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+        reason: 'unavailable',
+      };
     }
     try {
       const res = await orca.host.call('terminal.focus', { terminalId });
       if (res?.focused === true) {
-        return { focused: true, terminalId, ticketKey: target.ticketKey };
+        return {
+          focused: true,
+          targetKind: 'terminal',
+          terminalId,
+          ticketKey: target.ticketKey,
+          ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+        };
       }
       setEnvHint({ zh: '焦点未切换', en: 'Focus preempted' });
       await refreshStatusBar().catch(() => {});
-      return { focused: false, terminalId, ticketKey: target.ticketKey, reason: 'preempted' };
+      return {
+        focused: false,
+        targetKind: 'terminal',
+        terminalId,
+        ticketKey: target.ticketKey,
+        ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+        reason: 'preempted',
+      };
     } catch (err) {
       const code = hostErrorCode(err);
       if (code === 'action_failed') {
@@ -963,7 +1431,14 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
         setEnvHint({ zh: '切焦失败', en: 'Focus failed' });
       }
       await refreshStatusBar().catch(() => {});
-      return { focused: false, terminalId, ticketKey: target.ticketKey, reason: code ?? 'failed' };
+      return {
+        focused: false,
+        targetKind: 'terminal',
+        terminalId,
+        ticketKey: target.ticketKey,
+        ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+        reason: code ?? 'failed',
+      };
     }
   }
 
@@ -1403,11 +1878,16 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
     reopenTicket,
     resumeTicket,
     syncCliSources,
+    refreshDwellNotifications,
+    hasActiveDwellTimer: () => dwellTimer !== undefined,
     dismissTicket,
     releaseTicket,
     dispose(): void {
       disposed = true;
       clearPushTimer();
+      clearDwellTimer();
+      dwellEpisodes.clear();
+      hasObservedDwellBaseline = false;
       hookQueue.length = 0;
       linkedByWorkspace.clear();
       linkedByCanonicalPath.clear();

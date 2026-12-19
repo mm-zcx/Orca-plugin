@@ -55,6 +55,39 @@ export interface SettingsLogsService {
 const SENSITIVE_KEY_RE = /(?:token|secret|password|passwd|authorization|cookie|credential|api[-_]?key|private[-_]?key)/i
 const SENSITIVE_VAL_RE = /^(?:Bearer\s+\S+|Basic\s+\S+|(?:ghp|gho|ghu|ghs|ghr|glpat)-[A-Za-z0-9_-]{8,}|[0-9a-f]{64})$/i
 const ALLOWED_LOG_LEVELS = new Set(['debug', 'info', 'warn', 'error'])
+/** FS-09：`logs.export` 携带脱敏内联文本的硬上限（8 MiB UTF-8）。 */
+export const LOGS_EXPORT_CONTENT_MAX_BYTES = 8 * 1024 * 1024
+
+const EXPORT_JSON_SENSITIVE_PAIR_RE = /(["']?(?:token|secret|password|passwd|authorization|cookie|credential|api[-_]?key|private[-_]?key|session[-_]?id|orca[-_]?session[-_]?id|session[-_]?key|process[-_]?session[-_]?id|provider[-_]?session[-_]?id)["']?\s*[:=]\s*)(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|([^\s,;}\]]+))/gi
+const EXPORT_BEARER_RE = /\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi
+const EXPORT_TOKEN_PREFIX_RE = /\b(?:ghp|gho|ghu|ghs|ghr|glpat)-[A-Za-z0-9_-]{8,}\b/gi
+const EXPORT_HEX64_RE = /\b[0-9a-f]{64}\b/gi
+const EXPORT_SESSION_HANDLE_RE = /\b(?:orca_session_id|orca-term|orca-mcp|structworker|session):?[A-Za-z0-9._-]{6,}/gi
+
+/** 对导出日志纯文本做二次全量脱敏（FS-09 + M13：零凭据、零原始 sessionId）。 */
+export function sanitizeExportLogContent(raw: string): string {
+  if (!raw) return ''
+  // 先脱敏 Bearer/Basic 整段与固定前缀令牌/会话句柄，再脱敏 key=value / JSON 键值，防止 `Authorization: Bearer <secret>` 只遮住 `Bearer`。
+  let out = raw.replace(EXPORT_BEARER_RE, '[REDACTED]')
+  out = out.replace(EXPORT_TOKEN_PREFIX_RE, '[REDACTED]')
+  out = out.replace(EXPORT_HEX64_RE, '[REDACTED]')
+  out = out.replace(EXPORT_SESSION_HANDLE_RE, '[REDACTED_SESSION]')
+  out = out.replace(EXPORT_JSON_SENSITIVE_PAIR_RE, (_m, prefix: string, dq?: string, sq?: string) => {
+    if (dq !== undefined) return `${prefix}"[REDACTED]"`
+    if (sq !== undefined) return `${prefix}'[REDACTED]'`
+    return `${prefix}[REDACTED]`
+  })
+  return out
+}
+
+/** 从导出路径生成符合 `[a-zA-Z0-9._-]+` 的安全建议文件名（不含任何路径分隔符或遍历段）。 */
+export function buildSafeSuggestedExportName(exportedPath: string, fallbackTs: number = Date.now()): string {
+  const base = path.basename(exportedPath || '').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^\.+/, '')
+  if (base && /^[a-zA-Z0-9._-]+$/.test(base) && !base.includes('..')) {
+    return base
+  }
+  return `mattpocock-deck-diagnostic-${Math.floor(fallbackTs)}.txt`
+}
 
 function sanitizeLogScalar(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return value
@@ -250,15 +283,18 @@ export function createSettingsLogsService(
         try {
           const raw = await assembly.logger.handleLogExport?.({}) as Record<string, unknown> | undefined
           if (raw && raw.ok === true) {
+            if (typeof raw.text === 'string') {
+              exportText = raw.text
+            }
             if (typeof raw.path === 'string' && raw.path.trim()) {
               const inside = assertPathInsideRoot(assembly.ports.env.cacheDir, raw.path)
               if (inside.ok) {
-                exportedPath = inside.resolved
-                exportedBytes = Number(raw.bytes ?? 0)
+                const stat = await fsp.stat(inside.resolved).catch(() => null)
+                if (stat?.isFile() && (stat.size > 0 || raw.fallback !== true)) {
+                  exportedPath = inside.resolved
+                  exportedBytes = Number(raw.bytes ?? 0) || stat.size
+                }
               }
-            }
-            if (typeof raw.text === 'string') {
-              exportText = raw.text
             }
           }
         } catch {
@@ -283,6 +319,7 @@ export function createSettingsLogsService(
           const stat = await fsp.stat(targetPath)
           exportedPath = targetPath
           exportedBytes = stat.size
+          exportText = bodyText
         } else if (exportedBytes <= 0) {
           try {
             const stat = await fsp.stat(exportedPath)
@@ -292,10 +329,37 @@ export function createSettingsLogsService(
           }
         }
 
-        return apiOk({
+        const suggestedName = buildSafeSuggestedExportName(exportedPath)
+        const result: LogsExportData = {
           exportPath: exportedPath,
           sizeBytes: exportedBytes,
-        })
+          suggestedName,
+        }
+
+        if (req?.includeContent === true) {
+          if (exportedBytes > LOGS_EXPORT_CONTENT_MAX_BYTES) {
+            result.contentOmitted = true
+          } else {
+            let rawText = exportText
+            if (!rawText && exportedPath) {
+              try {
+                rawText = await fsp.readFile(exportedPath, 'utf8')
+              } catch {
+                rawText = ''
+              }
+            }
+            const sanitized = sanitizeExportLogContent(rawText)
+            const sanitizedBytes = Buffer.byteLength(sanitized, 'utf8')
+            if (sanitizedBytes > LOGS_EXPORT_CONTENT_MAX_BYTES) {
+              result.contentOmitted = true
+            } else {
+              result.content = sanitized
+              result.contentOmitted = false
+            }
+          }
+        }
+
+        return apiOk(result)
       } catch (err) {
         return safeUnexpectedError(err, '导出诊断日志失败')
       }
