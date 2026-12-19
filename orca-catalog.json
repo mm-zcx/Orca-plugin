@@ -13,8 +13,36 @@
         "path": "plugins/team-agent-router"
       },
       "ownerId": 23428120,
-      "description": "Multi-agent team router for Orca with prompt roster, dynamic DAG planning, SkillLens diagnostics, and approval-gated SkillOpt workflows.",
+      "description": "Team Advisor & Skill Evolution Layer on Orca native orchestration: layered Role Roster with CJK search, 3-track live routing, Write Conflict Matrix, Readonly Workspace Manifest, and SkillLens + SkillOpt $0 evolution loop.",
       "releases": [
+        {
+          "version": "0.4.0",
+          "commit": "d313ee013cc6c5886c3629aa70cc756246649f6f",
+          "contentHash": "171d9a5b8e80ae88de081ef48650ec44f3a1a48b78ba859f587b1823afa838d4",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.314",
+          "name": "Team Agent Router",
+          "contributes": [
+            { "kind": "panels", "name": "Team Agent Router" },
+            { "kind": "commands", "name": "Team Agent Router: Open Status Target" },
+            { "kind": "commands", "name": "Team Agent Router: Sync Bundled Skills" },
+            { "kind": "commands", "name": "Team Agent Router: Reload Role Roster" },
+            { "kind": "commands", "name": "Team Agent Router: Run SkillLens $0 Diagnostics" },
+            { "kind": "events", "name": "workspace.changed" },
+            { "kind": "events", "name": "agent.status.changed" },
+            { "kind": "hooks", "name": "agent.tool.after" },
+            { "kind": "statusBarItems", "name": "TAR: 就绪" },
+            { "kind": "mcpServers", "name": "team-agent-router", "detail": "Node.js 6-tool MCP server for Role Roster search, pure-advisor DAG planning, routing config, status, and SkillLens/SkillOpt diagnostics." }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "workspace:write",
+            "agent:read",
+            "history:read",
+            "notifications:show",
+            "settings:own"
+          ]
+        },
         {
           "version": "0.3.0",
           "commit": "bc45b2b5b1da7c90e9d17bec817ae3cee586ecb3",
