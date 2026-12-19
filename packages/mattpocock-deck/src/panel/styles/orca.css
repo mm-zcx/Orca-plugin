@@ -1924,10 +1924,6 @@
     display: inline;
   }
 
-  .ms-ws-select {
-    min-width: 48px;
-  }
-
   .ms-guide-pill {
     height: 21px;
     padding: 0 5px;

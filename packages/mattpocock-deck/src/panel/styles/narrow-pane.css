@@ -8,30 +8,46 @@
  */
 
 @container ms-shell (max-width: 460px) {
-  /* 380 px 下顶栏七件按 28 档刚好单行：间距收到宿主工具条的 gap-1，文字钮内边距 6 */
+  /* 380 px 下顶栏七件单行（2-09g / 2-10 合并后修正）：间距 2、文字钮内边距 4、同步徽章只剩 6 px 圆点、
+     引导胶囊内边距 3；选择器收缩下限 104 px——「demo-deck」一级的名称在 zh / en 都完整可读，更长者省略号 + title */
   .ms-topbar {
-    gap: var(--ms-space-4);
+    gap: var(--ms-space-2);
     padding: var(--ms-space-4) var(--ms-space-6);
   }
 
   .ms-topbar .ms-btn:not(.is-icon) {
-    padding: 0 var(--ms-space-6);
-  }
-
-  .ms-sync-badge {
     padding: 0 var(--ms-space-4);
   }
 
+  /* 2-09f：≤460 只剩圆点——去掉胶囊底、边与内边距，6 px 点本身即徽章（限定顶栏；地图头的同步徽章不变） */
+  .ms-topbar .ms-sync-badge {
+    gap: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
   .ms-topbar .ms-guide-pill {
-    gap: var(--ms-space-4);
-    padding: 0 var(--ms-space-6);
+    gap: var(--ms-space-2);
+    padding: 0 3px;
+  }
+
+  .ms-topbar .ms-ws-select {
+    min-width: 104px;
+    padding-left: var(--ms-space-8);
   }
 
   .ms-sync-label {
     display: none;
   }
 
-  /* 2-09h：<460 px 刷新钮只留图标 */
+  .ms-tabbar {
+    margin: var(--ms-space-4) var(--ms-space-4) 0;
+  }
+}
+
+/* 2-09h：<460 px 刷新钮只留图标，≥460 px 保留「更新」文字（460 格按规格显示文字） */
+@container ms-shell (width < 460px) {
   .ms-refresh-label {
     display: none;
   }
@@ -39,10 +55,6 @@
   .ms-refresh-btn {
     width: var(--ms-control-h-sm);
     padding: 0;
-  }
-
-  .ms-tabbar {
-    margin: var(--ms-space-4) var(--ms-space-4) 0;
   }
 }
 
@@ -73,18 +85,16 @@
   }
 
   .ms-topbar .ms-btn:not(.is-icon) {
-    padding: 0 5px;
+    padding: 0 var(--ms-space-4);
   }
 
-  .ms-ws-select {
-    min-width: 44px;
-    max-width: 120px;
+  /* 选择器下限 88：固定态（「已固定 · 恢复跟随」）下 320 格仍单行且不溢出；名称超出部分省略号，完整路径在 title。
+     上限 134：跟随态下顶栏右侧仍留 14 px，与切片 2 的 320 格一致 */
+  .ms-topbar .ms-ws-select {
+    min-width: 88px;
+    max-width: 134px;
     padding: 0 var(--ms-space-8);
     padding-right: calc(16px + var(--ms-space-8));
-  }
-
-  .ms-sync-badge {
-    padding: 0 5px;
   }
 
   /* 320 px：页签行贴边、去间距，保证「配置」留在可视区 */

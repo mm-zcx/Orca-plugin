@@ -30,7 +30,8 @@ const WIDTHS = [320, 380, 460, 600];
 const THEMES = ['light', 'dark'];
 const VIEWPORT_HEIGHT = 760;
 const DEVICE_SCALE_FACTOR = 2;
-const LOCALE = 'zh';
+// MPD_BASELINE_LOCALE=en shoots the English host locale (file names carry no locale, so use a separate MPD_BASELINE_DIR).
+const LOCALE = process.env.MPD_BASELINE_LOCALE === 'en' ? 'en' : 'zh';
 const SHOTS_DIR = path.join(BASE, 'shots');
 const MANIFEST_PATH = path.join(BASE, 'manifest.json');
 // One fixed run directory: the workspace path is rendered into the panel (worktree rows), so a random
@@ -1652,6 +1653,12 @@ async function browserDriver() {
   await bootWait();
   await waitAttached(tab.list.ready);
   await settle();
+  // MPD_BASELINE_LOCALE=en：面板语言是 worker 侧的偏好（默认 zh），假宿主的 locale 不决定它，所以走真实的语言开关。
+  if (C.locale === 'en') {
+    await click('[data-testid="prefs-popover-btn"]', 'open the preferences popover');
+    await click('[data-testid="locale-toggle-btn"]', 'switch the panel to English');
+    await click('[data-testid="prefs-popover-btn"]', 'close the preferences popover');
+  }
 
   // ---- 1. content: the onboarding card is dismissed first so the pages are seen by themselves ----
   await group('content', async () => {
