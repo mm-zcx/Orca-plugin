@@ -592,7 +592,7 @@
   gap: var(--ms-space-4);
   min-width: 0;
   padding: var(--ms-space-4) var(--ms-space-6);
-  border: 1px solid var(--ms-control-border);
+  border: 1px solid var(--orca-border);
   border-radius: var(--ms-radius-sm);
   background: var(--ms-bg);
   font-family: var(--ms-font-mono);
@@ -1302,71 +1302,65 @@
   min-width: 0;
 }
 
+/* 3-22e：WorkRoute pill 改宿主 Badge——去描边、--orca-secondary 底、12/500，语义只留 6 px 点 */
 .ms-wr-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 6px;
+  gap: var(--ms-space-6);
+  height: 22px;
+  padding: 0 var(--ms-space-8);
   border-radius: var(--ms-radius-pill);
-  border: 1px solid var(--ms-control-border);
+  border: 1px solid transparent;
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
   font-size: var(--ms-text-xs);
   font-weight: 500;
   line-height: 1.3;
   white-space: nowrap;
 }
-
 .ms-wr-pill .ms-pixel-num {
   color: inherit;
+  font-family: var(--ms-font-sans);
 }
-
-.ms-wr-pill.is-danger {
-  border-color: var(--ms-danger-border);
-  background: var(--ms-danger-bg);
-  color: var(--ms-danger-fg);
+.ms-wr-pill.is-danger::before,
+.ms-wr-pill.is-warning::before,
+.ms-wr-pill.is-working::before,
+.ms-wr-pill.is-success::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ms-radius-pill);
+  flex-shrink: 0;
 }
-
-.ms-wr-pill.is-warning {
-  border-color: var(--ms-warning-border);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
-}
-
-.ms-wr-pill.is-working {
-  border-color: var(--ms-spec-border);
-  background: var(--ms-spec-bg);
-  color: var(--ms-spec-fg);
-}
-
-.ms-wr-pill.is-success {
-  border-color: var(--ms-success-border);
-  background: var(--ms-success-bg);
-  color: var(--ms-success-fg);
-}
-
-.ms-wr-pill.is-muted {
-  border-color: var(--ms-control-border);
-  background: var(--ms-muted);
-  color: var(--ms-secondary-fg);
-}
-
+.ms-wr-pill.is-danger::before { background: var(--orca-destructive); }
+.ms-wr-pill.is-warning::before { background: var(--ms-warning-accent); }
+.ms-wr-pill.is-working::before { background: var(--ms-link-fg); }
+.ms-wr-pill.is-success::before { background: var(--ms-success); }
+/* 3-22k：陈旧区横幅改 Callout warning 形（同 .ms-callout.is-warning） */
 .ms-wr-banner {
   padding: var(--ms-space-6) var(--ms-space-8);
   border-radius: var(--ms-radius-sm);
-  border: 1px solid var(--ms-warning-border);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
+  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
   font-size: var(--ms-text-xs);
-  line-height: 1.45;
+  font-weight: 400;
+  line-height: 16px;
   overflow-wrap: anywhere;
 }
-
+/* 3-22h：空态去虚线，容器形同 2-15b（标题 / 说明 / 主按钮由切片 3 的 TSX 补） */
 .ms-wr-empty {
-  padding: var(--ms-space-12);
-  border: 1px dashed var(--ms-border);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-card);
-  color: var(--ms-secondary-fg);
-  font-size: var(--ms-text-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ms-space-4);
+  padding: var(--ms-space-10) var(--ms-space-12);
+  border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
+  border-radius: var(--ms-radius-xl);
+  background: var(--orca-card);
+  box-shadow: var(--ms-shadow-sm);
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-xs);
   line-height: 1.5;
 }
 
@@ -1376,35 +1370,26 @@
   gap: var(--ms-space-6);
   min-width: 0;
 }
-  font-family: var(--ms-font-sans);
-  font-family: var(--ms-font-sans);
 
+/* 3-22c/d：工单行 = 卡片形（同 2-15a），去 3 px 状态色条，状态靠 pill 文字与 6 px 点 */
 .ms-wr-row {
   display: flex;
   flex-direction: column;
-  gap: var(--ms-space-6);
-  padding: var(--ms-space-8);
-  border: 1px solid var(--ms-border);
-  border-left: 3px solid var(--ms-border);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-card);
-  color: var(--ms-card-fg);
+  gap: var(--ms-space-4);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
+  border-radius: var(--ms-radius-xl);
+  background: var(--orca-card);
+  box-shadow: var(--ms-shadow-sm);
+  color: var(--orca-foreground);
   min-width: 0;
 }
-
 .ms-wr-row.is-clickable {
   cursor: pointer;
 }
-
 .ms-wr-row.is-clickable:hover {
-  background: var(--ms-accent);
+  border-color: var(--orca-border);
 }
-
-.ms-wr-row[data-state="blocked"] { border-left-color: var(--ms-danger-border); }
-.ms-wr-row[data-state="waiting"] { border-left-color: var(--ms-warning-border); }
-.ms-wr-row[data-state="working"] { border-left-color: var(--ms-spec-border); }
-.ms-wr-row[data-state="done"]    { border-left-color: var(--ms-success-border); }
-.ms-wr-row[data-state="stale"]   { border-left-color: var(--ms-border); }
 
 .ms-wr-top {
   display: flex;
@@ -1422,17 +1407,19 @@
   flex: 1 1 auto;
 }
 
-.ms-wr-key {
-  font-size: var(--ms-text-sm);
-  font-weight: 700;
-  color: var(--ms-fg);
+.ms-wr-key,
+.ms-wr-heading .ms-wr-key.ms-pixel-num {
+  font-family: var(--ms-font-sans);
+  font-size: var(--ms-text-xs);
+  font-weight: 500;
+  color: var(--orca-foreground);
   flex-shrink: 0;
 }
 
 .ms-wr-title {
-  font-size: var(--ms-text-sm);
+  font-size: var(--ms-text-base);
   font-weight: 600;
-  color: var(--ms-fg);
+  color: var(--orca-foreground);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1456,12 +1443,14 @@
 }
 
 .ms-wr-presence {
-  color: var(--ms-secondary-fg);
+  color: var(--orca-secondary-foreground);
   font-weight: 500;
 }
 
+/* 3-22g：「存活」标签与值同色 12/500 */
 .ms-wr-sessions {
-  color: var(--ms-muted-fg);
+  color: var(--orca-secondary-foreground);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1474,11 +1463,11 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--ms-space-6);
-  padding: var(--ms-space-4) var(--ms-space-6);
-  border-radius: var(--ms-radius-xs);
-  border: 1px solid var(--ms-warning-border);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border-radius: var(--ms-radius-sm);
+  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
   font-size: var(--ms-text-xs);
 }
 
@@ -1490,12 +1479,7 @@
   min-width: 0;
 }
 
-.ms-wr-btn {
-  height: 24px;
-  padding: 0 var(--ms-space-8);
-  font-size: var(--ms-text-xs);
-}
-
+/* 3-22f：行内按钮回到工具条档（默认 .ms-btn 28），不再压到 24 */
 .ms-wr-stale-section {
   display: flex;
   flex-direction: column;
@@ -1514,8 +1498,8 @@
   gap: var(--ms-space-6);
   padding: var(--ms-space-6) var(--ms-space-8);
   border-radius: var(--ms-radius-xs);
-  border: 1px solid var(--ms-control-border);
-  background: var(--ms-secondary);
+  border: 1px solid var(--orca-border);
+  background: var(--orca-secondary);
 }
 
 /* ── 9. Onboarding Card & topbar guide capsule (v0.2 §5.1–§5.3 / §7.5 #6 / §7.7) ─────────────── */
@@ -1999,7 +1983,7 @@
   flex-direction: column;
   gap: 4px;
   padding: 8px 9px;
-  border: 1px solid var(--ms-control-border);
+  border: 1px solid var(--orca-border);
   border-radius: var(--ms-radius-md);
   background: var(--ms-card);
   color: var(--ms-fg);
@@ -2301,7 +2285,7 @@
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: var(--ms-warning-border);
+  background: var(--ms-warning-accent);
   flex-shrink: 0;
 }
 
@@ -2323,22 +2307,25 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--ms-control-border);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-card);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid var(--orca-border);
+  border-radius: var(--ms-radius-xl);
+  background: var(--orca-card);
+  box-shadow: var(--ms-shadow-sm);
   min-width: 0;
 }
 
+/* 3-22o：Gate 改 Callout warning 形（描边按钮由切片 3 的 TSX 加 is-outline） */
 .ms-orch-gate {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px;
-  border: 1px solid var(--ms-warning-border);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  font-size: var(--ms-text-xs);
 }
 
 .ms-orch-gate-hd {
@@ -2362,22 +2349,23 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--ms-border);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid var(--orca-border);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg);
+  background: var(--orca-card);
   min-width: 0;
 }
 
+/* 3-22o：「确认停机」改 Callout danger 形（alertdialog 语义与描边按钮在切片 3 的 TSX） */
 .ms-orch-confirm {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 6px 8px;
-  border: 1px solid var(--ms-warning-border);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid color-mix(in srgb, var(--orca-destructive) 50%, transparent);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-warning-bg);
-  color: var(--ms-warning-fg);
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
   font-size: var(--ms-text-xs);
 }
 
@@ -2385,10 +2373,10 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px;
-  border: 1px solid var(--ms-border);
+  padding: var(--ms-space-6) var(--ms-space-8);
+  border: 1px solid var(--orca-border);
   border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg);
+  background: var(--orca-card);
 }
 
 .ms-orch-textarea {
