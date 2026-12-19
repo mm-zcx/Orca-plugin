@@ -13,6 +13,20 @@ import {
   renameWithRetry,
 } from '../atomic-fs.js';
 import { parseFrontmatter } from '../prompt-registry.js';
+import {
+  MATT_DECK_MANIFEST_FILE,
+  ORCA_RESERVED_SKILL_NAMES,
+  TAR_MANIFEST_FILE,
+  TAR_MANIFEST_SCHEMA_VERSION,
+  backupParentFor,
+  getReservedSkillNames,
+  hashTree,
+  parseTarSkillsManifest,
+  projectSkillToInstalledAgents,
+  readTarSkillsManifest,
+  removeSkillProjection,
+  writeTarSkillsManifest,
+} from '../skill-projection.js';
 import { generateUnifiedDiff } from './gate-evaluator.js';
 import { getHarvestSummaryPath } from './harvester.js';
 import { getProposal, updateProposalStatus } from './proposal-store.js';
@@ -29,14 +43,13 @@ const MEMBER_KEY_RE = /^([A-Za-z0-9._-]{1,128})\/([A-Za-z0-9._-]{1,128})$/;
 const STANDARD_SKILL_SUBDIRS = ['scripts', 'references', 'examples'];
 const RELATIVE_SUBDIR_REF_RE = /(?:^|[\s("'`\[<])\.\/([A-Za-z0-9._-]+)\//g;
 const SKILL_FILE_NAME = 'SKILL.md';
-// Only these subdirectories of dataDir may receive adopted content; dataDir root
-// (config.json, worker-ipc.json) and everything else stay untouchable. "skills"
-// only matters when globalSkillsDir was configured to live inside dataDir, and is
-// still gated by the skills-root whitelist above.
 const MANAGED_DATA_SUBDIRS = [['prompts', 'overrides'], ['skillopt', 'patches'], ['skills']];
 
-function resolveDefaultGlobalSkillsDir() {
-  return path.join(os.homedir(), '.agents', 'skills');
+function resolveDefaultGlobalSkillsDir(homeDir = '') {
+  const baseHome = typeof homeDir === 'string' && homeDir.trim()
+    ? path.resolve(homeDir.trim())
+    : os.homedir();
+  return path.join(baseHome, '.agents', 'skills');
 }
 
 function sha256Hex(content) {
@@ -101,42 +114,124 @@ function isForbiddenDataDirWrite(targetPath, resolvedDataDir) {
   });
 }
 
-function collectSkillRoots({ globalSkillsDir, workspace }) {
-  const roots = new Set();
-  const add = (value) => {
-    if (typeof value === 'string' && value.trim()) roots.add(path.resolve(value.trim()));
-  };
-  add(globalSkillsDir);
-  add(path.join(os.homedir(), '.agents', 'skills'));
-  add(path.join(os.homedir(), '.claude', 'skills'));
-  for (const dir of ['.agents', '.claude']) {
-    add(path.join(workspace, dir, 'skills'));
-  }
-  return [...roots];
-}
+/**
+ * Inspect every existing path segment from `rootDir` (inclusive) down to `targetPath` (inclusive)
+ * using lstat. Never traverses any symbolic link (including Managed Symlinks).
+ */
+function findSymlinkSegmentSync(rootDir, targetPath) {
+  const resolvedTarget = path.resolve(targetPath);
+  const resolvedRoot = rootDir ? path.resolve(rootDir) : '';
 
-function validateTierBSkillPath(targetPath, { globalSkillsDir, workspace }) {
-  const resolved = path.resolve(targetPath);
-  const skillDir = path.dirname(resolved);
-  const skillName = path.basename(skillDir);
-  const forbidden = (detail) => ({
-    ok: false,
-    code: 'FORBIDDEN_TARGET_PATH',
-    error: `Tier B may only overwrite <skills-root>/<skill-name>/SKILL.md (${detail}): "${resolved}"`,
-  });
-
-  if (path.basename(resolved) !== SKILL_FILE_NAME) {
-    return forbidden('file name must be SKILL.md');
-  }
-  if (!isSafeSegment(skillName)) {
-    return forbidden('skill directory name is unsafe');
-  }
-  for (const root of collectSkillRoots({ globalSkillsDir, workspace })) {
-    if (normalizePathKey(realpathOrResolve(skillDir)) === normalizePathKey(path.join(realpathOrResolve(root), skillName))) {
-      return null;
+  // Always check targetPath and its parent directory directly
+  for (const probe of [path.dirname(resolvedTarget), resolvedTarget]) {
+    try {
+      const lst = nodeFs.lstatSync(probe);
+      if (lst.isSymbolicLink()) return probe;
+    } catch {
+      // Missing segment is ok until created
     }
   }
-  return forbidden('not inside a global or workspace skills directory, or reached through a symlink');
+
+  if (resolvedRoot && isPathInside(resolvedTarget, resolvedRoot)) {
+    try {
+      const rootLst = nodeFs.lstatSync(resolvedRoot);
+      if (rootLst.isSymbolicLink()) return resolvedRoot;
+    } catch {
+      // Root doesn't exist yet
+    }
+    const rel = path.relative(resolvedRoot, resolvedTarget);
+    let current = resolvedRoot;
+    for (const seg of rel.split(path.sep).filter(Boolean)) {
+      current = path.join(current, seg);
+      try {
+        const lst = nodeFs.lstatSync(current);
+        if (lst.isSymbolicLink()) return current;
+      } catch {
+        break;
+      }
+    }
+  }
+
+  return null;
+}
+
+async function findSymlinkSegmentAsync(rootDir, targetPath) {
+  const resolvedTarget = path.resolve(targetPath);
+  const resolvedRoot = rootDir ? path.resolve(rootDir) : '';
+
+  for (const probe of [path.dirname(resolvedTarget), resolvedTarget]) {
+    try {
+      const lst = await fs.lstat(probe);
+      if (lst.isSymbolicLink()) return probe;
+    } catch {
+      // ignore ENOENT
+    }
+  }
+
+  if (resolvedRoot && isPathInside(resolvedTarget, resolvedRoot)) {
+    try {
+      const rootLst = await fs.lstat(resolvedRoot);
+      if (rootLst.isSymbolicLink()) return resolvedRoot;
+    } catch {
+      // ignore ENOENT
+    }
+    const rel = path.relative(resolvedRoot, resolvedTarget);
+    let current = resolvedRoot;
+    for (const seg of rel.split(path.sep).filter(Boolean)) {
+      current = path.join(current, seg);
+      try {
+        const lst = await fs.lstat(current);
+        if (lst.isSymbolicLink()) return current;
+      } catch {
+        break;
+      }
+    }
+  }
+
+  return null;
+}
+
+function readDeckManagedNamesSync(canonicalRoot) {
+  const names = new Set();
+  if (!canonicalRoot) return names;
+  try {
+    const raw = nodeFs.readFileSync(path.join(canonicalRoot, MATT_DECK_MANIFEST_FILE), 'utf8');
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
+    if (Array.isArray(parsed?.skills)) {
+      for (const item of parsed.skills) {
+        if (typeof item === 'string' && item.trim()) names.add(item.trim().toLowerCase());
+      }
+    } else if (parsed?.skills && typeof parsed.skills === 'object') {
+      for (const key of Object.keys(parsed.skills)) {
+        if (key.trim()) names.add(key.trim().toLowerCase());
+      }
+    }
+  } catch {
+    // Missing or unreadable deck manifest
+  }
+  return names;
+}
+
+function readTarSkillsManifestSync(canonicalRoot) {
+  if (!canonicalRoot) return null;
+  try {
+    const raw = nodeFs.readFileSync(path.join(canonicalRoot, TAR_MANIFEST_FILE), 'utf8');
+    return parseTarSkillsManifest(JSON.parse(raw.replace(/^\uFEFF/, '')));
+  } catch {
+    return null;
+  }
+}
+
+function collectReservedSet(extraReserved = null) {
+  const out = new Set(ORCA_RESERVED_SKILL_NAMES);
+  if (extraReserved) {
+    for (const item of extraReserved) {
+      if (typeof item === 'string' && item.trim()) {
+        out.add(item.trim().toLowerCase());
+      }
+    }
+  }
+  return out;
 }
 
 async function atomicWriteBuffer(targetPath, buffer) {
@@ -173,8 +268,9 @@ function normalizeScope(rawScope, assetClass, targetType) {
   const s = String(rawScope ?? '').trim().toLowerCase();
   if (!s) return '';
   if (s === 'workspace' || s === 'workspace-overlay' || s === 'l3-workspace') return 'workspace';
-  if (s === 'global' || s === 'global-overlay' || s === 'l2-global') return 'global';
+  if (s === 'global' || s === 'global-overlay' || s === 'global-tar-managed' || s === 'l2-global') return 'global';
   if (s === 'patch') return 'patch';
+  if (s === 'inplace') return 'inplace';
   if (s === 'l2-override') {
     return assetClass === 'C' && targetType === 'skill' ? 'patch' : 'global';
   }
@@ -189,6 +285,9 @@ function inferAssetClass(proposal) {
   if (proposal?.targetType === 'prompt') {
     const key = String(proposal?.memberKey ?? '').trim();
     return key.startsWith('builtin/') ? 'C' : 'D';
+  }
+  if (proposal?.targetType === 'skill') {
+    return 'A';
   }
   return '';
 }
@@ -222,15 +321,115 @@ function parseMemberKey(rawKey) {
 }
 
 /**
- * Resolve and validate the exact write target path for A/B/C/D Asset Write Tiers.
+ * Inspect skill ownership under the strict Q1=B closed-world matrix.
+ */
+export function inspectSkillOwnership({
+  skillName,
+  globalSkillsDir = '',
+  homeDir = '',
+  reservedSkillNames = null,
+  proposalKind = 'refinement',
+} = {}) {
+  const cleanName = String(skillName ?? '').trim();
+  const lower = cleanName.toLowerCase();
+  const canonicalRoot = globalSkillsDir && typeof globalSkillsDir === 'string' && globalSkillsDir.trim()
+    ? path.resolve(globalSkillsDir.trim())
+    : resolveDefaultGlobalSkillsDir(homeDir);
+
+  const reserved = collectReservedSet(reservedSkillNames);
+  if (lower && reserved.has(lower)) {
+    return {
+      category: 'reserved',
+      code: 'RESERVED_ORCA_SKILL_NAME',
+      canWriteGlobal: false,
+      canWriteWorkspace: false,
+      canExportPatch: false,
+      allowedScopes: [],
+      canonicalRoot,
+      ownership: null,
+    };
+  }
+
+  const deckManaged = readDeckManagedNamesSync(canonicalRoot);
+  if (lower && deckManaged.has(lower)) {
+    return {
+      category: 'deck-managed',
+      code: 'DECK_OWNED_SKILL_PATCH_ONLY',
+      canWriteGlobal: false,
+      canWriteWorkspace: false,
+      canExportPatch: true,
+      allowedScopes: ['patch'],
+      canonicalRoot,
+      ownership: 'mattpocock-deck',
+    };
+  }
+
+  const tarManifest = readTarSkillsManifestSync(canonicalRoot);
+  const tarEntry = tarManifest?.skills?.[cleanName] || null;
+  if (tarEntry) {
+    return {
+      category: 'tar-managed',
+      code: null,
+      canWriteGlobal: true,
+      canWriteWorkspace: true,
+      canExportPatch: true,
+      allowedScopes: ['global', 'workspace', 'patch'],
+      canonicalRoot,
+      ownership: tarEntry.ownership || 'bundled',
+      evolved: Boolean(tarEntry.evolved),
+    };
+  }
+
+  // Brand-new skill incubation (canonical dir does not exist yet) is permitted as TAR-incubated
+  const canonicalSkillDir = cleanName ? path.join(canonicalRoot, cleanName) : '';
+  let canonicalExists = false;
+  if (canonicalSkillDir) {
+    try {
+      nodeFs.lstatSync(canonicalSkillDir);
+      canonicalExists = true;
+    } catch {
+      canonicalExists = false;
+    }
+  }
+  if (proposalKind === 'incubation' && !canonicalExists) {
+    return {
+      category: 'tar-incubated',
+      code: null,
+      canWriteGlobal: true,
+      canWriteWorkspace: true,
+      canExportPatch: true,
+      allowedScopes: ['global', 'workspace', 'patch'],
+      canonicalRoot,
+      ownership: 'incubated',
+      evolved: false,
+    };
+  }
+
+  return {
+    category: 'unmanaged',
+    code: 'UNMANAGED_SKILL_GLOBAL_FORBIDDEN',
+    canWriteGlobal: false,
+    canWriteWorkspace: true,
+    canExportPatch: true,
+    allowedScopes: ['patch', 'workspace'],
+    canonicalRoot,
+    ownership: null,
+  };
+}
+
+/**
+ * Resolve and validate the exact write target path under the strict Q1=B closed-world matrix.
  */
 export function resolveApplyTarget({
   proposal,
   scope = '',
   workspace = '',
   globalSkillsDir = '',
+  homeDir = '',
   dataDir,
   pluginRoot = DEFAULT_PACKAGE_DIR,
+  reservedSkillNames = null,
+  isRemote = false,
 } = {}) {
   if (!dataDir) {
     return { ok: false, code: 'MISSING_DATA_DIR', error: 'resolveApplyTarget requires dataDir' };
@@ -264,9 +463,8 @@ export function resolveApplyTarget({
     : '';
   const effectiveGlobalSkillsDir = globalSkillsDir && typeof globalSkillsDir === 'string' && globalSkillsDir.trim()
     ? path.resolve(globalSkillsDir.trim())
-    : resolveDefaultGlobalSkillsDir();
+    : resolveDefaultGlobalSkillsDir(homeDir);
 
-  // Priority 5 trap guard
   if (isSkillsJsonPath(effectiveGlobalSkillsDir)) {
     return {
       ok: false,
@@ -319,154 +517,279 @@ export function resolveApplyTarget({
     return null;
   };
 
-  if (assetClass === 'A') {
-    if (targetType !== 'skill') {
-      return { ok: false, code: 'INVALID_TARGET_TYPE', error: 'Tier A only supports skill targets' };
-    }
+  // =========================================================================
+  // SKILL TARGETS — Strict Q1=B closed-world ownership & symlink isolation
+  // =========================================================================
+  if (targetType === 'skill') {
     const skillName = deriveSkillName(proposal);
     if (!skillName) {
       return { ok: false, code: 'INVALID_TARGET_NAME', error: 'Skill proposal requires a safe targetName' };
     }
-    const resolvedScope = normScope || (resolvedWorkspace ? 'workspace' : 'global');
-    if (resolvedScope !== 'workspace' && resolvedScope !== 'global') {
-      return { ok: false, code: 'INVALID_SCOPE', error: `Invalid Tier A scope "${resolvedScope}"` };
-    }
-    if (resolvedScope === 'workspace' && !resolvedWorkspace) {
-      return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
-    }
 
-    const targetDir = resolvedScope === 'workspace'
-      ? path.join(resolvedWorkspace, '.agents', 'skills', skillName)
-      : path.join(effectiveGlobalSkillsDir, skillName);
-    const targetPath = path.join(targetDir, 'SKILL.md');
-    const guardErr = validateSafety(targetPath, { allowSameAsSource: false });
-    if (guardErr) return guardErr;
-
-    return {
-      ok: true,
-      assetClass,
-      targetType,
-      scope: resolvedScope,
-      mode: 'overlay',
-      targetDir,
-      targetPath,
+    // 1. Check Q1=B ownership (Reserved / Deck / TAR-managed / Unmanaged)
+    const ownershipInfo = inspectSkillOwnership({
       skillName,
-      memberKey: '',
-      workspace: resolvedScope === 'workspace' ? resolvedWorkspace : '',
-    };
-  }
+      globalSkillsDir: effectiveGlobalSkillsDir,
+      homeDir,
+      reservedSkillNames,
+      proposalKind: proposal.proposalKind || 'refinement',
+    });
 
-  if (assetClass === 'B') {
-    if (targetType !== 'skill') {
-      return { ok: false, code: 'INVALID_TARGET_TYPE', error: 'Tier B only supports skill targets' };
+    if (ownershipInfo.category === 'reserved') {
+      return {
+        ok: false,
+        code: 'RESERVED_ORCA_SKILL_NAME',
+        error: `RESERVED_ORCA_SKILL_NAME: skill "${skillName}" is a reserved Orca built-in skill and cannot be modified`,
+      };
     }
-    const skillName = deriveSkillName(proposal);
-    let targetPath = sourcePathResolved;
-    let targetDir = targetPath ? path.dirname(targetPath) : '';
-    let resolvedScope = normScope || 'inplace';
 
-    if (!targetPath) {
-      if (!skillName) {
-        return { ok: false, code: 'INVALID_TARGET_NAME', error: 'Tier B skill requires sourcePath or safe targetName' };
-      }
-      resolvedScope = normScope || (resolvedWorkspace ? 'workspace' : 'global');
-      if (resolvedScope === 'workspace') {
-        if (!resolvedWorkspace) {
-          return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
+    // Check Tier B sourcePath safety before deciding mode (catches .zshrc, config.json, symlinks, non-SKILL.md)
+    if (assetClass === 'B' && sourcePathResolved && normScope !== 'patch') {
+      const earlyGuard = validateSafety(sourcePathResolved, { allowSameAsSource: true });
+      if (earlyGuard) return earlyGuard;
+
+      const baseHome = typeof homeDir === 'string' && homeDir.trim()
+        ? path.resolve(homeDir.trim())
+        : os.homedir();
+      const possibleRoots = [
+        effectiveGlobalSkillsDir,
+        path.join(baseHome, '.agents', 'skills'),
+        path.join(baseHome, '.claude', 'skills'),
+        path.join(baseHome, '.gemini', 'config', 'skills'),
+        ...(resolvedWorkspace ? [path.join(resolvedWorkspace, '.agents', 'skills'), path.join(resolvedWorkspace, '.claude', 'skills')] : []),
+      ];
+      for (const root of possibleRoots) {
+        if (isPathInside(sourcePathResolved, root)) {
+          const sym = findSymlinkSegmentSync(root, sourcePathResolved);
+          if (sym) {
+            return {
+              ok: false,
+              code: 'SYMLINK_TRAVERSAL_FORBIDDEN',
+              error: `SYMLINK_TRAVERSAL_FORBIDDEN: refusing to write through symbolic link "${sym}"`,
+            };
+          }
         }
-        targetDir = path.join(resolvedWorkspace, '.agents', 'skills', skillName);
-      } else if (resolvedScope === 'global') {
-        targetDir = path.join(effectiveGlobalSkillsDir, skillName);
-      } else {
-        return { ok: false, code: 'INVALID_SCOPE', error: `Invalid Tier B scope "${resolvedScope}"` };
       }
-      targetPath = path.join(targetDir, 'SKILL.md');
+      // Also check direct lstat on sourcePath/dir even if outside known roots
+      const directSym = findSymlinkSegmentSync('', sourcePathResolved);
+      if (directSym) {
+        return {
+          ok: false,
+          code: 'SYMLINK_TRAVERSAL_FORBIDDEN',
+          error: `SYMLINK_TRAVERSAL_FORBIDDEN: refusing to write through symbolic link "${directSym}"`,
+        };
+      }
+
+      if (path.basename(sourcePathResolved) !== SKILL_FILE_NAME) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN_TARGET_PATH',
+          error: `Skill target file name must be SKILL.md: "${sourcePathResolved}"`,
+        };
+      }
+      const wsSkillsRoot = resolvedWorkspace ? path.join(resolvedWorkspace, '.agents', 'skills') : '';
+      const isCanonicalDirect = normalizePathKey(path.dirname(sourcePathResolved))
+        === normalizePathKey(path.join(effectiveGlobalSkillsDir, skillName));
+      const isWorkspaceDirect = Boolean(
+        wsSkillsRoot
+        && normalizePathKey(path.dirname(sourcePathResolved)) === normalizePathKey(path.join(wsSkillsRoot, skillName)),
+      );
+      if (!isCanonicalDirect && !isWorkspaceDirect) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN_TARGET_PATH',
+          error: `Q1=B forbids writing outside canonical <globalSkillsDir>/<skill>/SKILL.md or <workspace>/.agents/skills/<skill>/SKILL.md: "${sourcePathResolved}"`,
+        };
+      }
     }
 
-    const guardErr = validateSafety(targetPath, { allowSameAsSource: true })
-      || validateTierBSkillPath(targetPath, { globalSkillsDir: effectiveGlobalSkillsDir, workspace: resolvedWorkspace });
-    if (guardErr) return guardErr;
-
-    return {
-      ok: true,
-      assetClass,
-      targetType,
-      scope: resolvedScope,
-      mode: 'inplace',
-      targetDir,
-      targetPath,
-      skillName,
-      memberKey: '',
-      workspace: resolvedWorkspace,
-    };
-  }
-
-  if (assetClass === 'C') {
-    if (targetType === 'prompt') {
-      const parsedKey = parseMemberKey(proposal.memberKey);
-      if (!parsedKey || parsedKey.ns !== 'builtin') {
+    // 2. Deck-managed skill: strictly patch-only!
+    if (ownershipInfo.category === 'deck-managed') {
+      if (normScope && normScope !== 'patch') {
         return {
           ok: false,
-          code: 'INVALID_MEMBER_KEY',
-          error: `Tier C prompt requires a "builtin/<slug>" memberKey, got "${String(proposal.memberKey ?? '')}"`,
+          code: 'DECK_OWNED_SKILL_PATCH_ONLY',
+          error: `DECK_OWNED_SKILL_PATCH_ONLY: skill "${skillName}" is managed by mattpocock-deck (.matt-deck-skills.json); only read-only patch export is allowed`,
         };
       }
-      if (normScope && normScope !== 'global') {
-        return {
-          ok: false,
-          code: 'INVALID_SCOPE',
-          error: `Tier C builtin/* prompt must write to L2 global override, got scope "${normScope}"`,
-        };
-      }
-      const targetDir = path.join(resolvedDataDir, 'prompts', 'overrides', 'builtin');
-      const targetPath = path.join(targetDir, `${parsedKey.slug}.md`);
+      const targetDir = path.join(resolvedDataDir, 'skillopt', 'patches');
+      const targetPath = path.join(targetDir, `${proposal.runId || 'run'}-${proposal.proposalId || skillName}.patch`);
       const guardErr = validateSafety(targetPath, { allowSameAsSource: false });
       if (guardErr) return guardErr;
-
       return {
         ok: true,
         assetClass,
         targetType,
-        scope: 'global',
-        mode: 'l2-override',
+        scope: 'patch',
+        mode: 'patch',
         targetDir,
         targetPath,
-        skillName: '',
-        memberKey: parsedKey.key,
+        skillName,
+        memberKey: '',
         workspace: '',
+        ownershipCategory: 'deck-managed',
+        ownership: 'mattpocock-deck',
+        canonicalRoot: effectiveGlobalSkillsDir,
       };
     }
 
-    // Tier C skill
-    const skillName = deriveSkillName(proposal);
-    if (!skillName) {
-      return { ok: false, code: 'INVALID_TARGET_NAME', error: 'Tier C skill requires a safe targetName' };
+    // 3. Determine effective scope
+    let resolvedScope = normScope;
+    if (!resolvedScope) {
+      if (assetClass === 'C') {
+        resolvedScope = 'patch';
+      } else if (assetClass === 'B' && sourcePathResolved) {
+        const wsSkillsRoot = resolvedWorkspace ? path.join(resolvedWorkspace, '.agents', 'skills') : '';
+        if (wsSkillsRoot && isPathInside(sourcePathResolved, wsSkillsRoot)) {
+          resolvedScope = 'workspace';
+        } else {
+          resolvedScope = 'global';
+        }
+      } else if (ownershipInfo.canWriteGlobal) {
+        resolvedScope = 'global';
+      } else {
+        resolvedScope = 'patch';
+      }
     }
-    const resolvedScope = normScope || 'patch';
+    if (resolvedScope === 'inplace') {
+      const wsSkillsRoot = resolvedWorkspace ? path.join(resolvedWorkspace, '.agents', 'skills') : '';
+      resolvedScope = wsSkillsRoot && sourcePathResolved && isPathInside(sourcePathResolved, wsSkillsRoot)
+        ? 'workspace'
+        : 'global';
+    }
+
     if (resolvedScope !== 'patch' && resolvedScope !== 'workspace' && resolvedScope !== 'global') {
-      return { ok: false, code: 'INVALID_SCOPE', error: `Invalid Tier C skill scope "${resolvedScope}"` };
-    }
-    if (resolvedScope === 'workspace' && !resolvedWorkspace) {
-      return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
+      return { ok: false, code: 'INVALID_SCOPE', error: `Invalid skill scope "${resolvedScope}"` };
     }
 
-    let targetDir;
-    let targetPath;
-    let mode;
+    // 4. Patch export (always safe)
     if (resolvedScope === 'patch') {
-      mode = 'patch';
-      targetDir = path.join(resolvedDataDir, 'skillopt', 'patches');
-      targetPath = path.join(targetDir, `${proposal.runId}-${proposal.proposalId}.patch`);
-    } else if (resolvedScope === 'workspace') {
-      mode = 'overlay';
-      targetDir = path.join(resolvedWorkspace, '.agents', 'skills', skillName);
-      targetPath = path.join(targetDir, 'SKILL.md');
-    } else {
-      mode = 'overlay';
-      targetDir = path.join(effectiveGlobalSkillsDir, skillName);
-      targetPath = path.join(targetDir, 'SKILL.md');
+      const targetDir = path.join(resolvedDataDir, 'skillopt', 'patches');
+      const targetPath = path.join(targetDir, `${proposal.runId || 'run'}-${proposal.proposalId || skillName}.patch`);
+      const guardErr = validateSafety(targetPath, { allowSameAsSource: false });
+      if (guardErr) return guardErr;
+      return {
+        ok: true,
+        assetClass,
+        targetType,
+        scope: 'patch',
+        mode: 'patch',
+        targetDir,
+        targetPath,
+        skillName,
+        memberKey: '',
+        workspace: '',
+        ownershipCategory: ownershipInfo.category,
+        ownership: ownershipInfo.ownership,
+        canonicalRoot: effectiveGlobalSkillsDir,
+      };
     }
 
+    // 5. Workspace-scoped real-dir overlay (local workspace only, non-symlink)
+    if (resolvedScope === 'workspace') {
+      if (isRemote) {
+        return {
+          ok: false,
+          code: 'REMOTE_WORKSPACE_WRITE_FORBIDDEN',
+          error: 'Workspace-scoped skill overlays are only supported on local desktop workspaces',
+        };
+      }
+      if (!resolvedWorkspace) {
+        return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty local workspace path' };
+      }
+      const wsSkillsRoot = path.join(resolvedWorkspace, '.agents', 'skills');
+      const targetDir = path.join(wsSkillsRoot, skillName);
+      const targetPath = path.join(targetDir, SKILL_FILE_NAME);
+      const sym = findSymlinkSegmentSync(wsSkillsRoot, targetPath);
+      if (sym) {
+        return {
+          ok: false,
+          code: 'SYMLINK_TRAVERSAL_FORBIDDEN',
+          error: `SYMLINK_TRAVERSAL_FORBIDDEN: refusing workspace overlay through symbolic link "${sym}"`,
+        };
+      }
+      const allowSame = assetClass === 'B';
+      const guardErr = validateSafety(targetPath, { allowSameAsSource: allowSame });
+      if (guardErr) return guardErr;
+      return {
+        ok: true,
+        assetClass,
+        targetType,
+        scope: 'workspace',
+        mode: assetClass === 'B' ? 'inplace' : 'overlay',
+        targetDir,
+        targetPath,
+        skillName,
+        memberKey: '',
+        workspace: resolvedWorkspace,
+        ownershipCategory: ownershipInfo.category,
+        ownership: ownershipInfo.ownership,
+        canonicalRoot: effectiveGlobalSkillsDir,
+      };
+    }
+
+    // 6. Global Canonical Overlay — STRICTLY restricted to .tar-skills.json owned real dirs (or new incubation)
+    if (!ownershipInfo.canWriteGlobal) {
+      return {
+        ok: false,
+        code: 'UNMANAGED_SKILL_GLOBAL_FORBIDDEN',
+        error: `UNMANAGED_SKILL_GLOBAL_FORBIDDEN: skill "${skillName}" is not managed by TAR (.tar-skills.json). Export a read-only patch, use a local workspace overlay, or explicitly opt into TAR skill management in the panel.`,
+      };
+    }
+
+    const targetDir = path.join(effectiveGlobalSkillsDir, skillName);
+    const targetPath = path.join(targetDir, SKILL_FILE_NAME);
+    const sym = findSymlinkSegmentSync(effectiveGlobalSkillsDir, targetPath);
+    if (sym) {
+      return {
+        ok: false,
+        code: 'SYMLINK_TRAVERSAL_FORBIDDEN',
+        error: `SYMLINK_TRAVERSAL_FORBIDDEN: refusing global canonical write through symbolic link "${sym}"`,
+      };
+    }
+
+    const allowSame = assetClass === 'B' || ownershipInfo.category === 'tar-managed';
+    const guardErr = validateSafety(targetPath, { allowSameAsSource: allowSame });
+    if (guardErr) return guardErr;
+
+    return {
+      ok: true,
+      assetClass,
+      targetType,
+      scope: 'global',
+      mode: assetClass === 'B' ? 'inplace' : 'global-tar-managed',
+      targetDir,
+      targetPath,
+      skillName,
+      memberKey: '',
+      workspace: '',
+      ownershipCategory: ownershipInfo.category,
+      ownership: ownershipInfo.ownership,
+      canonicalRoot: effectiveGlobalSkillsDir,
+    };
+  }
+
+  // =========================================================================
+  // PROMPT TARGETS — Tier C (builtin -> L2) & Tier D (user-imported -> L2/L3)
+  // =========================================================================
+  if (assetClass === 'C') {
+    const parsedKey = parseMemberKey(proposal.memberKey);
+    if (!parsedKey || parsedKey.ns !== 'builtin') {
+      return {
+        ok: false,
+        code: 'INVALID_MEMBER_KEY',
+        error: `Tier C prompt requires a "builtin/<slug>" memberKey, got "${String(proposal.memberKey ?? '')}"`,
+      };
+    }
+    if (normScope && normScope !== 'global') {
+      return {
+        ok: false,
+        code: 'INVALID_SCOPE',
+        error: `Tier C builtin/* prompt must write to L2 global override, got scope "${normScope}"`,
+      };
+    }
+    const targetDir = path.join(resolvedDataDir, 'prompts', 'overrides', 'builtin');
+    const targetPath = path.join(targetDir, `${parsedKey.slug}.md`);
     const guardErr = validateSafety(targetPath, { allowSameAsSource: false });
     if (guardErr) return guardErr;
 
@@ -474,20 +797,20 @@ export function resolveApplyTarget({
       ok: true,
       assetClass,
       targetType,
-      scope: resolvedScope,
-      mode,
+      scope: 'global',
+      mode: 'l2-override',
       targetDir,
       targetPath,
-      skillName,
-      memberKey: '',
-      workspace: resolvedScope === 'workspace' ? resolvedWorkspace : '',
+      skillName: '',
+      memberKey: parsedKey.key,
+      workspace: '',
+      ownershipCategory: 'prompt-builtin',
+      ownership: 'builtin',
+      canonicalRoot: effectiveGlobalSkillsDir,
     };
   }
 
   // Tier D (user-imported prompts)
-  if (targetType !== 'prompt') {
-    return { ok: false, code: 'INVALID_TARGET_TYPE', error: 'Tier D only supports prompt targets' };
-  }
   const parsedKey = parseMemberKey(proposal.memberKey);
   if (!parsedKey) {
     return {
@@ -500,8 +823,17 @@ export function resolveApplyTarget({
   if (resolvedScope !== 'global' && resolvedScope !== 'workspace') {
     return { ok: false, code: 'INVALID_SCOPE', error: `Invalid Tier D scope "${resolvedScope}"` };
   }
-  if (resolvedScope === 'workspace' && !resolvedWorkspace) {
-    return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
+  if (resolvedScope === 'workspace') {
+    if (isRemote) {
+      return {
+        ok: false,
+        code: 'REMOTE_WORKSPACE_WRITE_FORBIDDEN',
+        error: 'L3 workspace prompt overrides are only supported on local desktop workspaces',
+      };
+    }
+    if (!resolvedWorkspace) {
+      return { ok: false, code: 'MISSING_WORKSPACE', error: 'scope="workspace" requires a non-empty workspace path' };
+    }
   }
 
   const targetDir = resolvedScope === 'workspace'
@@ -523,55 +855,70 @@ export function resolveApplyTarget({
     skillName: '',
     memberKey: parsedKey.key,
     workspace: resolvedScope === 'workspace' ? resolvedWorkspace : '',
+    ownershipCategory: 'prompt-user',
+    ownership: 'user-imported',
+    canonicalRoot: effectiveGlobalSkillsDir,
   };
 }
 
-async function findPriorOriginForTarget({ dataDir, targetDir, targetPath }) {
-  if (targetDir) {
-    for (const name of ['.tar-origin.json', 'origin.json']) {
-      const candidate = await readJsonSafe(path.join(targetDir, name));
-      if (candidate && candidate.active !== false) {
-        return candidate;
-      }
-    }
-  }
-
-  if (!dataDir || !targetPath) return null;
+/**
+ * List all active origin.json records strictly from `<dataDir>/skillopt/origins/`.
+ */
+export async function listActiveOrigins(dataDir) {
+  if (!dataDir) return [];
   const originsRoot = path.join(dataDir, 'skillopt', 'origins');
   const runEntries = await fs.readdir(originsRoot, { withFileTypes: true }).catch(() => []);
-  const normTarget = normalizePathKey(targetPath);
-
-  let latest = null;
+  const results = [];
   for (const rEnt of runEntries) {
     if (!rEnt.isDirectory()) continue;
     const propEntries = await fs.readdir(path.join(originsRoot, rEnt.name), { withFileTypes: true }).catch(() => []);
     for (const pEnt of propEntries) {
       if (!pEnt.isDirectory()) continue;
-      const rec = await readJsonSafe(path.join(originsRoot, rEnt.name, pEnt.name, 'origin.json'));
-      if (!rec || rec.active === false || !rec.targetPath) continue;
-      if (normalizePathKey(rec.targetPath) === normTarget) {
-        if (!latest || String(rec.adoptedAt).localeCompare(String(latest.adoptedAt)) > 0) {
-          latest = rec;
-        }
-      }
+      const originPath = path.join(originsRoot, rEnt.name, pEnt.name, 'origin.json');
+      const rec = await readJsonSafe(originPath);
+      if (!rec || rec.active === false) continue;
+      results.push({ originPath, origin: rec });
     }
   }
-  return latest;
+  results.sort((a, b) => String(b.origin.adoptedAt || '').localeCompare(String(a.origin.adoptedAt || '')));
+  return results;
+}
+
+async function findPriorOriginForTarget({ dataDir, targetPath }) {
+  if (!dataDir || !targetPath) return null;
+  const active = await listActiveOrigins(dataDir);
+  const normTarget = normalizePathKey(targetPath);
+  for (const item of active) {
+    if (item.origin?.targetPath && normalizePathKey(item.origin.targetPath) === normTarget) {
+      return item.origin;
+    }
+  }
+  return null;
 }
 
 /**
- * Three-way upstream drift detection for Tier A overlays.
+ * Upstream source drift + local target hand-edit drift detection.
+ * Never scans skill directories for .tar-origin.json; reads solely from `<dataDir>/skillopt/origins/`.
  */
 export async function checkUpstreamDrift({
   dataDir = '',
   proposal = null,
   originRecord = null,
-  targetDir = '',
   targetPath = '',
   sourcePath = '',
   baseSha256 = '',
+  pluginRoot = DEFAULT_PACKAGE_DIR,
 } = {}) {
-  const effectiveSource = sourcePath || proposal?.sourcePath || originRecord?.sourcePath || '';
+  const prior = originRecord || await findPriorOriginForTarget({
+    dataDir,
+    targetPath: targetPath || proposal?.targetPath || '',
+  });
+
+  // For bundled skills evolved via SkillOpt, compare against the current plugin bundled source too
+  let effectiveSource = sourcePath || proposal?.sourcePath || prior?.sourcePath || '';
+  if (!effectiveSource && prior?.targetType === 'skill' && prior?.ownership === 'bundled' && prior?.targetName) {
+    effectiveSource = path.join(path.resolve(pluginRoot || DEFAULT_PACKAGE_DIR), 'skills', prior.targetName, SKILL_FILE_NAME);
+  }
   const expectedBaseSha = baseSha256 || proposal?.baseSha256 || '';
 
   let actualSourceSha256 = '';
@@ -584,37 +931,60 @@ export async function checkUpstreamDrift({
     }
   }
 
+  // Local manual edit drift check (targetPath vs origin.candidateSha256)
+  let targetModifiedSinceAdopt = false;
+  let actualTargetSha256 = null;
+  const effectiveTargetPath = targetPath || prior?.targetPath || '';
+  if (effectiveTargetPath && prior?.candidateSha256 && prior?.mode !== 'patch') {
+    try {
+      const bytes = await fs.readFile(effectiveTargetPath);
+      actualTargetSha256 = sha256Hex(bytes);
+      targetModifiedSinceAdopt = actualTargetSha256 !== prior.candidateSha256;
+    } catch {
+      actualTargetSha256 = null;
+      targetModifiedSinceAdopt = prior.targetExisted !== false;
+    }
+  }
+
   if (expectedBaseSha && actualSourceSha256 && actualSourceSha256 !== expectedBaseSha) {
     return {
       drifted: true,
       detected: true,
+      driftKind: 'upstream_source',
       reason: 'Upstream source file changed since proposal was staged',
       sourcePath: effectiveSource,
       expectedSourceSha256: expectedBaseSha,
       actualSourceSha256,
-      priorOrigin: null,
+      targetModifiedSinceAdopt,
+      actualTargetSha256,
+      priorOrigin: prior
+        ? {
+            runId: prior.runId ?? null,
+            proposalId: prior.proposalId ?? null,
+            sourceSha256: prior.sourceSha256 ?? null,
+            candidateSha256: prior.candidateSha256 ?? null,
+          }
+        : null,
     };
   }
-
-  const prior = originRecord || await findPriorOriginForTarget({
-    dataDir,
-    targetDir,
-    targetPath,
-  });
 
   if (prior && prior.sourceSha256) {
     if (actualSourceSha256 && prior.sourceSha256 !== actualSourceSha256) {
       return {
         drifted: true,
         detected: true,
-        reason: 'Upstream source file changed relative to existing overlay origin.json',
+        driftKind: 'upstream_source',
+        reason: 'Upstream source file changed relative to active origin.json',
         sourcePath: effectiveSource || prior.sourcePath || '',
         expectedSourceSha256: prior.sourceSha256,
         actualSourceSha256,
+        targetModifiedSinceAdopt,
+        actualTargetSha256,
         priorOrigin: {
           runId: prior.runId ?? null,
           proposalId: prior.proposalId ?? null,
           sourceSha256: prior.sourceSha256,
+          candidateSha256: prior.candidateSha256 ?? null,
         },
       };
     }
@@ -622,14 +992,18 @@ export async function checkUpstreamDrift({
       return {
         drifted: true,
         detected: true,
-        reason: 'Proposal baseSha256 conflicts with existing overlay origin.json sourceSha256',
+        driftKind: 'upstream_source',
+        reason: 'Proposal baseSha256 conflicts with active origin.json sourceSha256',
         sourcePath: effectiveSource || prior.sourcePath || '',
         expectedSourceSha256: prior.sourceSha256,
         actualSourceSha256: expectedBaseSha,
+        targetModifiedSinceAdopt,
+        actualTargetSha256,
         priorOrigin: {
           runId: prior.runId ?? null,
           proposalId: prior.proposalId ?? null,
           sourceSha256: prior.sourceSha256,
+          candidateSha256: prior.candidateSha256 ?? null,
         },
       };
     }
@@ -637,16 +1011,63 @@ export async function checkUpstreamDrift({
 
   return {
     drifted: false,
-    detected: false,
+    detected: targetModifiedSinceAdopt,
+    driftKind: targetModifiedSinceAdopt ? 'target_modified' : null,
+    reason: targetModifiedSinceAdopt ? 'Target file was manually modified after adoption' : null,
     sourcePath: effectiveSource,
     actualSourceSha256: actualSourceSha256 || expectedBaseSha || null,
+    targetModifiedSinceAdopt,
+    actualTargetSha256,
     priorOrigin: prior
       ? {
           runId: prior.runId ?? null,
           proposalId: prior.proposalId ?? null,
           sourceSha256: prior.sourceSha256 ?? null,
+          candidateSha256: prior.candidateSha256 ?? null,
         }
       : null,
+  };
+}
+
+/**
+ * Scan all active origins for upstream source drift and target manual-edit drift (read-only).
+ * Feeds `tar_skillopt(action="check_drift")` and `SkillOptAttentionSnapshot.driftCount`.
+ */
+export async function checkAllActiveDrifts({
+  dataDir,
+  pluginRoot = DEFAULT_PACKAGE_DIR,
+} = {}) {
+  const active = await listActiveOrigins(dataDir);
+  const drifts = [];
+  for (const { origin } of active) {
+    const res = await checkUpstreamDrift({
+      dataDir,
+      originRecord: origin,
+      targetPath: origin.targetPath || '',
+      sourcePath: origin.sourcePath || '',
+      pluginRoot,
+    });
+    if (res.drifted || res.targetModifiedSinceAdopt) {
+      drifts.push({
+        runId: origin.runId || null,
+        proposalId: origin.proposalId || null,
+        targetKey: origin.targetKey || '',
+        targetType: origin.targetType || '',
+        targetName: origin.targetName || origin.memberKey || '',
+        targetPath: origin.targetPath || '',
+        upstreamDrifted: Boolean(res.drifted),
+        targetModifiedSinceAdopt: Boolean(res.targetModifiedSinceAdopt),
+        driftKind: res.driftKind,
+        reason: res.reason,
+      });
+    }
+  }
+  return {
+    ok: true,
+    originsChecked: active.length,
+    driftCount: drifts.length,
+    drifted: drifts.length > 0,
+    drifts,
   };
 }
 
@@ -666,8 +1087,6 @@ function collectCandidateSubdirs(baseContent, candidateContent) {
   return [...candidates];
 }
 
-// Never write through a symlink already sitting at the destination: it would
-// modify whatever the link points to and could not be rolled back.
 async function clearDestSymlink(destPath) {
   const lst = await fs.lstat(destPath).catch(() => null);
   if (lst?.isSymbolicLink()) await fs.rm(destPath, { force: true });
@@ -686,7 +1105,7 @@ async function copyDirectorySafe(srcDir, destDir, rootRealDir) {
     if (lstat.isSymbolicLink()) {
       const realChild = await fs.realpath(srcChild).catch(() => null);
       if (!realChild || !isPathInside(realChild, rootRealDir)) {
-        continue; // Skip escaping symlinks
+        continue;
       }
       const realStat = await fs.stat(realChild);
       if (realStat.isDirectory()) {
@@ -741,8 +1160,6 @@ function splitSnapshotRel(rel) {
   return segments;
 }
 
-// fs.rm refuses directories without recursive; this only ever meets an empty
-// directory that adoption put where a file or symlink used to be.
 async function removeShallow(targetPath) {
   const lst = await fs.lstat(targetPath).catch(() => null);
   if (!lst) return;
@@ -795,6 +1212,14 @@ async function restoreSubdir(destSub, backupSub, snapshot) {
   }
 }
 
+function getOriginPath(dataDir, runId, proposalId) {
+  return path.resolve(dataDir, 'skillopt', 'origins', runId, proposalId, 'origin.json');
+}
+
+function getBackupPath(dataDir, runId, proposalId) {
+  return path.join(dataDir, 'skillopt', 'backups', runId, proposalId, 'original.md');
+}
+
 function getSubdirBackupRoot(dataDir, runId, proposalId) {
   return path.join(path.dirname(getBackupPath(path.resolve(dataDir), runId, proposalId)), 'subdirs');
 }
@@ -806,13 +1231,16 @@ async function copySkillSubdirs({
   candidateContent = '',
   backupRoot = '',
 }) {
-  if (!sourcePath) return { copiedSubdirs: [], createdSubdirs: [] };
+  if (!sourcePath) return { copiedSubdirs: [], createdSubdirs: [], subdirBackups: {} };
   const sourceDir = path.dirname(path.resolve(sourcePath));
+  if (normalizePathKey(sourceDir) === normalizePathKey(targetDir)) {
+    return { copiedSubdirs: [], createdSubdirs: [], subdirBackups: {} };
+  }
   let sourceRealDir;
   try {
     sourceRealDir = await fs.realpath(sourceDir);
   } catch {
-    return { copiedSubdirs: [], createdSubdirs: [] };
+    return { copiedSubdirs: [], createdSubdirs: [], subdirBackups: {} };
   }
 
   const candidates = collectCandidateSubdirs(baseContent, candidateContent);
@@ -853,7 +1281,6 @@ async function copySkillSubdirs({
     } catch {
       destLstat = null;
     }
-    // Never write through a pre-existing symlinked subdirectory in the target
     if (destLstat?.isSymbolicLink()) continue;
 
     const existedBefore = destLstat !== null;
@@ -898,18 +1325,6 @@ async function restoreSubdirs(origin) {
   }
 }
 
-function getOriginPath(dataDir, runId, proposalId) {
-  return path.resolve(dataDir, 'skillopt', 'origins', runId, proposalId, 'origin.json');
-}
-
-function getBackupPath(dataDir, runId, proposalId) {
-  return path.join(dataDir, 'skillopt', 'backups', runId, proposalId, 'original.md');
-}
-
-/**
- * Snapshot of the target's observed health from the last harvest, stored as
- * postAdoptBaseline; shape matches harvest-summary.json byTarget entries.
- */
 async function buildPostAdoptBaseline({ dataDir, targetKey, adoptedAt }) {
   const harvestSummary = await readJsonSafe(getHarvestSummaryPath(dataDir), null);
   const byTargetEntry = harvestSummary?.byTarget?.[targetKey];
@@ -928,13 +1343,13 @@ async function buildPostAdoptBaseline({ dataDir, targetKey, adoptedAt }) {
       failureCount: Number(byTargetEntry.failureCount ?? byTargetEntry.failures ?? 0),
       failureRate: Number(byTargetEntry.failureRate ?? 0),
       healthScore: Number(byTargetEntry.healthScore),
+      sObs: Number(byTargetEntry.sObs ?? byTargetEntry.healthScore),
       validSessionCount: Number(byTargetEntry.validSessionCount ?? byTargetEntry.triggers),
       sessionCount: Number(byTargetEntry.sessionCount ?? byTargetEntry.validSessionCount ?? byTargetEntry.triggers),
       byModel: byTargetEntry.byModel,
     };
   }
 
-  // Legacy summaries only carried SkillLens buckets
   const buckets = Array.isArray(harvestSummary?.diagnostics?.buckets)
     ? harvestSummary.diagnostics.buckets.filter((b) => b?.targetKey === targetKey && b.validSessionCount > 0)
     : [];
@@ -943,6 +1358,7 @@ async function buildPostAdoptBaseline({ dataDir, targetKey, adoptedAt }) {
   const byModel = {};
   let sessionCount = 0;
   let failures = 0;
+  let weightedSObs = 0;
   for (const b of buckets) {
     const model = b.model || 'unknown';
     if (!byModel[model] || b.validSessionCount >= byModel[model].validSessionCount) {
@@ -953,7 +1369,7 @@ async function buildPostAdoptBaseline({ dataDir, targetKey, adoptedAt }) {
         sObs: b.sObs,
         unresolvedFailureRate: failureRate,
         failureRate,
-        healthScore: Number((1 - failureRate).toFixed(4)),
+        healthScore: Number(b.sObs ?? (1 - failureRate).toFixed(4)),
         nonNoiseErrorRate: b.nonNoiseErrorRate,
         avgMarginalTokens: b.avgMarginalTokens,
         assetSha256: b.assetSha256 ?? null,
@@ -961,8 +1377,10 @@ async function buildPostAdoptBaseline({ dataDir, targetKey, adoptedAt }) {
     }
     sessionCount += b.validSessionCount;
     failures += b.validSessionCount * Number(b.failureRate ?? 0);
+    weightedSObs += b.validSessionCount * Number(b.sObs ?? 0);
   }
   const failureRate = sessionCount > 0 ? failures / sessionCount : 0;
+  const sObs = sessionCount > 0 ? Number((weightedSObs / sessionCount).toFixed(4)) : 1;
   return {
     recordedAt: adoptedAt,
     targetKey,
@@ -970,13 +1388,19 @@ async function buildPostAdoptBaseline({ dataDir, targetKey, adoptedAt }) {
     validSessionCount: sessionCount,
     sessionCount,
     failureRate: Number(failureRate.toFixed(4)),
-    healthScore: Number((1 - failureRate).toFixed(4)),
+    healthScore: sObs,
+    sObs,
     byModel,
   };
 }
 
 /**
- * Adopt a gate-passing Staged Proposal using Asset Write Tier A/B/C/D rules.
+ * Adopt a gate-passing Staged Proposal under strict Q1=B rules:
+ * - Zero `.tar-origin.json` pollution inside skill directories (all origins live in `<dataDir>/skillopt/origins/`)
+ * - Hard reject 11+ Orca reserved names and any symlink traversal
+ * - Deck-managed skills strictly read-only patch export
+ * - Global `~/.agents/skills/` writes strictly restricted to `.tar-skills.json`-owned real dirs (or new incubation),
+ *   marking `evolved: true` and invoking `SkillProjectionService.projectSkillToInstalledAgents`
  */
 export async function adoptProposal({
   dataDir,
@@ -985,7 +1409,17 @@ export async function adoptProposal({
   scope = '',
   workspace = '',
   globalSkillsDir = '',
+  homeDir = '',
   pluginRoot = DEFAULT_PACKAGE_DIR,
+  pluginVersion = '0.4.0',
+  isRemote = false,
+  reservedSkillNames = null,
+  skipDynamicReserved = false,
+  skipProjection = false,
+  installedAgents = undefined,
+  claudeConfigDir = undefined,
+  dshHome = undefined,
+  execFileImpl = undefined,
 } = {}) {
   if (!dataDir) throw new Error('adoptProposal requires dataDir');
   if (!proposalId) {
@@ -1007,7 +1441,6 @@ export async function adoptProposal({
   const resolvedProposalId = proposal.proposalId;
   const candidateFilePath = path.join(dataDir, 'skillopt', 'proposals', resolvedRunId, resolvedProposalId, 'candidate.md');
 
-  // Mandatory secondary Validation Gate check + candidate.md existence check
   const hasCandidateFile = await fileExists(candidateFilePath);
   if (
     proposal.gate?.passed !== true
@@ -1038,13 +1471,22 @@ export async function adoptProposal({
     };
   }
 
+  // Gather dynamic Orca reserved skill names unless disabled in tests
+  let effectiveReserved = reservedSkillNames;
+  if (proposal.targetType === 'skill' && !effectiveReserved && !skipDynamicReserved && process.env.ORCA_TAR_DISABLE_CLI_PROBE !== '1') {
+    effectiveReserved = await getReservedSkillNames({ execFileImpl }).catch(() => ORCA_RESERVED_SKILL_NAMES);
+  }
+
   const target = resolveApplyTarget({
     proposal,
     scope,
     workspace,
     globalSkillsDir,
+    homeDir,
     dataDir,
     pluginRoot,
+    reservedSkillNames: effectiveReserved,
+    isRemote,
   });
   if (!target.ok) {
     return {
@@ -1058,13 +1500,31 @@ export async function adoptProposal({
   }
 
   return enqueueFileTx(target.targetPath, async () => {
+    // Re-verify symlink traversal inside file tx right before disk writes
+    if (target.targetType === 'skill' && target.mode !== 'patch') {
+      const rootForCheck = target.scope === 'workspace'
+        ? path.join(target.workspace, '.agents', 'skills')
+        : target.canonicalRoot;
+      const sym = await findSymlinkSegmentAsync(rootForCheck, target.targetPath);
+      if (sym) {
+        return {
+          ok: false,
+          adopted: false,
+          code: 'SYMLINK_TRAVERSAL_FORBIDDEN',
+          error: `SYMLINK_TRAVERSAL_FORBIDDEN: refusing write through symbolic link "${sym}"`,
+          runId: resolvedRunId,
+          proposalId: resolvedProposalId,
+        };
+      }
+    }
+
     // Tier A: upstream drift check before any write
-    if (target.assetClass === 'A') {
+    if (target.assetClass === 'A' && target.mode !== 'patch') {
       const drift = await checkUpstreamDrift({
         dataDir,
         proposal,
-        targetDir: target.targetDir,
         targetPath: target.targetPath,
+        pluginRoot,
       });
       if (drift.drifted) {
         return {
@@ -1080,7 +1540,6 @@ export async function adoptProposal({
       }
     }
 
-    // Tier B: verify target bytes SHA-256 matches proposal.baseSha256
     let existingBytes = null;
     try {
       existingBytes = await fs.readFile(target.targetPath);
@@ -1088,7 +1547,7 @@ export async function adoptProposal({
       if (err?.code !== 'ENOENT') throw err;
     }
 
-    if (target.assetClass === 'B') {
+    if (target.assetClass === 'B' && target.mode !== 'patch') {
       const actualSha256 = existingBytes ? sha256Hex(existingBytes) : null;
       if (!existingBytes || (proposal.baseSha256 && actualSha256 !== proposal.baseSha256)) {
         return {
@@ -1116,7 +1575,7 @@ export async function adoptProposal({
     let createdSubdirs = [];
     let subdirBackups = null;
     let subdirBackupRoot = '';
-    if (target.mode === 'overlay' && proposal.sourcePath) {
+    if ((target.mode === 'overlay' || target.mode === 'global-tar-managed') && proposal.sourcePath) {
       subdirBackupRoot = getSubdirBackupRoot(dataDir, resolvedRunId, resolvedProposalId);
       const copyRes = await copySkillSubdirs({
         sourcePath: proposal.sourcePath,
@@ -1134,15 +1593,11 @@ export async function adoptProposal({
       try {
         sourceSha256 = sha256Hex(await fs.readFile(proposal.sourcePath));
       } catch {
-        // Keep proposal.baseSha256 fallback if sourcePath not readable
+        // fallback to proposal.baseSha256
       }
     }
 
     const adoptedAt = new Date().toISOString();
-    const metadataPath = target.assetClass === 'A'
-      ? path.join(target.targetDir, '.tar-origin.json')
-      : null;
-
     const targetKey = target.targetType === 'prompt' && target.memberKey
       ? `prompt:${target.memberKey}`
       : (target.skillName || proposal.targetName ? `skill:${target.skillName || proposal.targetName}` : '');
@@ -1154,8 +1609,9 @@ export async function adoptProposal({
     const baseSha256 = proposal.baseSha256 || sourceSha256 || '';
     const candidateSha256 = proposal.candidateSha256 || sha256Hex(proposal.candidateContent);
 
+    // STRICT Q1=B: metadataPath is ALWAYS null — ZERO `.tar-origin.json` inside skill directories!
     const originRecord = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       runId: resolvedRunId,
       proposalId: resolvedProposalId,
       active: true,
@@ -1173,11 +1629,14 @@ export async function adoptProposal({
         ? { subdirBackups, subdirBackupRoot }
         : {}),
       backupPath,
-      metadataPath,
+      metadataPath: null,
       assetClass: target.assetClass,
       targetType: target.targetType,
       scope: target.scope,
       mode: target.mode,
+      ownershipCategory: target.ownershipCategory,
+      ownership: target.ownership,
+      canonicalRoot: target.canonicalRoot || '',
       memberKey: target.memberKey || '',
       targetName: target.skillName || proposal.targetName || '',
       workspace: target.workspace || '',
@@ -1186,15 +1645,58 @@ export async function adoptProposal({
     };
 
     const originPath = getOriginPath(dataDir, resolvedRunId, resolvedProposalId);
-    await atomicWriteJson(originPath, originRecord, { spaces: 2 });
-    if (metadataPath) {
-      await atomicWriteJson(metadataPath, originRecord, { spaces: 2 });
-    }
+    await atomicWriteJson(originPath, originRecord, { spaces: 2, mode: 0o600, dirMode: 0o700 });
 
     const contentToWrite = target.mode === 'patch'
       ? (proposal.diff || generateUnifiedDiff('', proposal.candidateContent, `${target.skillName || 'skill'}/SKILL.md`))
       : proposal.candidateContent;
     await atomicWriteText(target.targetPath, contentToWrite);
+
+    // Update `.tar-skills.json` (`evolved: true`, `evolvedSha256`, `originRef`) and project to installed agents
+    let projection = null;
+    const isGlobalTarWrite = target.targetType === 'skill'
+      && target.scope === 'global'
+      && target.mode !== 'patch'
+      && (target.ownershipCategory === 'tar-managed' || target.ownershipCategory === 'tar-incubated');
+
+    if (isGlobalTarWrite && target.skillName && target.canonicalRoot) {
+      const hashed = await hashTree(target.targetDir).catch(() => null);
+      const existingManifest = (await readTarSkillsManifest(target.canonicalRoot)) || {
+        schemaVersion: TAR_MANIFEST_SCHEMA_VERSION,
+        updatedAt: adoptedAt,
+        skills: {},
+      };
+      const prevEntry = existingManifest.skills?.[target.skillName] || {};
+      existingManifest.schemaVersion = TAR_MANIFEST_SCHEMA_VERSION;
+      existingManifest.updatedAt = adoptedAt;
+      existingManifest.skills = existingManifest.skills || {};
+      existingManifest.skills[target.skillName] = {
+        ...prevEntry,
+        ownership: prevEntry.ownership || target.ownership || 'incubated',
+        pluginVersion: prevEntry.pluginVersion || pluginVersion,
+        treeSha256: hashed?.treeSha256 || candidateSha256,
+        evolved: true,
+        evolvedSha256: candidateSha256,
+        originRef: `${resolvedRunId}/${resolvedProposalId}`,
+        projections: Array.isArray(prevEntry.projections) ? prevEntry.projections : [],
+        updatedAt: adoptedAt,
+      };
+      await writeTarSkillsManifest(target.canonicalRoot, existingManifest);
+
+      if (!skipProjection) {
+        const effectiveHome = homeDir || path.resolve(target.canonicalRoot, '..', '..');
+        projection = await projectSkillToInstalledAgents(target.skillName, {
+          reason: proposal.proposalKind === 'incubation' ? 'incubation' : 'skillopt-overlay',
+          homeDir: effectiveHome,
+          canonicalRoot: target.canonicalRoot,
+          installedAgents,
+          claudeConfigDir,
+          dshHome,
+          execFileImpl,
+          pluginVersion,
+        }).catch((err) => ({ ok: false, error: err?.message || String(err) }));
+      }
+    }
 
     await updateProposalStatus({
       dataDir,
@@ -1205,7 +1707,9 @@ export async function adoptProposal({
         adoptedAt,
         targetPath: target.targetPath,
         scope: target.scope,
+        mode: target.mode,
         assetClass: target.assetClass,
+        ownershipCategory: target.ownershipCategory,
       },
     });
 
@@ -1219,6 +1723,7 @@ export async function adoptProposal({
       targetType: target.targetType,
       scope: target.scope,
       mode: target.mode,
+      ownershipCategory: target.ownershipCategory,
       targetPath: target.targetPath,
       targetDir: target.targetDir,
       targetExisted,
@@ -1228,6 +1733,7 @@ export async function adoptProposal({
       memberKey: target.memberKey || '',
       workspace: target.workspace || '',
       adoptedAt,
+      ...(projection ? { projection } : {}),
     };
   });
 }
@@ -1276,13 +1782,19 @@ async function locateOriginRecord({ dataDir, runId = '', proposalId }) {
 
 /**
  * Losslessly roll back a previously adopted proposal using its origin.json and backup.
+ * Blocks with `TARGET_MODIFIED_SINCE_ADOPT` + unified diff when manually edited unless `force: true`.
  */
 export async function rollbackProposal({
   dataDir,
   runId = '',
   proposalId = '',
+  homeDir = '',
   pluginRoot = DEFAULT_PACKAGE_DIR,
   force = false,
+  skipProjection = false,
+  installedAgents = undefined,
+  claudeConfigDir = undefined,
+  execFileImpl = undefined,
 } = {}) {
   if (!dataDir) throw new Error('rollbackProposal requires dataDir');
   if (!proposalId) {
@@ -1422,7 +1934,22 @@ export async function rollbackProposal({
   }
 
   return enqueueFileTx(origin.targetPath, async () => {
-    // A patch file stores a diff, not the candidate itself, so it has no candidate hash to compare against.
+    // Reject symlink traversal during rollback too
+    if (origin.targetType === 'skill' && origin.mode !== 'patch') {
+      const checkRoot = origin.scope === 'workspace' && origin.workspace
+        ? path.join(origin.workspace, '.agents', 'skills')
+        : (origin.canonicalRoot || path.dirname(origin.targetDir || path.dirname(origin.targetPath)));
+      const sym = await findSymlinkSegmentAsync(checkRoot, origin.targetPath);
+      if (sym) {
+        return {
+          ok: false,
+          rolledBack: false,
+          code: 'SYMLINK_TRAVERSAL_FORBIDDEN',
+          error: `SYMLINK_TRAVERSAL_FORBIDDEN: refusing rollback through symbolic link "${sym}"`,
+        };
+      }
+    }
+
     if (!force && origin.mode !== 'patch' && typeof origin.candidateSha256 === 'string' && origin.candidateSha256) {
       let currentBytes = null;
       try {
@@ -1433,6 +1960,22 @@ export async function rollbackProposal({
       const currentSha256 = currentBytes ? sha256Hex(currentBytes) : null;
       const alreadyRemoved = origin.targetExisted !== true && currentBytes === null;
       if (!alreadyRemoved && currentSha256 !== origin.candidateSha256) {
+        // Compute Unified Diff between adopted candidate content and current hand-edited disk file
+        const candidatePath = path.join(
+          resolvedDataDir,
+          'skillopt',
+          'proposals',
+          String(origin.runId || cleanRunId),
+          String(origin.proposalId || proposalId),
+          'candidate.md',
+        );
+        const adoptedText = await readTextWithRetry(candidatePath).catch(() => '');
+        const currentText = currentBytes ? currentBytes.toString('utf8') : '';
+        const diffLabel = origin.targetType === 'prompt'
+          ? `${origin.memberKey || origin.targetName || 'prompt'}.md`
+          : `${origin.targetName || 'skill'}/SKILL.md`;
+        const diff = generateUnifiedDiff(adoptedText, currentText, diffLabel);
+
         return {
           ok: false,
           rolledBack: false,
@@ -1443,6 +1986,7 @@ export async function rollbackProposal({
           targetPath: origin.targetPath,
           expectedSha256: origin.candidateSha256,
           actualSha256: currentSha256,
+          diff,
         };
       }
     }
@@ -1487,13 +2031,56 @@ export async function rollbackProposal({
       }
     }
 
+    // Reconcile `.tar-skills.json` and projections on global TAR skill rollback
+    const isGlobalTarSkill = origin.targetType === 'skill'
+      && origin.scope === 'global'
+      && origin.mode !== 'patch'
+      && origin.targetName;
+    if (isGlobalTarSkill) {
+      const canonicalRoot = origin.canonicalRoot || path.dirname(origin.targetDir || path.dirname(origin.targetPath));
+      const manifest = await readTarSkillsManifest(canonicalRoot).catch(() => null);
+      if (origin.targetExisted === true) {
+        if (manifest?.skills?.[origin.targetName]) {
+          const hashed = await hashTree(origin.targetDir).catch(() => null);
+          const entry = { ...manifest.skills[origin.targetName] };
+          entry.evolved = false;
+          delete entry.evolvedSha256;
+          delete entry.originRef;
+          if (hashed?.treeSha256) entry.treeSha256 = hashed.treeSha256;
+          entry.updatedAt = new Date().toISOString();
+          manifest.skills[origin.targetName] = entry;
+          manifest.updatedAt = entry.updatedAt;
+          await writeTarSkillsManifest(canonicalRoot, manifest).catch(() => {});
+        }
+      } else {
+        // Newly incubated global skill: remove Managed Symlinks and clean manifest entry
+        if (!skipProjection) {
+          const effectiveHome = homeDir || path.resolve(canonicalRoot, '..', '..');
+          await removeSkillProjection(origin.targetName, {
+            homeDir: effectiveHome,
+            canonicalRoot,
+            backupRoot: backupParentFor(effectiveHome),
+            onlyManagedSymlinks: true,
+            installedAgents,
+            claudeConfigDir,
+            execFileImpl,
+          }).catch(() => {});
+        }
+        if (manifest?.skills?.[origin.targetName]) {
+          delete manifest.skills[origin.targetName];
+          manifest.updatedAt = new Date().toISOString();
+          await writeTarSkillsManifest(canonicalRoot, manifest).catch(() => {});
+        }
+      }
+    }
+
     const rolledBackAt = new Date().toISOString();
     const updatedOrigin = {
       ...origin,
       active: false,
       rolledBackAt,
     };
-    await atomicWriteJson(originPath, updatedOrigin, { spaces: 2 });
+    await atomicWriteJson(originPath, updatedOrigin, { spaces: 2, mode: 0o600, dirMode: 0o700 });
 
     const statusRunId = isSafeSegment(origin.runId) ? origin.runId : cleanRunId;
     const statusProposalId = isSafeSegment(origin.proposalId) ? origin.proposalId : proposalId;

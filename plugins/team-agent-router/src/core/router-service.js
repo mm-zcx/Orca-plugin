@@ -30,9 +30,11 @@ import {
   resolveOrcaRoute,
 } from './routing.js';
 import { readMigrationState } from './migration.js';
+import { adoptSkillOwnership } from './skill-projection.js';
 import { harvestOrcaObservations } from './skillopt/harvester.js';
 import {
   adoptProposal,
+  checkAllActiveDrifts,
   checkUpstreamDrift,
   rollbackProposal,
 } from './skillopt/overlay-manager.js';
@@ -42,6 +44,7 @@ import {
   stageProposal,
   updateProposalStatus,
 } from './skillopt/proposal-store.js';
+import { upsertSessionIndexEntry } from './skillopt/session-index.js';
 import {
   appendTarEvent,
   readTarEvents,
@@ -169,6 +172,7 @@ export function createRouterService({
   dataDir,
   pluginVersion = '0.4.0',
   globalSkillsDir = '',
+  homeDir = '',
   hostBridge = {},
 } = {}) {
   if (!pluginRoot) throw new Error('createRouterService requires pluginRoot');
@@ -189,6 +193,7 @@ export function createRouterService({
 
   const dispatches = [];
   let lastHarvestReport = null;
+  let lastDriftSummary = null;
 
   // Models can differ per worktree, so the CLI is probed for the focused workspace; only this machine's CLI is reachable
   async function resolveProbeWorkspacePath() {
@@ -668,6 +673,27 @@ export function createRouterService({
     }
 
     await appendTarEvent(dataDir, { event: 'dispatch', ...eventBase }).catch(() => {});
+    await upsertSessionIndexEntry(dataDir, {
+      id: record.id,
+      origin: 'quick_dispatch',
+      keys: {
+        quickDispatchId: record.id,
+        dispatchId: record.dispatchId || '',
+        terminalId: record.terminalId || '',
+        sessionId: record.sessionHandle || '',
+      },
+      roleKey: record.memberKey,
+      track: record.track,
+      agent: record.agent,
+      model: record.model,
+      effort: record.effort,
+      surface: record.surfaceKind || '',
+      workspaceId: record.workspaceId || '',
+      workspacePath: record.workspacePath || '',
+      lastState: record.status,
+      startedAtMs: record.dispatchedAt,
+      updatedAtMs: record.dispatchedAt,
+    }).catch(() => {});
 
     return {
       ok: true,
@@ -717,6 +743,25 @@ export function createRouterService({
     if (outcome === 'success') record.status = 'done';
     else if (outcome === 'failure') record.status = 'failed';
     else if (outcome === 'cancellation') record.status = 'cancelled';
+    void upsertSessionIndexEntry(dataDir, {
+      id: record.id,
+      origin: 'quick_dispatch',
+      keys: {
+        quickDispatchId: record.id,
+        dispatchId: record.dispatchId || '',
+        terminalId: record.terminalId || '',
+        sessionId: record.sessionId || record.sessionHandle || '',
+      },
+      roleKey: record.memberKey,
+      track: record.track,
+      agent: record.agent,
+      model: record.model,
+      effort: record.effort,
+      workspaceId: record.workspaceId || '',
+      workspacePath: record.workspacePath || '',
+      lastState: state || record.liveState || record.status,
+      outcome: outcome || '',
+    }).catch(() => {});
     return record;
   }
 
@@ -876,18 +921,29 @@ export function createRouterService({
     const action = String(args.action || 'list_proposals').trim().toLowerCase();
 
     if (action === 'harvest') {
-      const orcaSessions = typeof hostBridge.listSessions === 'function'
-        ? await hostBridge.listSessions().catch(() => [])
-        : [];
+      const [{ config, agentCatalog }, workspacePath, orcaSessions] = await Promise.all([
+        loadEffectiveConfig().catch(() => ({ config: null, agentCatalog: null })),
+        resolveWorkspacePath(args.workspace).catch(() => ''),
+        typeof hostBridge.listSessions === 'function'
+          ? hostBridge.listSessions().catch(() => [])
+          : Promise.resolve([]),
+      ]);
       const report = await harvestOrcaObservations({
         dataDir,
-        globalSkillsDir,
         orcaSessions,
         windowDays: args.windowDays ?? 7,
         minTriggers: args.minTriggers ?? 3,
         maxTargets: args.maxTargets ?? 2,
+        maxDispatches: args.maxDispatches ?? 20,
+        routingTracks: config?.routing?.tracks || null,
+        agentCatalog: agentCatalog || null,
+        workspaceDirs: workspacePath ? [workspacePath] : [],
+        cliRunner: typeof args.cliRunner === 'function' ? args.cliRunner : null,
+        disableOrcaCli: Boolean(args.disableOrcaCli),
+        includeFreeSessions: Boolean(args.includeFreeSessions),
       });
       lastHarvestReport = report;
+      lastDriftSummary = await checkAllActiveDrifts({ dataDir, pluginRoot }).catch(() => null);
       await appendTarEvent(dataDir, {
         event: 'skillopt_harvest',
         status: report.status,
@@ -898,7 +954,26 @@ export function createRouterService({
       return report;
     }
 
-    if (action === 'list_proposals') {
+    if (action === 'check_drift') {
+      if (args.proposalId || args.targetPath || args.sourcePath) {
+        const got = args.proposalId
+          ? await getProposal({ dataDir, runId: args.runId || '', proposalId: args.proposalId })
+          : null;
+        const drift = await checkUpstreamDrift({
+          dataDir,
+          proposal: got?.proposal || null,
+          targetPath: args.targetPath || '',
+          sourcePath: args.sourcePath || '',
+          pluginRoot,
+        });
+        return { ok: true, ...drift };
+      }
+      const summary = await checkAllActiveDrifts({ dataDir, pluginRoot });
+      lastDriftSummary = summary;
+      return summary;
+    }
+
+    if (action === 'list_proposals' || action === 'list') {
       return listProposals({
         dataDir,
         runId: typeof args.runId === 'string' ? args.runId : '',
@@ -906,7 +981,7 @@ export function createRouterService({
       });
     }
 
-    if (action === 'get_proposal') {
+    if (action === 'get_proposal' || action === 'get') {
       return getProposal({
         dataDir,
         runId: typeof args.runId === 'string' ? args.runId : '',
@@ -931,6 +1006,8 @@ export function createRouterService({
         proposalKind: args.proposalKind || 'refinement',
         sourcePath: args.sourcePath || '',
         notes: args.notes || '',
+        reservedSkillNames: args.reservedSkillNames ?? null,
+        skipDynamicReserved: Boolean(args.skipDynamicReserved),
       });
       if (res.ok) {
         await appendTarEvent(dataDir, {
@@ -943,7 +1020,7 @@ export function createRouterService({
       return res;
     }
 
-    if (action === 'reject_proposal') {
+    if (action === 'reject_proposal' || action === 'reject') {
       const res = await updateProposalStatus({
         dataDir,
         runId: args.runId || '',
@@ -967,6 +1044,10 @@ export function createRouterService({
   async function skilloptApplyAction(args = {}) {
     const action = String(args.action || '').trim().toLowerCase();
     const workspace = await resolveWorkspacePath(args.workspace);
+    const focused = typeof hostBridge.getFocusedWorkspace === 'function'
+      ? await hostBridge.getFocusedWorkspace().catch(() => null)
+      : null;
+    const isRemote = Boolean(focused?.hostId && focused.hostId !== LOCAL_HOST_ID);
 
     if (action === 'adopt') {
       const res = await adoptProposal({
@@ -976,15 +1057,22 @@ export function createRouterService({
         scope: args.scope || '',
         workspace,
         globalSkillsDir,
+        homeDir,
         pluginRoot,
+        pluginVersion,
+        isRemote,
+        skipProjection: Boolean(args.skipProjection) || process.env.ORCA_TAR_DISABLE_CLI_PROBE === '1',
+        installedAgents: args.installedAgents,
       });
       if (res.ok) {
         await registry.resolveActiveRoster({ workspace, forceRefresh: true }).catch(() => {});
+        lastDriftSummary = await checkAllActiveDrifts({ dataDir, pluginRoot }).catch(() => null);
         await appendTarEvent(dataDir, {
           event: 'skillopt_adopt',
           proposalId: args.proposalId,
           runId: args.runId || '',
-          tier: res.tier || null,
+          mode: res.mode || null,
+          ownershipCategory: res.ownershipCategory || null,
         }).catch(() => {});
       }
       return res;
@@ -995,8 +1083,11 @@ export function createRouterService({
         dataDir,
         runId: args.runId || '',
         proposalId: args.proposalId || '',
+        homeDir,
         pluginRoot,
         force: Boolean(args.force),
+        skipProjection: Boolean(args.skipProjection) || process.env.ORCA_TAR_DISABLE_CLI_PROBE === '1',
+        installedAgents: args.installedAgents,
       });
       if (res.ok) {
         await registry.resolveActiveRoster({ workspace, forceRefresh: true }).catch(() => {});
@@ -1004,6 +1095,7 @@ export function createRouterService({
           lastHarvestReport.diagnostics.regressionAlerts = lastHarvestReport.diagnostics.regressionAlerts
             .filter((a) => a.proposalId !== args.proposalId);
         }
+        lastDriftSummary = await checkAllActiveDrifts({ dataDir, pluginRoot }).catch(() => null);
         await appendTarEvent(dataDir, {
           event: 'skillopt_rollback',
           proposalId: args.proposalId,
@@ -1013,20 +1105,71 @@ export function createRouterService({
       return res;
     }
 
+    if (action === 'reject' || action === 'reject_proposal') {
+      return skilloptAction({
+        action: 'reject_proposal',
+        runId: args.runId || '',
+        proposalId: args.proposalId || '',
+        reason: args.reason || '',
+      });
+    }
+
+    if (action === 'adoptownership' || action === 'adopt_ownership') {
+      const skillName = String(args.skillName || args.targetName || '').trim();
+      if (!skillName) {
+        return { ok: false, code: 'SKILL_NAME_REQUIRED', error: 'skillName is required for adoptOwnership' };
+      }
+      try {
+        const res = await adoptSkillOwnership(skillName, {
+          homeDir: homeDir || undefined,
+          canonicalRoot: globalSkillsDir || undefined,
+          pluginVersion,
+          installedAgents: process.env.ORCA_TAR_DISABLE_CLI_PROBE === '1' ? ['dsh'] : args.installedAgents,
+          skipDynamicReservedLookup: process.env.ORCA_TAR_DISABLE_CLI_PROBE === '1',
+        });
+        return { ok: true, ...res };
+      } catch (err) {
+        return {
+          ok: false,
+          code: err?.code || 'ADOPT_OWNERSHIP_FAILED',
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
     if (action === 'check_drift') {
-      const got = args.proposalId
-        ? await getProposal({ dataDir, runId: args.runId || '', proposalId: args.proposalId })
-        : null;
-      const drift = await checkUpstreamDrift({
-        dataDir,
-        proposal: got?.proposal || null,
+      return skilloptAction({
+        action: 'check_drift',
+        runId: args.runId || '',
+        proposalId: args.proposalId || '',
         targetPath: args.targetPath || '',
         sourcePath: args.sourcePath || '',
       });
-      return { ok: true, ...drift };
     }
 
-    return { ok: false, error: `Unsupported tar_skillopt_apply action: ${action} (expected adopt | rollback | check_drift)` };
+    return { ok: false, error: `Unsupported skilloptApply action: ${action} (expected adopt | rollback | reject | adoptOwnership | check_drift)` };
+  }
+
+  async function getAttentionSnapshot() {
+    const proposalList = await listProposals({ dataDir }).catch(() => ({ proposals: [] }));
+    const proposals = Array.isArray(proposalList?.proposals) ? proposalList.proposals : [];
+    const stagedProposals = proposals.filter((p) => p.status === 'staged');
+    const regressions = Array.isArray(lastHarvestReport?.diagnostics?.regressionAlerts)
+      ? lastHarvestReport.diagnostics.regressionAlerts
+      : [];
+    const driftCount = Number(lastDriftSummary?.driftCount ?? 0);
+
+    return {
+      regressionCount: regressions.length,
+      stagedProposalCount: stagedProposals.length,
+      driftCount,
+      activeRegressionKeys: regressions.map((r) => (
+        `regression:${r.runId || 'unknown'}/${r.proposalId || r.targetKey}:${r.model || 'any'}`
+      )),
+      stagedProposalIds: stagedProposals.map((p) => `${p.runId}/${p.proposalId}`),
+      lastHarvestAt: lastHarvestReport?.watermark?.lastRunAt || null,
+      coverageReport: lastHarvestReport?.coverageReport || null,
+    };
   }
 
   /** @returns {Promise<Omit<import('../protocol').RouterStatusSnapshot, 'ipcPort'>>} */
@@ -1086,9 +1229,11 @@ export function createRouterService({
         stagedCount: proposals.filter((p) => p.status === 'staged').length,
         adoptedCount: proposals.filter((p) => p.status === 'adopted').length,
         totalProposals: proposals.length,
+        driftCount: Number(lastDriftSummary?.driftCount ?? 0),
         regressionAlerts: lastHarvestReport?.diagnostics?.regressionAlerts || [],
         modelMismatchSuggestions: lastHarvestReport?.diagnostics?.modelMismatchSuggestions || [],
         lastHarvestAt: lastHarvestReport?.watermark?.lastRunAt || null,
+        coverageReport: lastHarvestReport?.coverageReport || null,
       },
     };
   }
@@ -1133,6 +1278,7 @@ export function createRouterService({
     executeTool,
     findTrackedDispatch,
     updateTrackedDispatch,
+    getAttentionSnapshot,
     getRegressionCount: () => lastHarvestReport?.diagnostics?.regressionAlerts?.length || 0,
     recordToolEvent: (/** @type {Record<string, unknown>} */ payload) => appendTarEvent(dataDir, payload).catch(() => {}),
   };
