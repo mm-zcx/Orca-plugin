@@ -13,8 +13,33 @@
         "path": "plugins/team-agent-router"
       },
       "ownerId": 23428120,
-      "description": "Team Advisor & Skill Evolution Layer on Orca native orchestration: layered Role Roster with CJK search, 3-track live routing, Write Conflict Matrix, Readonly Workspace Manifest, and SkillLens + SkillOpt $0 evolution loop.",
+      "description": "Team Advisor & Failover Routing Layer on Orca native orchestration: layered Role Roster with CJK search, 3-track routing with 3-layer Fallback Chain, cross-workspace Concurrency Spillover, dual-granularity Agent Cooldown, Write Conflict Matrix, Readonly Workspace Manifest, and 5-tool MCP server.",
       "releases": [
+        {
+          "version": "0.5.0",
+          "commit": "737a1a0ffdc619d4ce12fee1d3a18ab0abb97cf8",
+          "contentHash": "1a089d3b740cd885f03ebf878ee3d9a575d5448c9ebbb82dc8b2df3bd5c8c534",
+          "execution": "trusted-worker",
+          "minimumOrca": "1.4.314",
+          "name": "Team Agent Router",
+          "contributes": [
+            { "kind": "panels", "name": "Team Agent Router" },
+            { "kind": "commands", "name": "Team Agent Router: Open Status Target" },
+            { "kind": "commands", "name": "Team Agent Router: Sync Bundled Skills" },
+            { "kind": "commands", "name": "Team Agent Router: Reload Role Roster" },
+            { "kind": "events", "name": "workspace.changed" },
+            { "kind": "events", "name": "agent.status.changed" },
+            { "kind": "statusBarItems", "name": "TAR: 就绪" },
+            { "kind": "mcpServers", "name": "team-agent-router", "detail": "Node.js 5-tool MCP server for Role Roster search, pure-advisor DAG planning with fallback & concurrency spillover, routing/cooldown config, prompt management, and routing health status." }
+          ],
+          "capabilities": [
+            "workspace:read",
+            "workspace:write",
+            "agent:read",
+            "notifications:show",
+            "settings:own"
+          ]
+        },
         {
           "version": "0.4.0",
           "commit": "d4bda787ae31fe6870d5fb2f9a5e7d9a95db9a18",
