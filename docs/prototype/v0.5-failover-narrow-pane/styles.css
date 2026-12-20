@@ -1,0 +1,1491 @@
+/* Team Agent Router v0.5 — Narrow Sidebar Failover & Cooldown Interactive Prototype (#96)
+ *
+ * - Strictly consumes Orca host `--orca-*` semantic CSS variables (light & dark themes)
+ * - Container queries (`@container tar-pane`) test real 280px / 320px / 380px sidebar widths
+ * - Zero external dependencies, zero CDN links; opens offline via file://
+ * - Single vertical scroll container inside the simulated Orca panel
+ */
+
+/* ── 1. Exact Orca Host Theme Tokens (Light & Dark) ───────────────────────── */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --orca-background: #ffffff;
+  --orca-foreground: #1f2328;
+  --orca-card: #f6f8fa;
+  --orca-card-foreground: #1f2328;
+  --orca-popover: #ffffff;
+  --orca-popover-foreground: #1f2328;
+  --orca-primary: #0969da;
+  --orca-primary-foreground: #ffffff;
+  --orca-secondary: #eef1f4;
+  --orca-secondary-foreground: #1f2328;
+  --orca-muted: #f3f4f6;
+  --orca-muted-foreground: #59636e;
+  --orca-accent: #e7ebef;
+  --orca-accent-foreground: #1f2328;
+  --orca-destructive: #cf222e;
+  --orca-destructive-foreground: #ffffff;
+  --orca-border: #d0d7de;
+  --orca-input: #d0d7de;
+  --orca-ring: #0969da;
+  --orca-radius: 8px;
+  --orca-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --orca-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --wb-canvas: #ebeef2;
+  --wb-surface: #ffffff;
+  --wb-border: #d0d7de;
+  --wb-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.06);
+
+  /* TAR semantic colors (WCAG AA light) */
+  --tar-danger-accent: #cf222e;
+  --tar-danger-text: #a40e26;
+  --tar-danger-bg: #ffebe9;
+  --tar-danger-border: #ff8182;
+
+  --tar-warning-accent: #bf8700;
+  --tar-warning-text: #7d4e00;
+  --tar-warning-bg: #fff8c5;
+  --tar-warning-border: #d4a72c;
+
+  --tar-success-accent: #1a7f37;
+  --tar-success-text: #116329;
+  --tar-success-bg: #dafbe1;
+  --tar-success-border: #4ac26b;
+
+  --tar-info-accent: #0969da;
+  --tar-info-text: #0550ae;
+  --tar-info-bg: #ddf4ff;
+  --tar-info-border: #54aeff;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --orca-background: #0d1117;
+  --orca-foreground: #e6edf3;
+  --orca-card: #161b22;
+  --orca-card-foreground: #e6edf3;
+  --orca-popover: #1c2128;
+  --orca-popover-foreground: #e6edf3;
+  --orca-primary: #2f81f7;
+  --orca-primary-foreground: #ffffff;
+  --orca-secondary: #21262d;
+  --orca-secondary-foreground: #e6edf3;
+  --orca-muted: #161b22;
+  --orca-muted-foreground: #8b949e;
+  --orca-accent: #262c36;
+  --orca-accent-foreground: #e6edf3;
+  --orca-destructive: #f85149;
+  --orca-destructive-foreground: #ffffff;
+  --orca-border: #30363d;
+  --orca-input: #30363d;
+  --orca-ring: #2f81f7;
+  --orca-radius: 8px;
+  --orca-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --orca-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --wb-canvas: #070a0f;
+  --wb-surface: #12171e;
+  --wb-border: #262c36;
+  --wb-shadow: 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+
+  /* TAR semantic colors (WCAG AA dark) */
+  --tar-danger-accent: #f85149;
+  --tar-danger-text: #ffa198;
+  --tar-danger-bg: rgba(248, 81, 73, 0.14);
+  --tar-danger-border: rgba(248, 81, 73, 0.45);
+
+  --tar-warning-accent: #d29922;
+  --tar-warning-text: #f2cc60;
+  --tar-warning-bg: rgba(210, 153, 34, 0.15);
+  --tar-warning-border: rgba(210, 153, 34, 0.45);
+
+  --tar-success-accent: #3fb950;
+  --tar-success-text: #7ee787;
+  --tar-success-bg: rgba(63, 185, 80, 0.14);
+  --tar-success-border: rgba(63, 185, 80, 0.42);
+
+  --tar-info-accent: #58a6ff;
+  --tar-info-text: #79c0ff;
+  --tar-info-bg: rgba(56, 139, 253, 0.15);
+  --tar-info-border: rgba(56, 139, 253, 0.42);
+}
+
+/* ── 2. TAR Semantic Bridge (aligned with plugins/team-agent-router) ──────── */
+:root {
+  --tar-bg: var(--orca-background);
+  --tar-fg: var(--orca-foreground);
+  --tar-card: var(--orca-card);
+  --tar-card-fg: var(--orca-card-foreground);
+  --tar-popover: var(--orca-popover);
+  --tar-popover-fg: var(--orca-popover-foreground);
+  --tar-primary: var(--orca-primary);
+  --tar-primary-fg: var(--orca-primary-foreground);
+  --tar-secondary: var(--orca-secondary);
+  --tar-secondary-fg: var(--orca-secondary-foreground);
+  --tar-muted: var(--orca-muted);
+  --tar-muted-fg: var(--orca-muted-foreground);
+  --tar-accent: var(--orca-accent);
+  --tar-accent-fg: var(--orca-accent-foreground);
+  --tar-border: var(--orca-border);
+  --tar-input: var(--orca-input);
+  --tar-ring: var(--orca-ring);
+  --tar-danger: var(--orca-destructive);
+  --tar-danger-fg: var(--orca-destructive-foreground);
+
+  --tar-font-sans: var(--orca-font-sans);
+  --tar-font-mono: var(--orca-font-mono);
+
+  --tar-radius-sm: calc(var(--orca-radius) - 4px);
+  --tar-radius-md: calc(var(--orca-radius) - 2px);
+  --tar-radius-lg: var(--orca-radius);
+  --tar-radius-xl: calc(var(--orca-radius) + 2px);
+  --tar-radius-pill: 999px;
+
+  --tar-space-1: 4px;
+  --tar-space-2: 8px;
+  --tar-space-3: 10px;
+  --tar-space-4: 14px;
+  --tar-motion: 140ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background: var(--wb-canvas);
+  color: var(--tar-fg);
+  font-family: var(--tar-font-sans);
+  font-size: 12.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── 3. Prototype Workbench Shell (Outside Simulated Orca Sidebar) ────────── */
+.wb-root {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.wb-bar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--wb-surface);
+  border-bottom: 1px solid var(--wb-border);
+  padding: 8px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.wb-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wb-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--tar-info-bg);
+  color: var(--tar-info-text);
+  border: 1px solid var(--tar-info-border);
+  white-space: nowrap;
+}
+
+.wb-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wb-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.wb-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--tar-muted);
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+  padding: 2px;
+}
+
+.wb-group-label {
+  font-size: 11px;
+  color: var(--tar-muted-fg);
+  padding: 0 5px;
+  white-space: nowrap;
+}
+
+.wb-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tar-muted-fg);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--tar-radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--tar-motion), color var(--tar-motion);
+}
+
+.wb-btn:hover {
+  color: var(--tar-fg);
+  background: var(--tar-accent);
+}
+
+.wb-btn.is-active {
+  background: var(--tar-popover);
+  color: var(--tar-fg);
+  border-color: var(--tar-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.wb-scenarios {
+  background: var(--wb-surface);
+  border-bottom: 1px solid var(--wb-border);
+  padding: 6px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-scenarios-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tar-muted-fg);
+  margin-right: 2px;
+}
+
+.wb-scenario-pill {
+  appearance: none;
+  border: 1px solid var(--tar-border);
+  background: var(--tar-card);
+  color: var(--tar-fg);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--tar-radius-pill);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: border-color var(--tar-motion), background var(--tar-motion);
+}
+
+.wb-scenario-pill:hover {
+  background: var(--tar-accent);
+}
+
+.wb-scenario-pill.is-active {
+  background: var(--tar-primary);
+  color: var(--tar-primary-fg);
+  border-color: var(--tar-primary);
+}
+
+.wb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: 0 0 6px;
+}
+.wb-dot.is-p0 { background: var(--tar-danger-accent); }
+.wb-dot.is-p1 { background: var(--tar-warning-accent); }
+.wb-dot.is-p2 { background: var(--tar-info-accent); }
+.wb-dot.is-p3 { background: var(--tar-success-accent); }
+
+.wb-stage {
+  flex: 1 1 auto;
+  padding: 18px 16px 28px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+/* ── 4. Simulated Orca Narrow Sidebar Frame ───────────────────────────────── */
+.orca-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  height: 760px;
+  max-height: calc(100vh - 130px);
+  min-height: 580px;
+  background: var(--tar-bg);
+  border: 1px solid var(--tar-border);
+  border-radius: 10px;
+  box-shadow: var(--wb-shadow);
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: tar-pane;
+  transition: width 160ms ease;
+}
+
+.orca-frame-chrome {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  background: var(--tar-muted);
+  border-bottom: 1px solid var(--tar-border);
+  font-size: 10.5px;
+  color: var(--tar-muted-fg);
+}
+
+.orca-frame-chrome-dots {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.orca-frame-chrome-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tar-border);
+}
+
+/* ── 5. TAR Panel Shell (Inside Simulated Sidebar) ────────────────────────── */
+.tar-shell {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: var(--tar-bg);
+  color: var(--tar-fg);
+}
+
+.tar-header {
+  flex: 0 0 auto;
+  background: var(--tar-bg);
+  border-bottom: 1px solid var(--tar-border);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tar-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tar-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.tar-brand-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tar-brand-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--tar-muted-fg);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+/* 4-Tab Bar (D1 #93: SkillOptView removed) */
+.tar-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--tar-radius-lg);
+  background: var(--tar-muted);
+  border: 1px solid var(--tar-border);
+}
+
+.tar-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tar-muted-fg);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  min-height: 27px;
+  padding: 2px 3px;
+  border-radius: var(--tar-radius-md);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background var(--tar-motion), color var(--tar-motion), border-color var(--tar-motion);
+}
+
+.tar-tab:hover {
+  color: var(--tar-fg);
+  background: color-mix(in srgb, var(--tar-accent) 65%, transparent);
+}
+
+.tar-tab.is-active {
+  background: var(--tar-popover);
+  color: var(--tar-fg);
+  border-color: var(--tar-border);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.tar-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  border-radius: var(--tar-radius-pill);
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.tar-tab-badge.is-danger {
+  background: var(--tar-danger);
+  color: var(--tar-danger-fg);
+}
+
+.tar-tab-badge.is-warning {
+  background: var(--tar-warning-bg);
+  color: var(--tar-warning-text);
+  border: 1px solid var(--tar-warning-border);
+}
+
+.tar-tab-badge.is-info {
+  background: var(--tar-info-bg);
+  color: var(--tar-info-text);
+  border: 1px solid var(--tar-info-border);
+}
+
+/* Single Vertical Scroll Container */
+.tar-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ── 6. Simulated Orca Bottom Status Bar (D1 #93 4-Level Priority) ────────── */
+.orca-statusbar {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 8px;
+  border-top: 1px solid var(--tar-border);
+  background: var(--tar-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--tar-muted-fg);
+}
+
+.orca-status-item {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tar-fg);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: filter var(--tar-motion), background var(--tar-motion);
+}
+
+.orca-status-item:hover {
+  filter: brightness(0.95);
+}
+
+.orca-status-item.is-p0 {
+  background: var(--tar-danger-bg);
+  color: var(--tar-danger-text);
+  border-color: var(--tar-danger-border);
+  font-weight: 600;
+}
+
+.orca-status-item.is-p1 {
+  background: var(--tar-warning-bg);
+  color: var(--tar-warning-text);
+  border-color: var(--tar-warning-border);
+  font-weight: 600;
+}
+
+.orca-status-item.is-p2 {
+  background: var(--tar-info-bg);
+  color: var(--tar-info-text);
+  border-color: var(--tar-info-border);
+  font-weight: 600;
+}
+
+.orca-status-item.is-p3 {
+  background: transparent;
+  color: var(--tar-muted-fg);
+}
+
+.orca-status-right {
+  font-size: 10px;
+  font-family: var(--tar-font-mono);
+  color: var(--tar-muted-fg);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ── 7. Cards, Banners, Badges, Buttons & Form Controls ───────────────────── */
+.tar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+}
+
+.tar-card {
+  background: var(--tar-card);
+  color: var(--tar-card-fg);
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-lg);
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tar-card.is-surface {
+  background: var(--tar-popover);
+}
+
+.tar-card.is-danger {
+  border-color: var(--tar-danger-border);
+  background: var(--tar-danger-bg);
+}
+
+.tar-card.is-warning {
+  border-color: var(--tar-warning-border);
+  background: var(--tar-warning-bg);
+}
+
+.tar-card-tight {
+  padding: 7px 8px;
+  gap: 5px;
+}
+
+.tar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.tar-row-nowrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.tar-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.tar-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tar-section-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tar-fg);
+}
+
+.tar-muted {
+  color: var(--tar-muted-fg);
+}
+
+.tar-small {
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.tar-xs {
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.tar-mono {
+  font-family: var(--tar-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.tar-truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tar-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--tar-radius-pill);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+  border: 1px solid var(--tar-border);
+  background: var(--tar-secondary);
+  color: var(--tar-secondary-fg);
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tar-badge.is-success {
+  background: var(--tar-success-bg);
+  color: var(--tar-success-text);
+  border-color: var(--tar-success-border);
+}
+
+.tar-badge.is-warning {
+  background: var(--tar-warning-bg);
+  color: var(--tar-warning-text);
+  border-color: var(--tar-warning-border);
+}
+
+.tar-badge.is-danger {
+  background: var(--tar-danger-bg);
+  color: var(--tar-danger-text);
+  border-color: var(--tar-danger-border);
+}
+
+.tar-badge.is-info {
+  background: var(--tar-info-bg);
+  color: var(--tar-info-text);
+  border-color: var(--tar-info-border);
+}
+
+.tar-badge.is-clickable {
+  cursor: pointer;
+}
+
+.tar-badge.is-clickable:hover {
+  filter: brightness(0.95);
+}
+
+.tar-banner {
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tar-banner-title {
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.tar-banner.is-info {
+  background: var(--tar-info-bg);
+  border-color: var(--tar-info-border);
+  color: var(--tar-info-text);
+}
+
+.tar-banner.is-warning {
+  background: var(--tar-warning-bg);
+  border-color: var(--tar-warning-border);
+  color: var(--tar-warning-text);
+}
+
+.tar-banner.is-danger {
+  background: var(--tar-danger-bg);
+  border-color: var(--tar-danger-border);
+  color: var(--tar-danger-text);
+}
+
+.tar-banner.is-success {
+  background: var(--tar-success-bg);
+  border-color: var(--tar-success-border);
+  color: var(--tar-success-text);
+}
+
+.tar-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--tar-radius-md);
+  border: 1px solid var(--tar-border);
+  background: var(--tar-secondary);
+  color: var(--tar-secondary-fg);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 100%;
+  transition: background var(--tar-motion), opacity var(--tar-motion), border-color var(--tar-motion);
+}
+
+.tar-btn:hover:not(:disabled) {
+  background: var(--tar-accent);
+}
+
+.tar-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.tar-btn:focus-visible,
+.tar-select:focus-visible,
+.tar-input:focus-visible,
+.tar-textarea:focus-visible,
+.tar-tab:focus-visible {
+  outline: 2px solid var(--tar-ring);
+  outline-offset: 1px;
+}
+
+.tar-btn.is-xs {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  border-radius: var(--tar-radius-sm);
+}
+
+.tar-btn.is-icon {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-size: 11px;
+  border-radius: var(--tar-radius-sm);
+}
+
+.tar-btn.is-primary {
+  background: var(--tar-primary);
+  color: var(--tar-primary-fg);
+  border-color: transparent;
+}
+
+.tar-btn.is-primary:hover:not(:disabled) {
+  background: var(--tar-primary);
+  opacity: 0.9;
+}
+
+.tar-btn.is-danger {
+  background: var(--tar-danger);
+  color: var(--tar-danger-fg);
+  border-color: transparent;
+}
+
+.tar-btn.is-danger-soft {
+  background: var(--tar-danger-bg);
+  color: var(--tar-danger-text);
+  border-color: var(--tar-danger-border);
+}
+
+.tar-btn.is-success-soft {
+  background: var(--tar-success-bg);
+  color: var(--tar-success-text);
+  border-color: var(--tar-success-border);
+}
+
+.tar-btn.is-outline {
+  background: var(--tar-popover);
+  color: var(--tar-fg);
+  border-color: var(--tar-border);
+}
+
+.tar-btn.is-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--tar-muted-fg);
+}
+
+.tar-btn.is-ghost:hover:not(:disabled) {
+  color: var(--tar-fg);
+  background: var(--tar-accent);
+}
+
+/* Form Controls */
+.tar-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.tar-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--tar-muted-fg);
+}
+
+.tar-select,
+.tar-input,
+.tar-textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--tar-input);
+  border-radius: var(--tar-radius-sm);
+  background: var(--tar-popover);
+  color: var(--tar-fg);
+  font-family: var(--tar-font-sans);
+  font-size: 11.5px;
+}
+
+.tar-select,
+.tar-input {
+  height: 27px;
+  padding: 0 7px;
+}
+
+.tar-textarea {
+  min-height: 54px;
+  padding: 6px 7px;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.tar-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* Segmented Control */
+.tar-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  background: var(--tar-muted);
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+}
+
+.tar-segmented.is-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.tar-seg-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tar-muted-fg);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  min-height: 24px;
+  padding: 2px 5px;
+  border-radius: var(--tar-radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tar-seg-btn.is-active {
+  background: var(--tar-popover);
+  color: var(--tar-fg);
+  border-color: var(--tar-border);
+  font-weight: 600;
+}
+
+/* ── 8. RoutingView: Track Cards & Compact Fallback Hop Rows ──────────────── */
+.tar-disclosure-btn {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+  background: var(--tar-popover);
+  color: var(--tar-fg);
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.tar-disclosure-btn:hover {
+  background: var(--tar-accent);
+}
+
+.tar-track-card {
+  background: var(--tar-card);
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-lg);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tar-track-primary {
+  background: var(--tar-popover);
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tar-hop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 2px solid var(--tar-border);
+  min-width: 0;
+}
+
+.tar-hop-row {
+  background: var(--tar-popover);
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+  padding: 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tar-hop-row.is-editing {
+  border-color: var(--tar-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tar-primary) 35%, transparent);
+}
+
+.tar-hop-row.is-cooled {
+  border-color: var(--tar-danger-border);
+  background: color-mix(in srgb, var(--tar-danger-bg) 45%, var(--tar-popover));
+}
+
+.tar-hop-row.is-full {
+  border-color: var(--tar-warning-border);
+  background: color-mix(in srgb, var(--tar-warning-bg) 45%, var(--tar-popover));
+}
+
+.tar-hop-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--tar-muted);
+  color: var(--tar-muted-fg);
+  border: 1px solid var(--tar-border);
+  flex-shrink: 0;
+}
+
+.tar-hop-rank.is-primary {
+  background: var(--tar-info-bg);
+  color: var(--tar-info-text);
+  border-color: var(--tar-info-border);
+}
+
+.tar-hop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.tar-inline-note {
+  font-size: 10.5px;
+  padding: 3px 6px;
+  border-radius: var(--tar-radius-sm);
+  background: var(--tar-info-bg);
+  color: var(--tar-info-text);
+  border: 1px solid var(--tar-info-border);
+  overflow-wrap: anywhere;
+}
+
+.tar-inline-note.is-warning {
+  background: var(--tar-warning-bg);
+  color: var(--tar-warning-text);
+  border-color: var(--tar-warning-border);
+}
+
+.tar-inline-note.is-danger {
+  background: var(--tar-danger-bg);
+  color: var(--tar-danger-text);
+  border-color: var(--tar-danger-border);
+}
+
+/* ── 9. Concurrency Watermarks & Cap Presets ──────────────────────────────── */
+.tar-meter-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--tar-muted);
+  border: 1px solid var(--tar-border);
+  overflow: hidden;
+}
+
+.tar-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--tar-info-accent);
+  transition: width 180ms ease;
+}
+
+.tar-meter-fill.is-full {
+  background: var(--tar-warning-accent);
+}
+
+.tar-meter-fill.is-cooled {
+  background: var(--tar-danger-accent);
+}
+
+.tar-cap-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tar-cap-pill {
+  appearance: none;
+  border: 1px solid var(--tar-border);
+  background: var(--tar-popover);
+  color: var(--tar-fg);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  height: 23px;
+  padding: 0 7px;
+  border-radius: var(--tar-radius-pill);
+  cursor: pointer;
+}
+
+.tar-cap-pill.is-active {
+  background: var(--tar-primary);
+  color: var(--tar-primary-fg);
+  border-color: var(--tar-primary);
+}
+
+/* ── 10. StatusView Cooldown Cards & Anti-Misclick Break Popover ──────────── */
+.tar-cooldown-card {
+  border-radius: var(--tar-radius-md);
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px solid var(--tar-border);
+  background: var(--tar-popover);
+  min-width: 0;
+}
+
+.tar-cooldown-card.is-agent-scope {
+  border-color: var(--tar-danger-border);
+  background: var(--tar-danger-bg);
+}
+
+.tar-cooldown-card.is-model-scope {
+  border-color: var(--tar-warning-border);
+  background: var(--tar-warning-bg);
+}
+
+.tar-countdown {
+  font-family: var(--tar-font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.tar-agent-health-row {
+  background: var(--tar-popover);
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.tar-agent-health-row.is-cooled {
+  border-color: var(--tar-danger-border);
+}
+
+.tar-agent-health-row.is-full {
+  border-color: var(--tar-warning-border);
+}
+
+.tar-break-sheet {
+  border: 1px solid var(--tar-danger-border);
+  background: var(--tar-popover);
+  border-radius: var(--tar-radius-md);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* ── 11. RosterView & Confirm Dispatch Drawer (Scoped inside Simulated Pane) ─ */
+.tar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tar-list-item {
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+  padding: 7px 8px;
+  background: var(--tar-popover);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color var(--tar-motion), background var(--tar-motion);
+}
+
+.tar-list-item:hover {
+  background: color-mix(in srgb, var(--tar-accent) 40%, var(--tar-popover));
+}
+
+.tar-list-item.is-selected {
+  border-color: var(--tar-primary);
+  box-shadow: 0 0 0 1px var(--tar-primary);
+}
+
+.tar-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--tar-fg) 42%, transparent);
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+}
+
+.tar-drawer {
+  width: 100%;
+  background: var(--tar-popover);
+  color: var(--tar-popover-fg);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.tar-drawer-header {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--tar-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tar-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tar-drawer-footer {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  border-top: 1px solid var(--tar-border);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tar-candidate-btn {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--tar-border);
+  background: var(--tar-card);
+  color: var(--tar-fg);
+  border-radius: var(--tar-radius-md);
+  padding: 6px 7px;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tar-candidate-btn:hover {
+  background: var(--tar-accent);
+}
+
+.tar-candidate-btn.is-selected {
+  border-color: var(--tar-primary);
+  background: color-mix(in srgb, var(--tar-info-bg) 55%, var(--tar-popover));
+  box-shadow: 0 0 0 1px var(--tar-primary);
+}
+
+.tar-candidate-btn.is-blocked {
+  opacity: 0.85;
+}
+
+/* ── 12. Right-Hand Live State Inspector (Workbench Aid, Outside Sidebar) ─── */
+.wb-inspector {
+  width: 390px;
+  max-width: 100%;
+  height: 760px;
+  max-height: calc(100vh - 130px);
+  min-height: 580px;
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-border);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wb-inspector-head {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--wb-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wb-inspector-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wb-pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--tar-radius-md);
+  border: 1px solid var(--tar-border);
+  background: var(--tar-card);
+  color: var(--tar-fg);
+  font-family: var(--tar-font-mono);
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wb-log-item {
+  font-size: 11px;
+  padding: 5px 7px;
+  border-radius: var(--tar-radius-sm);
+  border: 1px solid var(--tar-border);
+  background: var(--tar-card);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ── 13. Toast Layer ──────────────────────────────────────────────────────── */
+.tar-toast-layer {
+  position: fixed;
+  bottom: 14px;
+  right: 14px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 340px;
+  pointer-events: none;
+}
+
+.tar-toast {
+  background: var(--tar-popover);
+  color: var(--tar-fg);
+  border: 1px solid var(--tar-border);
+  border-radius: var(--tar-radius-md);
+  padding: 8px 10px;
+  box-shadow: var(--wb-shadow);
+  font-size: 11.5px;
+  pointer-events: auto;
+}
+
+.tar-toast.is-warning {
+  border-color: var(--tar-warning-border);
+  background: var(--tar-warning-bg);
+  color: var(--tar-warning-text);
+}
+
+.tar-toast.is-danger {
+  border-color: var(--tar-danger-border);
+  background: var(--tar-danger-bg);
+  color: var(--tar-danger-text);
+}
+
+.tar-toast.is-success {
+  border-color: var(--tar-success-border);
+  background: var(--tar-success-bg);
+  color: var(--tar-success-text);
+}
+
+/* ── 14. Container Queries for 280px / 320px / 380px Narrow Sidebar ───────── */
+@container tar-pane (max-width: 340px) {
+  .tar-header {
+    padding: 7px 8px;
+    gap: 6px;
+  }
+
+  .tar-main {
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .tar-card,
+  .tar-track-card {
+    padding: 7px;
+  }
+
+  .tar-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container tar-pane (max-width: 300px) {
+  .tar-header {
+    padding: 6px 7px;
+  }
+
+  .tar-main {
+    padding: 7px;
+    gap: 7px;
+  }
+
+  .tar-tab {
+    font-size: 11px;
+    padding: 2px 1px;
+    gap: 2px;
+  }
+
+  .tar-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
+
+  .orca-statusbar {
+    padding: 0 6px;
+  }
+
+  .orca-status-right {
+    display: none;
+  }
+}
