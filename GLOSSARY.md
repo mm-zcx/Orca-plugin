@@ -169,7 +169,7 @@ _Avoid_: 软链接（不区分内外）, 代理链接
 The synchronization of bundled or evolved skills from the Canonical Skill Root into each installed agent's discovery location — creating Managed Symlinks for agents with dedicated folders (`claude`, `claude-agent-teams`, `antigravity`), recognizing canonical-root readers (`dsh`, `codex`, `gemini`), or surfacing setup guidance for self-managed agents (`hermes`).
 _Avoid_: 技能拷贝, 多份安装, 强制同步
 
-### Role routing and skill evolution
+### Role routing
 
 **Team Advisor (编排顾问层)**:
 The planning-only role played by Team Agent Router when assisting a Coordinator Chat — resolving roles, Routing Tracks, write conflicts, and Role Briefs — while leaving Worker execution, messaging, and lifecycle control entirely to Orca's native Orchestration Run.
@@ -202,6 +202,28 @@ _Avoid_: 文件树快照, 目录索引, repo dump
 **Role Brief (角色派发简报)**:
 The compiled task specification combining a Role Persona, guardrails, optional Readonly Workspace Manifest, and task context for a Coordinator Chat to pass directly into an Orchestration Run or for a person to launch via Quick Dispatch.
 _Avoid_: 派发包, prompt 包, worker spec
+
+### Routing resilience and failover
+
+**Fallback Chain (备用链)**:
+An ordered, deduplicated list of up to four validated `(agent, model, effort)` candidates compiled from a Routing Track, optional Role Persona override, and Agent-level global fallback mapping so work shifts cleanly when the primary Agent is unavailable, cooled, or saturated.
+_Avoid_: 备选池, 重试列表, failover list, backup agents
+
+**Concurrency Cap (并发上限)**:
+An optional per-Agent limit on simultaneous locally active sessions (`working` plus unmapped `starting` workers across all local workspaces) configured to prevent provider rate-limit or concurrency-slot exhaustion.
+_Avoid_: 并发锁, 最大线程数, 限流阈值, rate cap
+
+**Concurrency Spillover (并发溢出分流)**:
+The default proactive routing behavior that diverts a new or same-wave task to the next healthy, under-cap candidate in its Fallback Chain when the primary Agent reaches its Concurrency Cap, instead of letting tasks collide on the saturated Agent.
+_Avoid_: 负载均衡, 自动排队, 强制切模型, overflow retry
+
+**Agent Cooldown (Agent 冷却熔断)**:
+A temporary, plugin-private exclusion window — scoped either to an entire Agent or to a specific `(agent, model)` pair — triggered by verified quota, 429 rate-limit, availability failures, or manual one-click circuit-breaking so subsequent routes bypass the impaired target until reset or manual recovery.
+_Avoid_: 黑名单, 永久禁用, 熔断器状态机, ban list
+
+### Skill evolution (deferred standalone plugin)
+
+> _Status_: Extracted out of `team-agent-router` in v0.5 (`#93`) for a future standalone plugin; definitions are retained here so the eventual standalone plugin preserves consistent domain language.
 
 **SkillLens**:
 The zero-LLM-cost observation and diagnostic pass that aggregates native Orca orchestration, session, and tool telemetry to classify Role Personas and skills into healthy, post-adopt regression, model mismatch, or content defect outcomes.

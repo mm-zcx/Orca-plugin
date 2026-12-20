@@ -1,6 +1,6 @@
 # ADR-0002: Refocus `team-agent-router` as a Thin Enhancement Layer over Orca Native Orchestration
 
-- **Status**: Accepted
+- **Status**: Accepted (amended by [剥离 SkillLens / SkillOpt 后的 TAR v0.5 边界、数据留存与架构瘦身裁决](https://github.com/mm-zcx/Orca-plugin/issues/93): Pillar 4 SkillLens/SkillOpt extracted out of `team-agent-router` in v0.5 for a future standalone plugin)
 - **Date**: 2026-12-19
 - **Context**: `mm-zcx/Orca-plugin` (single-context domain layout per `docs/agents/domain.md`; canonical terms per `GLOSSARY.md`)
 - **Deciding Ticket**: [第一性原理定位与核心模块重组裁决](https://github.com/mm-zcx/Orca-plugin/issues/74)

@@ -1,6 +1,7 @@
 # ADR-0005: Orca-Native Fusion of the SkillLens & SkillOpt Evolution Loop
 
-- **Status**: Accepted (amends [ADR-0003](./0003-tar-trigger-and-skill-projection.md) §4.2 skill-overlay ownership clause)
+- **Status**: Superseded / Extracted for Future Standalone Plugin (decided in [剥离 SkillLens / SkillOpt 后的 TAR v0.5 边界、数据留存与架构瘦身裁决](https://github.com/mm-zcx/Orca-plugin/issues/93), Parent Map [#92](https://github.com/mm-zcx/Orca-plugin/issues/92); original text preserved as reference for a future standalone SkillLens/SkillOpt plugin)
+- **Original Status**: Accepted (2026-12-19, amended [ADR-0003](./0003-tar-trigger-and-skill-projection.md) §4.2)
 - **Date**: 2026-12-19
 - **Context**: `mm-zcx/Orca-plugin` (single-context domain layout per `docs/agents/domain.md`; canonical terms per `GLOSSARY.md`)
 - **Deciding Ticket**: [SkillLens 与 SkillOpt 进化闭环的 Orca 原生深度融合设计](https://github.com/mm-zcx/Orca-plugin/issues/77)
