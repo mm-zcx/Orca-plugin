@@ -1,0 +1,671 @@
+# config/copy/panel.yaml —— 界面词表 —— 导航、面板、横幅、环境检查、初始化引导
+#
+# 这是界面文案的真源：#1294（T3）把原来 src/client/kernel/locale-panel.ts 里的词条搬到这里，
+# 运行时不再读 .ts 词表文件，而是读生成物 src/panel/generated/locale-data.ts（由
+# scripts/gen-config.mjs 按本文件生成、不入库）。
+#
+# 写法约定：
+#   · 每种语言一段（今天 zh / en；加一门语言 = 在这里补一段同名键的词条）。
+#   · 同一段里每个键都要有，缺一条生成器就报错；值一律是字符串。
+#   · 值里的 {name} 是占位符，由界面渲染处替换；同一键的中英两份占位符必须一字不差。
+#   · 想改界面上的字：改这里 → 跑 node scripts/gen-config.mjs → 重新构建。
+
+zh:
+  nav.word: 沉淀
+  nav.takeable: 可接
+  nav.occupied: 阻塞
+  nav.env: 环境
+  nav.envTitle: 环境检查 ({n}/{t})
+  panel.title: MattSkills
+  nav.takeableTitle: 可接 = 未认领可执行的任务数
+  nav.occupiedTitle: 阻塞 = 已认领未关闭的任务数
+  nav.bug: 故障
+  nav.bugTitle: 过滤：open + bug 标签
+  nav.bugNew: 新增
+  nav.bugNewTitle: 新会话中打开 /wayfinder 新增 BUG 单 prompt
+  nav.takeableNew: 新建需求
+  nav.takeableNewTitle: 点一下弹出两张卡：探索地图或实施地图，由你自己选
+  nav.triage: 诊断
+  nav.triageTitle: 过滤：open + needs-triage 标签
+  nav.refresh: 更新
+  nav.refreshing: 更新中…
+  nav.refreshTitle: 重新检查 + 刷新快照
+  nav.refreshTip: 点一下重新检查有没有新变化
+  nav.fixateTitle: 保存进度快照，注入零丢失 prompt
+  nav.handoff: 交接
+  nav.handoffReady: 交接给新会话
+  nav.handoffTitle: 交接：发送 /handoff 生成交接文档
+  nav.handoffReadyTitle: 开新会话并预填交接文档路径
+  nav.handoffGreyTitle: 尚未生成交接文档：先点「交接」生成
+  nav.skillsTitle: 技能套件：点击展开技能列表，点击技能名插入当前会话
+  nav.skillHint: 点击技能名 → 插入到当前会话
+  banner.setup: 该工作区尚未初始化
+  banner.skills: 未检测到核心技能套件。安装后才能使用全流程功能。
+  banner.skillsBtn: 帮我安装 Matt 技能套件
+  banner.setupBtn: 帮我执行 初始化 /setup-matt-pocock-skills
+  banner.gate: 该工作区还没有设置 — 点击选择后端
+  banner.gateBtn: 去选择
+  banner.gateReading: 正在读取这个工作区使用哪个后端…
+  banner.setupPickConfirm: 确认并继续
+  banner.setupPickCancel: 取消
+  banner.setupPickHint: 将按所选后端生成对应的 issue-tracker 模板
+  setup.cardTitle: 初始化前最后一问：
+  setup.cardBackend: 将用 {name} 执行初始化。要换后端：右侧面板「切换后端」。
+  banner.ghcli: 数据源前置条件未就绪 —— 点右侧按当前后端引导处理
+  banner.ghcliBtn: AI 引导安装
+  banner.ghauth: 登录态未就绪 —— 点右侧注入认证引导
+  banner.ghauthBtn: 查看登录指南
+  banner.ghauthUnknown: 登录状态暂时确认不了 —— 点右侧重试
+  banner.ghauthUnknownBtn: 重新检查
+  banner.chainUnread: 环境状态没取到 —— 点此重新检查
+  banner.chainUnreadBtn: 重新检查
+  banner.repo: 这个目录还没有关联远端仓库
+  banner.repoBtn: 创建并发布
+  banner.foldDeck: 收起MattSkillsDeck
+  banner.expandDeck: 展开MattSkillsDeck
+  banner.foldShort: 收起
+  banner.expandShort: 展开
+  banner.folded: MattSkillsDeck 已收起，点击展开
+  banner.deckDoorClose: 关闭整个 MattSkillsDeck（工具、胶囊与右侧面板）
+  banner.deckDoorTip: 点一下，整个 MattSkills 会关掉，回到普通写代码的界面。
+  banner.deckReopenTitle: 重新打开 MattSkillsDeck
+  banner.deckReopenBody: 展开会开启 deck 工具箱、右侧面板和胶囊状态栏；确认后这三处一起恢复。
+  banner.deckReopenOk: 开启
+  banner.deckReopenCancel: 取消
+  banner.deckReopenFail: 没打开，请再试一次
+  banner.deckCloseTitle: 关闭整个 MattSkillsDeck
+  banner.deckCloseBody: 关闭会关掉 deck 工具箱、胶囊状态栏和右侧面板；确认后这三处一起关，可随时去设置页重新打开。
+  banner.deckCloseOk: 关闭
+  banner.deckCloseCancel: 取消
+  banner.deckCloseFail: 没关掉，请再试一次
+  env.installBtn: 安装引导
+  env.guide: 配置引导 · 按顺序完成（步骤随当前后端检查行派生）
+  env.step.ghcli: 安装 GitHub CLI
+  env.step.ghauth: 登录 GitHub
+  env.step.setup: 完成工作区初始化
+  env.step.skills: 安装核心技能套件
+  setup.github.trackerLine: 本仓库为 GitHub → 提议 GitHub Issues
+  setup.github.trackerChoice: GitHub Issues
+  setup.github.backendNote: |-
+    
+
+    本次已选后端：GitHub。
+  setup.github.labelReqs: ，并确保仓库中技能所需标签齐全（triage 五角色 + wayfinder 标签 wayfinder:map / research / prototype / grilling / task），不要只建少数几个
+  setup.markdown.trackerLine: 本仓库为本地文件 → 提议 Local markdown
+  setup.markdown.trackerChoice: Local markdown
+  setup.markdown.backendNote: |-
+    
+
+    本次已选后端：Markdown — 生成 docs/agents/issue-tracker.md 时，把技能自带的本地模板（issue-tracker-local.md）逐字复制过去，模板里每一句做法说明都保持原样，不改写、不省略、不追加；仓库里票与规格的文件格式和位置，一律以这份模板为唯一依据。建票、认领、改状态这些动作仍然用 deck 工具执行，但它们写出来的文件要与模板完全一致。生成完读回这份文档，逐句核对与模板逐字相同。
+  setup.markdown.labelReqs: ""
+  setup.gitlab.trackerLine: 本仓库为 GitLab → 提议 GitLab Issues
+  setup.gitlab.trackerChoice: GitLab Issues
+  setup.gitlab.backendNote: |-
+    
+
+    本次已选后端：GitLab — 请按 GitLab 模板生成 docs/agents/issue-tracker.md
+  setup.gitlab.labelReqs: ，并确保仓库中技能所需标签齐全（triage 五角色 + wayfinder 标签 wayfinder:map / research / prototype / grilling / task），不要只建少数几个
+  setup.gitea.trackerLine: 本仓库为 Gitea → 提议 Gitea Issues（经 tea CLI）
+  setup.gitea.trackerChoice: Gitea Issues
+  setup.gitea.backendNote: |-
+    
+
+    本次已选后端：Gitea — 请按 Gitea 模板（issue-tracker-gitea.md）生成 docs/agents/issue-tracker.md，使用 tea CLI 进行后续操作
+  setup.gitea.labelReqs: ，并确保仓库中技能所需标签齐全（triage 五角色 + wayfinder 标签 wayfinder:map / research / prototype / grilling / task），不要只建少数几个
+  setup.default.trackerLine: 本仓库为 GitHub → 提议 GitHub Issues
+  setup.default.trackerChoice: GitHub Issues
+  setup.default.backendNote: |-
+    
+
+    本次未指定后端，已按默认 GitHub 初始化；可在设置页随时切换
+  setup.default.labelReqs: ，并确保仓库中技能所需标签齐全（triage 五角色 + wayfinder 标签 wayfinder:map / research / prototype / grilling / task），不要只建少数几个
+  env.pending: 等待探测
+  env.waitingBlocked: 等待前置：{by}
+  env.title: 环境检查 {n}
+  env.recheck: 重新检查
+  env.checking: 检查中…
+  env.missing: 缺失
+  env.partial: 部分就绪
+  env.ready: 就绪
+  env.failFull: 环境检查失败：{err}
+  env.detecting: 检测中…
+  env.missingBanner: "{n} 项缺失，先补齐再开始 wayfinder 工作"
+  env.openUrl: 打开网址
+  env.copyUrl: 复制网址
+  env.diagTitle: 能力诊断（折叠，默认收起）
+  env.diagBackend: 当前后端
+  # #1890：当前本地快照库的版本（诊断读数里的那一格；信号来自 wf.snapshotVersion）。
+  env.diagLibraryVersion: 本地数据版本
+  env.diagLibraryBytes: 快照库文件大小
+  env.diagLibraryRows: 快照库票行数
+  # #1933：写模型一行——这个窗口为什么能写 / 为什么只读。回退原因只在设置页与日志，
+  # 不在列表状态行（列表只说数据为什么旧）。五个句子对应 #1932 的五个档位，判据不在词表里。
+  env.diagWriteModel: 写模型
+  env.diagWriteModel.local: 本机所有窗口都能写
+  env.diagWriteModel.network: 这份库在网络盘上，同一时刻只有一个窗口能写
+  env.diagWriteModel.networkFallback: 另一个窗口正在写这份库，本窗口暂时只读
+  env.diagWriteModel.readonly: 这个工作区所在的磁盘不能写
+  env.diagWriteModel.legacy: 还有窗口在用旧版本写这个工作区，请重启所有窗口
+  env.diagRepo: 仓库
+  env.diagLocal: (本地)
+  env.diagFields: 字段 presence
+  env.diagNote: 诊断双轨：host 记每字段填/空，client 记渲染/隐藏；G5 能力视图不进任何 if(capability) 隐藏分支。
+  env.diagViewLog: 查看日志
+  env.diagLogged: 能力诊断已输出到控制台
+  env.actRun: 执行
+  env.actOpenUrl: 打开链接
+  env.actFillForm: 填写表单
+  env.actRefresh: 重查
+  env.actInjectGuide: 注入修复指引
+  env.actFailed: 动作失败
+  env.actUnknown: 未知动作类型：{t}
+  env.actUnsupported: 不支持的动作：{t}
+  env.formRequired: "{label} 必填"
+  env.formPattern: "{label} 格式不正确"
+  env.formNoSubmit: 表单缺少 submitAction
+  env.formSubmitted: 已提交，链条重查中…
+  env.formSubmitFail: 提交失败
+  env.formPick: 请选择
+  env.formReset: 重置
+  env.formSubmit: 提交
+  env.chainDone: ✓ 链条已全部通过
+  env.passedGroup: 已通过 {n} 项
+  env.stepCopy: 复制诊断
+  env.stepCopied: 已复制该项诊断信息
+  env.stepCopyFail: 复制失败，请检查剪贴板权限
+  env.stepFix: 修复此项
+  env.assistFixAll: 让智能体协助修复
+  env.backendActive: 当前已选
+  env.backendSwitch: 可用 · 点击切换
+  panel.snapErr: 快照异常
+  panel.loading: 加载中…
+  panel.tabList: 看板
+  panel.tabBoard: 看板
+  panel.tabMap: 地图
+  panel.tabWorkRoute: 运行态
+  panel.tabPr: 拉取请求
+  panel.tabSkills: 技能
+  panel.tabChecks: 环境检查
+  pr.empty: 还没有拉取请求
+  pr.loadFail: PR 列表加载失败
+  pr.retry: 重试
+  panel.refreshing: 刷新中…
+  panel.closeTitle: 关闭面板
+  panel.closeDetailTitle: 关闭详情
+  panel.openUnavailable: 面板没打开：宿主现在没有提供 DSH 右侧边栏的控制器，面板暂时没有落点。
+  panel.deckClosed: 这个工作区的 deck 工具箱已经关了；在设置页把它打开之后，右侧面板里才会显示内容。
+  panel.newWayfinder: 新建需求
+  panel.newWayfinderTitle: 点一下弹出两张卡：探索地图或实施地图，由你自己选
+  panel.newBug: + bug
+  panel.newBugTitle: 新会话中打开 /wayfinder 新增 BUG 单 prompt（继承当前工作区）
+  panel.diffRemoved: "{n} 个已关闭/移除"
+  panel.repoTitle: 打开仓库
+  panel.noRepo: 没有后端
+  panel.repoLoading: 正在读取仓库信息…
+  panel.noRepoTitle: 当前工作区不是 Git 仓库 —— 请先 git init 或进入仓库目录
+  panel.repoUnidentified: 未识别仓库
+  panel.repoUnidentifiedTitle: 已选后端但仓库引用缺失（如 git remote 未解析）—— 详见环境检查红牌
+  cfg.wsMergedCount: （共 {n} 个目录）
+  cfg.wsHintWait: 还没就绪：正在准备，稍后点刷新重试
+  cfg.wsHintCheck: 没能查清绑定状态：先看该工作区根下的 docs/agents/workspace.yaml 在不在、能不能读，还不行再点刷新
+  panel.wsMarkTip: |-
+    面板数据来自工作区 {root}
+    当前目录是它的子目录：{rel}
+    点一下打开 {root}
+    {root}还未初始化
+  panel.noRepoCardTitle: 当前工作区不是 Git 仓库 — 点此初始化并发布
+  panel.noRepoCardDesc: 点击将它变成 GitHub 仓库并发布
+  panel.noRepoCardAction: 创建并发布
+  panel.noRepoCardDismiss: 忽略
+  panel.noRepoCardDone: 已在首屏引导 · 切换到 ListTab 完成
+  panel.noRepoFormName: 仓库名
+  panel.noRepoFormNameHint: 仅支持字母、数字、._- · ≤100
+  panel.noRepoFormVisibility: 可见性
+  panel.noRepoFormPublic: 公开
+  panel.noRepoFormPrivate: 私有
+  panel.noRepoFormSubmit: 创建并发布
+  panel.noRepoFormCancel: 取消
+  panel.noRepoFormSubmitting: 创建中…
+  panel.noRepoErr.bad-name: 仓库名仅支持字母/数字/._- 且 ≤100
+  panel.noRepoErr.no-git: 未找到 git，请先安装 Git
+  panel.noRepoErr.no-gh: 未找到 gh，请先安装 GitHub CLI
+  panel.noRepoErr.not-logged-in: 未登录 GitHub，请先执行 gh auth login
+  panel.noRepoErr.already-exists: 同名仓库已存在，去 GitHub 查看
+  panel.noRepoErr.network: 网络异常，请重试
+  panel.noRepoErr.permission: 权限不足，请检查登录账号
+  panel.noRepoErr.unknown: 创建失败，请查看错误详情
+  panel.noRepoErr.git-ownership: 这个工作区的属主不是当前运行用户，git 拒绝操作；把该目录加进 git 的安全目录名单（safe.directory）即可放行
+  panel.noRepoErr.git-commit-failed: Git 提交失败
+  panel.loadingShort: 加载中…
+  panel.noRepoReset: 重置忽略
+  panel.noRepoCreateSuccess: 已创建 {repo}
+  panel.successModal.title: 仓库已创建
+  panel.successModal.body: "{owner}/{repo} 已创建为{vis}仓库，正在同步到面板…"
+  panel.successModal.bodyFallback: "{repo} 已创建为{vis}仓库，正在同步到面板…"
+  panel.retryPushBtn: 重试推送
+  panel.successModal.openBtn: 在 GitHub 打开
+  panel.successModal.doneBtn: 完成
+  panel.repoSync.syncing: 正在同步仓库信息…
+  panel.submitting: 提交中…
+  panel.submitted: 已提交
+  panel.repoSync.timeout: 仍未看到新仓库，点此重新检查
+  panel.repoSync.guardHint: 创建按钮已禁用
+  panel.noRepoErr.half-created: 仓库已创建，但本地推送未完成
+  panel.labelsStepTitle: 标签未全 {have}/{total} → 注入补全指引
+  panel.labelsStepDesc: 仓库已建，但标签未全。点击“注入补全指引”后回车让 AI 按当前后端的补齐指引执行（无标签能力的后端不会进入此步骤）。
+  panel.labelsStepAction: 注入补全指引
+  panel.labelsStepSkip: 跳过
+  panel.labelsStepMissing: 缺失：{list}
+  panel.labelsStepInjected: 已注入标签补全指引，回车让 AI 执行
+  panel.labelsStepAllOk: 标签已全 {total}/{total}，无需补全
+  cfg.updateDialogTitle: 发现新版本 {v}
+  cfg.updateDialogBody: 只更新本插件，不碰其它东西。装完需要你手动重启，不会自动重启，也不会刷新页面。
+  cfg.updateBlocked: 装不了：{reason}
+  suggest.group: 下一步建议
+  suggest.close: 关闭（等于一条都不选）
+  suggest.label.score: 推荐分
+  suggest.label.reason: 理由
+  suggest.label.gain: 优点
+  suggest.label.cost: 缺点
+  suggest.live: 有 {n} 条下一步建议
+  notice.entryLabel: 通知中心
+  notice.entryTip: 通知中心：降级与失败的历史
+  notice.title: 通知中心
+  notice.current: 当前状态
+  notice.currentNormal: 正常
+  notice.currentDegraded: 数据源降级（走 REST 通道）
+  notice.historyMismatch: 历史里有一段未闭合的降级，但当前快照显示已恢复；当前状态按快照，历史只读不改写。
+  notice.filter.all: 全部
+  notice.type.degradedStart: 数据源降级
+  notice.type.degradedRecovery: 数据源恢复
+  notice.type.refreshFailed: 刷新失败
+  notice.type.writeFailed: 写票失败
+  notice.type.unknown: 其他通知
+  notice.event.degradedStart: 数据源降级为 REST 通道
+  notice.event.degradedRecovery: 数据源已恢复
+  notice.event.refreshFailed: 刷新失败
+  notice.event.writeFailed: 写票失败
+  notice.event.unknown: 通知
+  notice.detail.degradedQuota: 这次取数因配额耗尽改走 REST 通道
+  notice.detail.degradedOther: 这次取数的主路不可用，改走 REST 通道
+  notice.detail.refreshFailed: 这次刷新没有成功，界面仍是上一次的结果
+  notice.detail.refreshFailedProbe: 探测没有成功（{reason}），界面仍是上一次的结果
+  notice.detail.refreshFailedSnapshot: 取数没有成功（{reason}），界面仍是上一次的结果
+  notice.reason.quota: 配额不足
+  notice.reason.rateLimit: 访问频率受限
+  notice.reason.network: 网络不通
+  notice.reason.auth: 登录或权限有问题
+  notice.reason.conflict: 和远端的状态对不上
+  notice.reason.notFound: 要找的东西不存在
+  notice.reason.parse: 返回的内容看不懂
+  notice.reason.env: 本机环境没准备好
+  notice.reason.unsupported: 这个后端不支持
+  notice.reason.fetchFailed: 没能取到数据
+  notice.reason.exception: 程序内部出错
+  notice.reason.timeout: 等不到回应
+  notice.reason.other: 其它原因
+  notice.detail.writeFailed: 写操作没有成功（工具：{tool}）
+  notice.detail.legacyDegradedStart: 旧版记录：降级开始（没有记录原因）
+  notice.detail.legacyFailure: 旧版记录：没有记录失败细节
+  notice.times: 发生 {n} 次
+  notice.markAllRead: 全部已读
+  notice.clearRead: 清除已读标记
+  notice.close: 关闭
+  notice.empty: 还没有通知
+  notice.unreadCount: 未读 {n} 条
+  notice.read: 已读
+  notice.budget: 额度
+  notice.budgetPlenty: 充足
+  notice.budgetTight: 紧张
+  notice.budgetUnknown: 还没同步
+  notice.budgetOff: 不需要额度
+  notice.budgetNone: 没有额度
+  notice.budgetExpand: 原始读数
+  notice.budgetCollapse: 收起
+  shell.envSettings.title: 环境与设置
+  shell.envSettings.back: 返回
+  shell.envSettings.tabEnv: 环境
+  shell.envSettings.tabSkills: 技能同步
+  shell.envSettings.tabSettings: 设置
+  dispatch.mode.auto: 自动（按内容择路）
+  dispatch.mode.autoDesc: 单行短指令优先复用空闲终端；多行工单自动新开会话，已绑定工单优先回原会话。
+  dispatch.mode.newSession: 始终新开会话
+  dispatch.mode.newSessionDesc: 每次派发都在当前工作区按所选会话形态（Chat / 终端）开启全新会话。
+  dispatch.mode.ticketWorktree: 独立 Ticket Worktree
+  dispatch.mode.ticketWorktreeDesc: 为每张工单创建或跳转独立 Git worktree 与会话并行推进（非 Git 仓库退回新开会话）。
+  dispatch.surface.label: 会话形态
+  dispatch.surface.auto: 跟随 Orca 设置（自动）
+  dispatch.surface.chat: Chat 会话
+  dispatch.surface.terminal: 终端会话
+  dispatch.target.newSession: 新会话
+  dispatch.target.ticketWorktree: Ticket Worktree
+  dispatch.target.existingTerminal: 已有终端（单行）
+  dispatch.target.editAndChoose: 编辑提示词 / 选择目标…
+en:
+  nav.word: Consolidate
+  nav.takeable: Ready
+  nav.occupied: Busy
+  nav.env: Env
+  nav.envTitle: Environment checks ({n}/{t})
+  panel.title: MattSkills
+  nav.takeableTitle: Ready = unclaimed, takeable tasks
+  nav.occupiedTitle: Busy = claimed but not yet closed
+  nav.bug: BUG
+  nav.bugTitle: "Filter: open + bug label"
+  nav.bugNew: New
+  nav.bugNewTitle: Open a /wayfinder new-BUG prompt in a new session (same workspace)
+  nav.takeableNew: New Requirement
+  nav.takeableNewTitle: "Opens two cards: Explore map or Implementation map - you pick which route"
+  nav.triage: Triage
+  nav.triageTitle: "Filter: open + needs-triage label"
+  nav.refresh: Refresh
+  nav.refreshing: Updating…
+  nav.refreshTitle: Re-check + refresh snapshot
+  nav.refreshTip: Click to re-check for changes
+  nav.fixateTitle: Save a snapshot, inject the zero-loss prompt
+  nav.handoff: Handoff
+  nav.handoffReady: Handoff · new session
+  nav.handoffTitle: "Handoff: send /handoff to generate the handoff doc"
+  nav.handoffReadyTitle: Open a new session with the handoff doc path prefilled
+  nav.handoffGreyTitle: No handoff doc yet — click Handoff first to generate one
+  nav.skillsTitle: "Skill suite: expand the skill list; click a skill to insert it into this session"
+  nav.skillHint: Click a skill to insert it into this session
+  banner.setup: This workspace needs initialization
+  banner.skills: "Core skill suite missing. Install them to use the full workflow."
+  banner.skillsBtn: Install the Matt skill suite for me
+  banner.setupBtn: Run initialization /setup-matt-pocock-skills for me
+  banner.gate: This workspace is not set up — select a backend
+  banner.gateBtn: Select
+  banner.gateReading: Reading which backend this workspace uses…
+  banner.setupPickConfirm: Confirm and continue
+  banner.setupPickCancel: Cancel
+  banner.setupPickHint: The issue-tracker template for the selected backend will be generated
+  setup.cardTitle: "One last question before setup:"
+  setup.cardBackend: "This setup will run with {name}. To change the backend: use “Switch backend” in the right panel."
+  banner.ghcli: Data-source prerequisite missing — follow the guide for this backend
+  banner.ghcliBtn: AI-guided install
+  banner.ghauth: Sign-in prerequisite missing — open guide to authenticate
+  banner.ghauthBtn: View sign-in guide
+  banner.ghauthUnknown: Sign-in status unknown — retry the check
+  banner.ghauthUnknownBtn: Re-check
+  banner.chainUnread: Environment status unavailable — re-check
+  banner.chainUnreadBtn: Re-check
+  banner.repo: This directory has no remote repository yet
+  banner.repoBtn: Create & publish
+  banner.foldDeck: Collapse MattSkillsDeck
+  banner.expandDeck: Expand MattSkillsDeck
+  banner.foldShort: Collapse
+  banner.expandShort: Expand
+  banner.folded: MattSkillsDeck is collapsed — click to expand
+  banner.deckDoorClose: "Close the whole MattSkillsDeck (tools, capsule and right panel)"
+  banner.deckDoorTip: "Clicking closes the whole MattSkills and returns to the plain coding view."
+  banner.deckReopenTitle: Reopen MattSkillsDeck
+  banner.deckReopenBody: "Expanding turns the deck tools, the right panel and the capsule status bar back on for this workspace; confirming restores all three."
+  banner.deckReopenOk: Reopen
+  banner.deckReopenCancel: Cancel
+  banner.deckReopenFail: Could not reopen — please try again
+  banner.deckCloseTitle: Close the whole MattSkillsDeck
+  banner.deckCloseBody: "Closing turns off the deck tools, the capsule status bar and the right panel for this workspace; confirming closes all three. You can turn them back on in settings at any time."
+  banner.deckCloseOk: Close
+  banner.deckCloseCancel: Cancel
+  banner.deckCloseFail: Could not close — please try again
+  env.installBtn: Install guide
+  env.guide: Setup guide · complete in order (steps derive from current backend check rows)
+  env.step.ghcli: Install GitHub CLI
+  env.step.ghauth: Sign in to GitHub
+  env.step.setup: Finish workspace initialization
+  env.step.skills: Install core skill suite
+  setup.github.trackerLine: this repo is on GitHub → propose GitHub Issues
+  setup.github.trackerChoice: GitHub Issues
+  setup.github.backendNote: |-
+    
+
+    Selected backend: GitHub.
+  setup.github.labelReqs: ", and ensure the repo has the complete label set the skills need (the five triage-role labels + the wayfinder labels wayfinder:map / research / prototype / grilling / task) — not just a few"
+  setup.markdown.trackerLine: this repo uses local files → propose Local markdown
+  setup.markdown.trackerChoice: Local markdown
+  setup.markdown.backendNote: |-
+    
+
+    Selected backend: Markdown — when generating docs/agents/issue-tracker.md, copy the skill's bundled local template (issue-tracker-local.md) over verbatim: keep every instruction in it exactly as written, without rewriting, omitting, or adding anything; the file format and location of specs and issues in this repo follow that template as the single source of truth. Creating tickets, claiming them, and updating status still run through the deck tools, but the files those tools write must match the template exactly. After generating the document, read it back and check sentence by sentence that it matches the template word for word.
+  setup.markdown.labelReqs: ""
+  setup.gitlab.trackerLine: this repo is on GitLab → propose GitLab Issues
+  setup.gitlab.trackerChoice: GitLab Issues
+  setup.gitlab.backendNote: |-
+    
+
+    Selected backend: GitLab — please generate docs/agents/issue-tracker.md from the GitLab template.
+  setup.gitlab.labelReqs: ", and ensure the repo has the complete label set the skills need (the five triage-role labels + the wayfinder labels wayfinder:map / research / prototype / grilling / task) — not just a few"
+  setup.gitea.trackerLine: this repo is on Gitea → propose Gitea Issues (via tea CLI)
+  setup.gitea.trackerChoice: Gitea Issues
+  setup.gitea.backendNote: |-
+    
+
+    Selected backend: Gitea — please generate docs/agents/issue-tracker.md from the Gitea template (issue-tracker-gitea.md), using the tea CLI for subsequent operations
+  setup.gitea.labelReqs: ", and ensure the repo has the complete label set the skills need (the five triage-role labels + the wayfinder labels wayfinder:map / research / prototype / grilling / task) — not just a few"
+  setup.default.trackerLine: this repo is on GitHub → propose GitHub Issues
+  setup.default.trackerChoice: GitHub Issues
+  setup.default.backendNote: |-
+    
+
+    No backend explicitly selected, defaulting to GitHub; you can switch anytime in Settings → Backend.
+  setup.default.labelReqs: ", and ensure the repo has the complete label set the skills need (the five triage-role labels + the wayfinder labels wayfinder:map / research / prototype / grilling / task) — not just a few"
+  env.pending: Pending probes
+  env.waitingBlocked: "Waiting on: {by}"
+  env.title: Environment checks {n}
+  env.recheck: Re-check
+  env.checking: Checking…
+  env.missing: Missing
+  env.partial: Partial
+  env.ready: Ready
+  env.failFull: "Environment check failed: {err}"
+  env.detecting: Detecting…
+  env.missingBanner: "{n} missing — fix them before starting wayfinder work"
+  env.openUrl: Open URL
+  env.copyUrl: Copy URL
+  env.diagTitle: Capability diagnostics (collapsed by default)
+  env.diagBackend: Current backend
+  env.diagLibraryVersion: Local data version
+  env.diagLibraryBytes: Snapshot library file size
+  env.diagLibraryRows: Snapshot library ticket rows
+  env.diagWriteModel: Write model
+  env.diagWriteModel.local: All windows on this machine can write
+  env.diagWriteModel.network: This library is on a network drive, so only one window can write at a time
+  env.diagWriteModel.networkFallback: Another window is writing this library, so this window is temporarily read-only
+  env.diagWriteModel.readonly: This workspace's disk is not writable
+  env.diagWriteModel.legacy: A window still running the old version is writing this workspace — restart all windows
+  env.diagRepo: Repository
+  env.diagLocal: (local)
+  env.diagFields: Field presence
+  env.diagNote: "Two-track diagnostics: host counts filled/empty per field, client counts rendered/hidden; the G5 capability view never hides behind any if(capability) branch."
+  env.diagViewLog: View log
+  env.diagLogged: Capability diagnostics written to console
+  env.actRun: Run
+  env.actOpenUrl: Open link
+  env.actFillForm: Fill form
+  env.actRefresh: Re-check
+  env.actInjectGuide: Inject fix guide
+  env.actFailed: Action failed
+  env.actUnknown: "Unknown action type: {t}"
+  env.actUnsupported: "Unsupported action: {t}"
+  env.formRequired: "{label} is required"
+  env.formPattern: "{label} has a bad format"
+  env.formNoSubmit: Form is missing submitAction
+  env.formSubmitted: Submitted — re-checking the chain…
+  env.formSubmitFail: Submit failed
+  env.formPick: Please select
+  env.formReset: Reset
+  env.formSubmit: Submit
+  env.chainDone: ✓ All chain checks passed
+  env.passedGroup: "{n} passed"
+  env.stepCopy: Copy diagnostic
+  env.stepCopied: Step diagnostic copied
+  env.stepCopyFail: Copy failed — check clipboard permissions
+  env.stepFix: Fix this
+  env.assistFixAll: Ask Agent to Fix
+  env.backendActive: Active
+  env.backendSwitch: Available · Switch
+  panel.snapErr: Snapshot error
+  panel.loading: Loading…
+  panel.tabList: Board
+  panel.tabBoard: Board
+  panel.tabMap: Map
+  panel.tabWorkRoute: WorkRoute
+  panel.tabPr: Pull requests
+  panel.tabSkills: Skills
+  panel.tabChecks: Checks
+  pr.empty: No pull requests yet
+  pr.loadFail: Failed to load pull requests
+  pr.retry: Retry
+  panel.refreshing: Refreshing…
+  panel.closeTitle: Close panel
+  panel.closeDetailTitle: Close details
+  panel.openUnavailable: "The panel did not open: the host is not offering its right-sidebar controller right now, so there is nowhere to put the panel."
+  panel.deckClosed: "Deck tools are off for this workspace; turn them back on in settings to show the panel content again."
+  panel.newWayfinder: New Requirement
+  panel.newWayfinderTitle: "Opens two cards: Explore map or Implementation map - you pick which route"
+  panel.newBug: + BUG
+  panel.newBugTitle: Open a /wayfinder new-BUG prompt in a new session (same workspace)
+  panel.diffRemoved: "{n} closed/removed"
+  panel.repoTitle: Open repository
+  panel.noRepo: No backend
+  panel.repoLoading: Reading repository info…
+  panel.noRepoTitle: Current workspace is not a Git repo — run git init or open a repo directory
+  panel.repoUnidentified: Unidentified repository
+  panel.repoUnidentifiedTitle: Backend selected but repository reference missing (e.g. git remote unresolved) — see the Environment checks
+  cfg.wsMergedCount: ({n} folders)
+  cfg.wsHintWait: "Not ready yet: still preparing; refresh and retry in a moment"
+  cfg.wsHintCheck: "Could not determine the binding: check whether docs/agents/workspace.yaml under that workspace root exists and is readable, otherwise refresh and retry"
+  panel.wsMarkTip: |-
+    Panel data comes from workspace {root}
+    The current folder is a subfolder of it: {rel}
+    Click to open {root}
+    {root} is not initialized yet
+  panel.noRepoCardTitle: Current workspace is not a Git repo — click to init and publish
+  panel.noRepoCardDesc: Turn this workspace into a GitHub repo and publish it
+  panel.noRepoCardAction: Create and publish
+  panel.noRepoCardDismiss: Ignore
+  panel.noRepoCardDone: Already guided on first screen · switch to ListTab
+  panel.noRepoFormName: Repository name
+  panel.noRepoFormNameHint: Letters, digits, ._- only · ≤100
+  panel.noRepoFormVisibility: Visibility
+  panel.noRepoFormPublic: Public
+  panel.noRepoFormPrivate: Private
+  panel.noRepoFormSubmit: Create and publish
+  panel.noRepoFormCancel: Cancel
+  panel.noRepoFormSubmitting: Creating…
+  panel.noRepoErr.bad-name: Name supports only letters/digits/._- ≤100
+  panel.noRepoErr.no-git: git not found — please install Git
+  panel.noRepoErr.no-gh: gh not found — please install GitHub CLI
+  panel.noRepoErr.not-logged-in: Not logged into GitHub — run gh auth login
+  panel.noRepoErr.already-exists: Repository already exists — view on GitHub
+  panel.noRepoErr.network: Network error — please retry
+  panel.noRepoErr.permission: Permission denied — check login account
+  panel.noRepoErr.unknown: Creation failed — see error details
+  panel.noRepoErr.git-ownership: This workspace is owned by a different user, so git refuses to run; add the directory to the git safe.directory list to unblock it
+  panel.noRepoErr.git-commit-failed: Git commit failed
+  panel.loadingShort: Loading…
+  panel.noRepoReset: Reset ignore
+  panel.noRepoCreateSuccess: Created {repo}
+  panel.successModal.title: Repository created
+  panel.successModal.body: "{owner}/{repo} created as a {vis} repository; syncing to the panel…"
+  panel.successModal.bodyFallback: "{repo} created as a {vis} repository; syncing to the panel…"
+  panel.retryPushBtn: Retry push
+  panel.successModal.openBtn: Open on GitHub
+  panel.successModal.doneBtn: Done
+  panel.repoSync.syncing: Syncing repository info…
+  panel.submitting: Submitting…
+  panel.submitted: Submitted
+  panel.repoSync.timeout: Repository not visible yet — click to re-check
+  panel.repoSync.guardHint: Create button disabled
+  panel.noRepoErr.half-created: Repository created, but the local push failed
+  panel.labelsStepTitle: Labels incomplete {have}/{total} → inject completion guide
+  panel.labelsStepDesc: Repo created but labels are incomplete. Click “Inject completion guide” then press Enter to let the AI follow the current backend’s completion guide (backends without label capability never reach this step).
+  panel.labelsStepAction: Inject completion guide
+  panel.labelsStepSkip: Skip
+  panel.labelsStepMissing: "Missing: {list}"
+  panel.labelsStepInjected: Label completion guide injected — press Enter to run
+  panel.labelsStepAllOk: Labels complete {total}/{total}, no action needed
+  cfg.updateDialogTitle: Found new version {v}
+  cfg.updateDialogBody: Only updates this plugin and nothing else. After install you restart manually; it never auto-restarts or refreshes the page.
+  cfg.updateBlocked: "Cannot install: {reason}"
+  suggest.group: Next-step suggestions
+  suggest.close: Close (choosing none)
+  suggest.label.score: Score
+  suggest.label.reason: Reason
+  suggest.label.gain: Gain
+  suggest.label.cost: Cost
+  suggest.live: "{n} next-step suggestions available"
+  notice.entryLabel: Notifications
+  notice.entryTip: "Notification center: history of degradations and failures"
+  notice.title: Notification center
+  notice.current: Current state
+  notice.currentNormal: Normal
+  notice.currentDegraded: "Data source degraded (REST fallback)"
+  notice.historyMismatch: History has an open degradation but the current snapshot shows recovery; the current state follows the snapshot, and history is read-only.
+  notice.filter.all: All
+  notice.type.degradedStart: Degraded
+  notice.type.degradedRecovery: Recovered
+  notice.type.refreshFailed: Refresh failed
+  notice.type.writeFailed: Write failed
+  notice.type.unknown: Other
+  notice.event.degradedStart: "Data source degraded to the REST channel"
+  notice.event.degradedRecovery: "Data source recovered"
+  notice.event.refreshFailed: "Refresh failed"
+  notice.event.writeFailed: "Write failed"
+  notice.event.unknown: Notification
+  notice.detail.degradedQuota: "This read went over the REST channel because the quota ran out"
+  notice.detail.degradedOther: "This read could not use the main path, so it went over the REST channel"
+  notice.detail.refreshFailed: "This refresh did not succeed; the panel still shows the previous result"
+  notice.detail.refreshFailedProbe: "The probe did not succeed ({reason}); the panel still shows the previous result"
+  notice.detail.refreshFailedSnapshot: "The data refresh did not succeed ({reason}); the panel still shows the previous result"
+  notice.reason.quota: Quota exhausted
+  notice.reason.rateLimit: Rate limited
+  notice.reason.network: Network unreachable
+  notice.reason.auth: Sign-in or permission problem
+  notice.reason.conflict: The remote state conflicts
+  notice.reason.notFound: The requested item does not exist
+  notice.reason.parse: The response could not be read
+  notice.reason.env: Local environment not ready
+  notice.reason.unsupported: This backend does not support it
+  notice.reason.fetchFailed: Could not fetch the data
+  notice.reason.exception: Internal error
+  notice.reason.timeout: No response in time
+  notice.reason.other: Other reason
+  notice.detail.writeFailed: "The write did not succeed (tool: {tool})"
+  notice.detail.legacyDegradedStart: "Older record: degraded start (reason was not recorded)"
+  notice.detail.legacyFailure: "Older record: no failure details were recorded"
+  notice.times: "happened {n} times"
+  notice.markAllRead: Mark all read
+  notice.clearRead: Clear read marks
+  notice.close: Close
+  notice.empty: No notifications yet
+  notice.unreadCount: "{n} unread"
+  notice.read: read
+  notice.budget: Quota
+  notice.budgetPlenty: Plenty
+  notice.budgetTight: Tight
+  notice.budgetUnknown: Not synced yet
+  notice.budgetOff: No quota needed
+  notice.budgetNone: No quota
+  notice.budgetExpand: Raw numbers
+  notice.budgetCollapse: Hide
+  shell.envSettings.title: Environment & Settings
+  shell.envSettings.back: Back
+  shell.envSettings.tabEnv: Checks
+  shell.envSettings.tabSkills: Skills
+  shell.envSettings.tabSettings: Settings
+  dispatch.mode.auto: Auto (Smart route)
+  dispatch.mode.autoDesc: Single-line commands reuse an idle terminal when safe; multi-line tickets open a new session, and bound tickets return to their session.
+  dispatch.mode.newSession: Always new session
+  dispatch.mode.newSessionDesc: Always start a fresh session in this workspace using the selected surface (Chat or Terminal).
+  dispatch.mode.ticketWorktree: Ticket Worktree
+  dispatch.mode.ticketWorktreeDesc: Create or jump to an isolated Git worktree and session per ticket (falls back to new session outside Git).
+  dispatch.surface.label: Surface
+  dispatch.surface.auto: Follow Orca (Auto)
+  dispatch.surface.chat: Chat session
+  dispatch.surface.terminal: Terminal session
+  dispatch.target.newSession: New session
+  dispatch.target.ticketWorktree: Ticket Worktree
+  dispatch.target.existingTerminal: Existing terminal (single-line)
+  dispatch.target.editAndChoose: Edit prompt / choose target…

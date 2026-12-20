@@ -1,0 +1,112 @@
+# config/copy/skilldetail.yaml —— 界面词表 —— 技能详情像素风（#887）
+#
+# 这是界面文案的真源：#1294（T3）把原来 src/client/kernel/locale-skilldetail.ts 里的词条搬到这里，
+# 运行时不再读 .ts 词表文件，而是读生成物 src/panel/generated/locale-data.ts（由
+# scripts/gen-config.mjs 按本文件生成、不入库）。
+#
+# 写法约定：
+#   · 每种语言一段（今天 zh / en；加一门语言 = 在这里补一段同名键的词条）。
+#   · 同一段里每个键都要有，缺一条生成器就报错；值一律是字符串。
+#   · 值里的 {name} 是占位符，由界面渲染处替换；同一键的中英两份占位符必须一字不差。
+#   · 想改界面上的字：改这里 → 跑 node scripts/gen-config.mjs → 重新构建。
+
+zh:
+  sd.listTitle: 技能
+  sd.detailBtn: 详情
+  sd.injectChat: 注入对话
+  sd.imp.core: 核心
+  sd.imp.common: 常用
+  sd.imp.rare: 备用
+  sd.imp.all: 全部
+  sd.searchPlaceholder: 搜索技能名或说明…
+  sd.searchAria: 搜索技能
+  sd.uninstalled: 未安装
+  sd.emptyFilter: 没有匹配的技能
+  sd.resetFilter: 重置筛选
+  sd.tocCount: 本篇目录（{n} 节）
+  sd.imp.star: 推荐
+  sd.imp.coreTip: 默认工作流里的一段，或者开工前、收尾时要用的技能。
+  sd.imp.commonTip: 多数任务里顺手会用到的支撑技能。
+  sd.imp.rareTip: 只在特定场合才用得上的专项技能。
+  sd.imp.starTip: 页面最上面的通用建议里推荐的那个技能。
+  sd.copy: 复制链接
+  sd.copyPath: 复制路径
+  sd.openInEditor: 在编辑器中打开
+  sd.retry: 重试
+  sd.dismiss: 关闭
+  sd.close: 关闭 ✕
+  sd.top: 顶部 ↑
+  sd.copied: 已复制
+  sd.toc: 本篇目录
+  sd.idle: 点上面任意一行的“详情”开始。
+  sd.none: 还没打开任何详情。
+  sd.fetch: 正在取文件…
+  sd.parse: 正在解析…
+  sd.layout: 正在排版…
+  sd.layoutSlow: 正在排版…（超过 {{SKILL_SKELETON_DELAY_MS/1000}} 秒）
+  sd.ready: 内容已到
+  sd.readyHit: 内容已到（缓存命中）
+  sd.fail: 没能读到这一篇的原文（可以点重试再试一次）
+  sd.miss: 这篇没有随包原文
+  sd.missBody: 包里没有这一篇，不编内容。下面保留短描述：
+  sd.noBody: 正文没拿到，原因见上面横幅，点重试再拉一次。
+  sd.stack: 第 {n} 层 / 共 {m} 层
+  sd.toZh: 中文
+  sd.toEn: EN
+  sd.openLink: 原图链接
+  sd.fileFormat: 这是格式说明：正文里写的是 {name}，随包提供的是它的格式模板 {file}。
+  sd.fileProject: 这是技能在你的项目里创建或维护的文件，插件没有随包提供它的原文：{file}
+  sd.fileChoose: 这个文件在随包里对应多份模板，先选一份：
+  sd.state.outdated: 待更新
+  sd.state.conflict: 本地已修改
+  sd.state.symlinkBlocked: 符号链接
+en:
+  sd.listTitle: Skills
+  sd.detailBtn: Details
+  sd.injectChat: Insert into chat
+  sd.imp.core: Core
+  sd.imp.common: Common
+  sd.imp.rare: Rare
+  sd.imp.all: All
+  sd.searchPlaceholder: Search skill name or description…
+  sd.searchAria: Search skills
+  sd.uninstalled: Not installed
+  sd.emptyFilter: No matching skills
+  sd.resetFilter: Reset filters
+  sd.tocCount: Contents ({n} sections)
+  sd.imp.star: Recommended
+  sd.imp.coreTip: A step in the default workflow, or a skill used before starting or when wrapping up.
+  sd.imp.commonTip: A supporting skill used on most tasks.
+  sd.imp.rareTip: A specialized skill used only in particular situations.
+  sd.imp.starTip: The recommended skill shown in the generic advice at the top of the page.
+  sd.copy: Copy link
+  sd.copyPath: Copy path
+  sd.openInEditor: Open in editor
+  sd.retry: Retry
+  sd.dismiss: Dismiss
+  sd.close: Close ✕
+  sd.top: Top ↑
+  sd.copied: Copied
+  sd.toc: Contents
+  sd.idle: Open any Details above to begin.
+  sd.none: No detail open yet.
+  sd.fetch: Fetching file…
+  sd.parse: Parsing…
+  sd.layout: Laying out…
+  sd.layoutSlow: Laying out… (over {{SKILL_SKELETON_DELAY_MS/1000}}s)
+  sd.ready: Ready
+  sd.readyHit: Ready (cache hit)
+  sd.fail: Could not read this skill text (retry to try again)
+  sd.miss: No bundled copy for this one
+  sd.missBody: "There is no bundled copy for this one, so nothing is made up. Short description kept:"
+  sd.noBody: Body not loaded, see the banner above. Retry to fetch again.
+  sd.stack: Layer {n} of {m}
+  sd.toZh: 中文
+  sd.toEn: EN
+  sd.openLink: Open link
+  sd.fileFormat: "This is format guidance: the body refers to {name}; the bundled format template is {file}."
+  sd.fileProject: "This file is created or maintained by the skill in your project; the plugin does not bundle its text: {file}"
+  sd.fileChoose: "This file maps to several bundled templates; pick one:"
+  sd.state.outdated: update available
+  sd.state.conflict: locally modified
+  sd.state.symlinkBlocked: symlink

@@ -1,0 +1,6 @@
+node_modules/
+src/shared/time-config/src/values.ts
+src/shared/time-config/values.d.ts
+src/panel/generated/locale-data.ts
+src/panel/generated/prompt-data.ts
+src/engine/tracker/rooms/markdown/format/generated.ts

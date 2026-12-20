@@ -1,0 +1,149 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "flowdeck",
+  "name": "Orca FlowDeck",
+  "version": "1.0.0",
+  "description": "Orca FlowDeck: unified Orca-native engineering workbench and demand-driven multi-agent orchestration plugin with 4-backend issue tracker, Map V2, 27 bilingual skills, live WorkRoute, 3-track Smart Routing with 4-hop failover & dual-granularity cooldowns, and converged 11/10-tool MCP server.",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.314"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "flowdeck",
+        "title": "FlowDeck",
+        "icon": "layers",
+        "entry": "panel/index.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "commands": [
+      {
+        "id": "flowdeck.open-status-target",
+        "title": "FlowDeck: Open Highest-Priority Target",
+        "when": "workspace"
+      },
+      {
+        "id": "flowdeck.new-demand",
+        "title": "FlowDeck: New Demand (Auto-Dispatch / Explore)",
+        "when": "workspace"
+      },
+      {
+        "id": "flowdeck.refresh-status",
+        "title": "FlowDeck: Refresh Snapshot, Routing & Checks",
+        "when": "workspace"
+      },
+      {
+        "id": "flowdeck.focus-active-ticket",
+        "title": "FlowDeck: Focus Active Ticket Session",
+        "when": "workspace"
+      },
+      {
+        "id": "flowdeck.run-skill",
+        "title": "FlowDeck: Run Skill Quick-Pick",
+        "when": "workspace"
+      },
+      {
+        "id": "flowdeck.run-checks",
+        "title": "FlowDeck: Run Environment Checks",
+        "when": "workspace"
+      },
+      {
+        "id": "flowdeck.sync-skills",
+        "title": "FlowDeck: Sync Bundled Skills",
+        "when": "workspace"
+      },
+      {
+        "id": "flowdeck.reload-roster",
+        "title": "FlowDeck: Reload Role Roster",
+        "when": "workspace"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "flowdeck-work",
+        "text": "FlowDeck: 就绪",
+        "icon": "layers",
+        "tone": "neutral",
+        "tooltip": "Orca FlowDeck — 点击定位当前最高优先级视图（待裁决 Gate / 冷却 / 阻塞 / 活跃运行态）",
+        "alignment": "right",
+        "command": "flowdeck.open-status-target"
+      },
+      {
+        "id": "flowdeck-env",
+        "text": "环境 --",
+        "icon": "check",
+        "tone": "neutral",
+        "tooltip": "Orca FlowDeck — 后端健康与技能投影状态，点击强制刷新快照与环境检查",
+        "alignment": "right",
+        "command": "flowdeck.refresh-status"
+      }
+    ],
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" },
+      { "on": "agent.status.changed" }
+    ],
+    "hooks": [
+      { "event": "agent.tool.after", "onError": "pass" }
+    ],
+    "settings": [
+      {
+        "key": "dataDir",
+        "title": "Data Directory",
+        "type": "string",
+        "description": "Custom directory for unified config, snapshots, plans, cooldowns, IPC discovery, prefs, and logs. Both the worker and MCP server resolve ORCA_FLOWDECK_DATA_DIR, otherwise this setting (via ~/.orca/flowdeck/data-dir.json), otherwise ~/.orca/flowdeck. Reload the plugin after changing it.",
+        "default": "",
+        "placeholder": "~/.orca/flowdeck"
+      },
+      {
+        "key": "notificationsEnabled",
+        "title": "Desktop Notifications",
+        "type": "boolean",
+        "description": "Show throttled desktop notifications when an Orchestration Run finishes, a Decision Gate or human wait appears, a Worker exits unexpectedly, a ticket session remains blocked/waiting, or an active dispatch switches to a fallback hop.",
+        "default": true
+      },
+      {
+        "key": "dispatchAutoFocus",
+        "title": "Auto-Focus Dispatched Session",
+        "type": "boolean",
+        "description": "Whether dispatching a prompt automatically focuses the target Chat Session or Terminal Session.",
+        "default": true
+      },
+      {
+        "key": "deliveryAutoEnter",
+        "title": "Auto-Submit Existing Terminal Input",
+        "type": "boolean",
+        "description": "Initial state of the auto-submit checkbox when typing into an existing terminal (false lets you review first).",
+        "default": true
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "flowdeck",
+        "command": "node",
+        "args": [
+          "-e",
+          "import('node:os').then(async({default:os})=>{const path=(await import('node:path')).default;const fs=await import('node:fs');const home=String(process.env.ORCA_FLOWDECK_REAL_HOME||'').trim()||os.homedir();const base=path.join(home,'.orca','flowdeck');let d=String(process.env.ORCA_FLOWDECK_DATA_DIR||'').trim();if(!d){try{const j=JSON.parse(fs.readFileSync(path.join(base,'data-dir.json'),'utf8'));d=typeof j.dataDir==='string'?String(j.dataDir).trim():'';}catch{}}d=d?path.resolve(d):base;const p=path.join(d,'mcp-server.mjs');const m=await import((await import('node:url')).pathToFileURL(p).href);await m.runThinMcpCli(['--plugin-root',d,'--data-dir',d]);})"
+        ]
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "workspace:create" },
+    { "kind": "agent:read" },
+    { "kind": "agent:launch" },
+    { "kind": "terminal:send" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" }
+  ]
+}
