@@ -37,7 +37,7 @@ Primary-source inspection in `#110` exposed four concrete problems that this ADR
 | **Compat** | Single Orca CLI & orchestration compat layer (`#110` grounded) | **Locked** | Consolidate all `node:child_process` calls into `plugins/flowdeck/src/orca-compat/` (5 modules, statically audited); strip 6 `ORCA_*` env vars + pin `--environment local`; fix `^relayed-wsl:` 5-level host classification; probe Orca `>=1.4.314` Runtime Capabilities with fail-open baseline & future Host API feature-detection hook; enforce zero `--from` spoofing, `uncertain` hard halt, and full cross-hop Surface Fidelity. |
 | **Q1** | 0-Token demand track classification & Role Persona matching | **B** | When `modules.smartRouting === true`, run 3-tier deterministic track classification (explicit labels/metadata → title + first 1,000 chars keyword scoring → fallback default) with Level 1/2 manual override; **unconditionally match and inject the highest-scoring Role Persona (no `>=0.55` confidence gate)** with deterministic 3-step tie-breaking and 0-score track-mapped built-in fallback (`deep→builtin/architect`, `balanced→builtin/researcher`, `execution→builtin/implementer`); reserve offline Role Brief byte budget hook for `#109` (`0` persona body in `coordinator-pack.md`); completely disabled when `modules.smartRouting === false`. |
 | **Q2** | Path B single-ticket direct vs Path A Coordinator orchestration threshold | **A** | Local single independent ticket (no open child tree, non-Map, user did not opt into orchestration) runs **Path B** directly with zero Coordinator token overhead, and auto-escalates `current → new-child` Ticket Worktree on local Git repos when another ticket is already `working` in that workspace (non-Git folder stays `current` with notice); `>=2` tickets, Map/parent with `>=2` open children, non-local host, or explicit user opt-in routes to **Path A** (Coordinator Chat + Orca native `orchestration`). |
-| **Q3** | Compact `coordinator-pack.md` inline depth & exhaustion gate | **A** | Worker materializes per-ticket `--spec-file` (`[#<n>]` prefix, `FLOWDECK-META v3`, `deck_issue_report` + `worker_done` guardrails) and full 4-hop `plan.json` offline; `coordinator-pack.md` inlines **only `retry-1`** per ticket (+ 1-line `retry-recreate` only when `new-child` & non-SSH) and embeds the 5-Step Failover Iron Rules (eliminating `team-router/SKILL.md` load); exhaustion of all pre-compiled hops or 3-strike cross-Agent `circuit_broken` MUST hard-gate to human escalation / `Decision Gate` (FORBID random unconfigured Agent fallback & FORBID bypass `task-create`). |
+| **Q3** | Compact `coordinator-pack.md` inline depth & exhaustion gate | **A** | Worker materializes per-ticket `--spec-file` (`[#<n>]` prefix, `FLOWDECK-META v3`, `flowdeck_issue_report` + `worker_done` guardrails per `ADR-0010` `Q2=A`) and full 4-hop `plan.json` offline; `coordinator-pack.md` inlines **only `retry-1`** per ticket (+ 1-line `retry-recreate` only when `new-child` & non-SSH) and embeds the 5-Step Failover Iron Rules (eliminating `team-router/SKILL.md` load); exhaustion of all pre-compiled hops or 3-strike cross-Agent `circuit_broken` MUST hard-gate to human escalation / `Decision Gate` (FORBID random unconfigured Agent fallback & FORBID bypass `task-create`). |
 | **Q4** | Coordinator Chat launch routing & failover | **A** | When `modules.smartRouting === true`, Coordinator Chat resolves from the `balanced` track (honoring ADR-0008 5-level precedence; Confirm Dispatch can pin explicitly), skips `unavailable` / `cooled` / `cap_full(spillover)` pre-flight, auto-advances on deterministic Agent-level `pre-launch` refusals (hard-halts on `uncertain`), and discloses any hop switch (`hopIndex > 0`) via Panel banner + 1 throttled desktop notification. |
 | **Q5** | `flowdeck-work` P0 tie-break & unified notification anti-double-popup | **A** | `flowdeck-work` P0 tie-break: **Pending Decision Gate > Active Agent Cooldown** (tooltip shows both counts; click opens `workroute#gates` first, then `routing#cooldowns`); background 6-gate passive cooldown probe updates P0 badge + panel banner silently (**zero desktop notification**); active Path B or Coordinator hop switch (`hopIndex > 0`) emits 1 throttled desktop notification via the single `NotificationController` (`30s/key`, `60s <= 3` burst); active orchestration suppresses duplicate single-ticket dwell popups. |
 
@@ -187,9 +187,9 @@ Per maintainer ruling **`Q1=B`**, when `modules.smartRouting === true`, FlowDeck
      - `balanced` → **`builtin/researcher`**
      - `execution` → **`builtin/implementer`**
    - If the active Roster shadows/overrides that built-in key, resolve through the overriding entry. If a custom roster somehow removed all built-in entries, pick the first lexicographical entry in the active Roster; never yield an undefined role while `modules.smartRouting === true`.
-5. **Compact Role Brief Budget Hook (Reserved for `#109`)**:
+5. **Compact Role Brief Budget (Locked by `ADR-0010` `Q5=A`)**:
    - **Coordinator Isolation**: `coordinator-pack.md` includes **ONLY** `roleKey` + short role display name (e.g. `builtin/implementer`), **0 bytes** of Role Persona body text.
-   - **Worker Spec Budget**: Inside each Worker's offline `--spec-file` (Path A) or Path B dispatch prompt, the injected Role Persona section is capped by a single shared constant `ROLE_BRIEF_MAX_PERSONA_BYTES` (default provisional ceiling **`3,072 bytes`**, exact final token ceiling locked by `#109`). Oversized user-pack personas truncate cleanly at Markdown section boundaries with a read-only pointer `Full persona: <personaPath>` so forced persona injection never causes runaway Worker prompt bloat.
+   - **Worker Spec Budget**: Inside each Worker's offline `--spec-file` (Path A, total `<= 12,288 B`) or Path B dispatch prompt (`<= 8,192 B`), the injected Role Persona section is capped by the shared constant **`ROLE_BRIEF_MAX_PERSONA_BYTES = 3,072`** (locked by `ADR-0010` `Q5=A`, exported from `packages/flowdeck/src/shared/token-budgets.ts`). Oversized user-pack personas truncate cleanly at Markdown heading/section boundaries with a read-only pointer `Full persona: <personaPath>` so forced persona injection never causes runaway Worker prompt bloat.
 
 ### 2.3 Path B (Single-Ticket Direct) vs Path A (Coordinator Chat Orchestration) Decision Contract (`Q2=A`)
 
@@ -312,17 +312,19 @@ Every materialized `<dataDir>/plans/<planId>/specs/<ticketKey>.md` strictly adhe
 - 工单：#111（<url>）
 - 摘要与约束：<ticket body / acceptance criteria>
 
-## 角色指令（builtin/architect，受 #109 体积上限约束）
+## 角色指令（builtin/architect，受 `ROLE_BRIEF_MAX_PERSONA_BYTES = 3,072 B` 约束）
 <compact Role Persona body <= ROLE_BRIEF_MAX_PERSONA_BYTES>
 
 ## 只读工作区清单（仅只读任务注入）
 <bounded <= 80 files / 2 KiB>
 
 ## 工单与编排汇报护栏（必守）
-1. 开工调用 `deck_context`、`deck_issue_get(key="111")`、`deck_issue_report(key="111")`；
-2. 结单前同步工单结论并再次调用 `deck_issue_report(key="111")`；
+1. 开工调用 `flowdeck_context`、`flowdeck_issue_get(key="111")`、`flowdeck_issue_report(key="111")`；
+2. 结单前同步工单结论并再次调用 `flowdeck_issue_report(key="111")`；
 3. 完成后调用 `orca orchestration send --type worker_done --outcome succeeded|failed ...` 回报。
 ```
+
+> _Namespace Alignment Note (`ADR-0010` `Q2=A`)_: Tool guardrails use the canonical `flowdeck_*` namespace (`flowdeck_context`, `flowdeck_issue_get`, `flowdeck_issue_report`), while FlowDeck's observe-only `agent.tool.after` hook continues normalizing both `flowdeck_*` and legacy `deck_*` prefixes during coexistence.
 
 - **WorkRoute `[#<n>]` Linkage Invariant**: Both `specs/<ticketKey>.md` line 1 AND `task-create --task-title "[#<ticketKey>] <Title>"` MUST retain the `[#<ticketKey>]` prefix so `extractTicketKeyFromTaskTitle()` binds Orchestration Workers directly into FlowDeck's WorkRoute console without extra metadata lookups.
 - **Metadata Backward Compatibility**: `FLOWDECK-META` line 2 is single-line JSON `<= 1 KiB` (`v: 3`). FlowDeck's parser (`parseSpecMeta`) accepts legacy `<!-- TAR-META: {"v":1|2,...} -->` and `<!-- FLOWDECK-META: {"v":3,...} -->` seamlessly.
@@ -343,8 +345,8 @@ To lock in `#110` §3.4's **~86% Coordinator token reduction** (`34,879 chars �
      1. **双源取证**：Worker 失败或 `escalation` 后先跑 `worker-show --dispatch <id> --json --full` + `worker-read --dispatch <id> --json --limit 10`（或读 Mailbox），绝不凭单句报错盲判。
      2. **`uncertain` 硬停**：命中 `starting` / `outcome_unknown` / `unverifiable` / `providerRetrying` / `modelWait` 严禁 `--retry-of` 与写冷却。
      3. **业务失败不冷却**：`worker_done --outcome failed` / `contextFull` / `cancelled` / `agentWait` 属正常业务结果，不切备用、不写冷却。
-     4. **先报冷却再 `--retry-of`**：确认为额度/429/不可用后先上报冷却（走 `#109` 统一 MCP 冷却入口，服务端分类防投毒），再执行 `retry-1`（仅报 `worker_workspace_gone` 才改用 `retry-recreate`；自然 `failed` 由 Orca 自动回收，`worker-abandon` 或放弃时显式 `worker-release`）。
-     5. **耗尽与 3 次 `circuit_broken` 硬门控 (`Q3=A`)**：若 `retry-1` 后需后续备用则读 `plan.json`；一旦预编译备用链全部耗尽 **或** Orca Task 触发跨 Agent `failure_count >= 3`（`circuit_broken`），**严禁自动降级到未配置随机 Agent，严禁新建替代 Task 绕过熔断**，必须立即止损、释放残留终端并通过 `Decision Gate` / 直接回报等待人工拍板；波间若发生新冷却，先查轻量 `routing_health` 再起下一波。
+     4. **先报冷却再 `--retry-of`**：确认为额度/429/不可用后先上报冷却（调用 `flowdeck_routing(action="cooldown_set", ...)`，服务端统一分类防投毒，`ADR-0010` `Q1=A/Q2=A`），再执行 `retry-1`（仅报 `worker_workspace_gone` 才改用 `retry-recreate`；自然 `failed` 由 Orca 自动回收，`worker-abandon` 或放弃时显式 `worker-release`）。
+     5. **耗尽与 3 次 `circuit_broken` 硬门控 (`Q3=A`)**：若 `retry-1` 后需后续备用则读 `plan.json`；一旦预编译备用链全部耗尽 **或** Orca Task 触发跨 Agent `failure_count >= 3`（`circuit_broken`），**严禁自动降级到未配置随机 Agent，严禁新建替代 Task 绕过熔断**，必须立即止损、释放残留终端并通过 `Decision Gate` / 直接回报等待人工拍板；波间若发生新冷却，先查 `flowdeck_routing(action="health")` 再起下一波。
 
 ---
 
@@ -454,15 +456,15 @@ All desktop notifications across FlowDeck route through **one** `NotificationCon
 
 ### Positive
 - **Single Maintainable Compatibility Core**: Eliminates ~4,000 lines of duplicated CLI wrappers and closes all 8 cross-plugin safety/compatibility gaps discovered in `#110` (including `relayed-wsl:` and `ORCA_*` env leakage).
-- **Verified Token & Latency Savings**: Worker deterministic pre-computation delivers `0` routing MCP round-trips and ~86% Coordinator payload reduction while preserving WorkRoute `[#<n>]` linkage, `deck_issue_report` discipline, and 5-step failover safety.
+- **Verified Token & Latency Savings**: Worker deterministic pre-computation delivers `0` routing MCP round-trips and ~86% Coordinator payload reduction while preserving WorkRoute `[#<n>]` linkage, `flowdeck_issue_report` discipline, and 5-step failover safety.
 - **Zero-Friction Demand-to-Execution Loop**: Users submit a demand once; FlowDeck automatically classifies track + Role Persona (`Q1=B`), picks direct vs orchestrated execution with collision-safe Ticket Worktrees (`Q2=A`), protects Coordinator launch (`Q4=A`), and self-heals via shared caches and throttled alerts (`Q5=A`).
 
 ### Direct Handoff Contracts for Wave 3 (`#108`, `#109`) & Implementation Spec (`#106`)
 1. **For `#108` (Narrow-Sidebar UI Prototype)**:
    - Demand/Board/Map primary action triggers §2.3 **Demand Auto-Dispatch** with pre-flight preview showing resolved Track, matched Top-1 Role Persona (`Q1=B`), Path B vs Path A badge, any auto-escalated Ticket Worktree notice (`Q2=A`), and live 4-hop Fallback Chain capsules (with Confirm Dispatch `bypassAutoFailover: true` override).
    - `flowdeck-work` status bar & WorkRoute header implement §4.3 P0 tie-break (`Pending Decision Gate > Active Agent Cooldown`, clicking `workroute#gates` → `routing#cooldowns`), plus dismissible failover disclosure banner for Path B and Coordinator switches (`Q4=A`/`Q5=A`).
-2. **For `#109` (MCP Convergence & Minimum Token Budget)**:
+2. **For `#109` (MCP Convergence & Minimum Token Budget — Completed in `ADR-0010`)**:
    - Coordinator orchestration no longer needs `tar_plan_team` or `tar_catalog_search` MCP calls in the standard Path A flow (pre-computed by Worker into `coordinator-pack.md` + offline `--spec-file`).
-   - `#109` only needs to retain lightweight runtime MCP actions for Path A Coordinators: server-classified cooldown reporting (`cooldown_set`), lightweight `routing_health` read (wave-to-wave check), and optional manual role/routing inspection, while locking the final numeric ceiling for `ROLE_BRIEF_MAX_PERSONA_BYTES` (provisional `3,072 B`) so `Q1=B` unconditional Role Persona injection stays strictly bounded.
+   - Finalized in `ADR-0010` (`Q1–Q5=A`): converged to `11/10` canonical `flowdeck_*` tools with single conditional runtime failover tool `flowdeck_routing(action="health" | "cooldown_set" | "cooldown_clear")`, startup-filtered `tools/list`, and locked `ROLE_BRIEF_MAX_PERSONA_BYTES = 3,072 B`.
 3. **For `#106` (Final Unified Spec & Implementation Slices)**:
    - Implement `plugins/flowdeck/src/orca-compat/` with the static `node:child_process` boundary audit test, `classifyFailureForCooldown` single shared module, `FLOWDECK-META v3` / `plan.json` v3 writer+parser, and unified single-Worker `agent.status.changed` + `NotificationController` integration tests.

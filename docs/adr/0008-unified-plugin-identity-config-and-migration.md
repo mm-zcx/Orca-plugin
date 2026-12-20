@@ -67,7 +67,7 @@ All source code, manifests, scripts, tests, and user-facing documentation for th
 
 ### 1.2 Repository Packaging & Distribution Structure
 
-To preserve deterministic, lean Orca plugin `contentHash` archives while supporting full React/TypeScript compilation, contract generation, and browser/sandbox gates:
+To preserve deterministic, lean Orca plugin `contentHash` archives while supporting full TypeScript compilation, contract generation, and browser/sandbox gates (panel runtime finalized in `#106` `Q1=C` as a zero-React lightweight `h()` TSX DOM runtime with strict TypeScript throughout):
 
 ```text
 mm-zcx/Orca-plugin/
@@ -75,10 +75,10 @@ mm-zcx/Orca-plugin/
 │   ├── src/
 │   │   ├── engine/              # Issue tracker backends, Map V2, WorkRoute ledger core
 │   │   ├── mcp/                 # Unified thin MCP server source (compiled to plugins/flowdeck/bundle/mcp-server.mjs)
-│   │   ├── panel/               # React TSX narrow-pane UI (compiled to plugins/flowdeck/panel/)
-│   │   └── shared/              # Shared types, config schema, pure helpers
-│   ├── scripts/                 # esbuild, gen-contract, skills-manifest, inspect-gate
-│   ├── tests/                   # Panel, script, and browser gate tests
+│   │   ├── panel/               # Lightweight h() TSX narrow-pane UI, zero React (#106 Q1=C; compiled to plugins/flowdeck/panel/)
+│   │   └── shared/              # Shared types, config schema, token-budgets.ts, pure helpers
+│   ├── scripts/                 # Single-chain esbuild, gen-config, gen-contract, skills-manifest, inspect-gate
+│   ├── tests/                   # Panel VNode/DOM, token budget, script, and headless Chrome CDP gate tests
 │   └── package.json
 └── plugins/flowdeck/            # Self-contained installable Orca plugin (`orca-catalog.json` source.path)
     ├── orca-plugin.json         # Manifest (v2, <=8 capabilities, 1 observe-only hook)
@@ -86,17 +86,17 @@ mm-zcx/Orca-plugin/
     ├── src/
     │   ├── worker.ts            # Trusted worker entry
     │   ├── orca-compat/         # SOLE directory allowed to import `node:child_process` (#111)
-    │   ├── routing/             # Smart Routing pure core (tracks, fallback, concurrency, cooldown, roster)
+    │   ├── routing/             # Strict TS Smart Routing pure core (tracks, fallback, concurrency, cooldown, roster; zero allowJs)
     │   ├── migration/           # Zero-loss legacy Deck/TAR migration & coexistence detector
     │   └── ...                  # Delivery, worktree, WorkRoute runtime, onboarding, status bar, RPC router
     ├── bundle/                  # Pre-built core.mjs & mcp-server.mjs
-    ├── panel/                   # Pre-built index.html, app.js, app.css
-    ├── skills/                  # Bundled English skills
-    ├── skills-zh/               # Bundled Chinese skills
+    ├── panel/                   # Pre-built index.html, app.js (<=768 KiB), app.css (<=120 KiB)
+    ├── skills/                  # Bundled English skills (27)
+    ├── skills-zh/               # Bundled Chinese skills (27)
     └── prompts/                 # Built-in fallback Role Personas
 ```
 
-> **Build-system fusion**: Exact esbuild targets, bundle size budgets, and npm script wiring (`build:flowdeck`, `test:flowdeck`, `inspect:flowdeck`) are finalized in `#106` under this locked two-directory boundary.
+> **Build-system fusion (`#106` `Q1=C`, `Q2=A`)**: Finalized in [docs/specs/flowdeck-v1.0.md](../specs/flowdeck-v1.0.md) under this locked two-directory boundary with single-chain esbuild, zero-React lightweight `h()` DOM panel runtime, strict TypeScript throughout, and initial release version `1.0.0`.
 
 ### 1.3 Zero-Increment Permission, Event & Hook Budget
 
@@ -116,7 +116,7 @@ Orca enforces a maximum of 8 status bar items per plugin without direct panel bi
 
 | ID | Alignment | Priority / Display Semantics | Click Target (`Navigation Intent`) |
 | --- | :---: | --- | --- |
-| **`flowdeck-work`** | `right` | Unified 5-level urgency fusing former `deck-workroute` + `tar-status`:<br>**P0 (`danger`/`warning`)**: Pending Decision Gate **or** active **Agent Cooldown** on primary/active Agent (cooldown branch suppressed when `modules.smartRouting === false`)<br>**P1 (`warning`)**: Ticket or Worker `blocked` / `waiting` for human input<br>**P2 (`accent`)**: Active Orchestration Run or live sessions running (`FlowDeck: 运行中(N)`)<br>**P3 (`neutral`)**: Idle / ready (`FlowDeck: 就绪` or active ticket summary) | Opens the highest-priority target anchor (`workroute#gates`, `routing#cooldowns`, `workroute#active`, or `board`) via `flowdeck.open-status-target` |
+| **`flowdeck-work`** | `right` | Unified 5-level urgency fusing former `deck-workroute` + `tar-status` (P0 tie-break refined by `ADR-0009` `Q5=A`):<br>**P0a (`danger`)**: Pending Decision Gate (**strictly outranks P0b**; tooltip reports both counts when co-occurring)<br>**P0b (`warning`)**: Active **Agent Cooldown** on primary/active Agent (suppressed when `modules.smartRouting === false`)<br>**P1 (`warning`)**: Ticket or Worker `blocked` / `waiting` for human input<br>**P2 (`accent`)**: Active Orchestration Run or live sessions running (`FlowDeck: 运行中(N)`)<br>**P3 (`neutral`)**: Idle / ready (`FlowDeck: 就绪` or active ticket summary) | Opens the highest-priority target anchor (`workroute#gates`, `routing#cooldowns`, `workroute#active`, or `board`) via `flowdeck.open-status-target` |
 | **`flowdeck-env`** | `right` | Issue tracker backend health + Skill Projection status (e.g., `环境 OK` / `技能待同步` / `后端未就绪`) | Invokes `flowdeck.refresh-status` (refreshes checks/snapshot or opens Environment & Settings on fault) |
 
 ---
@@ -146,7 +146,7 @@ Maintenance simplicity and user mental model outweigh having two separate switch
 | **Role Roster & Custom Prompt Packs** | Completely inactive: built-in & user prompt packs are not loaded into dispatch briefs; Role Roster search/editing UI is hidden. | Active on demand: layered Role Roster (`builtin` + imported `prompts.sources` + global/workspace overrides) is indexed for automatic specialist matching and panel/skill selection. |
 | **Runtime Probes & Background Work** | **Zero routing overhead**: cross-workspace concurrency tracker (`agent list` / `worker-list` quota calculation) and Worker passive Structured Chat cooldown probe are **completely disabled**; existing `cooldowns.json` is neither read nor written (preserved untouched on disk if toggled back on). | Concurrency tracker (≤2s single-flight cache, zero WSL wakeup) and 6-gate passive Structured Chat cooldown probe (`agent.status.changed(outcome=failure)` → local `chat` only) run normally; earliest cooldown expiry timer maintains `flowdeck-work` P0 alert. |
 | **UI Surfaces & Status Bar** | Hides Routing / Fallback Chain / Concurrency / Cooldown / Role Roster tabs, sections, and hop pills; `flowdeck-work` omits cooldown alerts; zero extra settings clutter. | Exposes Smart Routing & Role Roster views, live concurrency gauges, cooldown cards, and failover disclosure banners (`#108`). |
-| **MCP Context & Brief Payload** | Zero routing/role metadata injected into prompts or briefs; routing-only MCP actions return clear `{ disabled: true, module: "smartRouting" }` without mutating state (`#109`). | Worker pre-computes routing offline into `--spec-file` and compact Coordinator execution packs (`#111` / `#109`). |
+| **MCP Context & Brief Payload** | Zero routing/role metadata injected into prompts, `AGENTS.md`, or briefs; startup-filtered `tools/list` omits `flowdeck_routing` (`10` tools, `0` routing tokens in new sessions), while stale/workspace-disabled calls return `{ ok: false, disabled: true, module: "smartRouting", scope }` without mutating state (`ADR-0010` `Q3=A`). | Worker pre-computes routing offline into `--spec-file` and compact Coordinator execution packs; MCP exposes 11 `flowdeck_*` tools (`10` core + `flowdeck_routing`, `ADR-0009` / `ADR-0010`). |
 | **Workspace-Level Override** | Optional per-workspace `smartRouting?: boolean` in `ui-prefs.json` allows turning Smart Routing off for a specific repo (e.g., an SSH or single-Agent repo) without altering global `config.json`. | Inherits global `modules.smartRouting` unless explicitly overridden per workspace. |
 
 > **Lossless Toggle Guarantee**: Flipping `modules.smartRouting` between `true` and `false` **never deletes** user-configured tracks, fallback chains, `agentPolicies`, `prompts.sources`, or `cooldowns.json`; re-enabling restores all settings immediately.
@@ -339,9 +339,9 @@ export interface FlowDeckMigrationState {
 | Legacy Path | Policy | Exact Migration Behavior |
 | --- | :---: | --- |
 | `work-route/*.jsonl` | **Copy** | Copy all v4 WorkRoute JSONL ledgers into `<flowdeckDataDir>/work-route/` (preserve filename & line history; ignore unreadable partial trailing lines safely). |
-| `ui-prefs.json` | **Transform & Copy** | Copy UI preferences into `<flowdeckDataDir>/ui-prefs.json`; normalize legacy keys `matt-deck:dispatch:ws:<wsHash16>` → `flowdeck:ws:<wsHash16>` and `matt-deck:skill-lang` → `flowdeck:skill-lang` while keeping unknown keys readable without error. |
+| `ui-prefs.json` | **Transform & Copy** | Copy UI preferences into `<flowdeckDataDir>/ui-prefs.json`; normalize legacy keys `matt-deck:dispatch:ws:<wsHash16>` → `flowdeck:ws:<wsHash16>`, `matt-deck:onboarding:proj:<projHash16>` → `flowdeck:onboarding:proj:<projHash16>`, `matt-deck:onboarding:ws:<wsHash16>` → `flowdeck:onboarding:ws:<wsHash16>`, `matt-deck:locale` → `flowdeck:locale`, and `matt-deck:skill-lang` → `flowdeck:skill-lang` while keeping unknown keys readable without error. |
 | `home/` | **Copy** | Recursively copy engine sandbox home (e.g., per-workspace issue tracker backend selection in `home/.dsh/mattskillsdeck/settings.yaml`) into `<flowdeckDataDir>/home/`. |
-| `deck-plans/` | **Copy** | Copy `deck_map_plan_create` idempotency marker files so re-running an existing plan key remains idempotent. |
+| `deck-plans/` | **Copy** | Copy `deck_map_plan_create` idempotency marker files so re-running an existing `flowdeck_map_plan_create` plan key remains idempotent. |
 | `orchestration-briefs/`, `snapshots/`, `cache/`, `host-workspace.json` | **Skip** | Ephemeral caches rebuilt cleanly on cold start (7-day TTL briefs, remote API caches, focus cache). |
 | `sidecar-ipc.json`, `mcp-server.mjs`, `data-dir.json` | **Never Migrate** | Runtime IPC tokens, thin MCP proxy, and pointer files MUST be generated freshly for `flowdeck`. |
 
@@ -375,8 +375,8 @@ Primary research (`#110` §4.1.3) confirmed a schema mismatch between the two le
    - Reads `.matt-deck-skills.json` and `.tar-skills.json` (if present) **without deleting or modifying either legacy manifest**.
    - Imports every recorded `treeSha256` baseline into `.flowdeck-skills.json` so `flowdeck`'s conflict detector accurately distinguishes unmodified legacy bundled skills (safe to update/relink) from user-edited skills (preserved untouched, never overwritten).
    - Preserves all 11 Orca reserved skill name rejections (`ORCA_RESERVED_SKILL_NAMES`) and Managed Symlink rules (relative POSIX symlink / Windows junction).
-3. **Retired Legacy Skills & Legacy Manifest Cleanup**:
-   - If `#109` retires or renames legacy `team-router` / `team-role` skills, FlowDeck registers their exact v0.5.0 LF/CRLF `treeSha256` hashes in `RETIRED_SKILL_NAMES` for hash-safe cleanup (identical to ADR-0006/TAR v0.5 `skillopt-review` retirement).
+3. **Retired Legacy Skills & Legacy Manifest Cleanup (`ADR-0010` `Q4=A`)**:
+   - `ADR-0010` (`#109` `Q4=A`) formally retired both legacy `team-router` and `team-role` skills; FlowDeck registers their exact v0.5.0 LF/CRLF `treeSha256` hashes in `RETIRED_SKILL_NAMES` / `KNOWN_RETIRED_SKILL_HASHES` for hash-safe cleanup after legacy `team-agent-router` is uninstalled (identical to ADR-0006/TAR v0.5 `skillopt-review` retirement).
    - Legacy `.matt-deck-skills.json` and `.tar-skills.json` are **NOT deleted automatically** while legacy plugins may still be installed locally. Once both legacy plugins are uninstalled, Environment & Settings offers a 1-click **"清理旧插件残留清单"** action to remove stale `.matt-deck-skills.json` / `.tar-skills.json` files safely.
 
 ### 4.4 `AGENTS.md` Marker Block Migration

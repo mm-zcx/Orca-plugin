@@ -284,6 +284,24 @@ _Avoid_: 智能派单, LLM 自动路由, 盲派
 The compact, Worker-precomputed markdown execution plan delivered to a Coordinator Chat containing topological waves, pre-compiled orchestration commands, primary retry recipes, and embedded failover rules so orchestration begins with zero routing MCP round-trips.
 _Avoid_: 编排大简报, tar_plan_team JSON, full plan dump
 
+### Context and token governance
+
+**MCP Tool Surface Budget (MCP 工具面预算)**:
+The CI-enforced character and segmented-token ceiling governing the permanent `tools/list` schema footprint exposed by Orca FlowDeck in both Smart Routing enabled and disabled modes.
+_Avoid_: Schema 大小限制, MCP 字符数上限
+
+**Startup-Filtered Tool Registration (启动态工具裁剪)**:
+Synchronous config-driven filtering during MCP `tools/list` at session start so disabled modules inject zero tool-schema tokens into new sessions, paired with call-time refusal guards for already-open sessions.
+_Avoid_: 热删工具, 动态卸载 MCP
+
+**Context Volume Gate (上下文体积门禁)**:
+The deterministic byte/character ceiling and structured-boundary truncation contract bounding Coordinator execution packs, offline `--spec-file` payloads, Role Persona bodies, `FLOWDECK-META`, and `AGENTS.md` rule blocks.
+_Avoid_: 截断配置, 简报长度限制
+
+**Retired Skill Hash Guard (退役技能哈希清理)**:
+The SHA-256 tree-hash verification rule that safely removes unmodified retired bundled skills (such as legacy `/team-router` and `/team-role`) after legacy plugin uninstall while preserving any user-edited copies untouched.
+_Avoid_: 强制删技能, 旧技能清空
+
 ### Skill evolution (deferred standalone plugin)
 
 > _Status_: Extracted out of `team-agent-router` in v0.5 (`#93`) for a future standalone plugin; definitions are retained here so the eventual standalone plugin preserves consistent domain language.
@@ -297,7 +315,7 @@ The human-approved evolution loop that turns SkillLens content-defect findings i
 _Avoid_: 自动改写, 提示词自优化, 热更新
 
 **Skill Overlay (技能覆写层)**:
-A reversible, auditable revision applied by SkillOpt to a Role Persona override, a workspace-scoped skill, or a TAR-owned skill in the Canonical Skill Root, with provenance and backups stored exclusively in plugin-private state so host and sibling-plugin skill manifests remain untouched.
+A reversible, auditable revision applied by SkillOpt to a Role Persona override, a workspace-scoped skill, or a FlowDeck-owned / standalone SkillOpt-owned skill in the Canonical Skill Root, with provenance and backups stored exclusively in plugin-private state so host and sibling-plugin skill manifests remain untouched.
 _Avoid_: 补丁文件, 技能热补丁, 原地覆盖
 
 **Observation Coverage (观测覆盖面)**:
