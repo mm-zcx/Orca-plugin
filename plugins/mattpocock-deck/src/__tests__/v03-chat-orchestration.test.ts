@@ -1266,4 +1266,114 @@ describe('v0.3 M3/M4/M5: Orca Checks toggle, agent.resume & throttled notificati
     assert.ok(md.includes('[#62] Verify & audit** · 指定 Worker Agent：`dsh`'));
     assert.ok(md.includes('--agent <指定值>'));
   });
+
+  test('FS-20 / FS-22 / FS-08: orchestration.getCachedSnapshot(), coordinatorWorkspaceId, onSnapshotChanged & watcher.stop()', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mpd-orch-cache-'));
+    try {
+      const chatRegistry = createChatRegistry();
+      const wsPath = path.join(tmpDir, 'repo');
+      await fs.mkdir(wsPath, { recursive: true });
+      const coordUuid = '88888888-4444-4444-8444-888888888888';
+      let snapshotChangeCount = 0;
+
+      const { deps: cliDeps } = fakeCliDeps((args) => {
+        if (args[0] === 'agent' && args[1] === 'list') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                agents: [
+                  {
+                    kind: 'chat',
+                    orcaSessionId: coordUuid,
+                    title: '编排: Flow-1',
+                    agent: 'claude',
+                    state: 'working',
+                    worktreeId: 'ws-coord-1',
+                    workspace: 'repo',
+                    hostId: 'local',
+                    updatedAt: Date.now(),
+                  },
+                ],
+              },
+            }),
+          };
+        }
+        if (args[0] === 'orchestration' && args[1] === 'run-list') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: { runs: [{ id: 'run_cache', objective: 'Flow-1', updated_at: '2026-12-19T12:00:00Z' }] },
+            }),
+          };
+        }
+        if (args[0] === 'orchestration' && args[1] === 'run-show') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                run: { id: 'run_cache', objective: 'Flow-1', coordinator_handle: `orca_session_id:${coordUuid}` },
+              },
+            }),
+          };
+        }
+        if (args[0] === 'orchestration' && args[1] === 'task-list') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: { tasks: [{ id: 't1', title: '[#84] Flow-1', status: 'in_progress' }] },
+            }),
+          };
+        }
+        if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+          return { stdout: JSON.stringify({ ok: true, result: { workers: [] } }) };
+        }
+        if (args[0] === 'orchestration' && args[1] === 'gate-list') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: { gates: [{ id: 'g1', taskId: 't1', status: 'pending', question: 'Ship?' }] },
+            }),
+          };
+        }
+        return { stdout: JSON.stringify({ ok: true, result: {} }) };
+      });
+
+      const service = createOrchestrationService({
+        dataDir: tmpDir,
+        getWorkspaces: () => [{ id: 'ws-coord-1', name: 'repo', path: wsPath, branch: 'main', kind: 'worktree', projectId: 'p1', hostId: 'local' }],
+        getFocusedCwd: () => wsPath,
+        chatRegistry,
+        cliDeps,
+        onSnapshotChanged: () => {
+          snapshotChangeCount += 1;
+        },
+      });
+
+      assert.equal(service.getCachedSnapshot(), null, 'before first poll cached snapshot is null');
+      const snap = await service.snapshot();
+      assert.equal(service.getCachedSnapshot(), snap, 'getCachedSnapshot returns latest snapshot without extra CLI calls');
+      assert.equal(snap.runs[0]?.coordinatorWorkspaceId, 'ws-coord-1');
+      assert.equal(snapshotChangeCount, 1);
+
+      // Watcher stop() pauses cleanly and allows wake() later
+      const watcher = createOrchestrationBackgroundWatcher({
+        intervalMs: 100,
+        isEnabled: () => true,
+        orchestration: {
+          hasBackgroundWatchNeed: () => true,
+          snapshot: async () => snap,
+        },
+      });
+      watcher.wake();
+      assert.equal(watcher.isWatching(), true);
+      watcher.stop();
+      assert.equal(watcher.isWatching(), false);
+      watcher.wake();
+      assert.equal(watcher.isWatching(), true);
+      watcher.dispose();
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

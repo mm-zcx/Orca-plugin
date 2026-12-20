@@ -52,10 +52,26 @@ async function driver() {
   const onboardingControl = async (payload) => fetch(`${C.baseUrl}/__harness/onboarding`, { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.json());
   const dismissToasts = async () => {
     for (let i = 0; i < 6; i += 1) {
-      const left = await ev(() => { document.querySelectorAll('[data-testid="shell-toast-dismiss"], [data-testid="orca-notice-dismiss"]').forEach((b) => b.click()); return document.querySelectorAll('[data-testid="shell-toast"], [data-testid="orca-notice-toast"]').length; });
+      const left = await ev(() => { document.querySelectorAll('[data-testid="shell-toast-dismiss"]').forEach((b) => b.click()); return document.querySelectorAll('[data-testid="shell-toast"]').length; });
       if (!left) return;
       await sleep(200);
     }
+  };
+  const openEnvSection = async (section) => {
+    if (!(await present('[data-testid="env-settings-view"]'))) await click('[data-testid="env-settings-trigger-btn"]');
+    await waitAttached('[data-testid="env-settings-view"]');
+    if (section) {
+      await click(`[data-testid="env-settings-tab-${section}"]`);
+      await waitAttached(`[data-testid="env-settings-pane-${section}"]:not([hidden])`);
+    }
+    await settle(300, 60);
+  };
+  const closeEnvSettings = async () => {
+    if (await present('[data-testid="env-settings-view"]')) {
+      await click('[data-testid="env-settings-back-btn"]');
+      await page.waitForSelector('[data-testid="env-settings-view"]', { state: 'detached', timeout: 8000 }).catch(() => {});
+    }
+    await settle(300, 60);
   };
   const PROPS = ['height', 'width', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'border-top-width', 'border-top-style', 'border-top-color', 'border-bottom-width', 'border-bottom-color', 'border-left-width', 'border-left-color', 'border-radius', 'font-size', 'font-weight', 'line-height', 'font-family', 'color', 'background-color', 'box-shadow', 'outline-style', 'outline-width', 'outline-color', 'outline-offset', 'gap', 'transition-duration', 'transition-timing-function', 'letter-spacing', 'opacity'];
   // spec: { name, selector, index?, all?, parent?, pseudo? }
@@ -83,18 +99,14 @@ async function driver() {
 
   const TOPBAR = [
     { name: 'topbar', selector: '.ms-topbar' },
-    { name: 'ws-select', selector: 'select.ms-ws-select' },
-    { name: 'follow-toggle', selector: '[data-testid="follow-toggle"]' },
-    { name: 'guide-pill', selector: '[data-testid="onboarding-guide-pill"]', child: '.ms-guide-dot' },
-    { name: 'sync-badge', selector: '[data-testid="sync-status-badge"]', child: '.ms-sync-dot' },
-    { name: 'refresh-btn', selector: '[data-testid="refresh-btn"]' },
-    { name: 'quick-skill-trigger', selector: '[data-testid="quick-skill-trigger-btn"]' },
-    { name: 'prefs-btn', selector: '[data-testid="prefs-popover-btn"]', svg: true },
+    { name: 'ws-trigger', selector: '[data-testid="workspace-switcher-trigger"]', child: '[data-testid="workspace-sync-dot"]' },
+    { name: 'preset-trigger', selector: '[data-testid="workspace-preset-trigger"]' },
+    { name: 'quick-skill-trigger', selector: '[data-testid="quick-skill-trigger-btn"]', svg: true },
+    { name: 'env-settings-trigger', selector: '[data-testid="env-settings-trigger-btn"]', svg: true },
     { name: 'tabbar', selector: '.ms-tabbar' },
     { name: 'tab', selector: '.ms-tab', index: 1 },
     { name: 'tab-active', selector: '.ms-tab.is-active' },
     { name: 'tab-count', selector: '.ms-tab-count' },
-    { name: 'topbar-more-trigger', selector: '[data-testid="topbar-more-trigger"]' },
     { name: 'topbar-btns', selector: '.ms-topbar .ms-btn', all: true },
   ];
   const LIST = [
@@ -103,10 +115,7 @@ async function driver() {
     { name: 'seg-btn', selector: '.ms-board-filters .ms-seg-btn', index: 0 },
     { name: 'seg-btn-active', selector: '.ms-board-filters .ms-seg-btn.is-active' },
     { name: 'btn-primary', selector: '[data-testid="new-demand-toggle-btn"]' },
-    // C1 (#50 3-20a): the button row is gone; the secondary is the palette icon button, the caret is the split's second segment.
     { name: 'btn-secondary', selector: '.ms-board-chip-rail .ms-btn.is-icon', index: 0 },
-    { name: 'btn-ghost', selector: '.ms-board-new-split .ms-split-caret', index: 0 },
-    { name: 'toolbar-split-primary', selector: '.ms-board-new-split .ms-split-primary', index: 0 },
     { name: 'chip-rail', selector: '.ms-board-chip-track', index: 0 },
     { name: 'capsule-chip', selector: '.ms-board-quick-group .ms-capsule-chip', index: 0 },
     { name: 'capsule-chip-active', selector: '.ms-board-quick-group .ms-capsule-chip.is-active' },
@@ -126,22 +135,23 @@ async function driver() {
     { name: 'main', selector: '.ms-main' },
     { name: 'root', selector: '.ms-shell-root' },
   ];
-  const SETTINGS = [
-    { name: 'subtab-bar', selector: '.ms-subtab-bar' },
-    { name: 'subtab', selector: '.ms-subtab', index: 0 },
-    { name: 'subtab-active', selector: '.ms-subtab.is-active' },
+  const ENV_SETTINGS = [
+    { name: 'env-settings-header', selector: '[data-testid="env-settings-header"]' },
+    { name: 'env-settings-tabs', selector: '[data-testid="env-settings-tabs"]' },
+    { name: 'env-settings-tab', selector: '[data-testid="env-settings-tab-env"]' },
+    { name: 'env-settings-tab-active', selector: '[data-testid="env-settings-tabs"] .ms-seg-btn.is-active' },
   ];
   const WORKROUTE = [
-    // 3-22a：WorkRoute 子页签改为 segmented（.ms-seg-btn），按 testid 取
-    { name: 'wr-subtab-primary', selector: '[data-testid="workroute-tab-tickets"]' },
-    { name: 'wr-subtab-other', selector: '[data-testid="workroute-tab-orchestration"]' },
+    { name: 'wr-toolbar', selector: '[data-testid="workroute-toolbar"]' },
+    { name: 'wr-filter-all', selector: '[data-testid="workroute-filter-all"]' },
+    { name: 'wr-filter-attention', selector: '[data-testid="workroute-filter-attention"]' },
+    { name: 'wr-filter-orchestration', selector: '[data-testid="workroute-filter-orchestration"]' },
     { name: 'wr-pill', selector: '.ms-wr-pill', all: true },
     { name: 'wr-row', selector: '.ms-wr-row', index: 0 },
     { name: 'wr-row-title', selector: '.ms-wr-title', index: 0 },
     { name: 'wr-row-key', selector: '.ms-wr-key', index: 0 },
     { name: 'wr-row-meta', selector: '.ms-wr-meta', index: 0 },
-    { name: 'wr-presence', selector: '.ms-wr-presence', index: 0 },
-    { name: 'wr-sessions', selector: '.ms-wr-sessions', index: 0 },
+    { name: 'wr-meta-text', selector: '.ms-wr-meta-text', index: 0 },
   ];
   const run = async (list, bag) => { for (const spec of list) bag[spec.name] = await measure(spec); };
   let STEP = 'boot';
@@ -173,13 +183,13 @@ async function driver() {
       await phase(`${theme}:theme`, () => setTheme(theme));
       await phase(`${theme}:topbar`, async () => { await ensureTab('board'); await run(TOPBAR, bag); });
       await phase(`${theme}:list`, async () => { await ensureTab('board'); await run(LIST, bag); });
-      await phase(`${theme}:prefs-popover`, async () => {
-        if (!(await present('[data-testid="prefs-popover"]'))) await click('[data-testid="prefs-popover-btn"]');
-        bag['prefs-popover'] = await measure({ selector: '[data-testid="prefs-popover"]' });
-        bag['prefs-popover-title'] = await measure({ selector: '.ms-prefs-popover-title' });
-        bag['prefs-popover-btn-item'] = await measure({ selector: '[data-testid="prefs-popover"] .ms-btn', index: 0 });
-        bag['prefs-popover-ghost'] = await measure({ selector: '[data-testid="prefs-open-settings-btn"]' });
-        await click('[data-testid="prefs-popover-btn"]');
+      await phase(`${theme}:workspace-preset-popover`, async () => {
+        if (!(await present('[data-testid="workspace-preset-popover"]'))) await click('[data-testid="workspace-preset-trigger"]');
+        bag['workspace-preset-popover'] = await measure({ selector: '[data-testid="workspace-preset-popover"]' });
+        bag['workspace-preset-source'] = await measure({ selector: '[data-testid="workspace-preset-source"]' });
+        bag['workspace-preset-agent'] = await measure({ selector: '[data-testid="workspace-preset-agent"]' });
+        bag['workspace-preset-open-global'] = await measure({ selector: '[data-testid="workspace-preset-open-global"]' });
+        await click('[data-testid="workspace-preset-trigger"]');
       });
       await phase(`${theme}:dropdown-menu`, async () => {
         await click('[data-testid="ticket-action-caret-' + C.bugKey + '"]');
@@ -233,22 +243,21 @@ async function driver() {
       for (const level of ['info', 'warning', 'error']) {
         await phase(`${theme}:host-notice-${level}`, async () => {
           await noticeControl({ level, message: '量测用宿主通知' });
-          await page.waitForSelector(`[data-testid="orca-notice-toast"]`, { state: 'attached', timeout: 5000 }).catch(() => {});
-          bag[`host-notice-${level}`] = await measure({ selector: '[data-testid="orca-notice-toast"]' });
+          await page.waitForSelector(`[data-testid="shell-toast"]`, { state: 'attached', timeout: 5000 }).catch(() => {});
+          bag[`host-notice-${level}`] = await measure({ selector: '[data-testid="shell-toast"]' });
           if (level === 'warning') {
-            bag['host-notice-text'] = await measure({ selector: '.orca-notice-text' });
-            bag['host-notice-dismiss'] = await measure({ selector: '[data-testid="orca-notice-dismiss"]' });
+            bag['host-notice-text'] = await measure({ selector: '[data-testid="shell-toast"] .ms-toast-msg' });
+            bag['host-notice-dismiss'] = await measure({ selector: '[data-testid="shell-toast-dismiss"]' });
           }
           await dismissToasts();
         });
       }
-      await phase(`${theme}:status-capsule`, async () => {
-        // UI-fit 2-18 removed the bottom capsule: record that it is gone instead of measuring it.
-        await ensureTab('board');
-        bag['pane-bar'] = await measure({ selector: '.ms-pane-bar' });
+      await phase(`${theme}:env-settings`, async () => {
+        await openEnvSection('env');
+        await run(ENV_SETTINGS, bag);
+        await closeEnvSettings();
       });
-      await phase(`${theme}:settings-subtabs`, async () => { await ensureTab('settings'); await run(SETTINGS, bag); });
-      await phase(`${theme}:workroute-subtabs`, async () => { await ensureTab('workroute'); await run(WORKROUTE, bag); });
+      await phase(`${theme}:workroute-toolbar`, async () => { await ensureTab('workroute'); await run(WORKROUTE, bag); });
       // Onboarding card stages 1–4 change the fake environment, so they run once (first theme) like the shot script's last group.
       if (theme === C.themes[0]) await phase(`${theme}:onboarding`, async () => {
         await ensureTab('board');
@@ -262,43 +271,41 @@ async function driver() {
         bag['onb-seg-current'] = await measure({ selector: '.ms-onb-seg.is-current' });
         bag['onb-primary'] = await measure({ selector: '[data-testid="onb-install-all-btn"]' });
         bag['onb-btn'] = await measure({ selector: '.ms-onb-actions .ms-btn:not(.is-primary):not(.is-ghost)' });
-        bag['onb-select'] = await measure({ selector: '.ms-onb-select' });
-        bag['onb-lang-seg'] = await measure({ selector: '.ms-onb-lang-seg' });
-        bag['onb-lang-btn'] = await measure({ selector: '.ms-onb-lang-btn.is-active' });
+        // FS-16: no postInstall blocking page; installing auto-advances to Stage 2 + Toast [新开智能体会话] action.
         await click('[data-testid="onb-install-all-btn"]');
-        await waitAttached('[data-testid="onb-post-install"]', 20000);
+        await waitAttached('[data-testid="onboarding-card"][data-stage="2"]', 20000);
         await settle(300, 60);
-        bag['onb-post-install'] = await measure({ selector: '[data-testid="onb-post-install"]' });
-        await click('[data-testid="onb-continue-btn"]');
-        await waitAttached('[data-testid="onboarding-card"][data-stage="2"]', 15000);
+        bag['onb-install-toast'] = await measure({ selector: '[data-testid="shell-toast"]' });
+        await dismissToasts();
         bag['onb-badge'] = await measure({ selector: '.ms-onb-badge' });
-        bag['onb-backend-card'] = await measure({ selector: '.ms-backend-card' });
-        await click('[data-testid="onb-backend-markdown"]');
-        await click('[data-testid="onb-confirm-backend-btn"]');
-        await waitAttached('[data-testid="onboarding-card"][data-stage="3"]', 15000);
-        bag['onb-init-btn'] = await measure({ selector: '[data-testid="onb-init-btn"]' });
-        await onboardingControl({ action: 'writeIssueTracker' });
+        if (await present('[data-testid="onb-confirm-recommended-btn"]')) {
+          bag['onb-rec-bar'] = await measure({ selector: '[data-testid="onb-backend-recommended"]' });
+          await click('[data-testid="onb-confirm-recommended-btn"]');
+        } else {
+          bag['onb-backend-card'] = await measure({ selector: '.ms-backend-card' });
+          await click('[data-testid="onb-backend-markdown"]');
+          await click('[data-testid="onb-confirm-backend-btn"]');
+        }
+        // FS-16 Order 3/4 swap: markdown checks pass immediately -> advances to Stage 4 (tracker:initialized)
         await waitAttached('[data-testid="onboarding-card"][data-stage="4"]', 15000);
         await settle(300, 60);
-        bag['onb-check-row'] = await measure({ selector: '.ms-onb-check-row' });
-        bag['onb-check-title'] = await measure({ selector: '.ms-onb-check-title' });
-        bag['onb-check-fix-btn'] = await measure({ selector: '[data-testid^="onb-check-fix-"]' });
-        bag['onb-hint'] = await measure({ selector: '.ms-onb-hint' });
+        bag['onb-init-btn'] = await measure({ selector: '[data-testid="onb-init-btn"]' });
         await click('[data-testid="onb-dismiss-btn"]');
-        await waitAttached('[data-testid="onboarding-guide-pill"]');
+        await openEnvSection('env');
+        bag['env-onboarding-reentry'] = await measure({ selector: '[data-testid="env-onboarding-reentry"]' });
+        await closeEnvSettings();
+        await onboardingControl({ action: 'writeIssueTracker' });
+        await onboardingControl({ action: 'setIpcReady', ready: true });
       });
       await phase(`${theme}:back-to-board`, () => ensureTab('board'));
       // ---- UI-fit 4-A3 additions (spec 8.3 rows 14–17, 8.2 step 3) -------------------------------------------
       await phase(`${theme}:textarea`, async () => {
-        // Two textareas exist: the New-demand prompt (`.ms-demand-textarea`, split primary) and the create-ticket
-        // form body (`.ms-textarea`, split caret → board-open-create-btn → create-ticket-form).
         await ensureTab('board');
         await click('[data-testid="new-demand-toggle-btn"]');
         await waitAttached('textarea.ms-demand-textarea');
         await settle(300, 60);
         bag['demand-textarea'] = await measure({ selector: 'textarea.ms-demand-textarea' });
-        await click('[data-testid="new-demand-toggle-btn"]');
-        await page.waitForSelector('textarea.ms-demand-textarea', { state: 'detached', timeout: 8000 }).catch(() => {});
+        // FS-14: board-open-create-btn lives in NewDemandCards header
         await click('[data-testid="board-open-create-btn"]');
         await waitAttached('[data-testid="create-ticket-form"] textarea.ms-textarea');
         await settle(300, 60);
@@ -311,7 +318,7 @@ async function driver() {
       });
       await phase(`${theme}:focus-ring`, async () => {
         // Chromium shows :focus-visible on programmatic focus when the last user interaction was a key press.
-        for (const [name, selector] of [['refresh-btn', '[data-testid="refresh-btn"]'], ['tab', '.ms-tabbar .ms-tab'], ['search-input', 'input.ms-board-search-input'], ['btn-primary', '[data-testid="new-demand-toggle-btn"]'], ['ws-select', 'select.ms-ws-select'], ['seg-btn', '.ms-board-filters .ms-seg-btn'], ['chip', '.ms-board-label-chip']]) {
+        for (const [name, selector] of [['ws-trigger', '[data-testid="workspace-switcher-trigger"]'], ['preset-trigger', '[data-testid="workspace-preset-trigger"]'], ['tab', '.ms-tabbar .ms-tab'], ['search-input', 'input.ms-board-search-input'], ['btn-primary', '[data-testid="new-demand-toggle-btn"]'], ['seg-btn', '.ms-board-filters .ms-seg-btn'], ['chip', '.ms-board-label-chip']]) {
           await page.keyboard.press('Shift');
           const visible = await ev((sel) => { const el = document.querySelector(sel); if (!el) return false; el.focus(); return el.matches(':focus-visible'); }, selector);
           // getComputedStyle() takes no pseudo-class: the element matches :focus-visible right now, so its plain computed style is the focused one.

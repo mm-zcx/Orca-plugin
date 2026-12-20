@@ -1,10 +1,17 @@
 // What the panel needs from its host. The views and the sync controller talk to this object; `main.tsx`
 // hands them the Orca implementation (bridge/OrcaPanelHost.ts); there is no HTTP sidecar underneath.
+import type { DeckPanelBridge } from './orca-frame.ts';
 
 /** Receives the host's workspaces as the host names them: `file://` URIs. */
 export type WorkspaceUriListener = (uris: string[]) => void;
 
 export interface PanelHost {
+  /** Host UI language reported by `orca.locale` (e.g. `zh-CN`, `en-US`). */
+  readonly locale?: string;
+  /** Optional direct plugin settings bridge (`window.orca.settings`, FS-08). */
+  readonly settings?: DeckPanelBridge['settings'];
+  /** Optional zero-permission native save-as bridge (`window.orca.files`, FS-09). */
+  readonly files?: DeckPanelBridge['files'];
   /**
    * The workspaces the host currently reports, as `file://` URIs. Orca answers from the bootstrap
    * snapshot followed by every focus change, so this resolves without a round trip.

@@ -151,6 +151,9 @@ export function createOrcaPanelHost(orca: DeckPanelBridge, options: OrcaPanelHos
   };
 
   return {
+    locale: orca.locale,
+    ...(orca.settings ? { settings: orca.settings } : {}),
+    ...(orca.files ? { files: orca.files } : {}),
     initWorkspaces: async () => toWorkspaceUris(workspacePaths),
     subscribeWorkspaceChanges(listener) {
       listeners.add(listener);

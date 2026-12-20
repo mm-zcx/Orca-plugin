@@ -27,7 +27,31 @@ const CWD = '/ws/demo';
 
 interface Mounted {
   dispose(): void;
-  readonly store: { getState(): { view: { activeTab: string; workRoute: unknown } } };
+  readonly store: {
+    getState(): {
+      view: {
+        activeTab: string;
+        envSettingsSection: string | null;
+        envSettingsAnchor: string | null;
+        workRoute: unknown;
+        workRouteFilter: string;
+        workRouteFocusTicketKey: string | null;
+        newDemandOpen: boolean;
+        quickSkillOpen: boolean;
+        quickSkillInitialQuery: string;
+        quickSkillInitialDoc: string | null;
+        prefs: { locale: string };
+      };
+    };
+    getWorkspaceDraft(cwd: string): { selectedTicketKey: string | null };
+  };
+  readonly toastHub: {
+    getCurrent(): {
+      tone: string;
+      message: string;
+      actions: ReadonlyArray<{ id: string; testId?: string; onClick: () => void }>;
+    } | null;
+  };
   readonly rpc: OrcaRpcClient;
   readonly api: DeckApiClient;
   host: { initWorkspaces(): Promise<string[]> };
@@ -35,6 +59,7 @@ interface Mounted {
 }
 
 interface Panel {
+  applyNavigationTarget: (store: unknown, target: { view: string; filter?: string; ticketKey?: string }, opts?: { fallbackCwd?: string }) => void;
   mountOrcaPanel: (orca: unknown, root: unknown) => Promise<Mounted>;
   createPanelBootController: (
     orca: unknown,
@@ -63,7 +88,7 @@ function loadPanel(t: TestContext): Promise<Panel> {
       },
     };
     await build({
-      stdin: { contents: "export { mountOrcaPanel, createPanelBootController, BootFailure, RenderBoundary } from './main.tsx'", resolveDir: path.join(WORKSPACE_ROOT, 'src', 'panel'), loader: 'tsx' },
+      stdin: { contents: "export { applyNavigationTarget, mountOrcaPanel, createPanelBootController, BootFailure, RenderBoundary } from './main.tsx'", resolveDir: path.join(WORKSPACE_ROOT, 'src', 'panel'), loader: 'tsx' },
       bundle: true,
       platform: 'node',
       format: 'esm',
@@ -266,11 +291,13 @@ test('mountOrcaPanel consumes cold-start pendingNavigationIntent, handles visibl
 
   // 1. Cold-start pendingNavigationIntent immediately selects the target tab
   assert.equal(app.store.getState().view.activeTab, 'workroute');
+  assert.equal(app.store.getState().view.envSettingsSection, null);
 
-  // 2. Visible panel receives deck.navigate -> switches tab AND acks via deck.intent.ack
+  // 2. Visible panel receives deck.navigate(checks) -> opens EnvSettingsView('env') while preserving underlying activeTab AND acks via deck.intent.ack
   fake.emitPluginEvent('deck.navigate', { id: 'nav-visible-1', view: 'checks', expiresAt: Date.now() + 15_000 });
   await fake.settle();
-  assert.equal(app.store.getState().view.activeTab, 'checks');
+  assert.equal(app.store.getState().view.envSettingsSection, 'env');
+  assert.equal(app.store.getState().view.activeTab, 'workroute', 'underlying workbench tab is preserved under EnvSettingsView');
   assert.ok(
     fake.calls.some((c) => c.name === 'deck.intent.ack' && (c.input as { id?: string })?.id === 'nav-visible-1'),
     'visible panel must acknowledge deck.navigate with deck.intent.ack',
@@ -278,9 +305,9 @@ test('mountOrcaPanel consumes cold-start pendingNavigationIntent, handles visibl
 
   // 3. Hidden panel (document.hidden = true) receives deck.navigate -> does NOT switch tab and does NOT ack
   docState.hidden = true;
-  fake.emitPluginEvent('deck.navigate', { id: 'nav-hidden-1', view: 'workroute', expiresAt: Date.now() + 15_000 });
+  fake.emitPluginEvent('deck.navigate', { id: 'nav-hidden-1', view: 'board', expiresAt: Date.now() + 15_000 });
   await fake.settle();
-  assert.equal(app.store.getState().view.activeTab, 'checks', 'hidden panel must not switch tabs');
+  assert.equal(app.store.getState().view.envSettingsSection, 'env', 'hidden panel must not change navigation state');
   assert.equal(
     fake.calls.some((c) => c.name === 'deck.intent.ack' && (c.input as { id?: string })?.id === 'nav-hidden-1'),
     false,
@@ -290,7 +317,7 @@ test('mountOrcaPanel consumes cold-start pendingNavigationIntent, handles visibl
   // 4. Zero-width panel (window.innerWidth = 0) also does NOT ack
   docState.hidden = false;
   winState.innerWidth = 0;
-  fake.emitPluginEvent('deck.navigate', { id: 'nav-zerowidth-1', view: 'workroute', expiresAt: Date.now() + 15_000 });
+  fake.emitPluginEvent('deck.navigate', { id: 'nav-zerowidth-1', view: 'board', expiresAt: Date.now() + 15_000 });
   await fake.settle();
   assert.equal(
     fake.calls.some((c) => c.name === 'deck.intent.ack' && (c.input as { id?: string })?.id === 'nav-zerowidth-1'),
@@ -298,7 +325,60 @@ test('mountOrcaPanel consumes cold-start pendingNavigationIntent, handles visibl
     'zero-width panel must NOT ack deck.navigate',
   );
 
-  // 5. deck.workroute.changed updates store.view.workRoute immediately
+  // 5. All 8 NavigationIntentView & deck.notice switchTab compatible routing (FS-04)
+  winState.innerWidth = 380;
+  p.applyNavigationTarget(app.store, { view: 'board', ticketKey: '86' }, { fallbackCwd: CWD });
+  assert.equal(app.store.getState().view.activeTab, 'board');
+  assert.equal(app.store.getState().view.envSettingsSection, null);
+  assert.equal(app.store.getState().view.quickSkillOpen, false);
+  assert.equal(app.store.getWorkspaceDraft(CWD).selectedTicketKey, '86');
+
+  p.applyNavigationTarget(app.store, { view: 'map-v2', ticketKey: '63' }, { fallbackCwd: CWD });
+  assert.equal(app.store.getState().view.activeTab, 'map-v2');
+  assert.equal(app.store.getState().view.envSettingsSection, null);
+  assert.equal(app.store.getWorkspaceDraft(CWD).selectedTicketKey, '63');
+
+  p.applyNavigationTarget(app.store, { view: 'workroute', filter: 'attention', ticketKey: '86' });
+  assert.equal(app.store.getState().view.activeTab, 'workroute');
+  assert.equal(app.store.getState().view.workRouteFilter, 'attention');
+  assert.equal(app.store.getState().view.workRouteFocusTicketKey, '86');
+
+  p.applyNavigationTarget(app.store, { view: 'workroute', filter: 'orchestration' });
+  assert.equal(app.store.getState().view.workRouteFilter, 'orchestration');
+
+  p.applyNavigationTarget(app.store, { view: 'settings', filter: 'templates' });
+  assert.equal(app.store.getState().view.envSettingsSection, 'settings');
+  assert.equal(app.store.getState().view.envSettingsAnchor, 'templates');
+
+  p.applyNavigationTarget(app.store, { view: 'skills', filter: 'doc:wayfinder' });
+  assert.equal(app.store.getState().view.envSettingsSection, null);
+  assert.equal(app.store.getState().view.quickSkillOpen, true);
+  assert.equal(app.store.getState().view.quickSkillInitialDoc, 'wayfinder');
+
+  p.applyNavigationTarget(app.store, { view: 'skills', filter: 'sync' });
+  assert.equal(app.store.getState().view.envSettingsSection, 'skills');
+  assert.equal(app.store.getState().view.quickSkillOpen, false);
+
+  p.applyNavigationTarget(app.store, { view: 'skill-quick-pick', filter: 'tdd' });
+  assert.equal(app.store.getState().view.envSettingsSection, null);
+  assert.equal(app.store.getState().view.quickSkillOpen, true);
+  assert.equal(app.store.getState().view.quickSkillInitialQuery, 'tdd');
+
+  p.applyNavigationTarget(app.store, { view: 'new-demand' }, { fallbackCwd: CWD });
+  assert.equal(app.store.getState().view.activeTab, 'board');
+  assert.equal(app.store.getState().view.envSettingsSection, null);
+  assert.equal(app.store.getState().view.newDemandOpen, true);
+  assert.equal(app.store.getWorkspaceDraft(CWD).selectedTicketKey, null);
+
+  // 6. deck.notice with switchTab enters single ToastHub and clicking View routes via applyNavigationTarget
+  fake.emitPluginEvent('deck.notice', { level: 'info', message: '检查完成', action: { kind: 'switchTab', tab: 'checks' } });
+  const noticeToast = app.toastHub.getCurrent();
+  assert.equal(noticeToast?.tone, 'info');
+  assert.equal(noticeToast?.message, '检查完成');
+  noticeToast?.actions[0]?.onClick();
+  assert.equal(app.store.getState().view.envSettingsSection, 'env');
+
+  // 7. deck.workroute.changed updates store.view.workRoute immediately
   const liveSnap = {
     at: Date.now(),
     workspaceId: 'ws-1',
@@ -311,6 +391,29 @@ test('mountOrcaPanel consumes cold-start pendingNavigationIntent, handles visibl
   };
   fake.emitPluginEvent('deck.workroute.changed', liveSnap);
   assert.deepEqual(app.store.getState().view.workRoute, liveSnap);
+});
+
+test('FS-08: mountOrcaPanel defaults UI locale to host orca.locale when matt-deck:locale is unset', async (t) => {
+  const p = await loadPanel(t);
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  (globalThis as { document?: unknown }).document = {
+    documentElement: { classList: { contains: () => false }, dataset: {} as Record<string, string> },
+  };
+  t.after(() => {
+    if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = prevDoc;
+  });
+  const fake = fakeOrca((name) => {
+    if (name === 'deck.prefs.get') return { ok: true, data: { prefs: {} } };
+    if (name === 'deck.workspace.list') return { ok: true, data: { workspaces: [] } };
+    return { ok: false, error: { code: 'internal', message: `unhandled ${name}` } };
+  });
+  (fake.orca as { locale: string }).locale = 'en-US';
+  const root = recordingRoot();
+  const app = await p.mountOrcaPanel(fake.orca, root.root as never);
+  t.after(() => app.dispose());
+  await fake.settle();
+  assert.equal(app.store.getState().view.prefs.locale, 'en');
 });
 
 test('#22 boot failure UX: missing window.orca renders readable boot-error-card DOM with role=alert and Retry button', async (t) => {

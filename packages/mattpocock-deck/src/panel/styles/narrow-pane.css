@@ -1,116 +1,60 @@
 /**
  * src/panel/styles/narrow-pane.css —— Orca 窄侧栏响应式排版（全量基于 @container ms-shell）
  *
- * 全量改用容器查询（淘汰视口媒体查询），严格围绕 ms-shell 容器宽度分两档收紧：
- *   1. max-width: 460px —— 折叠同步状态文字（保留状态圆点）与刷新钮文字（只留图标），收紧边距；
- *   2. max-width: 359px —— 极窄侧栏模式，进一步压缩顶栏选择器、页签与胶囊内边距，确保零溢出。
- * 控件高度两档一致（2.4 例外 2）：按钮 28、选择器 32，窄屏不再缩到 24。
+ * FS-01 / FS-02 三档顶栏宽度预算（彻底删除 <360px ··· 溢出菜单）：
+ *   1. ≥ 460px —— padding: 4px 8px / gap: 6px；工作区 min-width: 120px；预设 max-width: 148px（含可选短后缀）；
+ *   2. 360–459px —— padding: 4px 6px / gap: 4px；工作区 min-width: 108px；预设 max-width: 104px（含短后缀 ellipsis）；
+ *   3. < 360px（320px）—— padding: 4px 6px / gap: 4px；工作区 min-width: 100px；预设仅展示 Agent 短名（max-width: 76px）+ 覆写蓝点；
+ *      ✨ 与 ⚙ 两颗 28×28 图标钮全程常驻不折叠。
  */
 
-@container ms-shell (max-width: 460px) {
-  /* 380 px 下顶栏七件单行（2-09g / 2-10 合并后修正）：间距 2、文字钮内边距 4、同步徽章只剩 6 px 圆点、
-     引导胶囊内边距 3；选择器收缩下限 104 px——「demo-deck」一级的名称在 zh / en 都完整可读，更长者省略号 + title */
+@container ms-shell (max-width: 459px) {
   .ms-topbar {
-    gap: var(--ms-space-2);
+    gap: var(--ms-space-4);
     padding: var(--ms-space-4) var(--ms-space-6);
   }
 
-  .ms-topbar .ms-btn:not(.is-icon) {
-    padding: 0 var(--ms-space-4);
+  .ms-ws-anchor {
+    min-width: 108px;
   }
 
-  /* 2-09f：≤460 只剩圆点——去掉胶囊底、边与内边距，6 px 点本身即徽章（限定顶栏；地图头的同步徽章不变） */
-  .ms-topbar .ms-sync-badge {
-    gap: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-  }
-
-  .ms-topbar .ms-guide-pill {
-    gap: var(--ms-space-2);
-    padding: 0 3px;
-  }
-
-  .ms-topbar .ms-ws-select {
-    min-width: 104px;
-    padding-left: var(--ms-space-8);
-  }
-
-  .ms-sync-label {
-    display: none;
+  .ms-preset-anchor {
+    max-width: 104px;
   }
 
   .ms-tabbar {
-    margin: var(--ms-space-4) var(--ms-space-4) 0;
-  }
-}
-
-/* 2-09h：<460 px 刷新钮只留图标，≥460 px 保留「更新」文字（460 格按规格显示文字） */
-@container ms-shell (width < 460px) {
-  .ms-refresh-label {
-    display: none;
-  }
-
-  .ms-refresh-btn {
-    width: var(--ms-control-h-sm);
-    padding: 0;
+    margin: var(--ms-space-4) var(--ms-space-6) 0;
   }
 }
 
 @container ms-shell (max-width: 359px) {
   .ms-topbar {
-    gap: var(--ms-space-2);
-    padding: var(--ms-space-4);
+    gap: var(--ms-space-4);
+    padding: var(--ms-space-4) var(--ms-space-6);
   }
 
-  /* 2-10：引导胶囊与 QuickSkill 钮收进「···」（IconButton 24） */
-  .ms-topbar .ms-guide-pill,
-  .ms-topbar .ms-quick-skill-trigger {
+  .ms-ws-anchor {
+    min-width: 100px;
+  }
+
+  .ms-preset-anchor {
+    max-width: 76px;
+  }
+
+  .ms-preset-suffix {
     display: none;
   }
 
-  .ms-topbar-more {
-    display: inline-flex;
-    flex-shrink: 0;
+  .ms-btn.ms-preset-trigger {
+    padding: 0 var(--ms-space-6);
   }
 
-  .ms-topbar .ms-more-menu {
-    margin-left: 0;
-  }
-
-  .ms-topbar .ms-more-trigger {
-    width: 24px;
-    height: 24px;
-  }
-
-  .ms-topbar .ms-btn:not(.is-icon) {
-    padding: 0 var(--ms-space-4);
-  }
-
-  /* 选择器下限 88：固定态（「已固定 · 恢复跟随」）下 320 格仍单行且不溢出；名称超出部分省略号，完整路径在 title。
-     上限 134：跟随态下顶栏右侧仍留 14 px，与切片 2 的 320 格一致 */
-  .ms-topbar .ms-ws-select {
-    min-width: 88px;
-    max-width: 134px;
-    padding: 0 var(--ms-space-8);
-    padding-right: calc(16px + var(--ms-space-8));
-  }
-
-  /* 320 px：页签行贴边、去间距，保证「配置」留在可视区 */
   .ms-tabbar {
-    margin: var(--ms-space-4) 0 0;
-    gap: 0;
-    padding: 2px;
+    margin: var(--ms-space-4) var(--ms-space-6) 0;
   }
 
   .ms-tab {
-    padding: var(--ms-space-4);
-  }
-
-  .ms-diff-box {
-    font-size: 10.5px;
-    padding: 6px;
+    padding: var(--ms-space-4) var(--ms-space-6);
   }
 
   .ms-capsule-chip {

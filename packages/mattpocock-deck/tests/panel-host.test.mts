@@ -11,6 +11,13 @@ import type { PanelHost } from '../src/panel/bridge/PanelHost.ts';
 import { createOrcaPanelHost, EXTERNAL_URL_MAX_LENGTH, type OpenFileFailure, type OpenLinkFailure } from '../src/panel/bridge/OrcaPanelHost.ts';
 import { applyHostTheme, readHostTheme } from '../src/panel/bridge/host-theme.ts';
 import { createOrcaRpcClient, FAST_READ_TIMEOUT_MS, type OrcaRpcClient } from '../src/panel/rpc/OrcaRpcClient.ts';
+import { remoteIssueUrlOf } from '../src/panel/shell/uri-utils.ts';
+import {
+  PREF_KEY_LOCALE,
+  hasExplicitLocalePref,
+  parseSharedPrefs,
+  resolveHostLocale,
+} from '../src/panel/state/shared-prefs.ts';
 
 type Handler = (event: unknown) => void;
 
@@ -389,4 +396,48 @@ test('the theme is read from the class Orca painted on <html>, never measured', 
   applyHostTheme('light', null, doc);
   assert.equal(documentElement.dataset.theme, 'light');
   assert.deepEqual(themes, ['dark'], 'no store, no call');
+});
+
+test('FS-08/FS-09: DeckPanelBridge exposes optional settings and files APIs on PanelHost', (t) => {
+  const fake = fakeOrca();
+  const fakeSettings = { get: async () => 'auto', set: async () => {}, onDidChange: () => ({ dispose: () => {} }) };
+  const fakeFiles = { saveAs: async () => ({ status: 'saved' as const }) };
+  (fake.orca as unknown as Record<string, unknown>).settings = fakeSettings;
+  (fake.orca as unknown as Record<string, unknown>).files = fakeFiles;
+  const host = hostFor(t, fake);
+  assert.equal(host.locale, 'zh');
+  assert.equal(host.settings, fakeSettings);
+  assert.equal(host.files, fakeFiles);
+});
+
+test('FS-11: remoteIssueUrlOf returns only http(s) URLs and strips local markdown paths', () => {
+  assert.equal(remoteIssueUrlOf('https://github.com/mm-zcx/Orca-plugin/issues/86'), 'https://github.com/mm-zcx/Orca-plugin/issues/86');
+  assert.equal(remoteIssueUrlOf('  HTTP://gitea.local/org/repo/issues/1  '), 'HTTP://gitea.local/org/repo/issues/1');
+  assert.equal(remoteIssueUrlOf('/Users/demo/repo/.scratch/foo/issue.md'), undefined);
+  assert.equal(remoteIssueUrlOf('file:///tmp/a.md'), undefined);
+  assert.equal(remoteIssueUrlOf(''), undefined);
+  assert.equal(remoteIssueUrlOf(null), undefined);
+  assert.equal(remoteIssueUrlOf(undefined), undefined);
+});
+
+test('FS-02/FS-08: parseSharedPrefs follows host locale by default and silently ignores legacy keys', () => {
+  assert.equal(resolveHostLocale('en-US'), 'en');
+  assert.equal(resolveHostLocale('en'), 'en');
+  assert.equal(resolveHostLocale('zh-CN'), 'zh');
+  assert.equal(resolveHostLocale('zh_TW'), 'zh');
+  assert.equal(resolveHostLocale('ja-JP'), 'en');
+  assert.equal(resolveHostLocale('', 'zh'), 'zh');
+
+  const legacyOnly = {
+    'matt-deck:pane-bar-pos': 'top',
+    'matt-deck:antigravity-send-mode': 'paste',
+    'matt-deck:auto-inline-bar': 'false',
+  };
+  assert.equal(hasExplicitLocalePref(legacyOnly), false);
+  assert.deepEqual(parseSharedPrefs(legacyOnly, 'en'), { locale: 'en' });
+  assert.deepEqual(parseSharedPrefs(legacyOnly, 'zh'), { locale: 'zh' });
+
+  const explicitZh = { ...legacyOnly, [PREF_KEY_LOCALE]: 'zh' };
+  assert.equal(hasExplicitLocalePref(explicitZh), true);
+  assert.deepEqual(parseSharedPrefs(explicitZh, 'en'), { locale: 'zh' });
 });

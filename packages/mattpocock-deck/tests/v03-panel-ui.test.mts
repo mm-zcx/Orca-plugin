@@ -74,7 +74,7 @@ const fakeRpc: OrcaRpcClient = {
 }
 
 describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchestrationSheet & DeliveryModal', () => {
-  test('WorkRouteView renders Chat badge, inline T3c reply CTA, linkedPR + PR Checks, and Resume CTA', async () => {
+  test('WorkRouteView renders Chat badge, inline reply CTA, linkedPR + Orca Checks in more menu, and Resume CTA', async () => {
     const { WorkRouteView } = await loadV03Components()
     const html = renderToStaticMarkup(
       React.createElement(WorkRouteView, {
@@ -91,7 +91,7 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
               presence: 'live',
               live: true,
               lastActivityAt: Date.now(),
-              title: 'Chat session ticket',
+              title: 'Chat session ticket with PR',
               workspaceIds: ['ws-1'],
               terminalIds: [],
               sessionLabels: ['Chat: claude'],
@@ -101,6 +101,22 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
               chatRef: 'chat_abcdef123456',
               chatTitle: 'Deck #42: Chat session ticket',
               linkedPR: { url: 'https://github.com/org/repo/pull/77', label: 'PR #77', state: 'open' },
+            },
+            {
+              ticketKey: '43',
+              state: 'working',
+              presence: 'live',
+              live: true,
+              lastActivityAt: Date.now() - 1000,
+              title: 'Pure Chat session ticket',
+              workspaceIds: ['ws-1'],
+              terminalIds: [],
+              sessionLabels: ['claude'],
+              sources: ['agent-list'],
+              correlated: true,
+              sessionKind: 'chat',
+              chatRef: 'chat_pure123456',
+              chatTitle: 'Deck #43: Pure Chat',
             },
             {
               ticketKey: '55',
@@ -117,24 +133,25 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
               resumable: true,
             },
           ],
-          counts: { blocked: 0, waiting: 0, working: 1, done: 1, stale: 0, activeSessions: 1, idleTerminals: 0 },
+          counts: { blocked: 0, waiting: 0, working: 2, done: 1, stale: 0, activeSessions: 2, idleTerminals: 0 },
           idleTerminals: [],
         },
         locale: 'zh',
-        onSendChat: async () => {},
+        onSendChat: async () => true,
         onOpenChecks: () => {},
         onResumeSession: () => {},
       }),
     )
-    assert.ok(html.includes('data-testid="wr-chat-badge-42"'))
-    assert.ok(html.includes('data-testid="wr-chat-reply-toggle-42"'))
     assert.ok(html.includes('data-testid="wr-pr-badge-42"'))
     assert.ok(html.includes('PR #77'))
+    assert.ok(html.includes('data-testid="wr-chat-reply-toggle-42"'))
     assert.ok(html.includes('data-testid="wr-open-checks-42"'))
+    assert.ok(html.includes('Orca Checks'))
+    assert.ok(html.includes('data-testid="wr-chat-badge-43"'))
     assert.ok(html.includes('data-testid="wr-resume-55"'))
   })
 
-  test('OrchestrationConsole renders runs, tasks, workers, pending gates, and steer actions', async () => {
+  test('OrchestrationConsole renders flat runs, workers, top-positioned pending gates, and steer actions without C6 summary', async () => {
     const { OrchestrationConsole } = await loadV03Components()
     const html = renderToStaticMarkup(
       React.createElement(OrchestrationConsole, {
@@ -143,18 +160,19 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
         snapshot: {
           at: Date.now(),
           available: true,
-          activeRunCount: 1,
-          pendingGateCount: 1,
+          totalActiveWorkers: 1,
+          totalPendingGates: 1,
+          tarDetected: false,
           runs: [
             {
               runId: 'run-1',
               objective: 'v0.3 Wave',
-              status: 'running',
               coordinatorChatRef: 'chat_coord001',
+              coordinatorWorkspaceId: 'ws-coord-1',
               coordinatorTitle: 'Deck 编排: v0.3 Wave',
               tasks: [
-                { id: 't1', title: '#10 First', status: 'completed', deps: [] },
-                { id: 't2', title: '#11 Second', status: 'in_progress', deps: ['t1'] },
+                { id: 't1', title: '#10 First', status: 'completed' },
+                { id: 't2', title: '#11 Second', status: 'in_progress' },
               ],
               workers: [
                 {
@@ -162,6 +180,7 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
                   taskId: 't2',
                   taskTitle: '#11 Second',
                   ticketKey: '11',
+                  runId: 'run-1',
                   state: 'working',
                   liveness: 'live',
                   terminalState: 'active',
@@ -172,6 +191,7 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
               gates: [
                 {
                   id: 'g-1',
+                  taskId: 't2',
                   runId: 'run-1',
                   question: 'Approve schema migration',
                   options: ['Approve', 'Deny'],
@@ -182,7 +202,7 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
                 totalTasks: 2,
                 completedTasks: 1,
                 failedTasks: 0,
-                liveWorkers: 1,
+                activeWorkers: 1,
                 pendingGates: 1,
               },
             },
@@ -193,18 +213,19 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
         flashToast: () => {},
       }),
     )
-    assert.ok(html.includes('data-testid="orch-run-list"'))
-    assert.ok(html.includes('data-testid="orch-run-run-1"'))
+    assert.ok(!html.includes('ms-wr-summary'), 'C6 summary card removed')
+    assert.ok(html.includes('data-testid="workroute-list"'))
     assert.ok(html.includes('data-testid="orch-gate-g-1"'))
     assert.ok(html.includes('Approve schema migration'))
+    assert.ok(html.includes('data-testid="orch-run-run-1"'))
     assert.ok(html.includes('data-testid="orch-worker-d-1"'))
     assert.ok(html.includes('data-testid="orch-read-d-1"'))
     assert.ok(html.includes('data-testid="orch-stop-d-1"'))
     assert.ok(html.includes('1/2'))
-    assert.ok(html.includes('领队 Chat'))
+    assert.ok(html.indexOf('data-testid="orch-gate-g-1"') < html.indexOf('data-testid="orch-run-run-1"'), 'pending gate is promoted to Tier 1 above run strip')
   })
 
-  test('Fix-3 O4/O5: OrchestrationConsole surfaces pending coordinator placeholder at top and collapses settled historical runs by default', async () => {
+  test('Fix-3 O4/O5 + FS-19: OrchestrationConsole surfaces pending coordinator placeholder and merges settled historical runs into workroute-history-section', async () => {
     const { OrchestrationConsole, countActiveOrchestrationRuns } = await loadV03Components()
     const snapshot = {
       at: Date.now(),
@@ -303,19 +324,16 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
     assert.ok(collapsedHtml.includes('data-testid="orch-run-pending-coordinator:chat_abc123"'))
     assert.ok(collapsedHtml.includes('data-testid="orch-pending-pending-coordinator:chat_abc123"'))
     assert.ok(collapsedHtml.includes('领队启动中'))
-    assert.ok(collapsedHtml.includes('等待创建 Run'))
     assert.ok(collapsedHtml.includes('data-testid="orch-run-run-unreleased"'), 'unreleased worker run must stay top-level')
-    assert.ok(collapsedHtml.includes('data-testid="orch-history-toggle"'))
-    // 3-22l/3-22o: history toggle = Lucide chevron + label + neutral badge count (no parenthesised count)
-    assert.ok(collapsedHtml.includes('历史已完结 Run'))
+    assert.ok(collapsedHtml.includes('data-testid="workroute-history-section"'))
+    assert.ok(collapsedHtml.includes('data-testid="workroute-history-toggle"'))
+    assert.ok(collapsedHtml.includes('历史与陈旧'))
     assert.ok(/class="ms-tab-count">2</.test(collapsedHtml), 'history count is a neutral badge')
-    assert.ok(!collapsedHtml.includes('历史已完结 Run ('), 'history toggle drops the parenthesised count')
     assert.equal(collapsedHtml.includes('data-testid="orch-run-run-old-1"'), false, 'settled historical run must be collapsed by default')
     assert.equal(collapsedHtml.includes('data-testid="orch-worker-d-old-1"'), false, 'released historical workers must not flood narrow pane')
 
     // Active run count excludes settled/archived historical runs (only pending placeholder + unreleased run = 2)
     assert.equal(countActiveOrchestrationRuns(snapshot), 2)
-    // Snapshot with ONLY settled historical runs must report 0 active runs
     assert.equal(
       countActiveOrchestrationRuns({
         ...snapshot,
@@ -324,7 +342,7 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
       0,
     )
 
-    // Expanded history view reveals settled runs inside orch-history-list
+    // Expanded history view reveals settled runs inside workroute-history-list
     const expandedHtml = renderToStaticMarkup(
       React.createElement(OrchestrationConsole, {
         rpc: fakeRpc,
@@ -336,7 +354,7 @@ describe('v0.3 panel SSR: Chat-first WorkRoute, OrchestrationConsole, MapOrchest
         flashToast: () => {},
       }),
     )
-    assert.ok(expandedHtml.includes('data-testid="orch-history-list"'))
+    assert.ok(expandedHtml.includes('data-testid="workroute-history-list"'))
     assert.ok(expandedHtml.includes('data-testid="orch-run-run-old-1"'))
     assert.ok(expandedHtml.includes('data-testid="orch-run-run-old-2"'))
   })

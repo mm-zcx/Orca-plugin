@@ -1,125 +1,181 @@
-// UI-fit 2-28 (W-28 信得过 3)：验证宿主 warning/error 通知与自绘 success toast 在 500 ms 内合并成一条 warning，
-// 不同屏展示两条相反语气的提示。
+// FS-10 & W-28：验证单通道 ToastHub + pushNoticeToToast + ToastBar：
+//   1. 宿主 warning/error 通知与面板 success toast 在 500 ms 内自动合并成单条 warning（保留双方按钮）；
+//   2. `pushNoticeToToast` 映射 info(3.5s) / warning(5s) / error(persist: true) 与 switchTab/copy 动作；
+//   3. `ToastBar` 渲染 16px Lucide 语义图标与 data-tone/data-source/data-persist 属性。
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
 
 import {
   HOST_NOTICE_MERGE_WINDOW_MS,
-  createHostNoticeToastCoordinator,
+  TOAST_SUCCESS_MS,
+  TOAST_WARNING_MS,
   createToastHub,
-  type HostNoticeLike,
-  type HostNoticeSink,
+  pushNoticeToToast,
 } from '../src/panel/shell/toast-hub.ts';
 
-function createFakeNoticeHub(): HostNoticeSink<HostNoticeLike> {
-  let current: (HostNoticeLike & { id: number }) | null = null;
-  let seq = 0;
-  return {
-    push(notice) {
-      current = { ...notice, id: ++seq };
-    },
-    dismiss() {
-      current = null;
-    },
-    getSnapshot: () => current,
-  };
+const WORKSPACE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PANEL_ROOT = path.join(WORKSPACE_ROOT, 'src', 'panel');
+
+interface ToastBarBundle {
+  readonly ToastBar: (props: any) => unknown;
+  readonly createElement: (...args: any[]) => unknown;
+  readonly renderToStaticMarkup: (node: unknown) => string;
 }
 
-test('W-28: host warning arriving within 500 ms of a success toast replaces it with a single warning toast', () => {
-  let clock = 1_000;
-  const rawToast = createToastHub();
-  const noticeHub = createFakeNoticeHub();
-  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator({
-    toastHub: rawToast,
-    noticeHub,
-    now: () => clock,
-  });
+let cachedBundle: Promise<ToastBarBundle> | null = null;
+function loadToastBarBundle(t: TestContext): Promise<ToastBarBundle> {
+  cachedBundle ??= (async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mpd-toast-'));
+    const outfile = path.join(tmpDir, 'toast-bar.mjs');
+    t.after(() => fs.rm(tmpDir, { recursive: true, force: true }));
+    const requireOfPackage = createRequire(path.join(WORKSPACE_ROOT, 'package.json'));
+    const reactExternals = {
+      name: 'react-externals',
+      setup(pluginBuild: any): void {
+        pluginBuild.onResolve({ filter: /^(react|react-dom|scheduler)(\/.*)?$/ }, (args: any) => ({
+          path: requireOfPackage.resolve(args.path),
+          external: true,
+        }));
+      },
+    };
+    await build({
+      stdin: {
+        contents: `
+          export { ToastBar } from './shell/ToastBar.tsx';
+          export { createElement } from 'react';
+          export { renderToStaticMarkup } from 'react-dom/server';
+        `,
+        resolveDir: PANEL_ROOT,
+        loader: 'tsx',
+      },
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile,
+      jsx: 'automatic',
+      loader: { '.css': 'empty' },
+      define: { 'process.env.NODE_ENV': '"production"' },
+      logLevel: 'silent',
+      plugins: [reactExternals],
+    });
+    return (await import(pathToFileURL(outfile).href)) as ToastBarBundle;
+  })();
+  return cachedBundle;
+}
 
-  toastHub.push({ tone: 'success', message: '已发送到终端并切焦' });
-  assert.equal(toastHub.getCurrent()?.tone, 'success');
+test('W-28 (FS-10): host warning arriving within 500 ms of a panel success toast merges into one warning toast', () => {
+  let clock = 1_000;
+  const hub = createToastHub({ now: () => clock });
+
+  hub.push({ tone: 'success', source: 'panel', message: '已发送到终端并切焦' });
+  assert.equal(hub.getCurrent()?.tone, 'success');
+  assert.equal(hub.getCurrent()?.source, 'panel');
 
   clock += HOST_NOTICE_MERGE_WINDOW_MS;
-  pushHostNotice({ level: 'warning', message: '提示词可能未送达，请查看终端' });
+  pushNoticeToToast(hub, { level: 'warning', message: '提示词可能未送达，请查看终端' });
 
-  assert.equal(noticeHub.getSnapshot(), null);
-  const current = toastHub.getCurrent();
+  const current = hub.getCurrent();
   assert.equal(current?.tone, 'warning');
   assert.equal(current?.message, '已发送到终端并切焦 · 提示词可能未送达，请查看终端');
+  assert.equal(current?.durationMs, TOAST_WARNING_MS);
 });
 
-test('W-28: success toast pushed within 500 ms after a host error dismisses the host notice and emits one warning toast', () => {
+test('W-28 (FS-10): panel success pushed within 500 ms after a host error merges into one warning toast and preserves actions', () => {
   let clock = 2_000;
-  const rawToast = createToastHub();
-  const noticeHub = createFakeNoticeHub();
-  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator({
-    toastHub: rawToast,
-    noticeHub,
-    now: () => clock,
-  });
+  let copied = '';
+  let panelClicked = false;
+  const hub = createToastHub({ now: () => clock });
 
-  pushHostNotice({ level: 'error', message: '终端输入未确认' });
-  assert.equal(noticeHub.getSnapshot()?.level, 'error');
+  pushNoticeToToast(
+    hub,
+    { level: 'error', message: '终端输入未确认', action: { kind: 'copy', what: 'path', text: '/tmp/demo' } },
+    { isZh: true, copyText: async (text) => { copied = text; return true; } },
+  );
+  assert.equal(hub.getCurrent()?.tone, 'danger');
+  assert.equal(hub.getCurrent()?.persist, true);
 
   clock += 200;
-  toastHub.push({ tone: 'success', message: '已在新终端启动 agent' });
+  hub.push({
+    tone: 'success',
+    source: 'panel',
+    message: '已在新终端启动 agent',
+    actions: [{ id: 'panel-focus', label: '查看', onClick: () => { panelClicked = true; } }],
+  });
 
-  assert.equal(noticeHub.getSnapshot(), null);
-  const current = toastHub.getCurrent();
+  const current = hub.getCurrent();
   assert.equal(current?.tone, 'warning');
+  assert.equal(current?.persist, true);
   assert.equal(current?.message, '已在新终端启动 agent · 终端输入未确认');
-});
-
-test('W-28: outside the 500 ms window or for host info notices, both hubs act independently', () => {
-  let clock = 5_000;
-  const rawToast = createToastHub();
-  const noticeHub = createFakeNoticeHub();
-  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator({
-    toastHub: rawToast,
-    noticeHub,
-    now: () => clock,
-  });
-
-  toastHub.push({ tone: 'success', message: '保存成功' });
-  clock += HOST_NOTICE_MERGE_WINDOW_MS + 1;
-  pushHostNotice({ level: 'warning', message: '远端速率受限' });
-
-  assert.equal(toastHub.getCurrent()?.tone, 'success');
-  assert.equal(noticeHub.getSnapshot()?.level, 'warning');
-
-  noticeHub.dismiss();
-  toastHub.clear();
-
-  toastHub.push({ tone: 'success', message: '已刷新' });
-  clock += 50;
-  pushHostNotice({ level: 'info', message: '后台同步完成' });
-  assert.equal(toastHub.getCurrent()?.tone, 'success');
-  assert.equal(noticeHub.getSnapshot()?.level, 'info');
-});
-
-test('W-28: merging preserves host notice recovery actions and ignores negative clock deltas', () => {
-  let clock = 8_000;
-  let copied = '';
-  const rawToast = createToastHub();
-  const noticeHub = createFakeNoticeHub();
-  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator({
-    toastHub: rawToast,
-    noticeHub,
-    now: () => clock,
-    toToastAction: () => ({
-      id: 'host-copy:path',
-      label: '复制路径',
-      onClick: () => { copied = '/tmp/demo'; },
-    }),
-  });
-
-  toastHub.push({ tone: 'success', message: '已打开文件' });
-  clock += 100;
-  pushHostNotice({ level: 'error', message: '宿主拒绝打开路径' });
-
-  const current = toastHub.getCurrent();
-  assert.equal(current?.tone, 'warning');
-  assert.equal(current?.actions.length, 1);
-  assert.equal(current?.actions[0]?.id, 'host-copy:path');
-  current?.actions[0]?.onClick();
+  assert.equal(current?.actions.length, 2);
+  current?.actions.find((a) => a.id === 'panel-focus')?.onClick();
+  current?.actions.find((a) => a.id === 'host-copy:path')?.onClick();
+  assert.equal(panelClicked, true);
   assert.equal(copied, '/tmp/demo');
+});
+
+test('W-28 (FS-10): outside 500 ms window or for host info notices, no opposite-tone merge occurs', () => {
+  let clock = 5_000;
+  const hub = createToastHub({ now: () => clock });
+
+  hub.push({ tone: 'success', source: 'panel', message: '保存成功' });
+  clock += HOST_NOTICE_MERGE_WINDOW_MS + 1;
+  pushNoticeToToast(hub, { level: 'warning', message: '远端速率受限' });
+
+  assert.equal(hub.getCurrent()?.tone, 'warning');
+  assert.equal(hub.getCurrent()?.message, '远端速率受限', 'outside 500 ms window replaces rather than concatenating');
+
+  hub.clear();
+  hub.push({ tone: 'success', source: 'panel', message: '已刷新' });
+  clock += 50;
+  pushNoticeToToast(hub, { level: 'info', message: '后台同步完成' });
+  assert.equal(hub.getCurrent()?.tone, 'info');
+  assert.equal(hub.getCurrent()?.durationMs, TOAST_SUCCESS_MS);
+  assert.equal(hub.getCurrent()?.message, '后台同步完成');
+});
+
+test('FS-10: pushNoticeToToast routes switchTab actions and sets level durations (info 3.5s, warning 5s, error persist)', () => {
+  const hub = createToastHub();
+  const switched: string[] = [];
+
+  pushNoticeToToast(
+    hub,
+    { level: 'info', message: '快照已更新', action: { kind: 'switchTab', tab: 'checks' } },
+    { isZh: true, onSwitchTab: (tab) => switched.push(tab) },
+  );
+  const infoToast = hub.getCurrent();
+  assert.equal(infoToast?.tone, 'info');
+  assert.equal(infoToast?.persist, false);
+  assert.equal(infoToast?.durationMs, TOAST_SUCCESS_MS);
+  assert.equal(infoToast?.actions[0]?.testId, 'orca-notice-action');
+  infoToast?.actions[0]?.onClick();
+  assert.deepEqual(switched, ['checks']);
+
+  pushNoticeToToast(hub, { level: 'warning', message: '即将限流' });
+  assert.equal(hub.getCurrent()?.tone, 'warning');
+  assert.equal(hub.getCurrent()?.persist, false);
+  assert.equal(hub.getCurrent()?.durationMs, TOAST_WARNING_MS);
+
+  pushNoticeToToast(hub, { level: 'error', message: '连接失败' });
+  assert.equal(hub.getCurrent()?.tone, 'danger');
+  assert.equal(hub.getCurrent()?.persist, true);
+});
+
+test('FS-10: ToastBar SSR renders semantic Lucide icon and single-channel testids', async (t) => {
+  const b = await loadToastBarBundle(t);
+  const hub = createToastHub();
+  pushNoticeToToast(hub, { level: 'warning', message: '发现未同步技能' });
+  const html = b.renderToStaticMarkup(b.createElement(b.ToastBar, { hub, locale: 'zh' }));
+  assert.ok(html.includes('data-testid="shell-toast-layer"'));
+  assert.ok(html.includes('data-testid="shell-toast"'));
+  assert.ok(html.includes('data-tone="warning"'));
+  assert.ok(html.includes('data-source="host"'));
+  assert.ok(html.includes('class="ms-toast-icon is-warning"'));
+  assert.ok(html.includes('<svg'), 'renders 16px Lucide semantic icon');
+  assert.ok(!html.includes('orca-notice-toast'), 'legacy dual-channel NoticeToast markup is gone');
 });

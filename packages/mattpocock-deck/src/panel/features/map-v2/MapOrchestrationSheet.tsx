@@ -1,5 +1,5 @@
 /**
- * src/panel/features/map-v2/MapOrchestrationSheet.tsx —— v0.3 Map V2 一键 DAG 编排发起卡
+ * src/panel/features/map-v2/MapOrchestrationSheet.tsx —— Map DAG 编排 DetailShell 子视图（FS-14：逐票 Agent 矩阵默认折叠 + 吸底提交栏，不做 O6）
  *
  * 从当前探索地图 / 规格容器提取未完成工单与依赖关系，调用 `deck.agents.catalog` 列出本机可用 Agent/模型，
  * 确认后调 `deck.orchestration.launch` 落盘编排简报并拉起 Coordinator Chat。
@@ -13,6 +13,8 @@ import type {
 } from '../../../../../../plugins/mattpocock-deck/src/orca-types.js'
 import type { OrcaRpcClient } from '../../rpc/OrcaRpcClient.js'
 import { AgentSelector, formatAgentOptionLabel } from '../../shared/AgentSelector.js'
+import { DetailShell } from '../../shared/DetailShell.js'
+import { Icon } from '../../shared/icons.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 
 export interface MapOrchestrationSheetProps {
@@ -48,6 +50,7 @@ export function MapOrchestrationSheet({
     }
     return initial
   })
+  const [ticketsExpanded, setTicketsExpanded] = React.useState(false)
   const [catalog, setCatalog] = React.useState<AgentCatalogData | null>(null)
   const [agent, setAgent] = React.useState('claude')
   const [model, setModel] = React.useState('')
@@ -84,11 +87,35 @@ export function MapOrchestrationSheet({
     [catalog, model],
   )
 
+  const customAgentCount = React.useMemo(() => {
+    let n = 0
+    for (const tk of tickets) {
+      if (selectedKeys.has(tk.ticketKey) && ticketAgents[tk.ticketKey]?.trim()) {
+        n += 1
+      }
+    }
+    return n
+  }, [selectedKeys, ticketAgents, tickets])
+
   const toggleTicket = (key: string) => {
     setSelectedKeys((prev) => {
       const next = new Set(prev)
       if (next.has(key)) next.delete(key)
       else next.add(key)
+      return next
+    })
+  }
+
+  const handleSelectAll = () => {
+    setSelectedKeys(new Set(tickets.map((tk) => tk.ticketKey)))
+  }
+
+  const handleInvertSelection = () => {
+    setSelectedKeys((prev) => {
+      const next = new Set<string>()
+      for (const tk of tickets) {
+        if (!prev.has(tk.ticketKey)) next.add(tk.ticketKey)
+      }
       return next
     })
   }
@@ -131,15 +158,48 @@ export function MapOrchestrationSheet({
     }
   }
 
+  const summaryHeading = isZh
+    ? `纳入工单：已选 ${selectedKeys.size}/${tickets.length} 张 · ${customAgentCount > 0 ? `${customAgentCount} 票指定 Agent` : '全部跟随主控'}`
+    : `Tickets: ${selectedKeys.size}/${tickets.length} selected · ${customAgentCount > 0 ? `${customAgentCount} custom Agent` : 'all follow Coordinator'}`
+
   return (
-    <section className="ms-pixel-card ms-orch-sheet" data-testid="map-orchestration-sheet">
-      <div className="ms-wr-top">
-        <h3 className="ms-pixel-card-title">{t('Orca 原生 DAG 编排', 'Orca Native DAG Orchestration')}</h3>
-        <button type="button" className="ms-btn is-ghost ms-wr-btn" onClick={onClose} disabled={launching}>
-          {t('收起', 'Close')}
-        </button>
-      </div>
-      <p className="ms-muted-text">
+    <DetailShell
+      as="section"
+      className="ms-orch-sheet"
+      testId="map-orchestration-sheet"
+      ariaLabel={t('Orca 原生 DAG 编排', 'Orca Native DAG Orchestration')}
+      backTestId="map-orch-back-btn"
+      backLabel={`← ${t('返回', 'Back')}`}
+      onBack={onClose}
+      headerLeading={
+        <h3 className="ms-orch-sheet-title">{t('编排此图', 'Orchestrate Map')}</h3>
+      }
+      footer={
+        <div className="ms-orch-footer-actions">
+          <button
+            type="button"
+            className="ms-btn ms-orch-cancel-btn"
+            data-testid="map-orch-cancel-btn"
+            disabled={launching}
+            onClick={onClose}
+          >
+            {t('取消', 'Cancel')}
+          </button>
+          <button
+            type="button"
+            className="ms-btn is-primary ms-orch-launch-btn"
+            data-testid="map-orch-launch-btn"
+            disabled={launching || selectedKeys.size === 0}
+            onClick={() => void handleLaunch()}
+          >
+            {launching
+              ? t('正在拉起领队 Chat…', 'Launching Coordinator…')
+              : t(`启动编排（${selectedKeys.size} 张）`, `Launch Orchestration (${selectedKeys.size})`)}
+          </button>
+        </div>
+      }
+    >
+      <p className="ms-muted-text ms-orch-intro">
         {t(
           '将选中的工单与依赖关系整理为编排简报，以 Chat 形态拉起领队（Coordinator）按波次并发派发受监管 Worker。',
           'Writes a structured DAG brief and launches a Coordinator Chat to dispatch supervised workers by wave.',
@@ -155,57 +215,6 @@ export function MapOrchestrationSheet({
           onChange={(e) => setObjective(e.target.value)}
           disabled={launching}
         />
-      </div>
-
-      <div className="orca-field">
-        <span className="orca-field-label" data-testid="map-orch-tickets-heading">
-          {t(`按票指定 Worker Agent (${selectedKeys.size}/${tickets.length})`, `Per-ticket Worker Agent (${selectedKeys.size}/${tickets.length})`)}
-        </span>
-        <div className="ms-orch-ticket-picks">
-          {tickets.map((tk) => {
-            const checked = selectedKeys.has(tk.ticketKey)
-            const pickedAgent = ticketAgents[tk.ticketKey] ?? ''
-            return (
-              <div key={tk.ticketKey} className="ms-orch-ticket-row" data-testid={`map-orch-ticket-row-${tk.ticketKey}`}>
-                <label className="orca-check ms-orch-ticket-check">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={launching}
-                    onChange={() => toggleTicket(tk.ticketKey)}
-                  />
-                  <span className="ms-orch-ticket-title">
-                    #{tk.ticketKey} {tk.title}
-                    {tk.deps && tk.deps.length > 0 ? ` ← ${tk.deps.map((d) => `#${d}`).join(', ')}` : ''}
-                  </span>
-                </label>
-                <select
-                  className="orca-input ms-orch-ticket-agent"
-                  data-testid={`map-orch-ticket-agent-${tk.ticketKey}`}
-                  aria-label={t(`工单 #${tk.ticketKey} 的 Worker Agent`, `Worker Agent for ticket #${tk.ticketKey}`)}
-                  value={pickedAgent}
-                  disabled={launching || !checked}
-                  onChange={(e) => {
-                    const nextVal = e.target.value
-                    setTicketAgents((prev) => ({ ...prev, [tk.ticketKey]: nextVal }))
-                  }}
-                >
-                  <option value="">{t('跟随领队', 'Follow Coordinator')}</option>
-                  {pickedAgent && !(catalog?.agents ?? []).some((a) => a.id === pickedAgent) && (
-                    <option value={pickedAgent}>
-                      {isZh ? `${pickedAgent}（未检测到）` : `${pickedAgent} (not detected)`}
-                    </option>
-                  )}
-                  {(catalog?.agents ?? []).map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {formatAgentOptionLabel(a)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )
-          })}
-        </div>
       </div>
 
       <div className="ms-orch-grid">
@@ -279,22 +288,97 @@ export function MapOrchestrationSheet({
         </div>
       )}
 
-      {error && <p className="orca-inline-error" role="alert" data-testid="map-orch-error">{error}</p>}
-
-      <div className="ms-wr-actions">
-        <button
-          type="button"
-          className="ms-btn is-primary"
-          data-testid="map-orch-launch-btn"
-          disabled={launching || selectedKeys.size === 0}
-          onClick={() => void handleLaunch()}
+      {/* FS-14：逐票 Agent 矩阵默认折叠，展开提供全选/反选与逐票 Agent 指定 */}
+      <details
+        className="ms-orch-tickets-details"
+        data-testid="map-orch-tickets-details"
+        open={ticketsExpanded}
+        onToggle={(e) => setTicketsExpanded(Boolean((e.currentTarget as HTMLDetailsElement).open))}
+      >
+        <summary
+          className="ms-orch-tickets-summary"
+          data-testid="map-orch-tickets-toggle"
         >
-          {launching ? t('正在拉起领队 Chat…', 'Launching Coordinator…') : t('启动编排领队 Chat', 'Launch Coordinator Chat')}
-        </button>
-        <button type="button" className="ms-btn is-ghost" disabled={launching} onClick={onClose}>
-          {t('取消', 'Cancel')}
-        </button>
-      </div>
-    </section>
+          <span className="ms-orch-tickets-summary-text" data-testid="map-orch-tickets-heading">
+            {summaryHeading}
+          </span>
+          <span className="ms-orch-tickets-summary-cue">
+            <span>{ticketsExpanded ? t('收起', 'Done') : t('调整', 'Adjust')}</span>
+            <Icon name={ticketsExpanded ? 'chevron-up' : 'chevron-down'} size={14} />
+          </span>
+        </summary>
+
+        <div className="ms-orch-tickets-panel">
+          <div className="ms-orch-tickets-toolbar">
+            <button
+              type="button"
+              className="ms-btn is-ghost is-sm"
+              data-testid="map-orch-select-all"
+              disabled={launching}
+              onClick={handleSelectAll}
+            >
+              {t('全选', 'Select all')}
+            </button>
+            <button
+              type="button"
+              className="ms-btn is-ghost is-sm"
+              data-testid="map-orch-invert"
+              disabled={launching}
+              onClick={handleInvertSelection}
+            >
+              {t('反选', 'Invert')}
+            </button>
+          </div>
+
+          <div className="ms-orch-ticket-picks">
+            {tickets.map((tk) => {
+              const checked = selectedKeys.has(tk.ticketKey)
+              const pickedAgent = ticketAgents[tk.ticketKey] ?? ''
+              return (
+                <div key={tk.ticketKey} className="ms-orch-ticket-row" data-testid={`map-orch-ticket-row-${tk.ticketKey}`}>
+                  <label className="orca-check ms-orch-ticket-check">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={launching}
+                      onChange={() => toggleTicket(tk.ticketKey)}
+                    />
+                    <span className="ms-orch-ticket-title">
+                      #{tk.ticketKey} {tk.title}
+                      {tk.deps && tk.deps.length > 0 ? ` ← ${tk.deps.map((d) => `#${d}`).join(', ')}` : ''}
+                    </span>
+                  </label>
+                  <select
+                    className="orca-input ms-orch-ticket-agent"
+                    data-testid={`map-orch-ticket-agent-${tk.ticketKey}`}
+                    aria-label={t(`工单 #${tk.ticketKey} 的 Worker Agent`, `Worker Agent for ticket #${tk.ticketKey}`)}
+                    value={pickedAgent}
+                    disabled={launching || !checked}
+                    onChange={(e) => {
+                      const nextVal = e.target.value
+                      setTicketAgents((prev) => ({ ...prev, [tk.ticketKey]: nextVal }))
+                    }}
+                  >
+                    <option value="">{t('跟随领队', 'Follow Coordinator')}</option>
+                    {pickedAgent && !(catalog?.agents ?? []).some((a) => a.id === pickedAgent) && (
+                      <option value={pickedAgent}>
+                        {isZh ? `${pickedAgent}（未检测到）` : `${pickedAgent} (not detected)`}
+                      </option>
+                    )}
+                    {(catalog?.agents ?? []).map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {formatAgentOptionLabel(a)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </details>
+
+      {error && <p className="orca-inline-error" role="alert" data-testid="map-orch-error">{error}</p>}
+    </DetailShell>
   )
 }

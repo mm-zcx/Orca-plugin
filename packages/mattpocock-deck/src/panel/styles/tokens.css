@@ -238,7 +238,6 @@
   }
 }
 
-#root .ms-pixel-font,
 #root .ms-pixel-num {
   font-family: var(--ms-font-sans);
   font-variant-numeric: tabular-nums;

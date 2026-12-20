@@ -675,11 +675,19 @@ export interface LogsStatusData {
 export interface LogsExportRequest {
   cwd?: string
   days?: number
+  /** 请求随响应一并返回脱敏后的 UTF-8 日志文本（供面板 `orca.files.saveAs` 一步保存，上限 8 MiB）。 */
+  includeContent?: boolean
 }
 
 export interface LogsExportData {
   exportPath: string
   sizeBytes: number
+  /** 当 `includeContent: true` 且字节数 ≤ 8 MiB 时返回的脱敏 UTF-8 文本（严守零原始 `sessionId`）。 */
+  content?: string
+  /** 供原生保存框使用的安全建议文件名（仅 `[a-zA-Z0-9._-]+`，不含路径分隔符）。 */
+  suggestedName?: string
+  /** 当 `includeContent: true` 但导出体超过 8 MiB 上限时置为 `true`（省略 `content`，面板回落本地路径）。 */
+  contentOmitted?: boolean
 }
 
 export interface LogsOpenDirData {

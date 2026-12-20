@@ -11,7 +11,7 @@
 #   · 想改界面上的字：改这里 → 跑 node scripts/gen-config.mjs → 重新构建。
 
 zh:
-  sd.listTitle: ■ 技能
+  sd.listTitle: 技能
   sd.detailBtn: 详情
   sd.injectChat: 注入对话
   sd.imp.core: 核心
@@ -37,7 +37,7 @@ zh:
   sd.close: 关闭 ✕
   sd.top: 顶部 ↑
   sd.copied: 已复制
-  sd.toc: ■ 本篇目录
+  sd.toc: 本篇目录
   sd.idle: 点上面任意一行的“详情”开始。
   sd.none: 还没打开任何详情。
   sd.fetch: 正在取文件…
@@ -61,7 +61,7 @@ zh:
   sd.state.conflict: 本地已修改
   sd.state.symlinkBlocked: 符号链接
 en:
-  sd.listTitle: ■ Skills
+  sd.listTitle: Skills
   sd.detailBtn: Details
   sd.injectChat: Insert into chat
   sd.imp.core: Core
@@ -87,7 +87,7 @@ en:
   sd.close: Close ✕
   sd.top: Top ↑
   sd.copied: Copied
-  sd.toc: ■ Contents
+  sd.toc: Contents
   sd.idle: Open any Details above to begin.
   sd.none: No detail open yet.
   sd.fetch: Fetching file…

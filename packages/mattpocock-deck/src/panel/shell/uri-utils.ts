@@ -44,6 +44,17 @@ export function toFileUri(localPath: string): string {
   return 'file://' + encodeURI(norm.startsWith('/') ? norm : '/' + norm)
 }
 
+/**
+ * 仅当 `raw` 为有效的 `http://` 或 `https://` 远端工单 URL 时返回修剪后的字符串；
+ * 本地 Markdown 文件路径、空串或非 HTTP(S) 协议一律返回 `undefined`（FS-11 / G2）。
+ */
+export function remoteIssueUrlOf(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return undefined
+  return trimmed
+}
+
 /** 按工作区键去重并保留首次出现的规范原始路径。 */
 export function decodeWorkspaceUriList(uris: readonly string[]): string[] {
   const out: string[] = []

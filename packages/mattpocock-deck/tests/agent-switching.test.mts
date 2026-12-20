@@ -213,10 +213,10 @@ describe('Agent-Skills-2 panel SSR: AgentSelector, PrefsSection, SplitDispatchBu
     assert.equal(html.includes('▸'), false, 'must not emit forbidden ▸ text glyph')
   })
 
-  test('AG-05 DeliveryModal & MapOrchestrationSheet: render AgentSelector and concise per-ticket Worker Agent controls', async () => {
+  test('AG-05 / FS-13 / FS-14 DeliveryModal & MapOrchestrationSheet: render AgentSelector, Surface in worktree, collapsed per-ticket matrix & sticky footer', async () => {
     const { DeliveryModal, MapOrchestrationSheet } = await loadBundle()
 
-    const modalT1 = renderToStaticMarkup(
+    const modalLaunch = renderToStaticMarkup(
       React.createElement(DeliveryModal, {
         rpc: fakeRpc,
         request: { text: 'Implement #60', cwd: '/tmp/repo', preferredMode: 'new-session' },
@@ -224,9 +224,23 @@ describe('Agent-Skills-2 panel SSR: AgentSelector, PrefsSection, SplitDispatchBu
         onDone: () => {},
       }),
     )
-    assert.ok(modalT1.includes('data-testid="orca-delivery-agent"'))
-    assert.ok(modalT1.includes('data-agent-selector-mode='))
-    assert.equal(modalT1.includes('datalist'), false, 'legacy datalist must be removed in favor of AgentSelector')
+    assert.ok(modalLaunch.includes('data-testid="orca-delivery-agent"'))
+    assert.ok(modalLaunch.includes('data-testid="orca-delivery-surface"'))
+    assert.ok(modalLaunch.includes('data-agent-selector-mode='))
+    assert.equal(modalLaunch.includes('datalist'), false, 'legacy datalist must be removed in favor of AgentSelector')
+    assert.equal(/\bT[1-4][a-c]?\b/.test(modalLaunch), false, 'FS-13: zero internal transport codes in DeliveryModal')
+
+    const modalWorktree = renderToStaticMarkup(
+      React.createElement(DeliveryModal, {
+        rpc: fakeRpc,
+        request: { text: 'Implement #60', cwd: '/tmp/repo', initialWorktreeMode: true },
+        locale: 'zh',
+        onDone: () => {},
+      }),
+    )
+    assert.ok(modalWorktree.includes('data-testid="orca-delivery-surface"'), 'FS-13: ticket-worktree mode renders Surface selector')
+    assert.ok(modalWorktree.includes('data-testid="orca-delivery-base-branch"'))
+    assert.equal(/\bT[1-4][a-c]?\b/.test(modalWorktree), false)
 
     const sheetHtml = renderToStaticMarkup(
       React.createElement(MapOrchestrationSheet, {
@@ -242,11 +256,16 @@ describe('Agent-Skills-2 panel SSR: AgentSelector, PrefsSection, SplitDispatchBu
         onLaunched: () => {},
       }),
     )
+    assert.ok(sheetHtml.includes('ms-detail-shell'), 'FS-14: MapOrchestrationSheet uses DetailShell')
+    assert.ok(sheetHtml.includes('ms-detail-footer'), 'FS-14: MapOrchestrationSheet has sticky submit footer')
+    assert.ok(sheetHtml.includes('data-testid="map-orch-tickets-toggle"'))
     assert.ok(sheetHtml.includes('data-testid="map-orch-tickets-heading"'))
-    assert.ok(sheetHtml.includes('按票指定 Worker Agent (2/2)'))
+    assert.ok(sheetHtml.includes('纳入工单：已选 2/2 张 · 全部跟随主控'))
+    assert.ok(!/<details[^>]*data-testid="map-orch-tickets-details"[^>]*\sopen\b/.test(sheetHtml), 'FS-14: per-ticket matrix collapsed by default')
     assert.ok(sheetHtml.includes('data-testid="map-orch-ticket-agent-60"'))
     assert.ok(sheetHtml.includes('data-testid="map-orch-ticket-agent-61"'))
     assert.ok(sheetHtml.includes('跟随领队'))
     assert.ok(sheetHtml.includes('data-testid="map-orch-agent"'))
+    assert.ok(sheetHtml.includes('启动编排（2 张）'))
   })
 })

@@ -1,13 +1,4 @@
-/**
- * src/panel/styles/pixel-cards.css —— 通用卡片、语义徽章与标签原语层
- *
- * 原生克制现代风（票 #2）：淘汰 2px 粗边与硬像素投影，统一使用 1px 发丝边、
- * --ms-radius-md 圆角、--ms-shadow-none/--ms-shadow-xs 阴影与双模四元语义令牌。
- * UI-fit 切片 2（#49 W-14/W-15）：卡片套宿主 Card（圆角 14、半透明边、shadow-sm），
- * 徽章与标签改中性 Badge / chip，类型色只留在 6 px 圆点（.ms-badge-dot，DOM 由页面加）。
- */
-
-/* 2-15a / 2-15c：宿主 Card——圆角 14、1px 半透明边、shadow-sm、padding 6px 8px；hover 只提亮边框 */
+/* src/panel/styles/pixel-cards.css */
 .ms-pixel-card {
   border: 1px solid color-mix(in srgb, var(--orca-border) 50%, transparent);
   border-radius: var(--ms-radius-xl);
@@ -20,125 +11,68 @@
   box-shadow: var(--ms-shadow-sm);
   transition: border-color var(--ms-motion), box-shadow var(--ms-motion);
 }
-
-.ms-pixel-card:hover {
-  border-color: var(--orca-border);
-  box-shadow: var(--ms-shadow-sm);
-}
-
-.ms-pixel-card-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ms-space-8);
-  flex-wrap: wrap;
-}
-
-.ms-pixel-card-title {
-  margin: var(--ms-space-2) 0;
-  font-size: var(--ms-text-base);
-  font-weight: 600;
-  line-height: 1.4;
-  word-break: break-word;
-}
-
-/* 2-14c：中性 Badge——胶囊、高 22、12/500、透明边、--orca-secondary 底；类型色只在 6 px 点（.ms-badge-dot） */
-.ms-pixel-badge {
+.ms-pixel-card:hover { border-color: var(--orca-border); }
+.ms-pixel-card-hd { display: flex; align-items: center; justify-content: space-between; gap: var(--ms-space-8); flex-wrap: wrap; }
+.ms-pixel-card-title { margin: var(--ms-space-2) 0; font-size: var(--ms-text-base); font-weight: 600; line-height: 1.4; word-break: break-word; }
+.ms-pixel-badge,
+.ms-pixel-chip,
+.ms-runtime-pill,
+.ms-detail-pr-badge {
   display: inline-flex;
   align-items: center;
-  gap: var(--ms-space-6);
   height: 22px;
-  padding: 0 var(--ms-space-8);
   border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--orca-secondary);
+  color: var(--orca-foreground);
+  font-family: var(--ms-font-sans);
   font-size: var(--ms-text-xs);
   font-weight: 500;
   line-height: 1.3;
-  border: 1px solid transparent;
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
   white-space: nowrap;
 }
-
-.ms-badge-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--orca-muted-foreground);
-  flex-shrink: 0;
-}
-
+.ms-pixel-badge,
+.ms-pixel-chip { gap: var(--ms-space-6); padding: 0 var(--ms-space-8); }
+.ms-pixel-chip { padding: 2px var(--ms-space-8); }
+.ms-pixel-chip.is-active { border-color: var(--orca-border); background: var(--orca-background); }
+.ms-runtime-pill,
+.ms-detail-pr-badge { gap: var(--ms-space-4); padding: 0 var(--ms-space-8); border-color: var(--orca-border); }
+.ms-runtime-pill,
+button.ms-detail-pr-badge { cursor: pointer; }
+.ms-runtime-pill:hover,
+.ms-runtime-pill:focus-visible,
+button.ms-detail-pr-badge:hover { background: var(--orca-accent); border-color: var(--orca-ring); }
+.ms-detail-pr-badge { height: 24px; }
+.ms-detail-checks-btn { height: var(--ms-control-h-sm); min-height: var(--ms-control-h-sm); padding: 0 var(--ms-space-8); font-size: var(--ms-text-xs); }
+.ms-badge-dot { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--orca-muted-foreground); flex-shrink: 0; }
 .ms-pixel-badge.is-spec .ms-badge-dot,
-.ms-pixel-badge[data-container-kind="spec"] .ms-badge-dot {
-  background: var(--ms-link-fg);
-}
-
+.ms-pixel-badge[data-container-kind="spec"] .ms-badge-dot,
+.ms-badge-dot.is-spec,
+.ms-badge-dot.is-doing,
+.ms-badge-dot.is-runtime-working,
+.ms-dot.is-runtime-working { background: var(--ms-link-fg); }
 .ms-pixel-badge.is-map .ms-badge-dot,
-.ms-pixel-badge[data-container-kind="map"] .ms-badge-dot {
-  background: #8b5cf6;
-}
-
-.ms-pixel-badge.is-ready .ms-badge-dot {
-  background: var(--ms-success);
-}
-
-.ms-pixel-badge.is-bug .ms-badge-dot {
-  background: var(--orca-destructive);
-}
-
-.ms-pixel-badge.is-triage .ms-badge-dot {
-  background: var(--ms-warning-accent);
-}
-
-.ms-pixel-badge.is-blocked .ms-badge-dot {
-  background: var(--orca-muted-foreground);
-}
-
-/* 类型/状态变体（原在 board.css，列表、地图、检查、技能、配置五页的 DOM 都用这几个类）：回退色与类一起归本文件 */
+.ms-pixel-badge[data-container-kind="map"] .ms-badge-dot,
 .ms-badge-dot.is-map { background: #8b5cf6; }
-.ms-badge-dot.is-spec { background: var(--ms-link-fg); }
+.ms-pixel-badge.is-ready .ms-badge-dot,
 .ms-badge-dot.is-ready { background: var(--ms-success); }
-.ms-badge-dot.is-doing { background: var(--ms-link-fg); }
+.ms-pixel-badge.is-bug .ms-badge-dot,
+.ms-badge-dot.is-bug,
+.ms-badge-dot.is-runtime-gate,
+.ms-dot.is-runtime-gate,
+.ms-badge-dot.is-runtime-blocked,
+.ms-dot.is-runtime-blocked { background: var(--orca-destructive); }
+.ms-pixel-badge.is-triage .ms-badge-dot,
+.ms-badge-dot.is-pending,
+.ms-badge-dot.is-runtime-waiting,
+.ms-dot.is-runtime-waiting { background: var(--ms-warning-accent); }
 .ms-badge-dot.is-blocked { background: var(--ms-blocked-accent); }
-.ms-badge-dot.is-closed { background: var(--orca-muted-foreground); }
-.ms-badge-dot.is-bug { background: var(--orca-destructive); }
-.ms-badge-dot.is-pending { background: var(--ms-warning-accent); }
 .ms-badge-dot.is-info { background: var(--ms-info); }
-
-/* 2-14b：标签 chip——胶囊、2px 8px、无衬线 12/500、透明边、--orca-secondary 底；选中 = 宿主底 + 1px 边 */
-.ms-pixel-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ms-space-6);
-  height: 22px;
-  padding: 2px var(--ms-space-8);
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-size: var(--ms-text-xs);
-  font-weight: 500;
-  font-family: var(--font-sans);
-  white-space: nowrap;
-}
-
-.ms-pixel-chip.is-active {
-  border-color: var(--orca-border);
-  background: var(--orca-background);
-  color: var(--orca-foreground);
-}
-
-.ms-pixel-num {
-  font-size: var(--ms-text-xs);
-  color: var(--ms-muted-fg);
-}
-
-/* 任务板直跳「卡片墙」按钮：中性描边，与次按钮（.ms-btn.is-outline）同形；
-   类型色只留在票卡的 6 px 圆点上，类名保留作语义钩子 */
+.ms-badge-dot.is-pulse { animation: ms-pulse 1.5s ease-in-out infinite; }
+.ms-pixel-num { font-size: var(--ms-text-xs); color: var(--ms-muted-fg); }
 .ms-btn.is-map-v2,
-.ms-btn.is-spec-v2 {
-  border-color: var(--orca-border);
-  background: var(--orca-background);
-  color: var(--orca-foreground);
-  box-shadow: var(--ms-shadow-xs);
-}
+.ms-btn.is-spec-v2 { border-color: var(--orca-border); background: var(--orca-background); color: var(--orca-foreground); box-shadow: var(--ms-shadow-xs); }
+.ms-dropdown-menu { max-height: min(360px, calc(100vh - 12px)); overflow-y: auto; overscroll-behavior: contain; }
+.ms-detail-footer .ms-btn.ms-split-primary,
+.ms-detail-footer .ms-btn.ms-split-caret { height: var(--ms-control-h); min-height: var(--ms-control-h); }
+.ms-detail-footer .ms-btn.ms-split-caret { width: var(--ms-control-h); min-width: var(--ms-control-h); }

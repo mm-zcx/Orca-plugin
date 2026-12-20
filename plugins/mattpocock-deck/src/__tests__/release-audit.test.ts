@@ -396,6 +396,79 @@ describe('Release Audit (L1): static forbidden scan & legacy zero-residue gate',
     assert.equal(panelAppJs.includes('__MSD_CLASSIC_CHUNKS__'), false);
   });
 
+  test('panel user-visible copy and built bundle have zero internal transport codes (T1-T4) and zero forbidden glyphs (▶/▾/▸/■)', async () => {
+    const FORBIDDEN_GLYPH_RE = /[▶▾▸■]/;
+    const TRANSPORT_CODE_RE = /\b(?:T1|T2|T3a|T3b|T3c|T4)\b/g;
+    const ALLOWED_TRANSPORT_CHECK_RE = /\.transport\s*[!=]==?\s*['"](?:T1|T2|T3a|T3b|T3c|T4)['"]/;
+
+    const violations: string[] = [];
+
+    // 1. Copy YAML tables (source of truth for all zh/en UI copy)
+    const copyDir = path.join(PACKAGES_DIR, 'config', 'copy');
+    if (await exists(copyDir)) {
+      const copyFiles = await walkSourceFiles(copyDir, { extensions: /\.ya?ml$/ });
+      assert.ok(copyFiles.length >= 5, `expected >= 5 copy YAML files, got ${copyFiles.length}`);
+      for (const file of copyFiles) {
+        const rel = path.relative(REPO_ROOT, file);
+        const lines = (await fs.readFile(file, 'utf8')).split('\n');
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i]!;
+          if (/^\s*#/.test(line)) continue;
+          if (FORBIDDEN_GLYPH_RE.test(line)) {
+            violations.push(`${rel}:${i + 1}: forbidden UI glyph in copy (${line.trim()})`);
+          }
+          if (TRANSPORT_CODE_RE.test(line)) {
+            violations.push(`${rel}:${i + 1}: internal transport code T1-T4 in copy (${line.trim()})`);
+          }
+          TRANSPORT_CODE_RE.lastIndex = 0;
+        }
+      }
+    }
+
+    // 2. Panel production TS/TSX sources (comments stripped; exclude generated prompt templates)
+    const panelDir = path.join(PACKAGES_DIR, 'src', 'panel');
+    if (await exists(panelDir)) {
+      const panelFiles = await walkSourceFiles(panelDir, { excludeDts: true, extensions: /\.(ts|tsx)$/ });
+      assert.ok(panelFiles.length >= 20, `expected >= 20 panel source files, got ${panelFiles.length}`);
+      for (const file of panelFiles) {
+        if (file.endsWith(path.join('generated', 'prompt-data.ts'))) continue;
+        const rel = path.relative(REPO_ROOT, file);
+        const stripped = stripJsComments(await fs.readFile(file, 'utf8'));
+        const lines = stripped.split('\n');
+        for (let i = 0; i < lines.length; i += 1) {
+          const line = lines[i]!;
+          if (FORBIDDEN_GLYPH_RE.test(line)) {
+            violations.push(`${rel}:${i + 1}: forbidden UI glyph (${line.trim()})`);
+          }
+          for (const match of line.matchAll(TRANSPORT_CODE_RE)) {
+            const idx = match.index ?? 0;
+            const ctx = line.slice(Math.max(0, idx - 24), idx + 12);
+            if (!ALLOWED_TRANSPORT_CHECK_RE.test(ctx)) {
+              violations.push(`${rel}:${i + 1}: user-visible transport code "${match[0]}" (${line.trim()})`);
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Built panel/app.js (comments stripped)
+    const panelAppJs = stripJsComments(await fs.readFile(path.join(PLUGIN_ROOT, 'panel', 'app.js'), 'utf8'));
+    if (FORBIDDEN_GLYPH_RE.test(panelAppJs)) {
+      const hit = FORBIDDEN_GLYPH_RE.exec(panelAppJs);
+      const pos = hit?.index ?? 0;
+      violations.push(`panel/app.js: forbidden UI glyph "${hit?.[0]}" near ${JSON.stringify(panelAppJs.slice(Math.max(0, pos - 30), pos + 30))}`);
+    }
+    for (const match of panelAppJs.matchAll(TRANSPORT_CODE_RE)) {
+      const pos = match.index ?? 0;
+      const ctx = panelAppJs.slice(Math.max(0, pos - 24), pos + 12);
+      if (!ALLOWED_TRANSPORT_CHECK_RE.test(ctx)) {
+        violations.push(`panel/app.js: user-visible transport code "${match[0]}" near ${JSON.stringify(panelAppJs.slice(Math.max(0, pos - 30), pos + 30))}`);
+      }
+    }
+
+    assert.deepEqual(violations, [], `panel visible copy/glyph audit violations:\n${violations.join('\n')}`);
+  });
+
   test('architecture boundaries: node:child_process restricted to orca-cli.ts; panel forbids localStorage and node built-ins', async () => {
     const pluginFiles = await walkSourceFiles(path.join(PLUGIN_ROOT, 'src'), { excludeDts: true });
     const cpViolations: string[] = [];

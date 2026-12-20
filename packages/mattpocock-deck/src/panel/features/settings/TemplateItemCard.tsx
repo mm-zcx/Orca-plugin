@@ -1,5 +1,5 @@
 /**
- * src/panel/features/settings/TemplateItemCard.tsx —— 单条动作提示词模板卡片与编辑器
+ * src/panel/features/settings/TemplateItemCard.tsx —— 单行 36–40px 紧凑动作提示词模板项与展开预览/编辑器（FS-09）
  */
 
 import * as React from 'react'
@@ -44,26 +44,30 @@ export function TemplateItemCard({
   const entry = PROMPT_TEMPLATE_DATA[id]
   const meta = getTemplateDisplayMeta(id, locale)
   const defaultText = isZh ? entry.zh : entry.en
+  const detailsVisible = isExpanded || isEditing
 
   return (
-    <article className="ms-tpl-card" data-testid={`tpl-item-${id}`}>
-      <div className="ms-pixel-card-hd">
-        <div className="ms-tpl-title-col">
-          <span className="ms-tpl-title">{meta.title}</span>
-          <span className="ms-tpl-meta">
-            {id} · v{entry.version}
+    <article
+      className={`ms-tpl-card ms-tpl-compact-row${detailsVisible ? ' is-open' : ''}`}
+      data-testid={`tpl-item-${id}`}
+    >
+      <div className="ms-tpl-row-head">
+        <div className="ms-tpl-row-identity">
+          <span
+            className={`ms-badge-dot ${overrideText ? 'is-pending' : 'is-ready'}`}
+            title={overrideText ? (isZh ? '已覆盖' : 'Custom') : (isZh ? '默认' : 'Default')}
+            aria-label={overrideText ? (isZh ? '已覆盖' : 'Custom') : (isZh ? '默认' : 'Default')}
+            data-testid={`tpl-state-${id}`}
+          />
+          <span className="ms-tpl-title" title={`${meta.title} (${id})`}>
+            {meta.title}
           </span>
-        </div>
-        {/* 3-25f：动作与标题同行（ghost 文字钮）；「默认」只留 6 px 点，已覆盖才给中性徽章 */}
-        <div className="ms-tpl-actions">
-          {overrideText ? (
-            <span className="ms-pixel-badge" data-testid={`tpl-state-${id}`}>
-              <span className="ms-badge-dot is-pending" aria-hidden="true" />
-              {isZh ? '已覆盖' : 'Custom'}
-            </span>
-          ) : (
-            <span className="ms-badge-dot is-ready" title={isZh ? '默认' : 'Default'} aria-label={isZh ? '默认' : 'Default'} data-testid={`tpl-state-${id}`} />
+          {overrideText && (
+            <span className="ms-tpl-custom-tag">{isZh ? '已覆盖' : 'Custom'}</span>
           )}
+        </div>
+
+        <div className="ms-tpl-actions">
           <button
             type="button"
             className="ms-btn is-ghost"
@@ -74,7 +78,7 @@ export function TemplateItemCard({
               onToggleExpand()
             }}
           >
-            {isExpanded ? (isZh ? '收起预览' : 'Hide') : (isZh ? '查看文案' : 'Preview')}
+            {isExpanded && !isEditing ? (isZh ? '收起' : 'Hide') : (isZh ? '查看' : 'View')}
           </button>
           <button
             type="button"
@@ -82,25 +86,31 @@ export function TemplateItemCard({
             data-testid={`tpl-edit-${id}`}
             onClick={onStartEdit}
           >
-            {isZh ? '编辑覆盖' : 'Edit'}
+            {isZh ? '编辑' : 'Edit'}
           </button>
           {overrideText && (
             <button
               type="button"
               className="ms-btn is-ghost"
               data-testid={`tpl-reset-${id}`}
-              onClick={onReset}
+              onClick={() => void onReset()}
             >
-              {isZh ? '恢复默认' : 'Reset'}
+              {isZh ? '恢复' : 'Reset'}
             </button>
           )}
         </div>
       </div>
 
-      {entry.placeholders.length > 0 && (
-        <div className="ms-tpl-vars">
-          {isZh ? '占位符：' : 'Vars: '}
-          {entry.placeholders.map((p) => `{${p}}`).join(', ')}
+      {/* FS-09：技术 ID / 版本与 {var} 占位符移入展开预览或编辑器内，收起态保持单行 36–40px */}
+      {detailsVisible && (
+        <div className="ms-tpl-expanded-meta" data-testid={`tpl-meta-${id}`}>
+          <span className="ms-tpl-meta">{id} · v{entry.version}</span>
+          {entry.placeholders.length > 0 && (
+            <span className="ms-tpl-vars">
+              {isZh ? '占位符：' : 'Vars: '}
+              {entry.placeholders.map((p) => `{${p}}`).join(', ')}
+            </span>
+          )}
         </div>
       )}
 

@@ -12,8 +12,7 @@
 //     preference is seeded into the harness data dir, the fake host locale follows, and the driver asserts
 //     English tab labels before every capture (a failed assertion stops the run) and records a per-cell
 //     `textAudit` (controls whose Latin copy clips or bursts, scrollWidth > clientWidth);
-//   * `prefs-popover--content--w{320,380}--{light,dark}` (UI-fit 4-A2b, S-33) is the one cell added after the
-//     before-baseline; its other states are not recorded so the n/a set stays comparable.
+//   * `workspace-preset--content--w{320,380}--{light,dark}` (FS-06) replaces the removed prefs-popover cell.
 //
 //   node packages/mattpocock-deck/tests/baseline-shots.mjs [--browser ego-browser] [--only <substr>[,<substr>…]]
 //        [--widths 320,380] [--themes light] [--lang en]
@@ -59,9 +58,6 @@ const PANEL_FILES = ['index.html', 'app.css', 'app.js'];
 const TABS = [
   { id: 'board', name: 'list', ready: '[data-testid="board-filters"]' },
   { id: 'map-v2', name: 'map', ready: '[data-testid="map-v2-root"]' },
-  { id: 'skills', ready: '[data-testid="skills-list-view"]' },
-  { id: 'checks', ready: '[data-testid="check-chain-section"]' },
-  { id: 'settings', ready: '[data-testid="settings-subtab-bar"]' },
   { id: 'workroute', ready: '[data-testid="workroute-root"]' },
 ];
 const STATIC_PATHS = PANEL_FILES.map((file) => (file === 'index.html' ? '/panel/index.html' : `/panel/${file}`));
@@ -1513,7 +1509,6 @@ async function browserDriver() {
   const bugKey = C.fixture.bug.key;
   const childKey = C.fixture.children[0].key;
   const toastSel = '[data-testid="shell-toast"]';
-  const noticeSel = '[data-testid="orca-notice-toast"]';
   const cellId = (surface, state, width, theme) => `${surface}--${state}--w${width}--${theme}`;
   const wanted = (surface, state) => !C.only || C.only.split(',').some((prefix) => `${surface}--${state}`.startsWith(prefix));
   const rowFor = (surface, state, width, theme) => ({
@@ -1552,7 +1547,24 @@ async function browserDriver() {
     await settle(450, 20);
     step(`click ${label}`);
   };
+  const ensureEnvSection = async (section) => {
+    if (!(await present('[data-testid="env-settings-view"]'))) {
+      await clickFast('[data-testid="env-settings-trigger-btn"]', 'open Env & Settings');
+      await waitAttached('[data-testid="env-settings-view"]');
+    }
+    if (section) {
+      await clickFast(`[data-testid="env-settings-tab-${section}"]`, `open Env & Settings section ${section}`);
+      await waitAttached(`[data-testid="env-settings-pane-${section}"]:not([hidden])`);
+    }
+  };
+  const closeEnvSettings = async () => {
+    if (await present('[data-testid="env-settings-view"]')) {
+      await clickFast('[data-testid="env-settings-back-btn"]', 'close Env & Settings');
+      await page.waitForSelector('[data-testid="env-settings-view"]', { state: 'detached', timeout: 8000 }).catch(() => {});
+    }
+  };
   const ensureTab = async (one) => {
+    await closeEnvSettings();
     if (!(await present(`[data-tab-id="${one.id}"][aria-selected="true"]`))) await clickFast(`[data-tab-id="${one.id}"]`, `open the ${one.id} tab`);
     await waitAttached(`[data-tab-id="${one.id}"][aria-selected="true"]`);
   };
@@ -1566,8 +1578,8 @@ async function browserDriver() {
   const dismissToasts = async () => {
     for (let round = 0; round < 8; round += 1) {
       const left = await ev(() => {
-        document.querySelectorAll('[data-testid="shell-toast-dismiss"], [data-testid="orca-notice-dismiss"]').forEach((button) => button.click());
-        return document.querySelectorAll('[data-testid="shell-toast"], [data-testid="orca-notice-toast"]').length;
+        document.querySelectorAll('[data-testid="shell-toast-dismiss"]').forEach((button) => button.click());
+        return document.querySelectorAll('[data-testid="shell-toast"]').length;
       });
       if (!left) return;
       await sleep(200);
@@ -1578,7 +1590,9 @@ async function browserDriver() {
   const releaseAll = async () => { await gate({ action: 'release' }); await settle(450, 60); };
   const clearAll = async () => { await gate({ action: 'clear' }); await settle(450, 60); };
   const switchWorkspace = async (cwd) => {
-    await page.selectOption('select.ms-ws-select', cwd);
+    await clickFast('[data-testid="workspace-switcher-trigger"]', 'open workspace switcher');
+    await waitAttached('[data-testid="workspace-switcher-popover"]');
+    await clickFast(`[data-testid="workspace-switcher-item"][data-ws-path="${cwd}"]`, `select workspace ${path.basename(cwd)}`);
     await settle();
     step(`switch workspace ${path.basename(cwd)}`);
   };
@@ -1624,8 +1638,8 @@ async function browserDriver() {
     const zh = /[\u4e00-\u9fff]/;
     const labels = seen.tabs.filter(Boolean);
     const english = labels.length
-      ? labels.some((label) => /^(List|Map V2|WorkRoute|Skills|Checks|Config)\b/.test(label)) && !labels.some((label) => zh.test(label))
-      : /failed to start/.test(seen.body);
+      ? labels.some((label) => /^(Board|Map|WorkRoute)\b/.test(label)) && !labels.some((label) => zh.test(label))
+      : (/Environment & Settings|Checks|Skills|Settings/.test(seen.body) || /failed to start/.test(seen.body));
     if (!english) {
       out.error = `locale assertion failed for ${surface}--${state}--w${width}--${theme}: tabs=${JSON.stringify(labels)} body=${seen.body.slice(0, 200)}`;
       throw new Error(out.error);
@@ -1655,7 +1669,7 @@ async function browserDriver() {
       checked: rows.length,
       clipped: rows.filter((row) => row.clipped),
       // Strips that scroll sideways or clip their last item (tab strip at 380 with six English tabs, top bar).
-      containers: ['.ms-topbar', '.ms-tabbar', '.ms-pane-bar', '.ms-board-chip-rail'].map((selector) => {
+      containers: ['.ms-topbar', '.ms-tabbar', '.ms-board-chip-rail'].map((selector) => {
         const node = document.querySelector(selector);
         return node ? { id: selector, sw: node.scrollWidth, cw: node.clientWidth, overflowX: getComputedStyle(node).overflowX, clipped: node.scrollWidth > node.clientWidth + 1 } : { id: selector, missing: true };
       }).filter((row) => !row.missing),
@@ -1769,31 +1783,27 @@ async function browserDriver() {
     await shootCell('list', 'content', { expect: tab.list.ready });
     await ensureTab(tab.map);
     await shootCell('map', 'content', { expect: '[data-testid="map-v2-wall"]', before: ensureMap });
-    await ensureTab(tab.skills);
-    await shootCell('skills', 'content', { expect: tab.skills.ready });
-    await ensureTab(tab.checks);
-    await shootCell('checks', 'content', { expect: tab.checks.ready });
     await ensureTab(tab.workroute);
     await shootCell('workroute.tickets', 'content', { expect: '[data-testid="workroute-list"]' });
-    recordAll('workroute.orchestration', 'content', 'not-reachable', '编排运行列表需要真实 Orca 编排运行记录；harness 的 core 以 disableIpc 运行，拿不到任何运行，只能拍到空态（见 workroute.orchestration--empty）');
-    await ensureTab(tab.settings);
-    for (const sub of ['prefs', 'local', 'logs', 'all']) {
-      await clickFast(`[data-testid="settings-section-${sub}"]`, `settings sub-tab ${sub}`);
-      await shootCell(`settings.${sub}`, 'content', { expect: `[data-testid="settings-section-${sub}"][aria-selected="true"]` });
-    }
+    await ensureEnvSection('env');
+    await shootCell('checks', 'content', { expect: '[data-testid="check-chain-section"]' });
+    await ensureEnvSection('skills');
+    await shootCell('skills', 'content', { expect: '[data-testid="orca-skill-install"]' });
+    await ensureEnvSection('settings');
+    await shootCell('settings.prefs', 'content', { expect: '[data-testid="prefs-section"]' });
+    await closeEnvSettings();
     // ---- shell strips (dedicated cells; they are also visible in every page shot) ----
     await ensureTab(tab.list);
     await shootCell('shell.tabs', 'content', { expect: '.ms-tabbar', clip: clipShell });
-    // UI-fit 4-A2b (S-33): the top-bar quick-preferences popover, 320 / 380 only (spec 8.1); host reference = the
-    // tab-bar overflow menu. Escape closes it (AppShell.tsx key handler), the toggle click is the fallback.
-    await shootCell('prefs-popover', 'content', {
+    // FS-06: topbar WorkspaceDispatchPresetPopover replaces the removed prefs-popover.
+    await shootCell('workspace-preset', 'content', {
       widths: [320, 380],
-      expect: '[data-testid="prefs-popover"]:not([hidden])',
-      before: async () => { await clickFast('[data-testid="prefs-popover-btn"]', 'open the quick-preferences popover'); },
+      expect: '[data-testid="workspace-preset-popover"]',
+      before: async () => { await clickFast('[data-testid="workspace-preset-trigger"]', 'open workspace dispatch preset popover'); },
       after: async () => {
         await page.keyboard.press('Escape');
         await settle(300, 20);
-        if (await present('[data-testid="prefs-popover"]:not([hidden])')) await clickFast('[data-testid="prefs-popover-btn"]', 'close the quick-preferences popover');
+        if (await present('[data-testid="workspace-preset-popover"]')) await clickFast('[data-testid="workspace-preset-trigger"]', 'close workspace dispatch preset popover');
       },
     });
     await shootCell('status-capsule', 'content', { expect: '.ms-main', clip: clipStatusCapsule });
@@ -1844,31 +1854,20 @@ async function browserDriver() {
       await shootOne('list', 'loading', width, theme, { expect: '[data-testid="board-loading"]', held: true });
       await ensureTab(tab.map);
       await shootOne('map', 'loading', width, theme, { expect: '[data-testid="map-v2-loading-snapshot"]', held: true });
-      await ensureTab(tab.checks);
+      await ensureEnvSection('env');
       await shootOne('checks', 'loading', width, theme, { expect: '[data-testid="checks-loading"]', held: true });
+      await closeEnvSettings();
       await ensureTab(tab.workroute);
       await shootOne('workroute.tickets', 'loading', width, theme, { expect: '[data-testid="workroute-loading"]', held: true });
-      await clickFast('[data-testid="workroute-tab-orchestration"]', 'open the orchestration sub-tab');
-      await shootOne('workroute.orchestration', 'loading', width, theme, { expect: '[data-testid="orch-loading"]', held: true });
+      await clickFast('[data-testid="workroute-filter-orchestration"]', 'filter WorkRoute to orchestration');
+      await shootOne('workroute.orchestration', 'loading', width, theme, { expect: '[data-testid="workroute-loading"]', held: true });
       await releaseAll();
-      // deck.prefs.get gates sync.start(): workspaces are resolved only after prefs load, so holding it across a
-      // reload would leave the shell without a workspace. Settings panes are staged by holding their own routes,
-      // and the prefs pane by holding a *later* deck.prefs.get behind its refresh button.
       await holdRoutes(['deck.settings.get', 'deck.logs.status']);
       await reloadInto(theme);
-      await ensureTab(tab.settings);
-      await clickFast('[data-testid="settings-section-local"]', 'settings sub-tab local');
-      await shootOne('settings.local', 'loading', width, theme, { expect: '[data-testid="settings-refresh-btn"][disabled]', held: true });
-      await clickFast('[data-testid="settings-section-logs"]', 'settings sub-tab logs');
-      await shootOne('settings.logs', 'loading', width, theme, { expect: '[data-testid="logs-refresh-btn"][disabled]', held: true });
-      await clickFast('[data-testid="settings-section-all"]', 'settings sub-tab all');
-      await shootOne('settings.all', 'loading', width, theme, { expect: '[data-testid="settings-refresh-btn"][disabled]', held: true });
+      await ensureEnvSection('settings');
+      await shootOne('settings.prefs', 'loading', width, theme, { expect: '[data-testid="logs-status-skeleton"]', held: true });
       await releaseAll();
-      await clickFast('[data-testid="settings-section-prefs"]', 'settings sub-tab prefs');
-      await holdRoutes(['deck.prefs.get']);
-      await clickFast('[data-testid="prefs-refresh-btn"]', 'refresh prefs');
-      await shootOne('settings.prefs', 'loading', width, theme, { expect: '[data-testid="prefs-refresh-btn"][disabled]', held: true });
-      await releaseAll();
+      await closeEnvSettings();
     });
     await reloadInto('light');
     await ensureTab(tab.list);
@@ -1884,25 +1883,18 @@ async function browserDriver() {
     await shootCell('map', 'empty', { expect: '[data-testid="map-v2-empty-containers"]' });
     await ensureTab(tab.workroute);
     await shootCell('workroute.tickets', 'empty', { expect: '[data-testid="workroute-empty"]' });
-    await clickFast('[data-testid="workroute-tab-orchestration"]', 'open the orchestration sub-tab');
-    await shootCell('workroute.orchestration', 'empty', { expect: '[data-testid="orch-empty"]' });
-    await clickFast('[data-testid="workroute-tab-tickets"]', 'back to the tickets sub-tab');
+    await clickFast('[data-testid="workroute-filter-orchestration"]', 'filter WorkRoute to orchestration');
+    await shootCell('workroute.orchestration', 'empty', { expect: '[data-testid="workroute-empty"]' });
+    await clickFast('[data-testid="workroute-filter-all"]', 'filter WorkRoute back to all');
     await switchWorkspace(C.ws);
-    await ensureTab(tab.skills);
-    await shootCell('skills', 'empty', {
-      expect: '[data-testid="skills-empty-filter"]',
-      before: async () => { await page.fill('[data-testid="skills-search-input"]', 'zzzz-no-such-skill'); },
-      after: async () => { await page.fill('[data-testid="skills-search-input"]', ''); await waitAttached(tab.skills.ready); },
+    await ensureEnvSection('settings');
+    await clickFast('[data-testid="templates-group-toggle"]', 'expand prompt templates group');
+    await shootCell('settings.templates', 'empty', {
+      expect: '[data-testid="tpl-empty-filter"]',
+      before: async () => { await page.fill('[data-testid="template-filter-input"]', 'zzz-无匹配模板'); await settle(300, 20); },
+      after: async () => { await page.fill('[data-testid="template-filter-input"]', ''); await settle(300, 20); },
     });
-    await ensureTab(tab.settings);
-    for (const sub of ['local', 'all']) {
-      await clickFast(`[data-testid="settings-section-${sub}"]`, `settings sub-tab ${sub}`);
-      await shootCell(`settings.${sub}`, 'empty', {
-        expect: '[data-testid="tpl-empty-filter"]',
-        before: async () => { await page.fill('[data-testid="template-filter-input"]', 'zzz-无匹配模板'); await settle(300, 20); },
-        after: async () => { await page.fill('[data-testid="template-filter-input"]', ''); await settle(300, 20); },
-      });
-    }
+    await closeEnvSettings();
     recordAll('checks', 'empty', 'n/a', '检查链由 core 固定给出，steps.length===0 的空态在真实 core 上不会出现');
     recordAll('settings.prefs', 'empty', 'n/a', '偏好面板没有空态：它总是渲染固定的偏好行');
     recordAll('settings.logs', 'empty', 'n/a', '日志面板没有空态：没有日志时也渲染状态卡片和操作按钮');
@@ -1920,24 +1912,11 @@ async function browserDriver() {
       await dismissToasts();
       await ensureTab(tab.list);
       await shootOne('list', 'error', width, theme, { expect: '.ms-board-inline-alert[role="alert"]' });
-      await ensureTab(tab.checks);
+      await ensureEnvSection('env');
       await shootOne('checks', 'error', width, theme, { expect: '[data-testid="checks-error-banner"]' });
-      await ensureTab(tab.skills);
-      await shootOne('skills', 'error', width, theme, { expect: '.ms-skills-list-error[role="alert"]' });
-      await ensureTab(tab.settings);
-      await clickFast('[data-testid="settings-section-local"]', 'settings sub-tab local');
-      await shootOne('settings.local', 'error', width, theme, { expect: '.ms-settings-error[role="alert"]' });
-      await clickFast('[data-testid="settings-section-logs"]', 'settings sub-tab logs');
-      await shootOne('settings.logs', 'error', width, theme, { expect: '.ms-settings-error[role="alert"]' });
-      await clickFast('[data-testid="settings-section-all"]', 'settings sub-tab all');
-      await shootOne('settings.all', 'error', width, theme, { expect: '.ms-settings-error[role="alert"]' });
-      await clickFast('[data-testid="settings-section-prefs"]', 'settings sub-tab prefs');
-      await clearAll();
-      await failRoutes(['deck.prefs.get']);
-      await dismissToasts();
-      await clickFast('[data-testid="prefs-refresh-btn"]', 'refresh prefs');
-      await shootOne('settings.prefs', 'error', width, theme, { expect: toastSel });
-      await dismissToasts();
+      await ensureEnvSection('settings');
+      await shootOne('settings.prefs', 'error', width, theme, { expect: '.ms-settings-error[role="alert"]' });
+      await closeEnvSettings();
       await clearAll();
       await failRoutes(['deck.tickets.mapDetail']);
       await reloadInto(theme);
@@ -1965,10 +1944,10 @@ async function browserDriver() {
       before: async () => {
         const staged = await workrouteControl({ action: 'stageStale' });
         if (staged.staged) await clickFast('[data-testid="workroute-refresh-btn"]', 'refresh WorkRoute after removing the worktree');
-        const expanded = await ev(() => document.querySelector('[data-testid="workroute-stale-toggle"]')?.getAttribute('aria-expanded') === 'true');
-        if (!expanded) await clickFast('[data-testid="workroute-stale-toggle"]', 'reveal stale rows');
+        const expanded = await ev(() => document.querySelector('[data-testid="workroute-history-toggle"]')?.getAttribute('aria-expanded') === 'true');
+        if (!expanded) await clickFast('[data-testid="workroute-history-toggle"]', 'reveal history & stale rows');
       },
-      after: async () => { await clickFast('[data-testid="workroute-stale-toggle"]', 'collapse stale rows'); await settle(300, 20); },
+      after: async () => { await clickFast('[data-testid="workroute-history-toggle"]', 'collapse history & stale rows'); await settle(300, 20); },
     });
     recordAll('workroute.orchestration', 'offline', 'n/a', '编排台没有单独的离线态：harness 里 orch-unavailable 横幅在每张编排截图里都在（disableIpc），无法与其它状态区分');
     recordAll('workroute.orchestration', 'stale', 'n/a', 'stale（工作树已删除）是工单会话列表的行状态，编排台不渲染工单行');
@@ -2021,8 +2000,9 @@ async function browserDriver() {
     await worktreeControl({ action: 'setCreateMode', mode: 'ok' });
     await reloadInto('light');
     await ensureTab(tab.list);
+    // FS-10: host deck.notice flows through the single-channel shell-toast bar
     const hostNotice = (level, message) => ({
-      expect: `${noticeSel}[data-level="${level}"]`,
+      expect: `${toastSel}.is-${level === 'error' ? 'danger' : level}`,
       before: async () => { await dismissToasts(); await noticeControl({ level, message }); },
       after: async () => dismissToasts(),
     });
@@ -2040,28 +2020,33 @@ async function browserDriver() {
     });
   });
 
-  // ---- 8. onboarding card: stages 1–4 and the dismiss capsule (changes the fake environment; kept last) ----
+  // ---- 8. onboarding card: stages 1–4 and EnvSettings reentry (changes the fake environment; kept last) ----
   await group('onboarding', async () => {
     await ensureTab(tab.list);
     await onboardingControl({ action: 'resetStage1' });
     await waitAttached('[data-testid="onboarding-card"][data-stage="1"]', 15000);
     await shootCell('onboarding', 'stage-1', { expect: '[data-testid="onboarding-card"][data-stage="1"]' });
+    // FS-16: no postInstall blocking page; installing auto-advances to Stage 2 + Toast [新开智能体会话] action.
     await clickFast('[data-testid="onb-install-all-btn"]', 'install all skills');
-    await waitAttached('[data-testid="onb-post-install"]', 20000);
-    await clickFast('[data-testid="onb-continue-btn"]', 'continue after install');
-    await waitAttached('[data-testid="onboarding-card"][data-stage="2"]', 15000);
+    await waitAttached('[data-testid="onboarding-card"][data-stage="2"]', 20000);
+    await waitAttached(toastSel, 5000);
+    await dismissToasts();
     await shootCell('onboarding', 'stage-2', { expect: '[data-testid="onboarding-card"][data-stage="2"]' });
-    await clickFast('[data-testid="onb-backend-markdown"]', 'choose the markdown backend');
-    await clickFast('[data-testid="onb-confirm-backend-btn"]', 'confirm the backend');
-    await waitAttached('[data-testid="onboarding-card"][data-stage="3"]', 15000);
-    await shootCell('onboarding', 'stage-3', { expect: '[data-testid="onboarding-card"][data-stage="3"]' });
-    await onboardingControl({ action: 'writeIssueTracker' });
+    if (await present('[data-testid="onb-confirm-recommended-btn"]')) {
+      await clickFast('[data-testid="onb-confirm-recommended-btn"]', 'confirm recommended backend');
+    } else {
+      await clickFast('[data-testid="onb-backend-markdown"]', 'choose the markdown backend');
+      await clickFast('[data-testid="onb-confirm-backend-btn"]', 'confirm the backend');
+    }
+    // FS-16 Order 3/4 swap: markdown checks pass immediately -> advances to Stage 4 (tracker:initialized)
     await waitAttached('[data-testid="onboarding-card"][data-stage="4"]', 15000);
     await shootCell('onboarding', 'stage-4', { expect: '[data-testid="onboarding-card"][data-stage="4"]' });
     await clickFast('[data-testid="onb-dismiss-btn"]', 'dismiss the onboarding card');
-    await waitAttached('[data-testid="onboarding-guide-pill"]');
-    await shootCell('onboarding', 'capsule', { expect: '[data-testid="onboarding-guide-pill"]' });
-    await clickFast('[data-testid="onboarding-guide-pill"]', 'reopen the onboarding card');
+    await ensureEnvSection('env');
+    await shootCell('onboarding', 'reentry', { expect: '[data-testid="env-onboarding-reentry"]' });
+    await clickFast('[data-testid="env-reopen-onboarding-btn"]', 'reopen the onboarding card');
+    await closeEnvSettings();
+    await onboardingControl({ action: 'writeIssueTracker' });
     await onboardingControl({ action: 'setIpcReady', ready: true });
     await page.waitForFunction(() => !document.querySelector('[data-testid="onboarding-card"]'), undefined, { timeout: 10000 }).catch(() => {});
     await dismissToasts();

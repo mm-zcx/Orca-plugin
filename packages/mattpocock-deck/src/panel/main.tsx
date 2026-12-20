@@ -25,6 +25,8 @@ import './styles/skills.css';
 import './styles/checks-settings.css';
 import './styles/narrow-pane.css';
 import './styles/orca.css';
+import './styles/delivery-modal.css';
+import './styles/workroute.css';
 
 import { createDeckApiClient, type DeckApiClient } from './rpc/DeckApiClient.ts';
 import { createOrcaRpcClient, HOST_BRIDGE_MISSING, type OrcaRpcClient } from './rpc/OrcaRpcClient.ts';
@@ -33,20 +35,22 @@ import { applyHostTheme, readHostTheme } from './bridge/host-theme.ts';
 import type { PanelHost } from './bridge/PanelHost.ts';
 import type { DeckPanelBridge } from './bridge/orca-frame.ts';
 import { AppShell } from './shell/AppShell.tsx';
-import { createHostNoticeToastCoordinator, createToastHub } from './shell/ToastBar.tsx';
-import { Icon, type IconName } from './shared/icons.js';
+import { createToastHub, pushNoticeToToast, type PanelNoticeInput, type ToastHub } from './shell/ToastBar.tsx';
+import { resolveHostLocale } from './state/shared-prefs.ts';
 import {
+  applyNavigationTarget,
   canonicalizeWorkspaceCwd,
   createClientStore,
-  useClientStore,
-  type AppTabId,
+  type NavigationTarget,
   type WebClientStore,
+  type WorkbenchTabId,
 } from './state/store.ts';
 import { createSyncController, type SyncController } from './state/sync-controller.ts';
 
+export { applyNavigationTarget, type NavigationTarget };
+
 const BOOT_TIMEOUT_MS = 15_000;
 const CHANGE_COALESCE_MS = 200;
-const NOTICE_LINGER_MS = 5000;
 
 export interface OrcaPanelApp {
   readonly root: Root;
@@ -55,6 +59,7 @@ export interface OrcaPanelApp {
   readonly api: DeckApiClient;
   readonly host: PanelHost;
   readonly sync: SyncController;
+  readonly toastHub: ToastHub;
   readonly bootstrap: DeckBootstrapData;
   dispose(): void;
 }
@@ -64,46 +69,6 @@ type MsdWindow = Window & { __MSD_BOOTED__?: boolean };
 /** Tells the boot watchdog in index.html that this script owns `#root`, whether or not mounting worked. */
 function markBooted(): void {
   (window as MsdWindow).__MSD_BOOTED__ = true;
-}
-
-/** A notice the panel itself raises (the worker's `deck.notice` events use only the `switchTab` action). */
-type PanelNoticeAction = NonNullable<DeckNoticeEvent['action']> | { readonly kind: 'copy'; readonly what: 'path' | 'link'; readonly text: string };
-type PanelNotice = Omit<DeckNoticeEvent, 'action'> & { readonly action?: PanelNoticeAction };
-
-interface ShownNotice extends Omit<DeckNoticeEvent, 'action'> {
-  readonly id: number;
-  readonly action?: PanelNoticeAction;
-}
-
-interface NoticeHub {
-  readonly push: (notice: DeckNoticeEvent | PanelNotice) => void;
-  readonly dismiss: () => void;
-  readonly subscribe: (listener: () => void) => () => void;
-  readonly getSnapshot: () => ShownNotice | null;
-}
-
-function createNoticeHub(): NoticeHub {
-  const listeners = new Set<() => void>();
-  let current: ShownNotice | null = null;
-  let seq = 0;
-  return {
-    push(notice) {
-      current = { ...notice, id: ++seq };
-      for (const listener of Array.from(listeners)) listener();
-    },
-    dismiss() {
-      if (current === null) return;
-      current = null;
-      for (const listener of Array.from(listeners)) listener();
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    getSnapshot: () => current,
-  };
 }
 
 function textOf(err: unknown): string {
@@ -122,7 +87,6 @@ function createChangeRefresher(store: WebClientStore, sync: SyncController): { p
   let running = false;
 
   const schedule = (): void => {
-    // A refresh already in flight is not re-entered: wait for it, then drain what queued up behind it.
     if (timer !== null) return;
     timer = setTimeout(() => {
       timer = null;
@@ -164,69 +128,6 @@ function createChangeRefresher(store: WebClientStore, sync: SyncController): { p
   };
 }
 
-/** 2-16b：宿主通知按级别取 Lucide 图标（info / alert-triangle / circle-alert），颜色由 `.orca-notice-icon` 按 data-level 落。 */
-const NOTICE_LEVEL_ICON: Record<PanelNotice['level'], IconName> = { info: 'info', warning: 'alert-triangle', error: 'circle-alert' };
-
-function NoticeToast({ hub, store, copyText }: { readonly hub: NoticeHub; readonly store: WebClientStore; readonly copyText?: (text: string) => Promise<boolean> }) {
-  const notice = React.useSyncExternalStore(hub.subscribe, hub.getSnapshot);
-  const locale = useClientStore(store, (state) => state.view.prefs.locale);
-
-  React.useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => hub.dismiss(), NOTICE_LINGER_MS);
-    return () => clearTimeout(timer);
-  }, [notice, hub]);
-
-  if (!notice) return null;
-  const isZh = locale !== 'en';
-  const tabAction = notice.action?.kind === 'switchTab' ? notice.action : null;
-  const copyAction = notice.action?.kind === 'copy' && copyText ? notice.action : null;
-  return (
-    <div
-      className="ms-toast orca-notice-toast"
-      role={notice.level === 'error' ? 'alert' : 'status'}
-      data-testid="orca-notice-toast"
-      data-level={notice.level}
-    >
-      <span className="orca-notice-icon" aria-hidden="true">
-        <Icon name={NOTICE_LEVEL_ICON[notice.level] ?? 'info'} />
-      </span>
-      <span className="orca-notice-text">{notice.message}</span>
-      {tabAction && (
-        <button
-          type="button"
-          className="ms-btn"
-          data-testid="orca-notice-action"
-          onClick={() => {
-            store.setActiveTab(tabAction.tab);
-            hub.dismiss();
-          }}
-        >
-          {isZh ? '查看' : 'View'}
-        </button>
-      )}
-      {copyAction && copyText && (
-        <button
-          type="button"
-          className="ms-btn"
-          data-testid="orca-notice-copy"
-          data-copy={copyAction.what}
-          onClick={() => {
-            // A refused open leaves the person the text itself: the path or link goes to the clipboard on request.
-            void copyText(copyAction.text).then(() => hub.dismiss(), () => {});
-          }}
-        >
-          {isZh ? (copyAction.what === 'path' ? '复制路径' : '复制链接') : 'Copy'}
-        </button>
-      )}
-      {/* 宿主 IconButton 24：`is-ghost is-icon is-sm`，Lucide x 16 */}
-      <button type="button" className="ms-btn is-ghost is-icon is-sm orca-notice-dismiss" data-testid="orca-notice-dismiss" aria-label={isZh ? '关闭提示' : 'Dismiss'} onClick={() => hub.dismiss()}>
-        <Icon name="x" />
-      </button>
-    </div>
-  );
-}
-
 /** React's own error boundary: a render crash shows a readable card with a retry instead of a blank panel. */
 export class RenderBoundary extends React.Component<
   { readonly children: React.ReactNode; readonly store: WebClientStore },
@@ -259,18 +160,19 @@ export class RenderBoundary extends React.Component<
   }
 }
 
-/** Spec §7.2: maps a navigation intent's view to the panel tab it opens. */
-export function resolveNavigationIntentTab(view: NavigationIntentView): AppTabId {
+/** FS-04：保留兼容导出，将任意 `NavigationIntentView` 映射到其底层一级工作台 Tab（冷启动默认 `'board'`）。 */
+export function resolveNavigationIntentTab(view: NavigationIntentView): WorkbenchTabId {
   switch (view) {
-    case 'workroute': return 'workroute';
-    case 'checks': return 'checks';
-    case 'map-v2': return 'map-v2';
-    case 'skills':
-    case 'skill-quick-pick':
-      return 'skills';
-    case 'settings': return 'settings';
+    case 'workroute':
+      return 'workroute';
+    case 'map-v2':
+      return 'map-v2';
     case 'board':
     case 'new-demand':
+    case 'checks':
+    case 'skills':
+    case 'skill-quick-pick':
+    case 'settings':
     default:
       return 'board';
   }
@@ -283,80 +185,41 @@ function isPanelVisibleForNavigation(): boolean {
   return true;
 }
 
-function applyNavigationIntent(store: WebClientStore, intent: NavigationIntent): void {
-  if (intent.view === 'new-demand') {
-    store.setActiveTab('board');
-    store.setQuickSkillOpen(false);
-    store.setNewDemandOpen(true);
-    const cwd = store.getState().view.activeCwd;
-    if (cwd) store.updateWorkspaceDraft(cwd, { selectedTicketKey: null });
-    return;
-  }
-  if (intent.view === 'skill-quick-pick') {
-    store.setQuickSkillOpen(true);
-    return;
-  }
-  store.setQuickSkillOpen(false);
-  store.setActiveTab(resolveNavigationIntentTab(intent.view));
-  if (typeof intent.ticketKey === 'string' && intent.ticketKey.trim() !== '') {
-    const cwd = store.getState().view.activeCwd;
-    if (cwd) store.updateWorkspaceDraft(cwd, { selectedTicketKey: intent.ticketKey.trim() });
-  }
-}
-
 /** Builds and renders the panel; rejects when `deck.bootstrap` fails, before anything is mounted. */
 export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<OrcaPanelApp> {
   const frame = orca as DeckPanelBridge;
-  // Refuse before the first request: a frame without the plugin bridge would only fail with a TypeError.
   if (typeof frame?.plugin?.request !== 'function') throw new Error(HOST_BRIDGE_MISSING);
   const bootstrap = await orca.plugin.request('deck.bootstrap', { locale: orca.locale }, { timeoutMs: BOOT_TIMEOUT_MS });
 
   applyHostTheme(readHostTheme(), null);
+  const hostLocale = resolveHostLocale(orca.locale, 'zh');
   const pendingIntent = bootstrap.pendingNavigationIntent ?? null;
   const store = createClientStore({
     initialTheme: readHostTheme(),
-    ...(pendingIntent ? { initialTab: resolveNavigationIntentTab(pendingIntent.view) } : {}),
-    ...(pendingIntent?.view === 'new-demand' ? { initialNewDemandOpen: true } : {}),
-    ...(pendingIntent?.view === 'skill-quick-pick' ? { initialQuickSkillOpen: true } : {}),
+    initialHostLocale: hostLocale,
   });
-  if (pendingIntent?.ticketKey && bootstrap.focusedCwd) {
-    store.updateWorkspaceDraft(bootstrap.focusedCwd, { selectedTicketKey: pendingIntent.ticketKey });
+  if (pendingIntent) {
+    applyNavigationTarget(store, pendingIntent, { fallbackCwd: bootstrap.focusedCwd });
   }
+
   const rpc = createOrcaRpcClient(frame.plugin);
   const api = createDeckApiClient({ rpc });
-  const noticeHub = createNoticeHub();
+  const toastHub = createToastHub();
   let hostRef: PanelHost | null = null;
-  const { toastHub, pushHostNotice } = createHostNoticeToastCoordinator<PanelNotice>({
-    toastHub: createToastHub(),
-    noticeHub,
-    toToastAction: (notice) => {
-      const isZh = store.getState().view.prefs.locale !== 'en';
-      if (notice.action?.kind === 'switchTab') {
-        const targetTab = notice.action.tab;
-        return {
-          id: `host-switch-tab:${targetTab}`,
-          label: isZh ? '查看' : 'View',
-          testId: 'orca-notice-action',
-          onClick: () => store.setActiveTab(targetTab),
-        };
-      }
-      if (notice.action?.kind === 'copy' && hostRef?.copyText) {
-        const { what, text } = notice.action;
-        return {
-          id: `host-copy:${what}`,
-          label: isZh ? (what === 'path' ? '复制路径' : '复制链接') : 'Copy',
-          testId: 'orca-notice-copy',
-          onClick: () => { void hostRef?.copyText?.(text); },
-        };
-      }
-      return null;
-    },
-  });
+
+  const pushHostNotice = (notice: DeckNoticeEvent | PanelNoticeInput): void => {
+    const isZh = store.getState().view.prefs.locale !== 'en';
+    pushNoticeToToast(toastHub, notice, {
+      isZh,
+      onSwitchTab: (tab) => applyNavigationTarget(store, { view: tab }),
+      copyText: hostRef?.copyText?.bind(hostRef),
+    });
+  };
+
   const host = createOrcaPanelHost(frame, {
     rpc,
     bootstrap,
     getActiveCwd: () => store.getState().view.activeCwd,
-    // A refused file or link is an error notice that keeps the text one click away (v0.2 §7.4 的「复制路径 / 复制链接」).
     onOpenFileError: ({ message, path }) => pushHostNotice({ level: 'error', message, action: { kind: 'copy', what: 'path', text: path } }),
     onOpenLinkError: ({ message, url }) => pushHostNotice({ level: 'error', message, action: { kind: 'copy', what: 'link', text: url } }),
   });
@@ -364,7 +227,6 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
   const sync = createSyncController({ api, store, host });
 
   const disposables: Array<{ dispose(): void }> = [];
-  // A host without one of these events keeps the rest of the panel working.
   const subscribe = (register: () => { dispose(): void }): void => {
     try {
       disposables.push(register());
@@ -378,7 +240,7 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
   subscribe(() => orca.plugin.on('deck.navigate', (intent: NavigationIntent) => {
     if (!intent || typeof intent.id !== 'string' || intent.id === '') return;
     if (!isPanelVisibleForNavigation()) return;
-    applyNavigationIntent(store, intent);
+    applyNavigationTarget(store, intent);
     void rpc.invoke('deck.intent.ack', { id: intent.id }).catch(() => {});
   }));
   const changeRefresher = createChangeRefresher(store, sync);
@@ -387,7 +249,6 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
   root.render(
     <React.StrictMode>
       <RenderBoundary store={store}>
-        <NoticeToast hub={noticeHub} store={store} copyText={host.copyText?.bind(host)} />
         <AppShell store={store} api={api} rpc={rpc} host={host} sync={sync} toastHub={toastHub} />
       </RenderBoundary>
     </React.StrictMode>,
@@ -401,6 +262,7 @@ export async function mountOrcaPanel(orca: OrcaFrameApi, root: Root): Promise<Or
     api,
     host,
     sync,
+    toastHub,
     bootstrap,
     dispose() {
       changeRefresher.stop();
@@ -462,7 +324,7 @@ export function createPanelBootController(
   options?: { readonly timeoutMs?: number },
 ): { readonly boot: () => Promise<OrcaPanelApp | null>; readonly dispose: () => void } {
   const timeoutMs = options?.timeoutMs ?? BOOT_TIMEOUT_MS;
-  const isZh = !(orca?.locale ?? 'zh').toLowerCase().startsWith('en');
+  const isZh = resolveHostLocale(orca?.locale, 'zh') !== 'en';
   let app: OrcaPanelApp | null = null;
   let themeSub: { dispose(): void } | null = null;
 

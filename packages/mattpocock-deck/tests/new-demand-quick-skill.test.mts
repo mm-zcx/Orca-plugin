@@ -32,6 +32,12 @@ interface UiBundle {
   readonly DEMAND_TEMPLATE_IDS: Record<string, string>;
   readonly QuickSkillFloat: (props: any) => unknown;
   readonly filterQuickSkills: (query: string, trFn: (k: string) => string) => Array<{ name: string; command: string; importance: string; summary: string }>;
+  readonly WorkspaceDispatchPresetPopover: (props: any) => unknown;
+  readonly EnvSettingsView: (props: any) => unknown;
+  readonly AppShell: (props: any) => unknown;
+  readonly computeGearDotStatus: (input: any) => { tone: string | null; defaultSection: string };
+  readonly buildLiveTicketRuntimeMap: (wr: any, orch: any) => ReadonlyMap<string, any>;
+  readonly createClientStore: (opts?: any) => any;
   readonly mountOrcaPanel: (orca: unknown, root: unknown) => Promise<any>;
   readonly createElement: (...args: any[]) => unknown;
   readonly renderToStaticMarkup: (node: unknown) => string;
@@ -58,6 +64,10 @@ function loadBundle(t: TestContext): Promise<UiBundle> {
         contents: `
           export { NewDemandCards, buildDemandPrompt, formatRepoForPrompt, DEMAND_CARDS, DEMAND_TEMPLATE_IDS } from './features/board/NewDemandCards.tsx';
           export { QuickSkillFloat, filterQuickSkills } from './shell/QuickSkillFloat.tsx';
+          export { WorkspaceDispatchPresetPopover } from './shell/WorkspaceDispatchPresetPopover.tsx';
+          export { EnvSettingsView } from './shell/EnvSettingsView.tsx';
+          export { AppShell, computeGearDotStatus, buildLiveTicketRuntimeMap } from './shell/AppShell.tsx';
+          export { createClientStore } from './state/store.ts';
           export { mountOrcaPanel } from './main.tsx';
           export { createElement } from 'react';
           export { renderToStaticMarkup } from 'react-dom/server';
@@ -200,23 +210,136 @@ test('QuickSkillFloat lists all 27 bundled skills from matt-skills.ts in zh & en
     const byName = b.filterQuickSkills('code-review', trFn);
     assert.ok(byName.some((x) => x.name === 'code-review'));
 
-    // SSR renders all 27 items with combobox + listbox semantics
+    // SSR renders all 27 items with combobox + listbox semantics, 1-row doc button & footer sync link (FS-05)
     const html = b.renderToStaticMarkup(
       b.createElement(b.QuickSkillFloat, {
         locale,
         tr: trFn,
         onSelectSkill: () => {},
         onClose: () => {},
+        onOpenSkillSync: () => {},
       }),
     );
     assert.ok(html.includes('data-testid="quick-skill-float"'));
     assert.ok(html.includes('data-testid="quick-skill-filter-input"'));
+    assert.ok(html.includes('data-testid="quick-skill-count"'));
+    assert.ok(html.includes('data-testid="quick-skill-footer"'));
+    assert.ok(html.includes('data-testid="quick-skill-open-sync-btn"'));
+    assert.ok(html.includes('data-testid="quick-skill-doc-wayfinder"'));
     assert.ok(html.includes('role="combobox"'));
     assert.ok(html.includes('role="listbox"'));
     const items = [...html.matchAll(/data-testid="quick-skill-item-([^"]+)"/g)].map((m) => m[1]);
     assert.equal(items.length, 27, `SSR must render all 27 skills in ${locale}`);
     assert.deepEqual(items, SKILLS.map((s) => s.name));
   }
+});
+
+test('FS-01/FS-02/FS-03/FS-05/FS-06/FS-20: AppShell renders 3-Tab, 4-item topbar, non-hiding QuickSkillFloat, WorkspaceDispatchPresetPopover & gear dot priority', async (t) => {
+  const b = await loadBundle(t);
+
+  // Gear dot priority: danger > warning (env) > warning (skills) > info (hermes) > null
+  assert.deepEqual(
+    b.computeGearDotStatus({ connectionStatus: 'disconnected', syncState: 'idle', checks: null, onboardingState: null, agentSkillReadiness: null }),
+    { tone: 'danger', defaultSection: 'env' },
+  );
+  assert.deepEqual(
+    b.computeGearDotStatus({ connectionStatus: 'connected', syncState: 'idle', checks: { items: [], passed: 2, total: 2 }, onboardingState: null, agentSkillReadiness: { status: 'needs-sync' } }),
+    { tone: 'warning', defaultSection: 'skills' },
+  );
+  assert.deepEqual(
+    b.computeGearDotStatus({ connectionStatus: 'connected', syncState: 'idle', checks: { items: [], passed: 2, total: 2 }, onboardingState: null, agentSkillReadiness: { status: 'manual-config' } }),
+    { tone: 'info', defaultSection: 'skills' },
+  );
+  assert.deepEqual(
+    b.computeGearDotStatus({ connectionStatus: 'connected', syncState: 'loading', checks: null, onboardingState: null, agentSkillReadiness: null }),
+    { tone: null, defaultSection: 'env' },
+  );
+
+  // buildLiveTicketRuntimeMap fuses WorkRoute + Orchestration with gate > blocked > waiting > working
+  const runtimeMap = b.buildLiveTicketRuntimeMap(
+    {
+      tickets: [
+        { ticketKey: '86', state: 'working', live: true, terminalIds: ['t-1'], workspaceIds: ['ws-1'] },
+        { ticketKey: '88', state: 'waiting', live: true, sessionKind: 'chat', chatRef: 'chat-1' },
+      ],
+    },
+    {
+      available: true,
+      runs: [
+        {
+          runId: 'run-1',
+          coordinatorWorkspaceId: 'ws-coord',
+          tasks: [{ id: 'task-86', title: 'Flow-2', status: 'blocked', ticketKey: '86' }],
+          gates: [{ id: 'gate-1', taskId: 'task-86', runId: 'run-1', status: 'pending', question: 'Proceed?' }],
+          workers: [],
+        },
+      ],
+    },
+  );
+  assert.equal(runtimeMap.get('86')?.state, 'gate');
+  assert.equal(runtimeMap.get('88')?.state, 'waiting');
+
+  // AppShell with quickSkillOpen=true MUST NOT hide .orca-tab-host (FS-05)
+  const store = b.createClientStore({ initialTab: 'board', initialQuickSkillOpen: true, initialHostLocale: 'en' });
+  store.setActiveWorkspace('/ws/demo', 'follow', 1);
+  store.setWorkRoute({
+    at: Date.now(),
+    workspaceId: 'ws-1',
+    workspaceName: 'demo',
+    rootKey: 'root-1',
+    liveStatusAvailable: true,
+    tickets: [{ ticketKey: '86', state: 'blocked', presence: 'live', live: true, lastActivityAt: Date.now(), workspaceIds: ['ws-1'], terminalIds: ['t-1'], sessionLabels: [], sources: [], correlated: false }],
+    counts: { blocked: 1, waiting: 0, working: 0, done: 0, stale: 0, activeSessions: 1, idleTerminals: 0 },
+    idleTerminals: [],
+  });
+  const stub = new Proxy({}, { get: (_t, k) => (k === 'then' ? undefined : async () => ({ ok: true, data: {} })) });
+  const shellHtml = b.renderToStaticMarkup(
+    b.createElement(b.AppShell, {
+      store,
+      api: stub,
+      rpc: stub,
+      host: { initWorkspaces: async () => [], subscribeWorkspaceChanges: () => () => {}, openFile: () => false, openExternal: () => false, dispose: () => {} },
+      sync: { setContainerElement: () => {}, switchWorkspace: async () => {}, syncToHostWorkspace: async () => {}, refreshCurrent: async () => {}, updatePref: async () => true, removePref: async () => true },
+    }),
+  );
+
+  // 3-Tab English workbench
+  assert.deepEqual([...shellHtml.matchAll(/data-tab-id="([^"]+)"/g)].map((m) => m[1]), ['board', 'map-v2', 'workroute']);
+  assert.ok(shellHtml.includes('data-testid="tab-count-workroute"'));
+  assert.ok(shellHtml.includes('data-urgency="danger"'));
+  // 4-item topbar & zero legacy overflow/prefs popover
+  for (const id of ['workspace-switcher-trigger', 'workspace-preset-trigger', 'quick-skill-trigger-btn', 'env-settings-trigger-btn']) {
+    assert.ok(shellHtml.includes(`data-testid="${id}"`), `missing topbar item ${id}`);
+  }
+  for (const dead of ['topbar-more-trigger', 'prefs-popover', 'follow-toggle', 'sync-status-badge']) {
+    assert.equal(shellHtml.includes(`data-testid="${dead}"`), false, `dead element ${dead} must be removed`);
+  }
+  // QuickSkillFloat mounted in overlay slot AND .orca-tab-host is NOT hidden!
+  assert.ok(shellHtml.includes('class="ms-quick-skill-overlay"'));
+  assert.ok(shellHtml.includes('data-testid="quick-skill-float"'));
+  assert.ok(shellHtml.includes('class="orca-tab-host"') && !/<div class="orca-tab-host" hidden/.test(shellHtml), 'QuickSkillFloat must NOT hide .orca-tab-host');
+
+  // WorkspaceDispatchPresetPopover SSR (FS-06)
+  const presetHtml = b.renderToStaticMarkup(
+    b.createElement(b.WorkspaceDispatchPresetPopover, {
+      open: true,
+      locale: 'zh',
+      workspaceName: 'deck-86',
+      isGitProject: true,
+      override: { workspacePath: '/ws/demo', agent: 'codex', launchSurface: 'chat', updatedAt: 1 },
+      globalDefaults: { agent: 'claude', launchSurface: 'auto', defaultMode: 'auto', autoFocus: true },
+      agentCatalog: { available: true, agents: [{ id: 'claude', name: 'Claude', isDefault: true }, { id: 'codex', name: 'Codex', isDefault: false }], selectedAgent: 'codex', models: [] },
+      onSaveOverride: async () => {},
+      onResetAll: async () => {},
+      onOpenGlobalSettings: () => {},
+      onClose: () => {},
+    }),
+  );
+  for (const id of ['workspace-preset-popover', 'workspace-preset-reset-all', 'workspace-preset-agent', 'workspace-preset-surface', 'workspace-preset-mode', 'workspace-preset-more', 'workspace-preset-autofocus', 'workspace-preset-basebranch', 'workspace-preset-open-global']) {
+    assert.ok(presetHtml.includes(`data-testid="${id}"`), `missing preset control ${id}`);
+  }
+  assert.ok(presetHtml.includes('data-has-override="true"'));
+  assert.ok(!/\bT[124]\b|\bT3[abc]\b/.test(presetHtml), 'preset popover must not leak T1-T4 transport codes');
 });
 
 test('mountOrcaPanel opens NewDemandCards on new-demand and QuickSkillFloat on skill-quick-pick (cold-start & live deck.navigate)', async (t) => {
@@ -284,12 +407,13 @@ test('mountOrcaPanel opens NewDemandCards on new-demand and QuickSkillFloat on s
   assert.equal(app1.store.getState().view.quickSkillOpen, true);
   assert.ok(env1.calls.some((c) => c.name === 'deck.intent.ack' && (c.input as { id?: string })?.id === 'nav-qs-1'));
 
-  // Live deck.navigate new-demand -> closes QuickSkillFloat, switches to board, opens NewDemandCards, and acks
-  app1.store.setActiveTab('skills');
+  // Live deck.navigate new-demand -> closes QuickSkillFloat & EnvSettingsView, switches to board, opens NewDemandCards, and acks
+  app1.store.setEnvSettingsSection('skills');
   app1.store.setNewDemandOpen(false);
   env1.emit('deck.navigate', { id: 'nav-nd-2', view: 'new-demand', expiresAt: Date.now() + 15_000 });
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(app1.store.getState().view.activeTab, 'board');
+  assert.equal(app1.store.getState().view.envSettingsSection, null);
   assert.equal(app1.store.getState().view.newDemandOpen, true);
   assert.equal(app1.store.getState().view.quickSkillOpen, false);
   assert.ok(env1.calls.some((c) => c.name === 'deck.intent.ack' && (c.input as { id?: string })?.id === 'nav-nd-2'));

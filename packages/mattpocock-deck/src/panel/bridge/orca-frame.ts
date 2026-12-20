@@ -3,4 +3,6 @@ import type { OrcaFrameApi } from 'orca/frame';
 
 export type DeckPanelBridge = Pick<OrcaFrameApi, 'plugin' | 'on' | 'locale'> & {
   readonly shell?: OrcaFrameApi['shell'];
+  readonly settings?: OrcaFrameApi['settings'];
+  readonly files?: OrcaFrameApi['files'];
 };

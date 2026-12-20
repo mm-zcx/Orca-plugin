@@ -7,6 +7,7 @@
 
 import * as React from 'react'
 
+import { normalizeTicketKey } from '../../../shared/workroute-urgency.js'
 import { Callout } from '../../shared/Callout.js'
 import type { FeatureTabProps } from '../../shell/feature-props.js'
 import { useClientStore, type WorkspaceDraftState } from '../../state/store.js'
@@ -27,6 +28,7 @@ import {
 export function BoardFeature({
   store,
   api,
+  rpc,
   host,
   sync,
   locale,
@@ -37,10 +39,10 @@ export function BoardFeature({
   deliverPrompt,
   navigateTab,
   liveTicketStates,
+  liveTicketRuntimeMap,
+  onTakeoverTicketRuntime,
   hasDispatchDraft,
   workspaceOverride,
-  onSaveWorkspaceOverride,
-  onResetWorkspaceOverride,
   worktreeMeta,
   onTicketWorktree,
   agentCatalog,
@@ -48,6 +50,7 @@ export function BoardFeature({
   const bucket = useClientStore(store, (s) => store.getWorkspaceBucket(activeCwd))
   const draft = useClientStore(store, (s) => store.getWorkspaceDraft(activeCwd))
   const newDemandOpen = useClientStore(store, (s) => s.view.newDemandOpen)
+  const workRoute = useClientStore(store, (s) => s.view.workRoute)
 
   const rootRef = React.useRef<HTMLElement | null>(null)
   const savedScrollTopRef = React.useRef<number>(0)
@@ -166,9 +169,10 @@ export function BoardFeature({
 
   const handleOpenCreate = React.useCallback(() => {
     if (!overlayOpen) captureListScroll()
+    store.setNewDemandOpen(false)
     setShowLabelColors(false)
     setShowCreate(true)
-  }, [captureListScroll, overlayOpen])
+  }, [captureListScroll, overlayOpen, store])
 
   const handleOpenLabelColors = React.useCallback(() => {
     if (!overlayOpen) captureListScroll()
@@ -176,8 +180,41 @@ export function BoardFeature({
     setShowLabelColors(true)
   }, [captureListScroll, overlayOpen])
 
+  const selectedWorkRouteTicket = React.useMemo(() => {
+    if (!selectedItem || !Array.isArray(workRoute?.tickets)) return null
+    const targetNorm = normalizeTicketKey(selectedItem.key)
+    if (!targetNorm) return null
+    return workRoute.tickets.find((t) => normalizeTicketKey(t.ticketKey) === targetNorm) ?? null
+  }, [selectedItem, workRoute])
+
+  const handleOpenOrcaChecks = React.useCallback(async (workspaceId?: string) => {
+    try {
+      const res = await rpc.invoke('deck.desktop.openChecks', {
+        cwd: activeCwd,
+        ...(workspaceId ? { workspaceId } : {}),
+      })
+      const isZh = locale !== 'en'
+      flashToast(
+        res.message || (res.ok
+          ? (isZh ? '已切换 Orca PR Checks 面板' : 'Toggled Orca PR Checks')
+          : (isZh ? '打开 Orca Checks 失败' : 'Failed to open Orca Checks')),
+        res.ok ? 'success' : 'danger',
+      )
+    } catch (err) {
+      flashToast(err instanceof Error ? err.message : String(err), 'danger')
+    }
+  }, [activeCwd, flashToast, locale, rpc])
+
   const hasSnapshot = Boolean(bucket && bucket.snapshot)
   const isLoading = bucket?.syncState === 'loading'
+
+  const lookupSelectedKey = <T,>(map: ReadonlyMap<string, T> | undefined, key: string): T | null => {
+    if (!map) return null
+    const direct = map.get(key)
+    if (direct !== undefined) return direct
+    const norm = normalizeTicketKey(key)
+    return norm ? (map.get(norm) ?? null) : null
+  }
 
   return (
     <section
@@ -213,6 +250,18 @@ export function BoardFeature({
           onCloseDetail={() => updateDraft({ selectedTicketKey: null })}
           onDeliverPrompt={deliverPrompt}
           flashToast={flashToast}
+          liveState={lookupSelectedKey(liveTicketStates, selectedItem.key)}
+          runtimeInfo={lookupSelectedKey(liveTicketRuntimeMap, selectedItem.key)}
+          onTakeoverRuntime={onTakeoverTicketRuntime}
+          hasDispatchDraft={hasDispatchDraft}
+          worktreeMeta={worktreeMeta}
+          onTicketWorktree={onTicketWorktree}
+          workspaceOverride={workspaceOverride}
+          agentCatalog={agentCatalog}
+          linkedPR={selectedWorkRouteTicket?.linkedPR ?? null}
+          onOpenOrcaChecks={selectedWorkRouteTicket?.linkedPR
+            ? () => handleOpenOrcaChecks(selectedWorkRouteTicket.workspaceIds[0])
+            : undefined}
         />
       )}
 
@@ -268,6 +317,7 @@ export function BoardFeature({
             renderPrompt={renderPrompt}
             onDeliverPrompt={deliverPrompt}
             onClose={() => store.setNewDemandOpen(false)}
+            onOpenCreate={handleOpenCreate}
             worktreeMeta={worktreeMeta}
           />
         )}
@@ -295,6 +345,7 @@ export function BoardFeature({
         <BoardList
           items={filteredItems}
           hasSnapshot={hasSnapshot}
+          totalWorkspaceItems={projection.items.length}
           loading={isLoading}
           loadError={bucket?.lastError ?? null}
           locale={locale}
@@ -305,14 +356,15 @@ export function BoardFeature({
           onDeliverPrompt={deliverPrompt}
           onOpenMapV2={handleOpenMapV2}
           onOpenCreate={handleOpenCreate}
+          onStartNewDemand={() => store.setNewDemandOpen(true)}
           onClearFilters={handleClearFilters}
           liveTicketStates={liveTicketStates}
+          liveTicketRuntimeMap={liveTicketRuntimeMap}
+          onTakeoverTicketRuntime={onTakeoverTicketRuntime}
           hasDispatchDraft={hasDispatchDraft}
           workspaceOverride={workspaceOverride}
           worktreeMeta={worktreeMeta}
           onTicketWorktree={onTicketWorktree}
-          onSaveWorkspaceOverride={onSaveWorkspaceOverride}
-          onResetWorkspaceOverride={onResetWorkspaceOverride}
           agentCatalog={agentCatalog}
         />
       </div>

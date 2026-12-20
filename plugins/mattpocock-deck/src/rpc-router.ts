@@ -89,10 +89,12 @@ import type { DeckCoreModule, DeckCoreRuntime } from './core-facade.ts';
 import { openFileInEditor, openOrcaChecksPanel } from './desktop-actions.ts';
 import type { DeliveryOptions, DeliveryTracker } from './delivery.ts';
 import {
+  DISPATCH_OVERRIDE_PREF_PREFIX,
   DeliveryError,
   executeChatSend,
   executeDelivery,
   focusTerminal,
+  parseWorkspaceDispatchOverride,
   readWorkspaceDispatchOverride,
   resolveDeliveryTargets,
 } from './delivery.ts';
@@ -108,18 +110,23 @@ import {
 } from './orca-cli.ts';
 import type { SendTerminalPromptDeps } from './orca-cli.ts';
 import type { OrchestrationService } from './orchestration.ts';
-import type { OnboardingDeps } from './onboarding.ts';
+import type { OnboardingDeps, OnboardingFileWatcher } from './onboarding.ts';
 import { evaluateOnboardingState, setOnboardingDismissed } from './onboarding.ts';
 import type { RpcChunkStore } from './rpc-chunk.ts';
 import { DeckChunkError, resolveChunkedInput } from './rpc-chunk.ts';
 import {
   SkillInstallerError,
+  canonicalSkillRootFor,
+  ensureAgentSkillProjection,
   inspectAgentSkillReadiness,
   installSkills,
   isSkillTargetId,
   listSkillStatuses,
   listSkillTargets,
+  readManagedManifest,
+  resolveEffectiveSkillLang,
 } from './skill-installer.ts';
+import type { StatusBarLocale } from './status-bar.ts';
 import type { WorkRouteRuntime } from './work-route-runtime.ts';
 import { createTicketWorktree, openTicketWorktree } from './worktree.ts';
 import type { RemoteOrcaWorkspaceMeta, WorkspaceSyncController } from './workspace-sync.ts';
@@ -193,7 +200,18 @@ export interface RpcRouterDeps {
   readonly enableCliLaunch?: boolean;
   readonly chatRegistry?: ChatRegistry;
   readonly orchestration?: OrchestrationService;
+  readonly onboardingWatcher?: OnboardingFileWatcher;
+  readonly onHostLocale?: (locale: StatusBarLocale) => void;
   readonly onboardingOverrides?: Partial<Pick<OnboardingDeps, 'isIpcReady' | 'isSqliteAvailable' | 'probeBackendCli' | 'now'>>;
+}
+
+export function normalizeHostLocale(raw: unknown): StatusBarLocale | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === 'en' || trimmed.startsWith('en-') || trimmed.startsWith('en_')) return 'en';
+  if (trimmed === 'zh' || trimmed.startsWith('zh-') || trimmed.startsWith('zh_')) return 'zh';
+  return 'en';
 }
 
 export class DeckInvalidParamsError extends Error {
@@ -507,6 +525,36 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     return installed.agents.map((a) => a.id);
   };
 
+  const resolveEvaluationSkillLang = async (explicitLang?: unknown): Promise<SkillLang | undefined> => {
+    const [prefs, canonicalManifest] = await Promise.all([
+      readPrefsMap(),
+      readManagedManifest(canonicalSkillRootFor(deps.realHomeDir)).catch(() => null),
+    ]);
+    return resolveEffectiveSkillLang({
+      explicitLang,
+      prefs,
+      manifestLang: canonicalManifest?.lang,
+    }).evaluationLang;
+  };
+
+  const isTargetWorkspaceRemote = (query: { readonly workspaceId?: string; readonly cwd?: string | null }): boolean => {
+    const snapshot = workspaceSync.getSnapshot();
+    const wsId = query.workspaceId?.trim();
+    const cwd = query.cwd?.trim();
+    if (wsId) {
+      const hit = snapshot.workspaces.find((w) => w.id === wsId);
+      if (hit) return !isLocalHostId(hit.hostId);
+      return Boolean(findRemoteWorkspace({ workspaceId: wsId }));
+    }
+    if (cwd) {
+      const resolved = path.resolve(cwd);
+      const hit = snapshot.workspaces.find((w) => path.resolve(w.path) === resolved);
+      if (hit) return !isLocalHostId(hit.hostId);
+      return Boolean(findRemoteWorkspace({ cwd }));
+    }
+    return Boolean(workspaceSync.getFocusedRemoteWorkspace?.());
+  };
+
   on('deck.skills.list', async (input) => {
     try {
       const record = asRecord(inputOf(chunkStore, input));
@@ -521,10 +569,14 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       const installedAgents = targetId === 'global-shared'
         ? (await detectInstalledAgentIds(scoped.cwd)) ?? [(await resolveEffectiveAgentState(scoped.cwd)).effectiveAgent]
         : undefined;
+      if (record?.lang !== undefined && record.lang !== 'en' && record.lang !== 'zh') {
+        throw new SkillInstallerError('lang must be "en" or "zh"');
+      }
+      const evaluationLang = await resolveEvaluationSkillLang(record?.lang);
       // `lang` is the installer's skill language only; the panel UI locale never reaches this call.
       const listed = await listSkillStatuses({
         cwd: scoped.cwd,
-        lang: record?.lang as SkillLang | undefined,
+        lang: evaluationLang,
         ...(targetId ? { targetId } : {}),
         ...(rawAgent ? { agent: rawAgent } : {}),
         ...(installedAgents ? { installedAgents } : {}),
@@ -548,12 +600,55 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   passthrough(
     'deck.prefs.set',
     (req: PrefsSetRequest) => services.settingsLogs.setPrefs(req),
-    (req) => {
-      if (req.key === LOCALE_PREF_KEY) refreshStatusBar();
+    async (req) => {
+      if (req.key === LOCALE_PREF_KEY) {
+        refreshStatusBar();
+        return;
+      }
+      if (typeof req.key === 'string' && req.key.startsWith(DISPATCH_OVERRIDE_PREF_PREFIX)) {
+        const parsed = parseWorkspaceDispatchOverride(req.value);
+        const targetCwd = parsed?.workspacePath || workspaceSync.getFocusedCwd();
+        const effective = await resolveEffectiveAgentState(targetCwd);
+        if (!isTargetWorkspaceRemote({ cwd: targetCwd })) {
+          await ensureAgentSkillProjection({
+            agent: effective.effectiveAgent,
+            cwd: targetCwd,
+            realHomeDir: deps.realHomeDir,
+            pluginRoot: deps.pluginRoot,
+            pluginVersion: deps.pluginVersion,
+            isRemoteWorkspace: false,
+          }).catch(() => {});
+        }
+        announceChange(targetCwd, 0, ['checks', 'skills']);
+      }
     },
   );
 
-  passthrough('deck.prefs.remove', (req: PrefsRemoveRequest) => services.settingsLogs.removePrefs(req));
+  passthrough(
+    'deck.prefs.remove',
+    (req: PrefsRemoveRequest) => services.settingsLogs.removePrefs(req),
+    async (req) => {
+      if (req.key === LOCALE_PREF_KEY) {
+        refreshStatusBar();
+        return;
+      }
+      if (typeof req.key === 'string' && req.key.startsWith(DISPATCH_OVERRIDE_PREF_PREFIX)) {
+        const targetCwd = workspaceSync.getFocusedCwd();
+        const effective = await resolveEffectiveAgentState(targetCwd);
+        if (!isTargetWorkspaceRemote({ cwd: targetCwd })) {
+          await ensureAgentSkillProjection({
+            agent: effective.effectiveAgent,
+            cwd: targetCwd,
+            realHomeDir: deps.realHomeDir,
+            pluginRoot: deps.pluginRoot,
+            pluginVersion: deps.pluginVersion,
+            isRemoteWorkspace: false,
+          }).catch(() => {});
+        }
+        announceChange(targetCwd, 0, ['checks', 'skills']);
+      }
+    },
+  );
 
   passthrough('deck.logs.status', () => services.settingsLogs.logsStatus());
 
@@ -637,11 +732,16 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   };
 
   on('deck.bootstrap', async (input) => {
-    optionalString(asRecord(input), 'locale');
+    const rawHostLocale = optionalString(asRecord(input), 'locale');
+    const normalizedHostLocale = normalizeHostLocale(rawHostLocale);
+    if (normalizedHostLocale) {
+      deps.onHostLocale?.(normalizedHostLocale);
+    }
     const snapshot = workspaceSync.getSnapshot();
     const workspaces = [...snapshot.workspaces];
     const deliveryOpts = await buildDeliveryOptions(workspaces);
     const pendingNavigationIntent = deps.navigationIntent?.consumeForBootstrap() ?? null;
+    const evaluationLang = await resolveEvaluationSkillLang();
     const bootstrap: DeckBootstrapData = {
       pluginVersion: deps.pluginVersion,
       coreVersion: deps.coreVersion,
@@ -660,6 +760,7 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         pluginRoot: deps.pluginRoot,
         defaultAgent: deliveryOpts.defaultAgent,
         installedAgents: await detectInstalledAgentIds(snapshot.focusedCwd),
+        lang: evaluationLang,
       }),
       ...(pendingNavigationIntent ? { pendingNavigationIntent } : {}),
     };
@@ -678,8 +779,23 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
 
   on('deck.deliver.send', async (input) => {
     const snapshot = workspaceSync.getSnapshot();
+    const req = inputOf(chunkStore, input) as DeliverSendRequest;
+    const explicitAgent = typeof req?.agent === 'string' ? req.agent.trim() : '';
+    if (explicitAgent) {
+      const targetCwd = req.cwd?.trim() || snapshot.focusedCwd;
+      if (!isTargetWorkspaceRemote({ workspaceId: req.workspaceId, cwd: targetCwd })) {
+        await ensureAgentSkillProjection({
+          agent: explicitAgent,
+          cwd: targetCwd,
+          realHomeDir: deps.realHomeDir,
+          pluginRoot: deps.pluginRoot,
+          pluginVersion: deps.pluginVersion,
+          isRemoteWorkspace: false,
+        }).catch(() => {});
+      }
+    }
     const deliveryOpts = await buildDeliveryOptions(snapshot.workspaces);
-    return executeDelivery(orca, inputOf(chunkStore, input) as DeliverSendRequest, deliveryOpts);
+    return executeDelivery(orca, req, deliveryOpts);
   });
 
   on('deck.deliver.focus', async (input) => {
@@ -764,6 +880,17 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       ...(record.setup === 'skip' ? { setup: 'skip' as const } : {}),
       ...(typeof record.autoFocus === 'boolean' ? { autoFocus: record.autoFocus } : {}),
     };
+    const explicitAgent = typeof req.agent === 'string' ? req.agent.trim() : '';
+    if (explicitAgent && !isTargetWorkspaceRemote({ workspaceId: req.workspaceId, cwd: req.cwd ?? snapshot.focusedCwd })) {
+      await ensureAgentSkillProjection({
+        agent: explicitAgent,
+        cwd: req.cwd ?? snapshot.focusedCwd,
+        realHomeDir: deps.realHomeDir,
+        pluginRoot: deps.pluginRoot,
+        pluginVersion: deps.pluginVersion,
+        isRemoteWorkspace: false,
+      }).catch(() => {});
+    }
     const remoteWorkspaces = workspaceSync.getRemoteWorkspaces?.();
     return createTicketWorktree(orca, req, {
       ...deliveryOpts,
@@ -802,12 +929,14 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   on('deck.skills.targets', async (input) => {
     const rawCwd = optionalString(asRecord(input), 'cwd');
     const resolvedCwd = rawCwd?.trim() ? path.resolve(rawCwd) : workspaceSync.getFocusedCwd();
+    const evaluationLang = await resolveEvaluationSkillLang();
     return listSkillTargets({
       cwd: resolvedCwd,
       realHomeDir: deps.realHomeDir,
       pluginRoot: deps.pluginRoot,
       defaultAgent: (await deps.readDeliveryOptions()).defaultAgent,
       installedAgents: await detectInstalledAgentIds(resolvedCwd),
+      lang: evaluationLang,
     });
   });
 
@@ -846,7 +975,10 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     const rawCwd = optionalString(record as Record<string, unknown>, 'cwd');
     const rawAgent = optionalString(record as Record<string, unknown>, 'agent')?.trim();
     const resolvedCwd = rawCwd?.trim() ? path.resolve(rawCwd) : workspaceSync.getFocusedCwd();
-    const effective = await resolveEffectiveAgentState(resolvedCwd);
+    const [effective, evaluationLang] = await Promise.all([
+      resolveEffectiveAgentState(resolvedCwd),
+      resolveEvaluationSkillLang(),
+    ]);
     const agent = rawAgent || effective.effectiveAgent;
     return inspectAgentSkillReadiness({
       agent,
@@ -857,6 +989,7 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       workspaceOverrideAgent: effective.workspaceOverrideAgent,
       effectiveAgent: effective.effectiveAgent,
       effectiveSource: effective.effectiveSource,
+      lang: evaluationLang,
     });
   });
 
@@ -891,6 +1024,18 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       ...(rawLang === 'en' || rawLang === 'zh' ? { lang: rawLang } : {}),
     };
     const state = await evaluateOnboardingState(buildOnboardingDeps(), req);
+    if (deps.onboardingWatcher) {
+      const focusedCwd = workspaceSync.getFocusedCwd();
+      const isFocusedTarget =
+        !focusedCwd
+        || !state.cwd
+        || path.resolve(focusedCwd) === path.resolve(state.cwd);
+      if (isFocusedTarget) {
+        await deps.onboardingWatcher
+          .syncWithOnboardingState(state, { isRemote: isTargetWorkspaceRemote({ cwd: state.cwd }) })
+          .catch(() => {});
+      }
+    }
     return chunkStore.packResponse(state);
   });
 
@@ -910,7 +1055,11 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       dismiss: record.dismiss,
       ...(stageHash !== undefined ? { stageHash } : {}),
     };
-    return setOnboardingDismissed(buildOnboardingDeps(), req);
+    const result = await setOnboardingDismissed(buildOnboardingDeps(), req);
+    if (req.dismiss === true && result.ok) {
+      deps.onboardingWatcher?.handleDismissed(rawCwd ?? workspaceSync.getFocusedCwd());
+    }
+    return result;
   });
 
   // ---- v0.2 §6.7: WorkRoute RPCs + Navigation Intent Ack ----
@@ -1128,6 +1277,15 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     }
     const saved = await writeDefaultAgentSetting(orca as Pick<OrcaWorkerApi, 'settings'>, agent);
     const effective = await resolveEffectiveAgentState(targetCwd, saved);
+    const isRemote = isTargetWorkspaceRemote({ cwd: targetCwd });
+    const autoProjection = await ensureAgentSkillProjection({
+      agent: effective.effectiveAgent,
+      cwd: targetCwd,
+      realHomeDir: deps.realHomeDir,
+      pluginRoot: deps.pluginRoot,
+      pluginVersion: deps.pluginVersion,
+      isRemoteWorkspace: isRemote,
+    });
     if (targetCwd) {
       workspaceSync.notifyChanged(targetCwd, 0, ['checks', 'skills']);
     }
@@ -1137,6 +1295,7 @@ export function registerDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       effectiveAgent: effective.effectiveAgent,
       effectiveSource: effective.effectiveSource,
       workspaceOverrideAgent: effective.workspaceOverrideAgent,
+      autoProjection,
     };
   });
 

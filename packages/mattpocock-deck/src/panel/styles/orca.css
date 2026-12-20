@@ -102,6 +102,7 @@
 .ms-main .ms-skills-root.is-detail-open,
 .ms-main .ms-map-v2-root.is-detail-open {
   height: auto;
+  flex: 1 0 auto;
 }
 
 .ms-main .ms-detail-shell,
@@ -111,7 +112,6 @@
 
 .ms-main .ms-detail-scroll-body,
 .ms-main .ms-skills-reader-body,
-.ms-main .ms-settings-pre,
 .ms-main .ms-tpl-preview {
   max-height: none;
   overflow: visible;
@@ -160,9 +160,13 @@
 }
 
 /* ── 3. Tab wrappers added by the adapter ──────────────────────────────────────────────────── */
-/* `display: contents` keeps every `.ms-main > …` layout rule of the feature sheets working. */
+/* FS-10 (#69 微调 1)：`.orca-tab-host` 占满剩余高，让短正文详情吸底栏贴底不悬空。 */
 .orca-tab-host {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
 }
 
 .orca-tab-host[hidden] {
@@ -208,8 +212,7 @@
   padding: 0;
 }
 
-.orca-subview-title,
-.orca-section-title {
+.orca-subview-title {
   margin: 0;
   font-size: var(--ms-text-md);
   font-weight: 600;
@@ -217,29 +220,8 @@
   word-break: break-word;
 }
 
-.orca-subview-title:focus-visible,
-.orca-section-title:focus-visible {
+.orca-subview-title:focus-visible {
   outline: none;
-}
-
-.orca-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ms-space-2) var(--ms-space-8);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: var(--ms-text-xs);
-  color: var(--ms-muted-fg);
-}
-
-.orca-steps li.is-current {
-  color: var(--ms-fg);
-  font-weight: 600;
-}
-
-.orca-steps li.is-done {
-  color: var(--ms-success-fg);
 }
 
 .orca-subview-body {
@@ -253,11 +235,9 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  margin: auto calc(-1 * var(--ms-space-10)) 0 calc(-1 * var(--ms-space-10));
-  padding: var(--ms-space-6) var(--ms-space-10) var(--ms-space-8);
-  /* Pinned in the pane's single scroll flow, so the primary action stays in view under a long prompt.
-     `bottom: 0` is the pane's content edge: whatever runs under the bar stays visible in the padding
-     below it, so the bar spans edge to edge and the pane's bottom padding moves onto the bar. */
+  margin: auto calc(-1 * var(--ms-space-6)) 0 calc(-1 * var(--ms-space-6));
+  padding: var(--ms-space-6) var(--ms-space-8) var(--ms-space-8);
+  /* Pinned in the pane's single scroll flow, so the primary action stays in view under a long prompt. */
   position: sticky;
   bottom: 0;
   z-index: 15;
@@ -266,7 +246,9 @@
 }
 
 .ms-main.has-subview,
-.ms-main:has(> .orca-subview) {
+.ms-main:has(> .orca-subview),
+.ms-main:has(.orca-tab-host:not([hidden]) .ms-detail-footer) {
+  --ms-main-pb: 0px;
   padding-bottom: 0;
 }
 
@@ -412,13 +394,6 @@
   overflow-wrap: anywhere;
 }
 
-.orca-choice-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  padding: 0 var(--ms-space-10) var(--ms-space-8) calc(var(--ms-space-10) + 18px);
-}
-
 .orca-check {
   display: flex;
   align-items: center;
@@ -520,7 +495,6 @@
 }
 
 .orca-inline-error,
-.orca-inline-success,
 .orca-report-line {
   margin: 0;
   padding: var(--ms-space-6) var(--ms-space-8);
@@ -530,7 +504,7 @@
   overflow-wrap: anywhere;
 }
 
-/* 2-16c：行内错误/成功与报告行改成 Callout 形（语义色只在 1px 边 50%，底统一 --orca-secondary） */
+/* 2-16c：行内错误与报告行改成 Callout 形（语义色只在 1px 边 50%，底统一 --orca-secondary） */
 .orca-inline-error,
 .orca-report-line.is-fail {
   border: 1px solid color-mix(in srgb, var(--ms-danger) 50%, transparent);
@@ -538,7 +512,6 @@
   color: var(--orca-foreground);
 }
 
-.orca-inline-success,
 .orca-report-line.is-ok {
   border: 1px solid color-mix(in srgb, var(--ms-success) 50%, transparent);
   background: var(--orca-secondary);
@@ -713,57 +686,7 @@
   font-size: var(--ms-text-xs);
 }
 
-/* ── 6. Notices from the worker and the boot placeholder ───────────────────────────────────── */
-/* 2-16b：宿主通知按 data-level 加 16 px 图标 + 左 3 px 色条；单行，× 固定在右 */
-.ms-toast.orca-notice-toast {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: var(--ms-space-6) var(--ms-space-8);
-  width: fit-content;
-  max-width: calc(100vw - 16px);
-  padding: var(--ms-space-6) var(--ms-space-10);
-  background: color-mix(in srgb, var(--orca-popover) 95%, transparent);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  color: var(--popover-foreground, var(--orca-popover-foreground));
-  border: 1px solid var(--orca-border);
-  border-radius: var(--ms-radius-sm);
-  box-shadow: var(--ms-shadow-notice);
-  font-size: var(--ms-text-control);
-  line-height: 16px; /* 2-16b：高 ≤ 40 */
-  min-height: 0;
-}
-
-.ms-toast.orca-notice-toast[data-level="info"] { border-left: 3px solid var(--ms-link-fg); }
-.ms-toast.orca-notice-toast[data-level="warning"] { border-left: 3px solid var(--ms-warning-accent); }
-.ms-toast.orca-notice-toast[data-level="error"] { border-left: 3px solid var(--orca-destructive); }
-
-.orca-notice-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.orca-notice-icon {
-  display: inline-flex;
-  flex-shrink: 0;
-}
-
-.ms-toast.orca-notice-toast[data-level="info"] .orca-notice-icon { color: var(--ms-link-fg); }
-.ms-toast.orca-notice-toast[data-level="warning"] .orca-notice-icon { color: var(--ms-warning-fg); }
-.ms-toast.orca-notice-toast[data-level="error"] .orca-notice-icon { color: var(--ms-danger-fg); }
-
-.ms-toast.orca-notice-toast .orca-notice-dismiss,
-.ms-toast.orca-notice-toast > .ms-btn { flex-shrink: 0; height: 24px; min-height: 24px; margin-left: var(--ms-space-4); }
-
-.orca-notice-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
+/* ── 6. Boot placeholder（FS-10：双通道 NoticeToast 已彻底清除，通知全走单一 ToastBar） ── */
 .orca-boot-state {
   margin: 8px;
   max-width: calc(100% - 16px);
@@ -938,8 +861,7 @@
   background: var(--orca-border);
 }
 
-.ms-dropdown-check,
-.ms-dropdown-chevron {
+.ms-dropdown-check {
   display: inline-flex;
   color: var(--orca-foreground);
   flex-shrink: 0;
@@ -983,12 +905,24 @@
 }
 
 
-/* 2-16a：toast 套宿主 Toast——fit-content、1px --orca-border、popover 95% + blur 8 + shadow-notice；左 3 px 语气条保留 */
+/* FS-10（含 #69 微调 1）：单通道全局 Toast 层（z-index: 65）与纯 CSS :has() 吸底避让 */
+.ms-shell-root {
+  --ms-toast-bottom: 8px;
+}
+
+.ms-shell-root:has(.orca-tab-host:not([hidden]) .ms-detail-footer, .orca-tab-host:not([hidden]) .ms-skills-reader-bot) {
+  --ms-toast-bottom: 58px;
+}
+
+.ms-shell-root:has(.orca-subview[data-orca-step] .orca-subview-actions) {
+  --ms-toast-bottom: 64px;
+}
+
 .ms-toast-layer {
   position: fixed;
   left: 8px;
   right: 8px;
-  bottom: 8px;
+  bottom: var(--ms-toast-bottom, 8px);
   z-index: 65;
   pointer-events: none;
   display: flex;
@@ -1022,7 +956,7 @@
 .ms-toast-layer > .ms-toast.is-success { border-left: 3px solid var(--ms-success); }
 .ms-toast-layer > .ms-toast.is-warning { border-left: 3px solid var(--ms-warning-accent); }
 .ms-toast-layer > .ms-toast.is-danger  { border-left: 3px solid var(--orca-destructive); }
-.ms-toast-layer > .ms-toast.is-info    { border-left: 3px solid var(--ms-info-accent); }
+.ms-toast-layer > .ms-toast.is-info    { border-left: 3px solid var(--ms-link-fg); }
 
 .ms-toast-row {
   display: flex;
@@ -1030,6 +964,18 @@
   justify-content: space-between;
   gap: 8px;
 }
+
+.ms-toast-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.ms-toast-icon.is-success { color: var(--ms-success); }
+.ms-toast-icon.is-info    { color: var(--ms-link-fg); }
+.ms-toast-icon.is-warning { color: var(--ms-warning-fg); }
+.ms-toast-icon.is-danger  { color: var(--ms-danger-fg); }
 
 .ms-toast-msg {
   flex: 1 1 auto;
@@ -1091,37 +1037,6 @@
   }
 }
 
-.ms-diff-box {
-  margin: 0;
-  padding: 8px;
-  border: 1px solid var(--ms-border);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-bg);
-  color: var(--ms-fg);
-  font-family: var(--ms-font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  overflow: visible;
-}
-
-.ms-diff-add {
-  display: block;
-  padding: 0 3px;
-  background: var(--ms-success-bg);
-  color: var(--ms-success-fg);
-  border-radius: 2px;
-}
-
-.ms-diff-del {
-  display: block;
-  padding: 0 3px;
-  background: var(--ms-danger-bg);
-  color: var(--ms-danger-fg);
-  border-radius: 2px;
-}
-
 @container ms-shell (min-width: 360px) {
   .ms-short-cta {
     display: none;
@@ -1149,7 +1064,7 @@
 
   .orca-subview-actions {
     justify-content: stretch;
-    margin: auto calc(-1 * var(--ms-space-8)) 0 calc(-1 * var(--ms-space-8));
+    margin: auto calc(-1 * var(--ms-space-6)) 0 calc(-1 * var(--ms-space-6));
     padding-right: var(--ms-space-8);
     padding-left: var(--ms-space-8);
   }
@@ -1163,20 +1078,12 @@
     flex: 1 1 auto;
   }
 
-  .orca-choice-detail {
-    padding-left: var(--ms-space-10);
-  }
-
   .orca-skill-install-panel {
     padding: var(--ms-space-8);
   }
 }
 
 @container ms-shell (max-width: 380px) {
-  .orca-steps {
-    flex-direction: column;
-  }
-
   .orca-chip-grid {
     grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   }
@@ -1185,11 +1092,6 @@
 @container ms-shell (max-width: 359px) {
   .orca-subview-actions {
     margin: auto -6px 0 -6px;
-    padding: 6px;
-  }
-
-  .ms-diff-box {
-    font-size: 10.5px;
     padding: 6px;
   }
 
@@ -1248,17 +1150,12 @@
 }
 
 /* ── 9. WorkRoute tab badge & real-time WorkRoute view (Spec §6.3 / §6.4 / §7.5) ──────────── */
-.ms-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-/* 2-11b：页签计数 = 16 px 中性 Badge（只在 > 0 时渲染，字用链接蓝） */
+/* FS-20：一级 WorkRoute Tab 唯一 16px 中性胶囊徽章，3 阶语义色（danger 红点 / warning 黄点 / working 蓝字） */
 #root .ms-tab-count {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   min-width: 16px;
   height: 16px;
   padding: 0 var(--ms-space-4);
@@ -1272,36 +1169,37 @@
   line-height: 1;
 }
 
+#root .ms-tab-count.is-danger {
+  color: var(--ms-danger-fg);
+}
+
+#root .ms-tab-count.is-warning {
+  color: var(--ms-warning-fg);
+}
+
+#root .ms-tab-count.is-working {
+  color: var(--ms-link-fg);
+}
+
+.ms-tab-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--ms-radius-pill);
+  flex-shrink: 0;
+}
+
+.ms-tab-count.is-danger .ms-tab-badge-dot {
+  background: var(--orca-destructive);
+}
+
+.ms-tab-count.is-warning .ms-tab-badge-dot {
+  background: var(--ms-warning-accent);
+}
+
 .ms-wr-root {
   display: flex;
   flex-direction: column;
   gap: var(--ms-space-8);
-  min-width: 0;
-}
-
-.ms-wr-summary {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: var(--ms-space-6);
-  padding: var(--ms-space-8);
-  border: 1px solid var(--ms-border);
-  border-radius: var(--ms-radius-md);
-  background: var(--ms-card);
-  min-width: 0;
-}
-
-.ms-wr-summary > .ms-wr-btn {
-  flex-shrink: 0;
-}
-
-.ms-wr-counts {
-  display: flex;
-  align-items: center;
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  gap: var(--ms-space-4);
   min-width: 0;
 }
 
@@ -1453,21 +1351,6 @@
   line-height: 16px;
 }
 
-.ms-wr-presence {
-  color: var(--orca-secondary-foreground);
-  font-weight: 500;
-}
-
-/* 3-22g：「存活」标签与值同色 12/500 */
-.ms-wr-sessions {
-  color: var(--orca-secondary-foreground);
-  font-weight: 500;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
 .ms-wr-preempted {
   display: flex;
   align-items: center;
@@ -1490,18 +1373,6 @@
   min-width: 0;
 }
 
-/* 3-22f：行内按钮回到工具条档（默认 .ms-btn 28），不再压到 24 */
-.ms-wr-stale-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  min-width: 0;
-}
-
-.ms-wr-stale-toggle {
-  align-self: flex-start;
-}
-
 .orca-relay-recovery {
   display: flex;
   align-items: center;
@@ -1513,54 +1384,7 @@
   background: var(--orca-secondary);
 }
 
-/* ── 9. Onboarding Card & topbar guide capsule (v0.2 §5.1–§5.3 / §7.5 #6 / §7.7) ─────────────── */
-/* 2-09d：宿主胶囊 26 高、无边框、--orca-secondary 底；进度 = 4 段小条；回退只改文字色 */
-.ms-guide-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ms-space-6);
-  height: 26px;
-  padding: 0 var(--ms-space-8);
-  border-radius: var(--ms-radius-pill);
-  border: 1px solid transparent;
-  background: var(--orca-secondary);
-  color: var(--orca-secondary-foreground);
-  font-family: var(--ms-font-sans);
-  font-size: var(--ms-text-xs);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition: background-color var(--ms-motion), color var(--ms-motion);
-}
-
-.ms-guide-pill:hover {
-  color: var(--orca-accent-foreground);
-  background: var(--orca-accent);
-}
-
-.ms-guide-pill.is-regressed {
-  color: var(--ms-warning-fg);
-}
-
-.ms-guide-steps {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.ms-guide-seg {
-  width: 3px;
-  height: 10px;
-  border-radius: var(--ms-radius-pill);
-  background: color-mix(in srgb, var(--orca-muted-foreground) 35%, transparent);
-}
-
-.ms-guide-seg.is-done {
-  background: var(--orca-primary);
-}
-
+/* ── 9. Onboarding Card (v0.2 §5.1–§5.3 / FS-03：顶栏引导胶囊已收口至环境与设置唯一重入行) ── */
 /* Hide Onboarding Card while a detail/create subview occupies `.ms-main`. */
 .ms-main:has([data-feature-tab].is-subview-open, .ms-map-v2-root.is-detail-open) .ms-onboarding {
   display: none;
@@ -1748,20 +1572,6 @@
   color: var(--orca-foreground);
 }
 
-/* 2-17e：成功/失败提示改 Callout 形（语义色只在 1px 边 50%，底 --orca-secondary） */
-.ms-onb-callout-success {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ms-space-6);
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border: 1px solid color-mix(in srgb, var(--ms-success) 50%, transparent);
-  border-radius: var(--ms-radius-sm);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-size: var(--ms-text-xs);
-  line-height: 16px;
-}
-
 .ms-onb-err {
   padding: var(--ms-space-6) var(--ms-space-8);
   border-radius: var(--ms-radius-sm);
@@ -1877,18 +1687,10 @@
   min-width: 0;
 }
 
-/* 2-17e：阶段 4 失败项是 danger Callout（边、底、图标由 .ms-callout 给），这里只排右侧按钮 */
+/* 2-17e：阶段 3/4 失败项是 danger Callout（边、底、图标由 .ms-callout 给），这里只排右侧按钮 */
 .ms-onb-check-row.ms-callout {
   align-items: center;
   min-width: 0;
-}
-
-.ms-onb-check-info {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-  flex: 1 1 auto;
 }
 
 .ms-onb-check-title {
@@ -1917,19 +1719,9 @@
   .ms-onb-short-cta {
     display: inline;
   }
-
-  .ms-guide-pill {
-    height: 21px;
-    padding: 0 5px;
-    font-size: 10.5px;
-  }
 }
 
 /* Checks & Settings permanent onboarding reentry bar */
-.ms-onb-reentry-card {
-  padding: 8px 10px;
-}
-
 .ms-onb-reentry-row {
   display: flex;
   align-items: center;
@@ -2134,62 +1926,95 @@
   }
 }
 
-/* 2-09e：触发钮已换成 Lucide sparkles（icons.tsx），不再有 "/" 等宽字形 */
+/* FS-05（含 #69 微调 3）：真轻 QuickSkillFloat，挂载在 .ms-shell 顶层浮层位（z-index: 50），绝不遮隐藏底页 */
+.ms-quick-skill-overlay {
+  position: absolute;
+  top: 40px;
+  right: 8px;
+  z-index: 50;
+  width: min(348px, calc(100% - 16px));
+  max-height: min(380px, calc(100% - 56px));
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+}
+
+.ms-quick-skill-overlay:has(.ms-quick-skill-float.is-reading) {
+  width: min(420px, calc(100% - 16px));
+  max-height: calc(100% - 56px);
+}
+
+@container ms-shell (max-width: 379px) {
+  .ms-quick-skill-overlay,
+  .ms-quick-skill-overlay:has(.ms-quick-skill-float.is-reading) {
+    left: 6px;
+    right: 6px;
+    width: auto;
+  }
+}
+
 .ms-quick-skill-float {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   min-width: 0;
+  min-height: 0;
+  max-height: inherit;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--ms-radius-sm);
+  background: color-mix(in srgb, var(--orca-popover) 95%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: var(--orca-popover-foreground);
+  box-shadow: var(--ms-shadow-floating);
+  overflow: hidden;
 }
 
 .ms-quick-skill-header {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-bottom: 6px;
-  background: var(--ms-bg);
-  border-bottom: 1px solid var(--ms-border);
-}
-
-.ms-quick-skill-title-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: var(--ms-space-6);
+  height: 40px;
+  padding: var(--ms-space-4) var(--ms-space-8);
+  border-bottom: 1px solid var(--orca-border);
+  flex-shrink: 0;
   min-width: 0;
-}
-
-.ms-quick-skill-title {
-  margin: 0;
-  font-size: var(--ms-text-sm);
-  font-weight: 600;
-  color: var(--ms-fg);
 }
 
 .ms-quick-skill-input {
-  width: 100%;
-  flex: none;
+  flex: 1 1 auto;
   min-width: 0;
+  height: var(--ms-control-h);
+  min-height: var(--ms-control-h);
 }
 
-/* 2-17d：速选列表是菜单行（无边框、min 32、6px 8px、r8、hover/激活 --orca-accent），不是卡片 */
+.ms-quick-skill-count {
+  font-size: var(--ms-text-xs);
+  color: var(--ms-muted-fg);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 弹层独立滚动区（overscroll-behavior: contain），32px 单行技能项 */
 .ms-quick-skill-list {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--ms-space-4);
 }
 
 .ms-quick-skill-item {
   font-family: inherit;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: var(--ms-space-6);
   width: 100%;
-  min-height: var(--ms-control-h);
-  padding: var(--ms-space-6) var(--ms-space-8);
+  height: 32px;
+  min-height: 32px;
+  padding: 0 var(--ms-space-6);
   border: 0;
   border-radius: var(--ms-radius-sm);
   background: transparent;
@@ -2198,7 +2023,7 @@
   text-align: left;
   cursor: pointer;
   min-width: 0;
-  height: auto;
+  flex-shrink: 0;
   transition: background-color var(--ms-motion);
 }
 
@@ -2208,26 +2033,66 @@
   color: var(--orca-accent-foreground);
 }
 
-.ms-quick-skill-item-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
 .ms-quick-skill-cmd {
   font-family: var(--ms-font-mono);
-  font-size: var(--ms-text-control);
+  font-size: var(--ms-text-xs);
   font-weight: 500;
   color: var(--ms-link-fg);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ms-quick-skill-desc {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--ms-text-xs);
-  line-height: 1.4;
+  line-height: 1.25;
   color: var(--ms-muted-fg);
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-quick-skill-doc-btn {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.ms-quick-skill-item:hover .ms-quick-skill-doc-btn,
+.ms-quick-skill-item.is-active .ms-quick-skill-doc-btn,
+.ms-quick-skill-doc-btn:focus-visible {
+  opacity: 1;
+}
+
+.ms-quick-skill-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ms-space-6);
+  height: 28px;
+  padding: 0 var(--ms-space-8);
+  border-top: 1px solid var(--orca-border);
+  background: var(--orca-secondary);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.ms-quick-skill-footer-hint {
+  font-size: 11px;
+  color: var(--ms-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.ms-quick-skill-sync-link {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 var(--ms-space-6);
+  font-size: 11px;
+  color: var(--ms-link-fg);
+  flex-shrink: 0;
 }
 
 .ms-quick-skill-empty {
@@ -2235,68 +2100,11 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 6px;
-  padding: 10px;
-  border: 1px dashed var(--ms-border);
-  border-radius: var(--ms-radius-sm);
-  background: var(--ms-card);
+  padding: 12px;
 }
 
-/* ── 12. v0.3 WorkRoute Subtabs, Chat T3c Reply, Orchestration Console & Checks Linkage ── */
-/* 2-11c：WorkRoute 子页签套宿主分段控件（TSX 换 .ms-segmented-group 在切片 3，这里先把 .ms-btn 实心用法盖掉） */
-.ms-wr-subtabs {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--ms-space-2);
-  height: var(--ms-control-h-sm);
-  padding: 3px;
-  border-radius: var(--ms-radius-lg);
-  background: var(--orca-muted);
-}
-
-.ms-wr-subtabs .ms-btn.ms-wr-subtab {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--ms-space-4);
-  height: 22px;
-  min-width: 0;
-  padding: var(--ms-space-4) var(--ms-space-8);
-  border: 1px solid transparent;
-  border-radius: var(--ms-radius-sm);
-  background: transparent;
-  color: var(--orca-muted-foreground);
-  font-size: var(--ms-text-control);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ms-wr-subtabs .ms-btn.ms-wr-subtab:hover {
-  color: var(--orca-foreground);
-  background: color-mix(in srgb, var(--orca-background) 50%, transparent);
-}
-
-.ms-wr-subtabs .ms-btn.ms-wr-subtab.is-primary {
-  border-color: var(--orca-border);
-  background: var(--orca-background);
-  color: var(--orca-foreground);
-  font-weight: 500;
-  opacity: 1;
-}
-
-.ms-wr-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--ms-warning-accent);
-  flex-shrink: 0;
-}
-
+/* ── 12. v0.3 Chat T3c Reply, Orchestration Console & Checks Linkage ── */
 .ms-orch-root,
-.ms-orch-workers,
 .ms-orch-read-list,
 .ms-orch-ticket-picks {
   display: flex;
@@ -2321,34 +2129,6 @@
   min-width: 0;
 }
 
-/* 3-22o：Gate 改 Callout warning 形（描边按钮由切片 3 的 TSX 加 is-outline） */
-.ms-orch-gate {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border: 1px solid color-mix(in srgb, var(--ms-warning) 50%, transparent);
-  border-radius: var(--ms-radius-sm);
-  background: var(--orca-secondary);
-  color: var(--orca-foreground);
-  font-size: var(--ms-text-xs);
-}
-
-.ms-orch-gate-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-/* 3-22o：Gate 编号是次要信息 —— 12/500、muted */
-.ms-orch-gate-id {
-  font-size: var(--ms-text-xs);
-  font-weight: 500;
-  color: var(--orca-muted-foreground);
-}
-
-.ms-orch-gate-q,
 .ms-orch-read-text,
 .ms-orca-checks-summary {
   margin: 0;
@@ -2356,17 +2136,6 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-.ms-orch-worker {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: var(--ms-space-6) var(--ms-space-8);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--ms-radius-sm);
-  background: var(--orca-card);
-  min-width: 0;
 }
 
 /* 3-22o：「确认停机」改 Callout danger 形（alertdialog 语义与描边按钮在切片 3 的 TSX） */

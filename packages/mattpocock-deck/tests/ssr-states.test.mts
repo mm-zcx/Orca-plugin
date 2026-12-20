@@ -23,8 +23,8 @@ const LOCALES: readonly Locale[] = ['zh', 'en'];
 const ENTRY = `
 export { AppShell } from './shell/AppShell.tsx'
 export { tr } from './shell/i18n.ts'
-export { PREF_KEY_LOCALE, PREF_KEY_PANE_BAR_POS } from './state/shared-prefs.ts'
-export { createClientStore } from './state/store.ts'
+export { PREF_KEY_LOCALE } from './state/shared-prefs.ts'
+export { applyNavigationTarget, createClientStore } from './state/store.ts'
 export { createDeckApiClient } from './rpc/DeckApiClient.ts'
 export { createOrcaRpcClient } from './rpc/OrcaRpcClient.ts'
 export { TabErrorBoundary } from './shell/shell-parts.tsx'
@@ -38,7 +38,6 @@ export { CheckChainSection } from './features/checks/CheckChainSection.tsx'
 export { BackendSelectorSection } from './features/checks/BackendSelectorSection.tsx'
 export { normalizeCheckItems } from './features/checks/checks-model.ts'
 export { LogsSection } from './features/settings/LogsSection.tsx'
-export { LocalSettingsCard } from './features/settings/LocalSettingsCard.tsx'
 export { WorkRouteView } from './features/workroute/WorkRouteView.tsx'
 export { DeliveryModal } from './shell/delivery-modal.tsx'
 export { mergeReports, readSkillItems, SkillInstallBar } from './features/skills/skill-install.tsx'
@@ -51,7 +50,7 @@ interface Panel {
   readonly AppShell: (props: any) => unknown;
   readonly tr: (locale: Locale, key: string, vars?: Record<string, string | number>) => string;
   readonly PREF_KEY_LOCALE: string;
-  readonly PREF_KEY_PANE_BAR_POS: string;
+  readonly applyNavigationTarget: (store: any, target: { view: string; filter?: string; ticketKey?: string }) => void;
   readonly createClientStore: (options?: any) => any;
   readonly createDeckApiClient: (options: any) => any;
   readonly createOrcaRpcClient: (bridge: any) => any;
@@ -68,7 +67,6 @@ interface Panel {
   readonly BackendSelectorSection: (props: any) => unknown;
   readonly normalizeCheckItems: (items: any[], tr: any) => any[];
   readonly LogsSection: (props: any) => unknown;
-  readonly LocalSettingsCard: (props: any) => unknown;
   readonly WorkRouteView: (props: any) => unknown;
   readonly DeliveryModal: (props: any) => unknown;
   readonly SkillInstallBar: (props: any) => unknown;
@@ -144,7 +142,7 @@ function fixture(p: Panel, locale: Locale, options: { workspace?: boolean; tab?:
   store.applyPrefsEntries({ [p.PREF_KEY_LOCALE]: locale });
   if (workspace) {
     store.setActiveWorkspace(CWD, 'follow', 1);
-    store.setActiveTab(tab);
+    p.applyNavigationTarget(store, { view: tab });
     options.prepare?.(store, CWD);
   }
   const orca = {
@@ -216,23 +214,22 @@ test('panel states render in zh and en', async (t) => {
   forLocale(p, 'the shell chrome', (locale, copy, zh) => {
     const html = fixture(p, locale).render();
     const main = html.slice(html.indexOf('<main'));
-    for (const id of ['follow-toggle', 'sync-status-badge', 'refresh-btn', 'prefs-popover-btn', 'prefs-popover', 'board-filters', 'board-search-input']) {
+    for (const id of ['workspace-switcher-trigger', 'workspace-preset-trigger', 'quick-skill-trigger-btn', 'env-settings-trigger-btn', 'board-filters', 'board-search-input']) {
       assert.ok(hasId(html, id), `missing ${id}`);
     }
     assert.ok(!hasId(html, 'sidebar-status-capsule'), 'the bottom status capsule is gone (UI-fit 2-18)');
-    // Orca workspaces come from the top bar select: there is no directory picker, not even a hidden one.
     assert.ok(!hasId(html, 'pick-dir-btn'), 'no directory-picker button under Orca');
-    assert.deepEqual([...html.matchAll(/data-tab-id="([^"]+)"/g)].map((m) => m[1]), ['board', 'map-v2', 'workroute', 'skills', 'checks', 'settings']);
-    assert.equal((html.match(/role="tab"/g) ?? []).length, 6);
+    assert.ok(!hasId(html, 'prefs-popover') && !hasId(html, 'topbar-more-trigger') && !hasId(html, 'follow-toggle'), 'legacy topbar controls are removed (FS-02)');
+    assert.deepEqual([...html.matchAll(/data-tab-id="([^"]+)"/g)].map((m) => m[1]), ['board', 'map-v2', 'workroute']);
+    assert.equal((html.match(/role="tab"/g) ?? []).length, 3);
     assert.equal((html.match(/aria-selected="true"/g) ?? []).length, 1);
     assert.ok(/aria-selected="true"[^>]*data-tab-id="board"|data-tab-id="board"[^>]*aria-selected="true"/.test(html));
-    expectCopy(html, ...(zh ? ['列表', '地图 V2', 'WorkRoute', '技能', '环境检查', '配置'] : ['List', 'Map V2', 'WorkRoute', 'Skills', 'Checks', 'Config']));
-    expectCopy(html, ...(zh ? ['跟随当前'] : ['Following']));
+    expectCopy(html, ...(zh ? ['看板', '地图', '运行态'] : ['Board', 'Map', 'WorkRoute']));
     assert.ok(html.includes('class="ms-tabbar" role="tablist"'));
     assert.ok(html.includes('class="ms-main"'), 'the page has exactly one .ms-main');
     assert.equal((html.match(/class="ms-main"/g) ?? []).length, 1);
-    assert.ok(main.includes('class="orca-tab-host"') && !/<div class="orca-tab-host" hidden/.test(main), 'the D5 tab wrapper is visible and not hidden');
-    assert.ok(html.includes(`<option value="${CWD}">`) || html.includes(`value="${CWD}"`));
+    assert.ok(main.includes('class="orca-tab-host"') && !/<div class="orca-tab-host" hidden/.test(main), 'the tab wrapper is visible and not hidden');
+    assert.ok(html.includes('demo'), 'workspace name is displayed in topbar trigger');
     assert.deepEqual(fixture(p, locale).bridgeCalls, []);
   });
 
@@ -260,8 +257,8 @@ test('panel states render in zh and en', async (t) => {
     const html = fixture(p, locale).render();
     assert.ok(hasId(html, 'board-empty'));
     assert.ok(!hasId(html, 'board-loading') && !hasId(html, 'board-ticket-list'));
-    // 3-20i: the title says what is empty instead of a generic 「暂无」.
-    expectCopy(html, ...(zh ? ['工作区还没有工单', '工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。', '+ 新建工单'] : ['No tickets in this workspace yet', 'Create an issue, bug, spec, or map to get started.', '+ New Ticket']));
+    // FS-14: empty workspace offers Start New Demand + Manual ticket; primary action stays outline.
+    expectCopy(html, ...(zh ? ['工作区还没有工单', '工作区暂未创建工单，可立即新建普通票、缺陷、规格或探索地图。', '发起新需求', '手动建票'] : ['No tickets in this workspace yet', 'Create an issue, bug, spec, or map to get started.', 'Start New Demand', 'Manual ticket']));
     expectNoCopy(html, copy('list.none'));
     expectNoCopy(html, copy('list.filterClear'));
     assert.ok(/data-testid="board-empty"[\s\S]*?class="ms-btn is-outline"/.test(html), 'the empty-state action is an outline button; the solid primary stays in the toolbar');
@@ -275,7 +272,7 @@ test('panel states render in zh and en', async (t) => {
     assert.ok(hasId(html, 'board-ticket-list'));
     assert.ok(!hasId(html, 'board-loading'));
     assert.ok(/data-sync-state="loading"/.test(html));
-    expectCopy(html, copy('list.refreshing'));
+    assert.ok(html.includes(copy('list.refreshing')), 'sync state tooltip reflects refreshing status');
   });
 
   // Upstream words an empty snapshot as "nothing matches the filters" and offers to clear them.
@@ -315,31 +312,28 @@ test('panel states render in zh and en', async (t) => {
     } }).render();
     assert.ok(hasId(html, 'board-ticket-list'), 'a degraded refresh keeps the last good snapshot on screen');
     assert.ok(/data-sync-state="degraded"/.test(html));
-    assert.ok(/ms-sync-badge is-degraded/.test(html));
-    expectCopy(html, copy('list.fallbackMark'));
+    assert.ok(/ms-ws-sync-dot is-degraded/.test(html));
+    assert.ok(html.includes('data-testid="env-settings-status-dot"') && html.includes('data-tone="danger"'), 'degraded snapshot lights gear red dot');
+    assert.ok(html.includes(copy('list.fallbackMark')));
   });
 
   forLocale(p, 'list tab: connection lost and reconnecting', (locale, copy, zh) => {
     const reconnecting = fixture(p, locale, { prepare: (store) => store.setConnectionStatus('reconnecting') }).render();
     assert.ok(/data-connection-status="reconnecting"/.test(reconnecting));
-    expectCopy(reconnecting, ...(zh ? ['重连中…'] : ['Reconnecting…']));
+    assert.ok(reconnecting.includes(zh ? '重连中…' : 'Reconnecting…'));
     const disconnected = fixture(p, locale, { prepare: (store) => store.setConnectionStatus('disconnected') }).render();
     assert.ok(/data-connection-status="disconnected"/.test(disconnected));
-    expectCopy(disconnected, ...(zh ? ['已断开'] : ['Disconnected']));
+    assert.ok(disconnected.includes(zh ? '已断开' : 'Disconnected'));
     const synced = fixture(p, locale).render();
     assert.ok(/data-connection-status="connected"/.test(synced));
-    expectCopy(synced, ...(zh ? ['已同步'] : ['Synced']));
+    assert.ok(synced.includes(zh ? '已同步' : 'Synced'));
   });
 
-  // The tabs are static imports now (no chunk loading, no Suspense fallback), and renderToStaticMarkup never
-  // enters a client error boundary. The boundary's contract is checked through its real pair of
-  // getDerivedStateFromError + render with the derived state: a tab error becomes a retryable alert card
-  // while the rest of the shell stays mounted around it (the shell renders every tab inside one).
   forLocale(p, 'the tab error boundary turns a thrown error into a retryable alert card', (locale) => {
     const f = fixture(p, locale);
     const shell = f.render();
-    for (const id of ['follow-toggle', 'sync-status-badge', 'refresh-btn']) assert.ok(hasId(shell, id), `missing ${id}`);
-    assert.equal((shell.match(/role="tab"/g) ?? []).length, 6);
+    for (const id of ['workspace-switcher-trigger', 'workspace-preset-trigger', 'quick-skill-trigger-btn', 'env-settings-trigger-btn']) assert.ok(hasId(shell, id), `missing ${id}`);
+    assert.equal((shell.match(/role="tab"/g) ?? []).length, 3);
     assert.ok(shell.includes('class="orca-tab-host"'), 'the active tab sits inside the boundary-wrapped tab host');
 
     const error = new Error('tab exploded');
@@ -366,9 +360,9 @@ test('panel states render in zh and en', async (t) => {
       assert.ok(hasId(html, 'map-v2-empty-containers'));
       assert.ok(!hasId(html, 'map-v2-profile-header') && !hasId(html, 'map-v2-wall'));
       expectCopy(html, ...(zh ? ['暂无进行中的地图/规格'] : ['No active maps or specs']));
-      // 3-21j：14/600 标题 + 实心「新建地图」，说明里不再出现 /wayfinder
+      // FS-14: empty map offers "New Explore Map" primary CTA without referencing skill names.
       assert.ok(hasId(html, 'map-v2-create-btn'), 'map empty state offers the create entry');
-      expectCopy(html, ...(zh ? ['没有进行中的地图', '新建地图'] : ['No maps in progress', 'New map']));
+      expectCopy(html, ...(zh ? ['没有进行中的地图', '新建探索地图'] : ['No maps in progress', 'New Explore Map']));
       assert.ok(!/wayfinder|to-spec/.test(html), 'map empty copy speaks UI words, not skill names');
       const createTag = /<button[^>]*data-testid="map-v2-create-btn"[^>]*>/.exec(html)?.[0] ?? '';
       assert.ok(/\bis-primary\b/.test(createTag), 'map empty create button is the page primary');
@@ -384,8 +378,9 @@ test('panel states render in zh and en', async (t) => {
     assert.ok(/data-testid="map-v2-profile-header"[^>]*data-container-kind="map"|data-container-kind="map"[^>]*data-testid="map-v2-profile-header"/.test(html));
     assert.ok(/data-card-count="1"/.test(html));
     expectCopy(html, 'Login map', 'Fix login', ...(zh ? ['地图', '推进地图'] : ['Map', 'Advance Map']));
-    expectCopy(html, ...(zh ? ['总计 1', '– 张子票'] : ['Total 1', '– sub-issues']));
-    assert.ok(html.includes('data-testid="map-v2-destination-empty"'), 'a map without a destination says so');
+    expectCopy(html, ...(zh ? ['总计 1'] : ['Total 1']));
+    assert.ok(!html.includes('data-testid="map-v2-destination-empty"'), 'FS-14 C5: empty destination takes no vertical space');
+    assert.ok(!html.includes('data-testid="map-v2-feed-details"'), 'FS-14 C5: sync details hidden when feed is healthy');
     assert.ok(html.includes('data-testid="map-v2-progress-percent"'), 'progress is shown');
     const selector = html.slice(html.indexOf('data-testid="map-v2-selector"'), html.indexOf('data-testid="map-v2-selector"') + 600);
     assert.ok(selector.includes('Login map') && selector.includes('Spec'), 'both containers can be picked');
@@ -413,7 +408,7 @@ test('panel states render in zh and en', async (t) => {
     const loadingFeed = { state: 'loading', source: 'snapshot', rows: mapRow.tickets, stats: null, total: null, capped: false, missing: 0, failedMessage: '', empty: false };
     const loading = header(loadingFeed);
     assert.ok(hasId(loading, 'map-v2-feed-status') && hasId(loading, 'map-v2-progress-track'));
-    expectCopy(loading, ...(zh ? ['– 张子票'] : ['– sub-issues']));
+    assert.ok(!hasId(loading, 'map-v2-feed-details'), 'FS-14 C5: sync details only render on feed alert or live syncing');
     assert.ok(!hasId(loading, 'map-v2-retry-btn') && !hasId(loading, 'map-v2-feed-error'));
 
     // A failed fetch is announced by the alert badge on the "sync details" summary (3-27b); the details
@@ -448,17 +443,15 @@ test('panel states render in zh and en', async (t) => {
     assert.deepEqual(f.bridgeCalls, []);
   });
 
-  forLocale(p, 'skills tab: catalog, install bar and the reader in loading, error and ready states', (locale, copy, zh) => {
+  forLocale(p, 'skills tab: readiness, install bar and the reader in loading, error and ready states', (locale, copy, zh) => {
     const f = fixture(p, locale, { tab: 'skills' });
     const html = f.render();
-    assert.ok(hasId(html, 'orca-skill-install') && html.includes('data-open="false"'));
+    assert.ok(hasId(html, 'env-settings-pane-skills'));
+    assert.ok(hasId(html, 'checks-agent-readiness-card'));
+    assert.ok(!hasId(html, 'checks-agent-selector'), 'duplicate global Agent dropdown removed from skills section');
+    assert.ok(hasId(html, 'orca-skill-install'));
     assert.ok(hasId(html, 'orca-skill-install-toggle'));
     expectCopy(html, ...(zh ? ['安装技能'] : ['Install skills']));
-    const rows = testIds(html).filter((id) => id.startsWith('skill-row-'));
-    assert.equal(rows.length, 27, 'the whole catalog is listed');
-    assert.equal(testIds(html).filter((id) => id.startsWith('skill-uninstalled-badge-')).length, 27, 'nothing is installed in the fixture');
-    assert.ok(hasId(html, 'skills-recommended-bar') && hasId(html, 'skill-rec-ask-matt') && hasId(html, 'skills-list-rows'));
-    expectCopy(html, '/ask-matt');
 
     const render = (component: any, props: Record<string, unknown>): string => p.renderToStaticMarkup(p.createElement(component, { ...f.props('skills'), ...props }));
     const loading = render(p.SkillsList, { items: [], loading: true, error: null });
@@ -538,8 +531,8 @@ test('panel states render in zh and en', async (t) => {
   forLocale(p, 'checks tab: nothing detected yet, a failing step, and the error banner', (locale, copy, zh) => {
     const f = fixture(p, locale, { tab: 'checks' });
     const idle = f.render();
-    for (const id of ['backend-selector-section', 'active-backend-badge', 'backend-candidates-list', 'check-chain-section', 'checks-summary-badge', 'checks-recheck-btn', 'checks-empty']) assert.ok(hasId(idle, id), `missing ${id}`);
-    for (const backend of ['markdown', 'github', 'gitlab', 'gitea']) assert.ok(hasId(idle, `backend-card-${backend}`) && hasId(idle, `backend-reason-${backend}`));
+    for (const id of ['backend-selector-section', 'active-backend-badge', 'backend-switch-toggle', 'check-chain-section', 'checks-summary-badge', 'checks-recheck-btn', 'checks-empty', 'env-onboarding-reentry', 'checks-run-vm-doctor-btn']) assert.ok(hasId(idle, id), `missing ${id}`);
+    assert.ok(!hasId(idle, 'checks-open-orca-pr-checks-btn'), 'PR Checks toggle removed from env section');
     expectCopy(idle, ...(zh ? ['未绑定后端', '等待探测'] : ['No backend bound', 'Pending probes']), '--');
 
     const loaded = fixture(p, locale, { tab: 'checks', prepare: (store, cwd) => {
@@ -584,42 +577,28 @@ test('panel states render in zh and en', async (t) => {
     assert.deepEqual(f.bridgeCalls, []);
   });
 
-  forLocale(p, 'settings tab: preferences, local settings and logs in idle, loading and error states', (locale, copy, zh) => {
+  forLocale(p, 'settings tab: preferences, templates and logs in idle, loading and error states', (locale, copy) => {
     const f = fixture(p, locale, { tab: 'settings' });
     const html = f.render();
-    for (const id of ['settings-subtab-bar', 'settings-section-prefs', 'settings-section-local', 'settings-section-logs', 'settings-section-all', 'settings-pane-prefs', 'prefs-section', 'prefs-refresh-btn', 'settings-pane-local', 'local-settings-card', 'prompt-templates-section', 'logs-section', 'logs-status-skeleton', 'logs-refresh-btn', 'logs-export-btn', 'logs-clear-btn']) {
+    for (const id of ['prefs-section', 'pref-locale-follow', 'pref-locale-zh', 'pref-locale-en', 'pref-default-agent-select', 'pref-setting-launchSurface', 'pref-setting-defaultDeliveryMode', 'pref-setting-dispatchAutoFocus', 'pref-setting-notificationsEnabled', 'pref-host-advanced-summary', 'prompt-templates-section', 'templates-group-toggle', 'logs-section', 'logs-group-toggle', 'logs-status-skeleton', 'logs-export-btn', 'logs-clear-btn']) {
       assert.ok(hasId(html, id), `missing ${id}`);
     }
-    for (const id of ['pref-locale-zh', 'pref-locale-en']) assert.ok(hasId(html, id), `missing ${id}`);
+    for (const dead of ['settings-subtab-bar', 'settings-section-all', 'local-settings-card', 'prefs-refresh-btn', 'logs-refresh-btn']) {
+      assert.ok(!hasId(html, dead), `legacy element ${dead} must be removed`);
+    }
     // v0.2 (spec §3.12): the three legacy host preference rows (send mode, pane position, inline bar) are gone from the settings tab.
     for (const prefix of ['pref-send-mode-', 'pref-pane-pos-', 'pref-auto-inline-']) assert.ok(!html.includes(`data-testid="${prefix}`), `legacy row ${prefix}* is still rendered`);
     assert.ok(new RegExp(`data-testid="pref-locale-${locale}"[^>]*aria-pressed="true"`).test(html), 'the active locale is the pressed segment');
-    assert.equal((html.match(/data-testid="pref-locale-[a-z]{2}"[^>]*aria-pressed="true"/g) ?? []).length, 1, 'exactly one locale segment is pressed');
-    expectCopy(html, 'ui-prefs.json');
-    // 3-25i：初始读取中，刷新钮与骨架只以 aria-label 标注「加载中…」（钮内是 Spinner，不再出文字）
+    assert.equal((html.match(/data-testid="pref-locale-(?:follow|zh|en)"[^>]*aria-pressed="true"/g) ?? []).length, 1, 'exactly one locale segment is pressed');
     assert.ok(html.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
-    assert.ok(!/>\s*${copy('cfg.wsLoading')}\s*</.test(html), 'no visible 加载中… text while loading');
 
     const render = (component: any, props: Record<string, unknown>): string => p.renderToStaticMarkup(p.createElement(component, { ...f.props('settings'), ...props }));
-    const localLoading = render(p.LocalSettingsCard, { settings: null, loading: true, error: null });
-    assert.ok(hasId(localLoading, 'local-settings-card'));
-    assert.ok(hasId(localLoading, 'local-settings-skeleton'), 'first load renders the skeleton');
-    assert.equal((localLoading.match(/class="ms-skeleton ms-settings-skeleton-row"/g) ?? []).length, 3, 'title row + two rows');
-    assert.ok(localLoading.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
-    const localError = render(p.LocalSettingsCard, { settings: null, loading: false, error: 'settings.yaml is unreadable' });
-    assert.ok(localError.includes('role="alert"'));
-    expectCopy(localError, 'settings.yaml is unreadable');
-
     const logs = (extra: Record<string, unknown>): string => render(p.LogsSection, { status: null, loading: false, error: null, exportResult: null, copyFallbackVisible: false, busyAction: null, onRefreshStatus: async () => {}, onToggleSwitch: async () => {}, onExportLogs: async () => {}, onOpenDir: async () => {}, onClearLogs: async () => true, onCopyExportPath: async () => false, ...extra });
     const logsLoading = logs({ loading: true });
     assert.ok(hasId(logsLoading, 'logs-section'));
-    assert.ok(new RegExp(`data-testid="logs-refresh-btn"[^>]*disabled`).test(logsLoading), 'the refresh button is disabled while loading');
     assert.ok(logsLoading.includes(`aria-label="${copy('cfg.wsLoading')}"`), 'loading is announced through aria-label');
-    assert.ok(/class="ms-spinner"/.test(logsLoading), 'refresh shows a spinner');
-    // 3-25i：首次读取出骨架（初始态 loading 且无 status），读到 status 后才出状态卡
     assert.ok(hasId(logsLoading, 'logs-status-skeleton'), 'first load renders the skeleton');
     assert.ok(!hasId(logsLoading, 'logs-status-card'), 'no status card before the first result');
-    assert.equal((logsLoading.match(/class="ms-skeleton ms-settings-skeleton-row"/g) ?? []).length, 3, 'three skeleton rows');
     const logsReady = logs({ status: { enabled: false, level: 'info', fileCount: 0, logDir: '/tmp/logs' } });
     assert.ok(hasId(logsReady, 'logs-status-card'), 'status card replaces the skeleton once loaded');
     assert.ok(!hasId(logsReady, 'logs-status-skeleton'), 'skeleton gone once loaded');
@@ -644,15 +623,35 @@ test('panel states render in zh and en', async (t) => {
       'orca-delivery-placeholder-count',
       'orca-delivery-text',
       'orca-delivery-mode-launch',
-      'orca-delivery-mode-type',
+      'orca-delivery-mode-worktree',
       'orca-delivery-auto-focus',
       'orca-delivery-cancel',
       'orca-delivery-send',
     ]) assert.ok(hasId(delivery, id), `missing ${id}`);
+    assert.ok(!hasId(delivery, 'orca-delivery-mode-type'), 'FS-13 G3: prompts with placeholders hide single-line existing terminal option');
+    assert.ok(!/\b(?:T1|T2|T3a|T3b|T3c|T4)\b/.test(plainText(delivery)), 'FS-13: zero internal transport codes in visible DeliveryModal copy');
+    assert.ok(!/[▶▾▸■]/.test(plainText(delivery)), 'FS-13: zero forbidden UI glyphs in visible DeliveryModal copy');
     assert.ok(delivery.includes('aria-labelledby="orca-delivery-title"'));
     assert.ok(delivery.includes('Diagnose the login failure for'), 'the prompt is shown in the editor');
     // 2-17c：「▶ 确认派发」的字符已换 Lucide play（DOM 无「▶」），只断言文字
     expectCopy(delivery, ...(zh ? ['确认派发', '共 1 处【待填】'] : ['Confirm Dispatch', '1 slot(s) to fill in']));
+
+    const multilineDelivery = p.renderToStaticMarkup(p.createElement(p.DeliveryModal, {
+      rpc: f.props('board').rpc,
+      request: { text: 'Line 1\nLine 2', title: 'Multiline' },
+      locale,
+      onDone: () => {},
+    }));
+    assert.ok(!hasId(multilineDelivery, 'orca-delivery-mode-type'), 'FS-13 G3: multiline prompt must NOT render orca-delivery-mode-type');
+
+    const singleLineDelivery = p.renderToStaticMarkup(p.createElement(p.DeliveryModal, {
+      rpc: f.props('board').rpc,
+      request: { text: '/code-review', title: 'Single line' },
+      locale,
+      onDone: () => {},
+    }));
+    assert.ok(hasId(singleLineDelivery, 'orca-delivery-mode-type'), 'FS-13 G3: single-line safe prompt renders orca-delivery-mode-type');
+    assert.ok(!/\b(?:T1|T2|T3a|T3b|T3c|T4)\b/.test(plainText(singleLineDelivery)) && !/[▶▾▸■]/.test(plainText(singleLineDelivery)));
 
     const emptyDelivery = p.renderToStaticMarkup(p.createElement(p.DeliveryModal, { rpc: f.props('board').rpc, request: { text: '   ' }, locale, onDone: () => {} }));
     assert.ok(new RegExp('data-testid="orca-delivery-send"[^>]*disabled').test(emptyDelivery), 'an empty prompt cannot be sent');
@@ -769,7 +768,11 @@ test('panel states render in zh and en', async (t) => {
     assert.ok(shellHtml.includes('data-tab-id="workroute"'), 'AppShell renders WorkRoute tab');
     assert.ok(hasId(shellHtml, 'tab-count-workroute'), 'AppShell renders active WorkRoute count badge');
     assert.ok(hasId(shellHtml, 'workroute-root'));
-    assert.ok(hasId(shellHtml, 'workroute-summary'));
+    assert.ok(hasId(shellHtml, 'workroute-toolbar'), 'FS-19 renders 28px single-row filter toolbar');
+    assert.ok(hasId(shellHtml, 'workroute-filter-all'));
+    assert.ok(hasId(shellHtml, 'workroute-filter-attention'));
+    assert.ok(hasId(shellHtml, 'workroute-filter-orchestration'));
+    assert.ok(!hasId(shellHtml, 'workroute-summary') && !hasId(shellHtml, 'workroute-subtabs'), 'C6 summary and legacy subtabs removed');
 
     // Priority ordering: blocked (#41) -> waiting (#42) -> working (#44) -> done (#43, #45)
     const idx41 = shellHtml.indexOf('data-testid="wr-row-41"');
@@ -778,29 +781,28 @@ test('panel states render in zh and en', async (t) => {
     const idx43 = shellHtml.indexOf('data-testid="wr-row-43"');
     assert.ok(idx41 > 0 && idx41 < idx42 && idx42 < idx44 && idx44 < idx43, 'rows strictly ordered blocked > waiting > working > done');
 
-    // Failure sub-badge on outcome=failure row
+    // Failure indicator on outcome=failure row
     assert.ok(hasId(shellHtml, 'wr-failure-43'));
-    // Releasable exited row offers openWorkspace + newSession + release
+    // Releasable exited row offers openWorkspace + newSession + release (overflowed in CardMoreMenu)
     assert.ok(hasId(shellHtml, 'wr-open-ws-43'));
     assert.ok(hasId(shellHtml, 'wr-new-session-43'));
     assert.ok(hasId(shellHtml, 'wr-release-43'));
     // Non-releasable worktree-only row omits release
     assert.ok(!hasId(shellHtml, 'wr-release-45'));
-    // Stale row (#46) collapsed by default behind toggle
-    assert.ok(hasId(shellHtml, 'workroute-stale-toggle'));
+    // Stale row (#46) collapsed by default behind unified history section
+    assert.ok(hasId(shellHtml, 'workroute-history-section'));
+    assert.ok(hasId(shellHtml, 'workroute-history-toggle'));
     assert.ok(!hasId(shellHtml, 'wr-row-46'), 'stale rows must be collapsed by default');
-    // 3-22l：陈旧区开关 = chevron + 文字 + Badge 计数（不再带括号），aria-expanded 同步
-    const staleToggleTag = /<button[^>]*data-testid="workroute-stale-toggle"[^>]*>/.exec(shellHtml)?.[0] ?? '';
-    assert.ok(/aria-expanded="false"/.test(staleToggleTag), 'stale toggle must expose aria-expanded');
-    assert.ok(/ms-btn ms-wr-btn ms-wr-stale-toggle/.test(shellHtml), 'stale toggle uses the toolbar button classes');
-    assert.ok(/class="ms-tab-count">1</.test(shellHtml), 'stale count is a neutral badge');
+    const historyToggleTag = /<button[^>]*data-testid="workroute-history-toggle"[^>]*>/.exec(shellHtml)?.[0] ?? '';
+    assert.ok(/aria-expanded="false"/.test(historyToggleTag), 'history toggle must expose aria-expanded');
+    assert.ok(/class="ms-tab-count">1</.test(shellHtml), 'history count is a neutral badge');
     expectCopy(
       shellHtml,
       ...(zh
-        ? ['阻塞', '待输入', '运行中', '已完成', '存活', '已退出', '仅 worktree', '切到终端', '打开工作区', '新开会话', '释放误报', '展开陈旧']
-        : ['Blocked', 'Waiting', 'Working', 'Done', 'Live', 'Exited', 'Worktree only', 'Focus Terminal', 'Open Workspace', 'New Session', 'Release', 'Show stale']),
+        ? ['阻塞', '待输入', '运行中', '已完成', '终端进行中', '会话已结束', '工作树已就绪', '切到终端', '打开工作区', '新开会话', '释放误报', '历史与陈旧']
+        : ['Blocked', 'Waiting', 'Working', 'Done', 'Terminal active', 'Session ended', 'Worktree ready', 'Focus', 'Workspace', 'New Session', 'Release', 'History & Stale']),
     );
-    assert.ok(!shellHtml.includes('展开陈旧 (') && !shellHtml.includes('Show stale ('), 'stale toggle drops the parenthesised count');
+    assert.ok(!shellHtml.includes('存活') && !shellHtml.includes('仅 worktree'), 'legacy raw presence wording removed');
 
     // liveStatusAvailable === false shows honest banner (3-22k: Callout warning, API name only in the title tooltip)
     const degradedHtml = p.renderToStaticMarkup(

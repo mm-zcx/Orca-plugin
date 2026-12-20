@@ -1,13 +1,211 @@
 /**
- * src/panel/features/settings/settings-utils.ts —— 设置、动作模板与诊断日志辅助工具
+ * src/panel/features/settings/settings-utils.ts —— 设置、动作模板与诊断日志辅助工具（FS-08 / FS-09）
  *
  * 严格保持纯前端浏览器侧实现：零 Node 内置模块、零 localStorage、仅使用可剥离 TypeScript。
  */
 
+import type {
+  DeliveryModeSetting,
+  LaunchSurfaceSetting,
+} from '../../../../../../plugins/mattpocock-deck/src/orca-types.ts'
+import type { LogsExportData } from '../../../shared/api-contract/index.js'
 import { PROMPT_TEMPLATE_DATA, type PromptTemplateId } from '../../generated/prompt-data.js'
 import type { LocaleCode } from '../../state/shared-prefs.js'
 
-export type TemplateFamilyFilter = 'actions' | 'all'
+export type TemplateFamilyFilter = 'overridden' | 'actions' | 'all'
+
+export const LOGS_SAVE_BUFFER_TTL_MS = 60_000
+
+export interface HostPluginSettingsSnapshot {
+  readonly defaultAgent: string
+  readonly launchSurface: LaunchSurfaceSetting
+  readonly defaultDeliveryMode: DeliveryModeSetting
+  readonly dispatchAutoFocus: boolean
+  readonly notificationsEnabled: boolean
+  readonly dataDir: string
+  readonly defaultModel: string
+  readonly defaultEffort: string
+  readonly deliveryAutoEnter: boolean
+}
+
+export const DEFAULT_HOST_PLUGIN_SETTINGS: HostPluginSettingsSnapshot = Object.freeze({
+  defaultAgent: 'claude',
+  launchSurface: 'auto',
+  defaultDeliveryMode: 'auto',
+  dispatchAutoFocus: true,
+  notificationsEnabled: true,
+  dataDir: '',
+  defaultModel: '',
+  defaultEffort: '',
+  deliveryAutoEnter: true,
+})
+
+export type EditableHostSettingKey =
+  | 'launchSurface'
+  | 'defaultDeliveryMode'
+  | 'dispatchAutoFocus'
+  | 'notificationsEnabled'
+
+export function parseHostPluginSettings(raw: Record<string, unknown> | null | undefined): HostPluginSettingsSnapshot {
+  if (!raw || typeof raw !== 'object') return DEFAULT_HOST_PLUGIN_SETTINGS
+  const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v.trim() : fallback)
+  const rawSurface = str(raw.launchSurface, 'auto')
+  const launchSurface: LaunchSurfaceSetting =
+    rawSurface === 'chat' || rawSurface === 'terminal' || rawSurface === 'auto' ? rawSurface : 'auto'
+  const rawMode = str(raw.defaultDeliveryMode, 'auto')
+  const defaultDeliveryMode: DeliveryModeSetting =
+    rawMode === 'new-terminal' || rawMode === 'ticket-worktree' || rawMode === 'auto'
+      ? rawMode
+      : rawMode === 'launch'
+        ? 'new-terminal'
+        : 'auto'
+  return {
+    defaultAgent: str(raw.defaultAgent, 'claude') || 'claude',
+    launchSurface,
+    defaultDeliveryMode,
+    dispatchAutoFocus: typeof raw.dispatchAutoFocus === 'boolean' ? raw.dispatchAutoFocus : true,
+    notificationsEnabled: typeof raw.notificationsEnabled === 'boolean' ? raw.notificationsEnabled : true,
+    dataDir: str(raw.dataDir, ''),
+    defaultModel: str(raw.defaultModel, ''),
+    defaultEffort: str(raw.defaultEffort, ''),
+    deliveryAutoEnter: typeof raw.deliveryAutoEnter === 'boolean' ? raw.deliveryAutoEnter : true,
+  }
+}
+
+export interface PendingLogSaveBuffer {
+  readonly content: string
+  readonly suggestedName: string
+  readonly sizeBytes: number
+  readonly exportPath: string
+  readonly expiresAt: number
+}
+
+export interface SaveAsBridgeLike {
+  saveAs(options: {
+    suggestedName?: string
+    mimeType?: string
+    data: string | ArrayBuffer | ArrayBufferView
+  }): Promise<{ status: 'saved' | 'cancelled' }>
+}
+
+export type LogsExportOutcome =
+  | { readonly kind: 'saved'; readonly suggestedName: string; readonly sizeBytes: number }
+  | { readonly kind: 'cancelled'; readonly pending: PendingLogSaveBuffer }
+  | { readonly kind: 'gesture-expired'; readonly pending: PendingLogSaveBuffer }
+  | { readonly kind: 'fallback'; readonly data: LogsExportData; readonly reason: 'no-bridge' | 'content-omitted' | 'save-failed'; readonly errorMessage?: string }
+
+const SAFE_FILENAME_RE = /^[a-zA-Z0-9._-]+$/
+
+export function safeSuggestedLogName(raw: string | undefined | null): string {
+  const clean = typeof raw === 'string' ? raw.trim() : ''
+  if (clean && SAFE_FILENAME_RE.test(clean) && !clean.includes('..')) return clean
+  return 'mattpocock-deck-diagnostics.log'
+}
+
+export function isGestureExpiredError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const rec = err as { code?: unknown; message?: unknown }
+  if (rec.code === 'not_permitted') return true
+  const msg = typeof rec.message === 'string' ? rec.message : ''
+  return /not_permitted|user activation|gesture/i.test(msg)
+}
+
+/**
+ * FS-09：零权限 `orca.files.saveAs` 一步日志保存与三级降级纯协调器（可直接单测）。
+ */
+export async function executeLogsSaveAsExport(opts: {
+  readonly data: LogsExportData
+  readonly filesBridge: SaveAsBridgeLike | null | undefined
+  readonly hasUserActivation?: boolean
+  readonly now?: () => number
+  readonly ttlMs?: number
+}): Promise<LogsExportOutcome> {
+  const { data, filesBridge } = opts
+  const nowFn = opts.now ?? (() => Date.now())
+  const ttlMs = opts.ttlMs ?? LOGS_SAVE_BUFFER_TTL_MS
+
+  if (data.contentOmitted === true) {
+    return { kind: 'fallback', data, reason: 'content-omitted' }
+  }
+  if (!filesBridge || typeof filesBridge.saveAs !== 'function' || typeof data.content !== 'string' || data.content.length === 0) {
+    return { kind: 'fallback', data, reason: 'no-bridge' }
+  }
+
+  const suggestedName = safeSuggestedLogName(data.suggestedName)
+  const makePending = (): PendingLogSaveBuffer => ({
+    content: data.content!,
+    suggestedName,
+    sizeBytes: data.sizeBytes,
+    exportPath: data.exportPath,
+    expiresAt: nowFn() + ttlMs,
+  })
+
+  if (opts.hasUserActivation === false) {
+    return { kind: 'gesture-expired', pending: makePending() }
+  }
+
+  try {
+    const res = await filesBridge.saveAs({
+      suggestedName,
+      mimeType: 'text/plain;charset=utf-8',
+      data: data.content,
+    })
+    if (res?.status === 'saved') {
+      return { kind: 'saved', suggestedName, sizeBytes: data.sizeBytes }
+    }
+    return { kind: 'cancelled', pending: makePending() }
+  } catch (err) {
+    if (isGestureExpiredError(err)) {
+      return { kind: 'gesture-expired', pending: makePending() }
+    }
+    const msg = err instanceof Error ? err.message : String(err)
+    return { kind: 'fallback', data, reason: 'save-failed', errorMessage: msg }
+  }
+}
+
+/**
+ * FS-09 降级 A：二次点击「保存到文件…」时在点击手势内**同步**调用 `filesBridge.saveAs`（零前置 await）。
+ */
+export function triggerPendingLogSaveSync(opts: {
+  readonly pending: PendingLogSaveBuffer
+  readonly filesBridge: SaveAsBridgeLike | null | undefined
+  readonly now?: () => number
+}): Promise<LogsExportOutcome> {
+  const { pending, filesBridge } = opts
+  const nowFn = opts.now ?? (() => Date.now())
+  const fallbackData: LogsExportData = {
+    exportPath: pending.exportPath,
+    sizeBytes: pending.sizeBytes,
+    suggestedName: pending.suggestedName,
+  }
+  if (!filesBridge || typeof filesBridge.saveAs !== 'function' || nowFn() >= pending.expiresAt) {
+    return Promise.resolve({ kind: 'fallback', data: fallbackData, reason: 'no-bridge' })
+  }
+  // 必须零 await 同步调用 saveAs，确保原生保存框拿到有效用户手势
+  let promise: Promise<{ status: 'saved' | 'cancelled' }>
+  try {
+    promise = filesBridge.saveAs({
+      suggestedName: pending.suggestedName,
+      mimeType: 'text/plain;charset=utf-8',
+      data: pending.content,
+    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    return Promise.resolve({ kind: 'fallback', data: fallbackData, reason: 'save-failed', errorMessage: msg })
+  }
+  return promise.then(
+    (res): LogsExportOutcome => {
+      if (res?.status === 'saved') {
+        return { kind: 'saved', suggestedName: pending.suggestedName, sizeBytes: pending.sizeBytes }
+      }
+      return { kind: 'cancelled', pending }
+    },
+    (err: unknown): LogsExportOutcome => {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { kind: 'fallback', data: fallbackData, reason: 'save-failed', errorMessage: msg }
+    },
+  )
+}
 
 export interface TemplateMetaInfo {
   readonly id: PromptTemplateId

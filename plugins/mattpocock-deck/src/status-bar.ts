@@ -1,5 +1,124 @@
 import type { OrcaWorkerApi } from 'orca/worker';
-import type { WorkRouteSnapshotData, WorkRouteSnapshotTicket, WorkRouteState, StatusBarCountsSnapshot } from './orca-types.ts';
+import type {
+  OrchestrationSnapshotData,
+  StatusBarCountsSnapshot,
+  WorkRouteSnapshotData,
+  WorkRouteSnapshotTicket,
+  WorkRouteState,
+} from './orca-types.ts';
+
+/**
+ * Mirrors `packages/mattpocock-deck/src/shared/workroute-urgency.ts` (`normalizeTicketKey` +
+ * `computeWorkRouteUrgencyCounts`, FS-20) so `plugins/mattpocock-deck/` remains self-contained when installed standalone.
+ */
+export interface WorkRouteUrgencyCounts {
+  pendingGates: number;
+  blocked: number;
+  waiting: number;
+  working: number;
+  totalAttention: number;
+  totalActive: number;
+}
+
+const ACTIVE_SEVERITY_RANK: Readonly<Record<'blocked' | 'waiting' | 'working', number>> = Object.freeze({
+  blocked: 3,
+  waiting: 2,
+  working: 1,
+});
+
+const PENDING_COORDINATOR_PREFIX = 'pending-coordinator:';
+
+function normalizeTicketKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/^#+/, '').trim().toLowerCase();
+}
+
+function maxActiveSeverity(
+  a: 'blocked' | 'waiting' | 'working' | undefined,
+  b: 'blocked' | 'waiting' | 'working',
+): 'blocked' | 'waiting' | 'working' {
+  if (!a) return b;
+  return ACTIVE_SEVERITY_RANK[b] > ACTIVE_SEVERITY_RANK[a] ? b : a;
+}
+
+export function computeWorkRouteUrgencyCounts(
+  workRoute: Pick<WorkRouteSnapshotData, 'tickets'> | null | undefined,
+  orchestration: Pick<OrchestrationSnapshotData, 'available' | 'runs'> | null | undefined,
+): WorkRouteUrgencyCounts {
+  const byTicketKey = new Map<string, 'blocked' | 'waiting' | 'working'>();
+  let keylessBlocked = 0;
+  let keylessWaiting = 0;
+  let keylessWorking = 0;
+  let pendingGates = 0;
+
+  const tickets = Array.isArray(workRoute?.tickets) ? workRoute.tickets : [];
+  for (const ticket of tickets) {
+    if (!ticket || ticket.live !== true) continue;
+    const state = ticket.state;
+    if (state !== 'blocked' && state !== 'waiting' && state !== 'working') continue;
+    const key = normalizeTicketKey(ticket.ticketKey);
+    if (key) {
+      byTicketKey.set(key, maxActiveSeverity(byTicketKey.get(key), state));
+    } else if (state === 'blocked') {
+      keylessBlocked += 1;
+    } else if (state === 'waiting') {
+      keylessWaiting += 1;
+    } else {
+      keylessWorking += 1;
+    }
+  }
+
+  const runs = orchestration && orchestration.available !== false && Array.isArray(orchestration.runs)
+    ? orchestration.runs
+    : [];
+  for (const run of runs) {
+    if (!run || run.legacy === true || run.runId.startsWith(PENDING_COORDINATOR_PREFIX)) continue;
+    for (const gate of run.gates ?? []) {
+      if (gate && gate.status === 'pending') pendingGates += 1;
+    }
+    for (const worker of run.workers ?? []) {
+      if (!worker) continue;
+      const st = worker.state.trim().toLowerCase();
+      const live = worker.liveness.trim().toLowerCase();
+      const term = worker.terminalState.trim().toLowerCase();
+      const wait = (worker.waitingOnHuman ?? '').trim().toLowerCase();
+      let sev: 'blocked' | 'waiting' | 'working' | null = null;
+      if ((st === 'failed' || st === 'lost') && term !== 'released') sev = 'blocked';
+      else if (wait === 'blocked') sev = 'blocked';
+      else if (wait === 'waiting') sev = 'waiting';
+      else if (live === 'live' || (st !== 'succeeded' && st !== 'failed' && st !== 'lost' && st !== 'done' && term === 'active')) sev = 'working';
+      if (!sev) continue;
+      const key = normalizeTicketKey(worker.ticketKey);
+      if (key) {
+        byTicketKey.set(key, maxActiveSeverity(byTicketKey.get(key), sev));
+      } else if (sev === 'blocked') {
+        keylessBlocked += 1;
+      } else if (sev === 'waiting') {
+        keylessWaiting += 1;
+      } else {
+        keylessWorking += 1;
+      }
+    }
+  }
+
+  let blocked = keylessBlocked;
+  let waiting = keylessWaiting;
+  let working = keylessWorking;
+  for (const sev of byTicketKey.values()) {
+    if (sev === 'blocked') blocked += 1;
+    else if (sev === 'waiting') waiting += 1;
+    else working += 1;
+  }
+  const totalAttention = pendingGates + blocked + waiting;
+  return {
+    pendingGates,
+    blocked,
+    waiting,
+    working,
+    totalAttention,
+    totalActive: totalAttention + working,
+  };
+}
 
 export type StatusBarHost = Pick<OrcaWorkerApi, 'host'>;
 export type StatusBarLocale = 'zh' | 'en';
@@ -33,6 +152,7 @@ export interface StatusBarWorkRouteHint {
 
 export interface StatusBarFormatOptions {
   workRoute?: WorkRouteSnapshotData | null;
+  orchestration?: OrchestrationSnapshotData | null;
   focusedWorkspaceId?: string | null;
   refreshing?: boolean;
   envHint?: StatusBarEnvHint | null;
@@ -135,6 +255,7 @@ function buildWorkRouteTooltip(
   diagnostics: number,
   workRoute: WorkRouteSnapshotData | null,
   urgent: UrgentWorkRouteTicket | null,
+  urgency: ReturnType<typeof computeWorkRouteUrgencyCounts>,
 ): string {
   if (!hasWorkspace) {
     return zh
@@ -142,6 +263,9 @@ function buildWorkRouteTooltip(
       : 'Orca MattPocock Deck — Click to inspect WorkRoute and active tickets';
   }
   const parts: string[] = [workspaceName || 'Deck'];
+  if (urgency.pendingGates > 0) {
+    parts.push(zh ? `待裁决 ${formatCount(urgency.pendingGates)}` : `Pending gates ${formatCount(urgency.pendingGates)}`);
+  }
   if (workRoute) {
     if (!workRoute.liveStatusAvailable) {
       parts.push(zh ? '实时状态未知' : 'Live status unavailable');
@@ -155,14 +279,13 @@ function buildWorkRouteTooltip(
         : urgent.state;
       parts.push(zh ? `当前 #${urgent.ticketKey} ${stateLabel}` : `Active #${urgent.ticketKey} ${stateLabel}`);
     }
-    const { blocked, waiting, working } = workRoute.counts;
-    if (blocked > 0 || waiting > 0 || working > 0) {
-      parts.push(
-        zh
-          ? `阻塞 ${blocked} · 待输入 ${waiting} · 运行中 ${working}`
-          : `blocked ${blocked} · waiting ${waiting} · working ${working}`,
-      );
-    }
+  }
+  if (urgency.blocked > 0 || urgency.waiting > 0 || urgency.working > 0) {
+    parts.push(
+      zh
+        ? `阻塞 ${formatCount(urgency.blocked)} · 待输入 ${formatCount(urgency.waiting)} · 运行中 ${formatCount(urgency.working)}`
+        : `blocked ${formatCount(urgency.blocked)} · waiting ${formatCount(urgency.waiting)} · working ${formatCount(urgency.working)}`,
+    );
   }
   parts.push(
     zh
@@ -232,20 +355,25 @@ export function formatStatusBarItems(
   const degraded = source.degraded === true;
 
   const workRoute = options.workRoute ?? null;
+  const orchestration = options.orchestration ?? null;
   const focusedWorkspaceId = options.focusedWorkspaceId ?? workRoute?.workspaceId ?? null;
   const refreshing = options.refreshing === true;
   const envHint = options.envHint ?? null;
   const workRouteHint = options.workRouteHint ?? null;
 
-  // ---- deck-workroute（Spec §7.1 优先级 0 → 5） ----
+  // ---- deck-workroute（FS-20：P0 挂起提示 → P1 Pending Gate → P2 blocked → P3 waiting → P4 working → P5 静态计数 → P6 无聚焦仓） ----
   let wrText = 'Deck: --';
   let wrIcon: StatusBarIcon = 'layers';
   let wrTone: StatusBarTone = 'neutral';
   let wrTooltip: string;
 
   const urgent = hasWorkspace && workRoute ? pickMostUrgentTicket(workRoute.tickets, focusedWorkspaceId) : null;
+  const urgency = hasWorkspace
+    ? computeWorkRouteUrgencyCounts(workRoute, orchestration)
+    : { pendingGates: 0, blocked: 0, waiting: 0, working: 0, totalAttention: 0, totalActive: 0 };
 
   if (workRouteHint) {
+    // P0: 挂起导航提示态
     wrIcon = 'layers';
     wrTone = 'accent';
     wrText = zh ? `点击打开 Deck · ${workRouteHint.label}` : `Open Deck · ${workRouteHint.label}`;
@@ -255,42 +383,74 @@ export function formatStatusBarItems(
         : `Orca MattPocock Deck — Panel did not respond, click to open ${workRouteHint.view ?? workRouteHint.label}`,
       STATUS_BAR_TOOLTIP_MAX_LENGTH,
     );
-  } else if (urgent) {
-    const activeCount = Math.max(
-      1,
-      workRoute
-        ? (workRoute.counts.activeSessions || (workRoute.counts.blocked + workRoute.counts.waiting + workRoute.counts.working))
-        : 1,
-    );
-    if (urgent.state === 'blocked') {
-      wrIcon = 'error';
-      wrTone = 'danger';
+  } else if (hasWorkspace && urgency.pendingGates > 0) {
+    // P1: Pending Decision Gates
+    wrIcon = 'warning';
+    wrTone = 'danger';
+    const extraActive = urgency.totalActive - urgency.pendingGates;
+    wrText = zh
+      ? (extraActive > 0
+          ? `Deck ${formatCount(urgency.pendingGates)} 待裁决 · ${formatCount(urgency.totalActive)}活跃`
+          : `Deck ${formatCount(urgency.pendingGates)} 待裁决`)
+      : (extraActive > 0
+          ? `Deck ${formatCount(urgency.pendingGates)} ${urgency.pendingGates === 1 ? 'gate' : 'gates'} · ${formatCount(urgency.totalActive)} active`
+          : `Deck ${formatCount(urgency.pendingGates)} ${urgency.pendingGates === 1 ? 'gate' : 'gates'}`);
+    wrTooltip = buildWorkRouteTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, urgent, urgency);
+  } else if (hasWorkspace && urgency.blocked > 0) {
+    // P2: blocked
+    wrIcon = 'error';
+    wrTone = 'danger';
+    const activeCount = Math.max(1, urgency.totalActive, workRoute?.counts.activeSessions ?? 0);
+    if (urgent?.state === 'blocked') {
       wrText = zh
         ? `Deck #${urgent.ticketKey} 阻塞 · ${formatCount(activeCount)}运行`
         : `Deck #${urgent.ticketKey} blocked · ${formatCount(activeCount)} active`;
-    } else if (urgent.state === 'waiting') {
-      wrIcon = 'warning';
-      wrTone = 'warning';
+    } else {
+      wrText = zh
+        ? `Deck ${formatCount(urgency.blocked)} 阻塞 · ${formatCount(activeCount)}运行`
+        : `Deck ${formatCount(urgency.blocked)} blocked · ${formatCount(activeCount)} active`;
+    }
+    wrTooltip = buildWorkRouteTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, urgent, urgency);
+  } else if (hasWorkspace && urgency.waiting > 0) {
+    // P3: waiting
+    wrIcon = 'warning';
+    wrTone = 'warning';
+    const activeCount = Math.max(1, urgency.totalActive, workRoute?.counts.activeSessions ?? 0);
+    if (urgent?.state === 'waiting') {
       wrText = zh
         ? `Deck #${urgent.ticketKey} 待输入 · ${formatCount(activeCount)}运行`
         : `Deck #${urgent.ticketKey} waiting · ${formatCount(activeCount)} active`;
     } else {
-      wrIcon = 'activity';
-      wrTone = 'accent';
+      wrText = zh
+        ? `Deck ${formatCount(urgency.waiting)} 待输入 · ${formatCount(activeCount)}运行`
+        : `Deck ${formatCount(urgency.waiting)} waiting · ${formatCount(activeCount)} active`;
+    }
+    wrTooltip = buildWorkRouteTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, urgent, urgency);
+  } else if (hasWorkspace && urgency.working > 0) {
+    // P4: working
+    wrIcon = 'activity';
+    wrTone = 'accent';
+    if (urgent?.state === 'working') {
       wrText = zh
         ? `Deck #${urgent.ticketKey} 运行中 · 可接 ${formatCount(ready)}`
         : `Deck #${urgent.ticketKey} working · ${formatCount(ready)} ready`;
+    } else {
+      wrText = zh
+        ? `Deck ${formatCount(urgency.working)} 运行中 · 可接 ${formatCount(ready)}`
+        : `Deck ${formatCount(urgency.working)} working · ${formatCount(ready)} ready`;
     }
-    wrTooltip = buildWorkRouteTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, urgent);
+    wrTooltip = buildWorkRouteTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, urgent, urgency);
   } else if (hasWorkspace) {
+    // P5: 活跃为 0，展示看板静态计数
     wrIcon = 'layers';
     wrTone = bugs > 0 ? 'danger' : diagnostics > 0 ? 'warning' : 'neutral';
     wrText = zh
       ? `可接 ${formatCount(ready)} · 故障 ${formatCount(bugs)} · 诊断 ${formatCount(diagnostics)}`
       : `Ready ${formatCount(ready)} · Bug ${formatCount(bugs)} · Triage ${formatCount(diagnostics)}`;
-    wrTooltip = buildWorkRouteTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, null);
+    wrTooltip = buildWorkRouteTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, null, urgency);
   } else {
-    wrTooltip = buildWorkRouteTooltip(zh, false, '', 0, 0, 0, null, null);
+    // P6: 无聚焦工作区
+    wrTooltip = buildWorkRouteTooltip(zh, false, '', 0, 0, 0, null, null, urgency);
   }
 
   // ---- deck-env（Spec §7.1 优先级：刷新中 / 提示态 / 无工作区 / 降级 / 后端就绪 / 部分通过） ----

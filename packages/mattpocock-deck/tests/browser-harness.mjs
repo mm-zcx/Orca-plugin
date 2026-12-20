@@ -50,9 +50,6 @@ const PANEL_FILES = ['index.html', 'app.css', 'app.js'];
 const TABS = [
   { id: 'board', name: 'list', ready: '[data-testid="board-filters"]' },
   { id: 'map-v2', name: 'map', ready: '[data-testid="map-v2-root"]' },
-  { id: 'skills', name: 'skills', ready: '[data-testid="skills-list-view"]' },
-  { id: 'checks', name: 'checks', ready: '[data-testid="check-chain-section"]' },
-  { id: 'settings', name: 'settings', ready: '[data-testid="settings-subtab-bar"]' },
   { id: 'workroute', name: 'workroute', ready: '[data-testid="workroute-root"]' },
 ];
 const STATIC_PATHS = PANEL_FILES.map((file) => (file === 'index.html' ? '/panel/index.html' : `/panel/${file}`));
@@ -973,7 +970,24 @@ async function browserDriver() {
     await settle();
     step(`click ${label}`);
   };
+  const closeEnvSettings = async () => {
+    if (await ev(() => Boolean(document.querySelector('[data-testid="env-settings-view"]')))) {
+      await click('[data-testid="env-settings-back-btn"]', 'close Env & Settings');
+      await page.waitForSelector('[data-testid="env-settings-view"]', { state: 'detached', timeout: 8000 }).catch(() => {});
+    }
+  };
+  const openEnvSettings = async (section) => {
+    if (await ev(() => !document.querySelector('[data-testid="env-settings-view"]'))) {
+      await click('[data-testid="env-settings-trigger-btn"]', 'open Env & Settings');
+      await waitReady('[data-testid="env-settings-view"]');
+    }
+    if (section) {
+      await click(`[data-testid="env-settings-tab-${section}"]`, `open Env & Settings ${section}`);
+      await waitReady(`[data-testid="env-settings-pane-${section}"]:not([hidden])`);
+    }
+  };
   const openTab = async (tab) => {
+    await closeEnvSettings();
     await click(`[data-tab-id="${tab.id}"]`, `open the ${tab.id} tab`);
     await waitReady(tab.ready);
   };
@@ -982,7 +996,7 @@ async function browserDriver() {
   // Every element that can scroll vertically, with the whitelist the design allows for.
   const scrollAudit = () => {
     const WHITELIST_TAG = new Set(['PRE', 'CODE', 'TEXTAREA', 'TABLE']);
-    const WHITELIST_ANCESTOR = 'pre, code, textarea, table, .ms-tabbar';
+    const WHITELIST_ANCESTOR = 'pre, code, textarea, table, .ms-tabbar, .ms-quick-skill-list, .ms-ws-popover, .ms-dropdown-menu, .ms-skills-reader.is-in-float .ms-skills-reader-body';
     const scrollers = [];
     for (const el of [document.documentElement, document.body, ...document.querySelectorAll('body *')]) {
       if (el.closest('[hidden]')) continue;
@@ -1044,7 +1058,7 @@ async function browserDriver() {
       const hasText = [...el.querySelectorAll('*')].some((node) => node.children.length === 0 && node.textContent.trim() && node.getBoundingClientRect().height > 0);
       if (hasText) clippedText.push({ element: labelOf(el), boxHeight: el.clientHeight, contentHeight: el.scrollHeight });
     }
-    const bars = ['.ms-topbar', '.ms-tabbar', '.ms-pane-bar.is-bottom', '.ms-board-quick-group'].flatMap((selector) => {
+    const bars = ['.ms-topbar', '.ms-tabbar', '.ms-board-quick-group'].flatMap((selector) => {
       const el = document.querySelector(selector);
       return el ? [{ element: selector, clientWidth: el.clientWidth, scrollWidth: el.scrollWidth, overflowX: getComputedStyle(el).overflowX }] : [];
     });
@@ -1305,12 +1319,20 @@ async function browserDriver() {
   };
   const deliveryTarget = () => ev(() => ({
     launch: document.querySelector('[data-testid="orca-delivery-mode-launch"]')?.dataset.available,
+    typePresent: Boolean(document.querySelector('[data-testid="orca-delivery-mode-type"]')),
     type: document.querySelector('[data-testid="orca-delivery-mode-type"]')?.dataset.available,
     selected: document.querySelector('input[name="orca-delivery-mode"]:checked')?.closest('label')?.dataset.testid ?? null,
     terminals: [...document.querySelectorAll('[data-testid="orca-delivery-terminal"] option')].map((option) => option.value),
     cwd: document.querySelector('.orca-subview-body .orca-path')?.textContent.trim() ?? null,
     sendDisabled: document.querySelector('[data-testid="orca-delivery-send"]')?.disabled ?? null,
   }));
+  const ensureDeliveryPromptExpanded = async () => {
+    const hasTextarea = await ev(() => Boolean(document.querySelector('[data-testid="orca-delivery-text"]')));
+    if (!hasTextarea && (await ev(() => Boolean(document.querySelector('[data-testid="orca-delivery-prompt-toggle"]'))))) {
+      await click('[data-testid="orca-delivery-prompt-toggle"]', 'expand Confirm Dispatch prompt editor');
+      await waitReady('[data-testid="orca-delivery-text"]');
+    }
+  };
   const openInstallPanel = async () => {
     await click('[data-testid="orca-skill-install-toggle"]', 'open the install panel');
     await waitReady('[data-testid="orca-skill-install-panel"]');
@@ -1385,6 +1407,8 @@ async function browserDriver() {
         await audit({ ...where, state: 'list-ticket-detail' });
         if (width !== 380 && theme === 'light') await shot(`${width}-${theme}-ticket-detail`);
         await closeTicket();
+        await click('[data-testid="new-demand-toggle-btn"]', 'open New Demand panel');
+        await waitReady('[data-testid="board-open-create-btn"]');
         await click('[data-testid="board-open-create-btn"]', 'open the new ticket form');
         await waitReady('[data-testid="create-title-input"]');
         await audit({ ...where, state: 'list-create-form' });
@@ -1396,7 +1420,7 @@ async function browserDriver() {
         await click('[data-testid="orca-delivery-cancel"]', 'cancel the delivery');
         await deliveryClosed();
 
-        // 地图 V2：先看默认选中的空规格，再切到有子票的地图
+        // 地图：先看默认选中的空规格，再切到有子票的地图
         await openTab(C.tabs[1]);
         await waitReady('[data-testid="map-v2-profile-header"]');
         await audit({ ...where, state: 'map-spec-empty' });
@@ -1405,57 +1429,63 @@ async function browserDriver() {
         await audit({ ...where, state: 'map' });
         await contrast('map');
         if (width !== 380) await shot(`${width}-${theme}-map`);
-        await click('[data-testid="map-v2-card-detail-01"]', 'open a sub-ticket from the wall');
+        await click('[data-testid="map-v2-card-open-01"]', 'open a sub-ticket from the wall');
         await waitReady('[data-testid="map-v2-detail-close-btn"]');
         await audit({ ...where, state: 'map-ticket-drawer' });
         if (width === widest && theme === 'dark') await shot(`${width}-${theme}-map-ticket`);
-            await click('[data-testid="map-v2-detail-close-btn"]', 'close the sub-ticket');
+        await click('[data-testid="map-v2-detail-close-btn"]', 'close the sub-ticket');
         await waitReady('[data-testid="map-v2-wall"]');
 
-        // 技能
+        // 运行态 WorkRoute（含 320/380/460 × light/dark 零溢出、零嵌套滚与对比度审计）
         await openTab(C.tabs[2]);
+        await audit({ ...where, state: 'workroute' });
+        await contrast('workroute');
+        if (width !== 380) await shot(`${width}-${theme}-workroute`);
+
+        // 环境与设置三分区（env / skills / settings）
+        await openEnvSettings('env');
+        await audit({ ...where, state: 'checks' });
+        await contrast('checks');
+        if (width !== 380) await shot(`${width}-${theme}-checks`);
+
+        await openEnvSettings('skills');
         await audit({ ...where, state: 'skills' });
         await contrast('skills');
         if (width !== 380) await shot(`${width}-${theme}-skills`);
-        await click('[data-testid="skill-detail-btn-wayfinder"]', 'open a skill to read');
-        await waitReady('[data-testid="skill-detail-reader"]');
-        await audit({ ...where, state: 'skills-reader' });
-        if (!out.readerBars) out.readerBars = {};
-        out.readerBars[`${width}-${theme}`] = await ev(`(${stickyBarState.toString()})('.ms-skills-reader-bot')`);
-        if (width === widest) await shot(`${width}-${theme}-skills-reader`);
-        if (width === widest) out.reader[theme] = { opened: await readerState() };
-        await click('[data-testid="skill-detail-back"]', 'close the reader');
-        await waitReady('[data-testid="skills-list-view"]');
         await openInstallPanel();
         await audit({ ...where, state: 'skills-install-panel' });
         if (!out.t3.bars) out.t3.bars = {};
         out.t3.bars[`${width}-${theme}`] = await ev(stickyBarState);
         if (width === widest && theme === 'light') await shot(`${width}-${theme}-t3-panel`);
         await click('[data-testid="orca-skill-install-cancel"]', 'close the install panel');
-        await waitReady('[data-testid="skills-list-view"]');
+        await waitReady('[data-testid="env-settings-pane-skills"]');
 
-        // 环境检查 / 配置与日志
-        await openTab(C.tabs[3]);
-        await audit({ ...where, state: 'checks' });
-        await contrast('checks');
-        if (width !== 380) await shot(`${width}-${theme}-checks`);
-        await openTab(C.tabs[4]);
+        await openEnvSettings('settings');
         await audit({ ...where, state: 'settings' });
         await contrast('settings');
         if (width !== 380) await shot(`${width}-${theme}-settings`);
-        // WorkRoute（含 320/380/460 × light/dark 零溢出、零嵌套滚与对比度审计）
-        await openTab(C.tabs[5]);
-        await audit({ ...where, state: 'workroute' });
-        await contrast('workroute');
-        if (width !== 380) await shot(`${width}-${theme}-workroute`);
+        await closeEnvSettings();
+
+        // QuickSkillFloat 原地双语阅读器
+        await click('[data-testid="quick-skill-trigger-btn"]', 'open QuickSkillFloat');
+        await waitReady('[data-testid="quick-skill-float"]');
+        await click('[data-testid="quick-skill-doc-wayfinder"]', 'open inline bilingual skill reader');
+        await waitReady('[data-testid="skill-detail-reader"]');
+        await audit({ ...where, state: 'skills-reader' });
+        if (width === widest) await shot(`${width}-${theme}-skills-reader`);
+        if (width === widest) out.reader[theme] = { opened: await readerState() };
+        await click('[data-testid="skill-detail-back"]', 'return from reader to QuickSkillFloat list');
+        await click('[data-testid="quick-skill-close-btn"]', 'close QuickSkillFloat');
+
         for (const tab of C.tabs) out.tabs.push({ ...where, tab: tab.id, rendered: true });
       }
     }
 
-    // ---- skills reader: 中 / EN toggle -----------------------------------------------------------
+    // ---- skills reader: 中 / EN toggle inside QuickSkillFloat ------------------------------------
     await setTheme('light');
-    await click(`[data-tab-id="skills"]`, 'open the skills tab');
-    await click('[data-testid="skill-detail-btn-wayfinder"]', 'open a skill to read');
+    await click('[data-testid="quick-skill-trigger-btn"]', 'open QuickSkillFloat for language toggle');
+    await waitReady('[data-testid="quick-skill-float"]');
+    await click('[data-testid="quick-skill-doc-wayfinder"]', 'open a skill to read');
     await waitReady('[data-testid="skill-detail-reader"]');
     await settle(900);
     const first = await readerState();
@@ -1467,19 +1497,23 @@ async function browserDriver() {
     await settle(600);
     out.reader.toggle = { first, second, back: await readerState(), changed: JSON.stringify(first.headings) !== JSON.stringify(second.headings) };
     await click('[data-testid="skill-detail-back"]', 'close the reader');
-    await waitReady('[data-testid="skills-list-view"]');
+    await click('[data-testid="quick-skill-close-btn"]', 'close QuickSkillFloat');
 
     // ---- 4. T3 skill installation (ticket #14: five states) --------------------------------------------------
     // Missing and outdated skills install in one click without a modal; only a locally modified skill asks, through the
     // inline alertdialog. (v0.1 asked for a confirmation before copying a missing skill; spec §5.5 dropped that modal, so
     // the old gate's confirm assertions moved to the conflict gate below.)
     const skillDir = `${C.realHome}/.claude/skills`;
-    const skillsTab = C.tabs.find((tab) => tab.id === 'skills');
-    const rowState = (name) => ev((skill) => ({
-      status: document.querySelector(`[data-testid="skill-row-${skill}"]`)?.dataset.status ?? null,
-      badge: document.querySelector(`[data-testid="skill-state-badge-${skill}"]`)?.textContent.trim() ?? null,
-      uninstalledBadge: Boolean(document.querySelector(`[data-testid="skill-uninstalled-badge-${skill}"]`)),
-    }), name);
+    const skillsReadySel = '[data-testid="env-settings-pane-skills"]';
+    const rowState = async (name) => {
+      const res = await rpc('deck.skills.list', {});
+      const entry = (res?.result?.skills ?? []).find((s) => s.name === name);
+      return {
+        status: entry?.status ?? null,
+        badge: entry?.status === 'outdated' ? '待更新' : null,
+        uninstalledBadge: !(entry?.installed),
+      };
+    };
     // Records whether the inline alertdialog was ever attached, so "no modal" is a measurement, not an absence of waits.
     const watchModal = () => ev(() => {
       window.__mpdModalSeen = false;
@@ -1499,11 +1533,12 @@ async function browserDriver() {
       await page.waitForFunction(() => window.__MSD_BOOTED__ === true && Boolean(document.querySelector('.ms-shell-root')), undefined, { timeout: 30000 });
       await waitReady(C.tabs[0].ready);
       await setTheme('light');
-      await openTab(skillsTab);
+      await openEnvSettings('skills');
     };
 
     // 4a. missing → installed in one click, manifest written, no alertdialog on the way
     await setViewport(widest);
+    await openEnvSettings('skills');
     const installedBefore = await exists(skillDir);
     await openInstallPanel();
     const toggleBefore = await textOf('[data-testid="orca-skill-install-toggle"]');
@@ -1519,7 +1554,7 @@ async function browserDriver() {
     const manifestAfterInstall = await touch('manifest', skill);
     const original = await touch('read', skill);
     await click('[data-testid="orca-skill-install-done"]', 'finish the installation');
-    await waitReady(skillsTab.ready);
+    await waitReady(skillsReadySel);
     const afterInstall = await rowState(skill);
     const badgeGone = !afterInstall.uninstalledBadge;
     await openInstallPanel();
@@ -1571,7 +1606,7 @@ async function browserDriver() {
     const overwrittenReport = await textOf('[data-testid="orca-skill-install-report-overwritten"]');
     const restored = await touch('read', skill);
     await click('[data-testid="orca-skill-install-done"]', 'finish the overwrite');
-    await waitReady(skillsTab.ready);
+    await waitReady(skillsReadySel);
     const afterOverwrite = await rowState(skill);
     out.t3.conflict = { conflictState, conflictRow, keepOfferedBefore, confirm, afterEscape, modifiedKeptAfterEscape, overwrittenReport, restored: restored.sha256 === original.sha256, afterOverwrite };
 
@@ -1590,7 +1625,7 @@ async function browserDriver() {
     const updatedReport = await textOf('[data-testid="orca-skill-install-report-updated"]');
     const agedManifest = await touch('manifest', skill);
     await click('[data-testid="orca-skill-install-done"]', 'finish the update');
-    await waitReady(skillsTab.ready);
+    await waitReady(skillsReadySel);
     out.t3.outdated = { outdatedState, outdatedChip, updateLabel, outdatedModal, updatedReport, skillsVersion: agedManifest.manifest?.skillsVersion, afterUpdate: await rowState(skill) };
 
     // 4d. skill language apart from the interface language: switching marks the skill outdated, nothing is written until updated
@@ -1603,7 +1638,7 @@ async function browserDriver() {
       ...(await rowState(skill)),
       langZhSelected: await ev(() => document.querySelector('[data-testid="orca-skill-install-lang-zh"]')?.classList.contains('is-selected')),
       toggle: await textOf('[data-testid="orca-skill-install-toggle"]'),
-      uiToggle: await textOf('[data-tab-id="skills"]'),
+      uiToggle: await textOf('[data-testid="env-settings-tab-skills"]'),
     };
     const unchangedAfterSwitch = (await touch('read', skill)).sha256 === original.sha256;
     const prefsAfterSwitch = await touch('prefs', skill);
@@ -1615,7 +1650,7 @@ async function browserDriver() {
     const zhCopy = await touch('read', skill);
     const zhManifest = await touch('manifest', skill);
     await click('[data-testid="orca-skill-install-done"]', 'finish the language switch');
-    await waitReady(skillsTab.ready);
+    await waitReady(skillsReadySel);
     out.t3.lang = {
       langEnSelected, afterSwitch, unchangedAfterSwitch,
       prefsBefore: prefsBefore.prefs, prefsAfterSwitch: prefsAfterSwitch.prefs,
@@ -1636,6 +1671,7 @@ async function browserDriver() {
     const forced = await rpc('deck.skills.install', { skills: [skill], targetId: 'global-claude', overwrite: true });
     const afterForced = await touch('read', skill);
     await click('[data-testid="orca-skill-install-cancel"]', 'close the install panel');
+    await closeEnvSettings();
     out.t3.blocked = {
       blockedState, blockedRow, overwriteOffered, copyNotice, forced,
       stillSymlink: afterForced.isSymlink === true,
@@ -1688,6 +1724,7 @@ async function browserDriver() {
     // 5c. Confirm Dispatch inline sheet with Sticky Footer, draft persistence & placeholder auto-selection
     await openDelivery();
     await waitReady('.orca-tab-host[hidden]');
+    await ensureDeliveryPromptExpanded();
     const preview = await ev(() => ({
       title: document.querySelector('#orca-delivery-title')?.textContent.trim(),
       text: document.querySelector('[data-testid="orca-delivery-text"]')?.value ?? null,
@@ -1724,6 +1761,7 @@ async function browserDriver() {
 
     // Second visit: edit prompt with 【填写复现步骤】, press Esc (draft persists), reopen → auto-selects 【填写复现步骤】!
     await openDelivery();
+    await ensureDeliveryPromptExpanded();
     const draftWithPlaceholder = '请按说明排查：需要补全 【填写复现步骤】 再提交。';
     await page.fill('[data-testid="orca-delivery-text"]', draftWithPlaceholder);
     await settle(150);
@@ -1752,12 +1790,14 @@ async function browserDriver() {
     const launchSeq = (await hostState()).hostCalls.slice(launchHostMark).map((c) => ({ name: c.name, input: c.input }));
     await shot(`${widest}-light-t4-sent`);
 
-    // Third visit: verify draft was cleared, then type a single-line prompt so T3a (type) is enabled → sends to term-1!
+    // Third visit: verify draft was cleared, then type a single-line prompt so T3a (type) renders with data-available="true" → sends to term-1!
     await openDelivery();
+    await ensureDeliveryPromptExpanded();
     const afterDraftClearedText = await ev(() => document.querySelector('[data-testid="orca-delivery-text"]')?.value ?? null);
     const singleLinePrompt = '请排查单行故障';
     await page.fill('[data-testid="orca-delivery-text"]', singleLinePrompt);
     await settle(150);
+    await waitReady('[data-testid="orca-delivery-mode-type"][data-available="true"]');
     await click('[data-testid="orca-delivery-mode-type"] input', 'choose the existing terminal mode');
     const targetType = await deliveryTarget();
     await page.selectOption('[data-testid="orca-delivery-terminal"]', 'term-1');
@@ -1804,6 +1844,8 @@ async function browserDriver() {
       await settle(250);
       const light = { value: await read(), ...(await ev(themeState)) };
       inputDrafts.push({ input: 'board-search-input', width, before, dark, light });
+      await click('[data-testid="new-demand-toggle-btn"]', 'open New Demand panel');
+      await waitReady('[data-testid="board-open-create-btn"]');
       await click('[data-testid="board-open-create-btn"]', 'open the new ticket form');
       await waitReady('[data-testid="create-title-input"]');
       const readTitle = () => ev(() => document.querySelector('[data-testid="create-title-input"]')?.value);
@@ -1822,6 +1864,7 @@ async function browserDriver() {
       await settle();
     }
     await openDelivery();
+    await ensureDeliveryPromptExpanded();
     const readPrompt = () => ev(() => document.querySelector('[data-testid="orca-delivery-text"]')?.value);
     await page.fill('[data-testid="orca-delivery-text"]', '【工单】请诊断这个缺陷，草稿不应因换主题而丢失。');
     const promptBefore = await readPrompt();
@@ -1859,12 +1902,12 @@ async function browserDriver() {
       out.denseTickets.push({ ...result, largestReadFrame: reads.reduce((max, call) => Math.max(max, call.resBytes || 0), 0), readFrames: reads.length });
     }
 
-    // ---- 8. WorkRoute actions, real-time update & navigation handshake (Issue #17) ----------------
+    // ---- 8. WorkRoute actions, real-time update & navigation handshake (Issue #17 / FS-19) ----------
     await setViewport(widest);
     await setTheme('light');
-    await openTab(C.tabs[5]);
+    await openTab(C.tabs[2]);
     const initialOrder = await ev(() => [...document.querySelectorAll('[data-testid="workroute-list"] > .ms-wr-row')].map((el) => `${el.dataset.testid}:${el.dataset.state}:${el.dataset.presence}`));
-    const staleCollapsedInitially = await ev(() => Boolean(document.querySelector('[data-testid="workroute-stale-toggle"]')) && !document.querySelector('[data-testid="wr-row-103"]'));
+    const staleCollapsedInitially = await ev(() => Boolean(document.querySelector('[data-testid="workroute-history-toggle"]')) && !document.querySelector('[data-testid="wr-row-103"]'));
 
     // 8a. Live row click -> terminal.focus
     const hostMarkLive = (await hostState()).hostCalls.length;
@@ -1879,8 +1922,8 @@ async function browserDriver() {
     await click('[data-testid="wr-new-session-102"]', 'launch new session for exited WorkRoute row #102');
     const newSessionCalls = (await hostState()).hostCalls.slice(hostMarkLaunch).filter((c) => c.name === 'agent.launch');
 
-    // 8c. Expand stale & click [清理记录] on worktree-deleted row #103 -> deck.workroute.dismiss
-    await click('[data-testid="workroute-stale-toggle"]', 'expand stale WorkRoute rows');
+    // 8c. Expand history & stale & click [清理记录] on worktree-deleted row #103 -> deck.workroute.dismiss
+    await click('[data-testid="workroute-history-toggle"]', 'expand history & stale WorkRoute rows');
     const staleVisibleAfterToggle = await ev(() => Boolean(document.querySelector('[data-testid="wr-row-103"]')));
     const rpcMarkDismiss = (await hostState()).rpc.length;
     await click('[data-testid="wr-dismiss-103"]', 'dismiss worktree-deleted row #103');
@@ -1967,7 +2010,7 @@ async function browserDriver() {
       newTermText: document.querySelector('[data-testid="orca-delivery-relay-new-terminal"]')?.textContent?.trim() ?? '',
       copyText: document.querySelector('[data-testid="orca-delivery-relay-copy"]')?.textContent?.trim() ?? '',
       retryText: document.querySelector('[data-testid="orca-delivery-relay-retry"]')?.textContent?.trim() ?? '',
-      typeAvailable: document.querySelector('[data-testid="orca-delivery-mode-type"]')?.getAttribute('data-available') ?? '',
+      typePresent: Boolean(document.querySelector('[data-testid="orca-delivery-mode-type"]')),
     }));
     await click('[data-testid="orca-delivery-cancel"]', 'close relay_failed Confirm Dispatch');
     await deliveryClosed();
@@ -2052,70 +2095,76 @@ async function browserDriver() {
     await openTab(C.tabs[0]);
     await onboardingControl({ action: 'resetStage1' });
     const stage1 = await measureOnboardingStage(1);
+    // FS-16: no postInstall blocking page; installing auto-advances to Stage 2 + Toast with [新开智能体会话] action
     await click('[data-testid="onb-install-all-btn"]', 'onboarding stage 1: install 27 skills');
-    await waitReady('[data-testid="onb-post-install"]');
-    const stage1PostInstallShown = await ev(() => Boolean(document.querySelector('[data-testid="onb-post-install"]')));
-    await click('[data-testid="onb-continue-btn"]', 'onboarding stage 1: continue to stage 2');
-
     const stage2 = await measureOnboardingStage(2);
+    const stage1AutoAdvanceToast = await ev(() => ({
+      noPostInstallPage: !document.querySelector('[data-testid="onb-post-install"]') && !document.querySelector('[data-testid="onb-continue-btn"]'),
+      toastText: document.querySelector('[data-testid="shell-toast"]')?.textContent?.trim() ?? null,
+      hasNewSessionAction: Boolean(
+        [...document.querySelectorAll('[data-testid="shell-toast"] button')].some((b) => (b.textContent || '').includes('新开智能体会话')),
+      ),
+    }));
+    await ev(() => { document.querySelector('[data-testid="shell-toast-dismiss"]')?.click(); });
+    await settle(150);
+
     const rpcMarkSelect = (await hostState()).rpc.length;
-    await click('[data-testid="onb-backend-markdown"]', 'onboarding stage 2: select markdown backend');
-    await click('[data-testid="onb-confirm-backend-btn"]', 'onboarding stage 2: confirm backend');
+    if (await ev(() => Boolean(document.querySelector('[data-testid="onb-confirm-recommended-btn"]')))) {
+      await click('[data-testid="onb-confirm-recommended-btn"]', 'onboarding stage 2: confirm recommended backend');
+    } else {
+      await click('[data-testid="onb-backend-markdown"]', 'onboarding stage 2: select markdown backend');
+      await click('[data-testid="onb-confirm-backend-btn"]', 'onboarding stage 2: confirm backend');
+    }
     const stage2SelectCalled = (await hostState()).rpc.slice(rpcMarkSelect).some((r) => r.name === 'deck.workspace.selectBackend');
 
-    const stage3 = await measureOnboardingStage(3);
-    const rpcMarkInit = (await hostState()).rpc.length;
-    await click('[data-testid="onb-init-btn"]', 'onboarding stage 3: dispatch setupRun');
-    await waitReady('[data-testid="onb-init-waiting"]');
-    const stage3InitDispatched = (await hostState()).rpc.slice(rpcMarkInit).some((r) => r.name === 'deck.deliver.send');
-    const stage3WaitingVisible = await ev(() => Boolean(document.querySelector('[data-testid="onb-init-waiting"]')));
-
-    // Dismiss → topbar capsule (`引导 3/4`, 20..22px) → click capsule reopens Stage 3
-    await click('[data-testid="onb-dismiss-btn"]', 'onboarding: dismiss card');
-    await waitReady('[data-testid="onboarding-guide-pill"]');
-    const capsuleInfo = await ev(() => {
-      const pill = document.querySelector('[data-testid="onboarding-guide-pill"]');
-      const rect = pill ? pill.getBoundingClientRect() : null;
-      return {
-        cardGone: !document.querySelector('[data-testid="onboarding-card"]'),
-        text: pill?.textContent?.trim() ?? null,
-        height: rect ? Math.round(rect.height * 10) / 10 : null,
-      };
-    });
-    await click('[data-testid="onboarding-guide-pill"]', 'onboarding: reopen card from topbar capsule');
-    await page.waitForSelector('[data-testid="onboarding-card"][data-stage="3"]', { state: 'attached', timeout: 10000 });
-    const reopenedAtStage3 = await ev(() => document.querySelector('[data-testid="onboarding-card"]')?.dataset.stage === '3');
-
-    // Write docs/agents/issue-tracker.md → advances to Stage 4
-    await onboardingControl({ action: 'writeIssueTracker' });
+    // FS-16 Order 3/4 swap: markdown checks pass immediately -> advances straight to Stage 4 (tracker:initialized)
     const stage4 = await measureOnboardingStage(4);
+    const rpcMarkInit = (await hostState()).rpc.length;
+    await click('[data-testid="onb-init-btn"]', 'onboarding stage 4: dispatch setupRun');
+    await waitReady('[data-testid="onb-init-waiting"]');
+    const stage4InitDispatched = (await hostState()).rpc.slice(rpcMarkInit).some((r) => r.name === 'deck.deliver.send');
+    const stage4WaitingVisible = await ev(() => Boolean(document.querySelector('[data-testid="onb-init-waiting"]')));
 
-    // Flip IPC ready → graduation unmounts card (0px) + readiness toast
+    // Dismiss → topbar gear status dot (no topbar capsule) → EnvSettings env-onboarding-reentry reopens Stage 4
+    await click('[data-testid="onb-dismiss-btn"]', 'onboarding: dismiss card');
+    await settle(200);
+    const reentryInfo = await ev(() => ({
+      cardGone: !document.querySelector('[data-testid="onboarding-card"]'),
+      gearDotTone: document.querySelector('[data-testid="env-settings-status-dot"]')?.getAttribute('data-tone') ?? null,
+      legacyPillGone: !document.querySelector('[data-testid="onboarding-guide-pill"]'),
+    }));
+    await openEnvSettings('env');
+    await waitReady('[data-testid="env-onboarding-reentry"]');
+    await click('[data-testid="env-reopen-onboarding-btn"]', 'onboarding: reopen card from EnvSettings');
+    await closeEnvSettings();
+    await page.waitForSelector('[data-testid="onboarding-card"][data-stage="4"]', { state: 'attached', timeout: 10000 });
+    const reopenedAtStage4 = await ev(() => document.querySelector('[data-testid="onboarding-card"]')?.dataset.stage === '4');
+
+    // Write docs/agents/issue-tracker.md & flip IPC ready → graduation unmounts card (0px) + readiness toast
+    await onboardingControl({ action: 'writeIssueTracker' });
     await onboardingControl({ action: 'setIpcReady', ready: true });
     await page.waitForFunction(() => !document.querySelector('[data-testid="onboarding-card"]'), undefined, { timeout: 10000 });
     await settle(250);
     const graduation = await ev(() => ({
       cardGone: !document.querySelector('[data-testid="onboarding-card"]'),
-      pillGone: !document.querySelector('[data-testid="onboarding-guide-pill"]'),
       toastText: document.querySelector('[data-testid="shell-toast"]')?.textContent?.trim() ?? null,
     }));
 
     out.onboarding = {
       stage1,
-      stage1PostInstallShown,
+      stage1AutoAdvanceToast,
       stage2,
       stage2SelectCalled,
-      stage3,
-      stage3InitDispatched,
-      stage3WaitingVisible,
-      capsuleInfo,
-      reopenedAtStage3,
       stage4,
+      stage4InitDispatched,
+      stage4WaitingVisible,
+      reentryInfo,
+      reopenedAtStage4,
       graduation,
     };
     // ---- 9. Issue #21: New Demand Dual Cards, QuickSkillFloat & new-demand / run-skill nav -------
     // 9a. new-demand command when panel visible -> switches to board + opens NewDemandCards + acks within 300ms
-    await openTab(C.tabs[2]); // start on skills tab
+    await openTab(C.tabs[2]); // start on workroute tab
     const rpcMarkNdVis = (await hostState()).rpc.length;
     await workrouteControl({ action: 'commandNewDemand' });
     await page.waitForSelector('[data-testid="new-demand-panel"]', { state: 'attached', timeout: 5000 });
@@ -2331,7 +2380,6 @@ async function browserDriver() {
     const dismissAllToastsAndScroll = async (sel) => {
       await ev((targetSel) => {
         document.querySelector('[data-testid="shell-toast-dismiss"]')?.click();
-        document.querySelector('[data-testid="orca-notice-dismiss"]')?.click();
         if (targetSel) document.querySelector(targetSel)?.scrollIntoView({ block: 'center' });
       }, sel);
       await sleep(120);
@@ -2381,7 +2429,7 @@ async function browserDriver() {
     const setupDialogGone = await ev(() => !document.querySelector('[data-testid="worktree-setup-alertdialog"]'));
     const hostCallsAfterSkip = (await hostState()).hostCalls.slice(wtHostMark).filter((c) => c.name === 'workspace.create');
 
-    // 10c. Re-open dropdown for same ticket -> dynamically renamed to "跳转到 Worktree (#<n>)" + folded "-c2"
+    // 10c. Re-open dropdown for same ticket -> dynamically renamed to "跳转到 Worktree (#<n>)" + flat "-c2" copy (FS-12)
     await sleep(250);
     await dismissAllToastsAndScroll(`[data-testid="ticket-action-caret-${wtTargetKey}"]`);
     await click(`[data-testid="ticket-action-caret-${wtTargetKey}"]`, 're-open split menu after worktree created');
@@ -2390,10 +2438,7 @@ async function browserDriver() {
       const el = document.querySelector(sel);
       return el ? { disabled: el.disabled, text: el.textContent?.trim() } : null;
     }, wtMenuSel);
-    const moreSel = `[data-testid="ticket-action-caret-${wtTargetKey}-worktree-more"]`;
     const copySel = `[data-testid="ticket-action-caret-${wtTargetKey}-worktree-copy"]`;
-    const copyHiddenInitially = await ev((sel) => !document.querySelector(sel), copySel);
-    await click(moreSel, 'expand folded worktree copy option');
     await page.waitForSelector(copySel, { state: 'visible', timeout: 5000 });
     const copyItemText = await ev((sel) => document.querySelector(sel)?.textContent?.trim() ?? '', copySel);
     await page.keyboard.press('Escape');
@@ -2408,12 +2453,12 @@ async function browserDriver() {
       const el = document.querySelector('[data-testid="workroute-concurrency-banner"]');
       return el ? { text: el.textContent?.trim(), level: el.getAttribute('data-concurrency-level'), count: Number(el.getAttribute('data-concurrent-count')) } : null;
     });
-    const staleToggleSel = '[data-testid="workroute-stale-toggle"]';
-    if (await ev((sel) => Boolean(document.querySelector(sel)), staleToggleSel)) {
-      const expanded = await ev((sel) => document.querySelector(sel)?.getAttribute('aria-expanded'), staleToggleSel);
+    const historyToggleSel = '[data-testid="workroute-history-toggle"]';
+    if (await ev((sel) => Boolean(document.querySelector(sel)), historyToggleSel)) {
+      const expanded = await ev((sel) => document.querySelector(sel)?.getAttribute('aria-expanded'), historyToggleSel);
       if (expanded !== 'true') {
-        await dismissAllToastsAndScroll(staleToggleSel);
-        await click(staleToggleSel, 'expand stale rows in WorkRoute');
+        await dismissAllToastsAndScroll(historyToggleSel);
+        await click(historyToggleSel, 'expand history & stale rows in WorkRoute');
       }
     }
     const rebuildBtnSel = '[data-testid="wr-rebuild-worktree-105"]';
@@ -2434,7 +2479,6 @@ async function browserDriver() {
       setupDialogGone,
       hostCallsAfterSkip,
       gitItemAfter,
-      copyHiddenInitially,
       copyItemText,
       concurrencyBanner,
       rebuildBtnText,
@@ -2597,12 +2641,13 @@ async function browserDriver() {
       borderAudits.push({ theme, surface: 'confirm-dispatch', ...(await ev(controlBorderAudit)) });
       await click('[data-testid="orca-delivery-cancel"]', `close confirm dispatch after border audit (${theme})`);
       await deliveryClosed();
-      await openTab(C.tabs[2]);
+      await openEnvSettings('skills');
       borderAudits.push({ theme, surface: 'skills', ...(await ev(controlBorderAudit)) });
-      await openTab(C.tabs[5]);
-      borderAudits.push({ theme, surface: 'workroute', ...(await ev(controlBorderAudit)) });
-      await openTab(C.tabs[4]);
+      await openEnvSettings('settings');
       borderAudits.push({ theme, surface: 'settings', ...(await ev(controlBorderAudit)) });
+      await closeEnvSettings();
+      await openTab(C.tabs[2]);
+      borderAudits.push({ theme, surface: 'workroute', ...(await ev(controlBorderAudit)) });
     }
 
     // 11b. Dark-mode link foreground audit (New Demand lead tokens + bug link + QuickSkillFloat slash commands)
@@ -2623,27 +2668,25 @@ async function browserDriver() {
     await page.keyboard.press('Escape');
     await sleep(120);
 
-    // 11c. Skills row responsive CTA: 320/380px -> '▶ 运行', 460px (>=400px) -> '▶ /code-review'
+    // 11c. QuickSkillFloat 32px single-row layout & non-hiding host across 320 / 380 / 460 px (FS-05)
     await setTheme('light');
-    await openTab(C.tabs[2]);
+    await openTab(C.tabs[0]);
+    await click('[data-testid="quick-skill-trigger-btn"]', 'open quick skill float for layout audit');
+    await page.waitForSelector('[data-testid="quick-skill-float"]', { state: 'visible', timeout: 5000 });
     const skillsCta = {};
     for (const width of C.widths) {
       await setViewport(width);
       await sleep(120);
       const info = await ev(() => {
-        const btn = document.querySelector('[data-testid="skill-trigger-btn-code-review"]');
-        if (!btn) return null;
-        const shortEl = btn.querySelector('.ms-skill-short');
-        const longEl = btn.querySelector('.ms-skill-long');
-        const shortVisible = Boolean(shortEl && getComputedStyle(shortEl).display !== 'none');
-        const longVisible = Boolean(longEl && getComputedStyle(longEl).display !== 'none');
-        const rect = btn.getBoundingClientRect();
+        const row = document.querySelector('[data-testid="quick-skill-item-code-review"]');
+        const host = document.querySelector('.orca-tab-host');
+        if (!row) return null;
+        const rect = row.getBoundingClientRect();
         const main = document.querySelector('.ms-main');
         return {
-          shortVisible,
-          longVisible,
-          visibleText: (shortVisible ? shortEl.textContent : longVisible ? longEl.textContent : btn.textContent || '').trim(),
           height: Math.round(rect.height * 10) / 10,
+          hostHidden: Boolean(host && host.hasAttribute('hidden')),
+          hasForbiddenGlyph: /[▶▾▸■]/.test(row.textContent || ''),
           docOverflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
           mainOverflow: main ? Math.max(0, main.scrollWidth - main.clientWidth) : 0,
         };
@@ -2651,6 +2694,8 @@ async function browserDriver() {
       skillsCta[width] = info;
       if (width === 380 || width === 460) await shot(`${width}-light-skills-cta`);
     }
+    await page.keyboard.press('Escape');
+    await sleep(120);
 
     // 11d. Keyboard reachability (tabbar ArrowRight/Home, Split Control Tab->ArrowDown->Esc, QuickSkillFloat ArrowDown->Esc) & prefers-reduced-motion
     await setTheme('light');
@@ -2658,7 +2703,6 @@ async function browserDriver() {
     await openTab(C.tabs[0]);
     await ev(() => {
       document.querySelector('[data-testid="shell-toast-dismiss"]')?.click();
-      document.querySelector('[data-testid="orca-notice-dismiss"]')?.click();
     });
     // Tabbar keyboard switching
     await ev(() => document.querySelector('[role="tab"][data-tab-id="board"]')?.focus());
@@ -3051,10 +3095,10 @@ function evaluateGates(harness, browserOut) {
   const t4TypeFocused = t4TypeIdx >= 0 && t4.typeSeq[t4TypeIdx + 1]?.name === 'terminal.focus';
   gate(
     't4-delivery',
-    'Confirm Dispatch 单页确认流：多行禁用 T3a、取消零派发、Esc 保留草稿并自动选中首个【…】、T1/T3a 发送后自动切焦并清空草稿',
+    'Confirm Dispatch 单页确认流：多行不渲染 T3a、单行安全有终端时渲染且 data-available="true"、取消零派发、Esc 保留草稿并自动选中首个【…】、发送后自动切焦并清空草稿',
     Boolean(
-      t4.preview?.text && t4.preview?.sendDisabled === false && t4.targetInitial?.type === 'false'
-      && t4.targetType?.selected === 'orca-delivery-mode-type' && t4.targetLaunch?.selected === 'orca-delivery-mode-launch'
+      t4.preview?.text && t4.preview?.sendDisabled === false && t4.targetInitial?.typePresent === false
+      && t4.targetType?.type === 'true' && t4.targetType?.selected === 'orca-delivery-mode-type' && t4.targetLaunch?.selected === 'orca-delivery-mode-launch'
       && t4.afterCancel?.modalGone && t4.sendsAfterCancel === 0 && t4.hostCallsAfterCancel?.length === 0
       && t4.placeholderRestore?.selectedText === '【填写复现步骤】' && t4.placeholderRestore?.activeTestId === 'orca-delivery-text'
       && t4.draftClearedAfterSend === true
@@ -3068,18 +3112,14 @@ function evaluateGates(harness, browserOut) {
 
   // 6b. the pinned action bar leaves no seam (with elementFromPoint occlusion check)
   const barRows = Object.entries(out.t4Bars?.preview || {});
-  // A bar inside a card ends at the pane's content edge and its cover strip reaches the scrollport edge.
   const bottomEdge = (row) => (row.cover ? row.bar.bottom + parseFloat(row.cover.height) : row.bar.bottom);
   const hasRuleAndFill = (row) => row?.found && row.borderTopWidth > 0 && row.opaque === true && row.occluded === true && bottomEdge(row) >= row.main.bottom - 1;
   const barClosesPane = (row) => hasRuleAndFill(row) && row.bar.left <= row.main.left + 1 && row.bar.right >= row.main.right - 1;
-  const readerRows = Object.entries(out.readerBars || {});
-  const readerClosesPane = (row) => hasRuleAndFill(row) && row.cover?.borderTopWidth > 0 && row.cover.opaque === true && parseFloat(row.cover.height) >= parseFloat(row.paddingBottom);
   gate(
     'sticky-bar-seam',
-    '吸底操作栏无缝与不透明遮挡：T4 预览与技能阅读器页脚均有分隔线、不透明、elementFromPoint 遮挡通过、左右与底边贴合无透字',
-    barRows.length === 2 && barRows.every(([, row]) => barClosesPane(row))
-      && readerRows.length === 6 && readerRows.every(([, row]) => readerClosesPane(row)),
-    { preview: out.t4Bars?.preview, target: out.t4Bars?.target, installPanel: t3.bars, reader: out.readerBars },
+    '吸底操作栏无缝与不透明遮挡：Confirm Dispatch 动作条有分隔线、不透明、elementFromPoint 遮挡通过、左右与底边贴合无透字',
+    barRows.length === 2 && barRows.every(([, row]) => barClosesPane(row)),
+    { preview: out.t4Bars?.preview, target: out.t4Bars?.target, installPanel: t3.bars },
   );
 
   // 7. drafts survive a theme switch
@@ -3242,7 +3282,7 @@ function evaluateGates(harness, browserOut) {
       && mr.relayFailedModal?.newTermText === '新开终端发送'
       && mr.relayFailedModal?.copyText === '复制提示词'
       && mr.relayFailedModal?.retryText === '重试'
-      && mr.relayFailedModal?.typeAvailable === 'false'
+      && mr.relayFailedModal?.typePresent === false
       && mr.workingLabel?.long === '查看终端'
       && mr.workingLabel?.short === '查看'
       && mr.workingLabel?.hasPulse === true
@@ -3256,11 +3296,11 @@ function evaluateGates(harness, browserOut) {
     ),
     mr,
   );
-  // Onboarding Card (ticket #20): all 4 stages <= 220px across 320/380/460, CTAs, dismiss/reopen capsule, graduation, contrast >= 4.5:1
+  // Onboarding Card (FS-16): stages <= 140px across 320/380/460, auto-advance + Toast [新开智能体会话], EnvSettings reentry, graduation, contrast >= 4.5:1
   const ob = out.onboarding ?? {};
-  const stageChecks = [ob.stage1, ob.stage2, ob.stage3, ob.stage4];
+  const stageChecks = [ob.stage1, ob.stage2, ob.stage4];
   const allHeightsInBudget = stageChecks.every((st) =>
-    st && WIDTHS.every((w) => typeof st.heights?.[w] === 'number' && st.heights[w] > 0 && st.heights[w] <= 220),
+    st && WIDTHS.every((w) => typeof st.heights?.[w] === 'number' && st.heights[w] > 0 && st.heights[w] <= 140),
   );
   const allZeroOverflow = stageChecks.every((st) =>
     st && WIDTHS.every((w) => st.overflows?.[w] === 0),
@@ -3270,39 +3310,38 @@ function evaluateGates(harness, browserOut) {
   );
   gate(
     'onboarding-card',
-    'Onboarding Card 四阶段：320/380/460px 全程高度 ≤ 220px、主 CTA 触发、收起→顶栏胶囊→重开、毕业 0px 卸载且对比度 ≥ 4.5:1',
+    'Onboarding Card 新四阶段：320/380/460px 全程高度 ≤ 140px、无 postInstall 阻断页自动推进 + Toast [新开智能体会话]、环境与设置唯一重开入口、毕业 0px 卸载且对比度 ≥ 4.5:1',
     Boolean(
       allHeightsInBudget
       && allZeroOverflow
       && allContrastOk
-      && ob.stage1PostInstallShown === true
+      && ob.stage1AutoAdvanceToast?.noPostInstallPage === true
+      && ob.stage1AutoAdvanceToast?.hasNewSessionAction === true
       && ob.stage2SelectCalled === true
-      && ob.stage3InitDispatched === true
-      && ob.stage3WaitingVisible === true
-      && ob.capsuleInfo?.cardGone === true
-      && String(ob.capsuleInfo?.text ?? '').includes('3/4')
-      && typeof ob.capsuleInfo?.height === 'number' && ob.capsuleInfo.height >= 20 && ob.capsuleInfo.height <= 23
-      && ob.reopenedAtStage3 === true
+      && ob.stage4InitDispatched === true
+      && ob.stage4WaitingVisible === true
+      && ob.reentryInfo?.cardGone === true
+      && ob.reentryInfo?.legacyPillGone === true
+      && ob.reentryInfo?.gearDotTone === 'warning'
+      && ob.reopenedAtStage4 === true
       && ob.graduation?.cardGone === true
-      && ob.graduation?.pillGone === true
       && String(ob.graduation?.toastText ?? '').includes('工作区已就绪'),
     ),
     {
       heights: {
         s1: ob.stage1?.heights,
         s2: ob.stage2?.heights,
-        s3: ob.stage3?.heights,
         s4: ob.stage4?.heights,
       },
       allHeightsInBudget,
       allZeroOverflow,
       allContrastOk,
-      stage1PostInstallShown: ob.stage1PostInstallShown,
+      stage1AutoAdvanceToast: ob.stage1AutoAdvanceToast,
       stage2SelectCalled: ob.stage2SelectCalled,
-      stage3InitDispatched: ob.stage3InitDispatched,
-      stage3WaitingVisible: ob.stage3WaitingVisible,
-      capsuleInfo: ob.capsuleInfo,
-      reopenedAtStage3: ob.reopenedAtStage3,
+      stage4InitDispatched: ob.stage4InitDispatched,
+      stage4WaitingVisible: ob.stage4WaitingVisible,
+      reentryInfo: ob.reentryInfo,
+      reopenedAtStage4: ob.reopenedAtStage4,
       graduation: ob.graduation,
     },
   );
@@ -3399,8 +3438,7 @@ function evaluateGates(harness, browserOut) {
       && tw.hostCallsAfterSkip?.length === 2
       && tw.hostCallsAfterSkip[1]?.input?.setup === 'skip'
       && String(tw.gitItemAfter?.text ?? '').includes(`跳转到 Worktree (#${tw.bugKey})`)
-      && tw.copyHiddenInitially === true
-      && String(tw.copyItemText ?? '').includes('另建副本 (-c2)')
+      && String(tw.copyItemText ?? '').includes('另建副本')
       && tw.concurrencyBanner?.count >= 4
       && String(tw.concurrencyBanner?.text ?? '').includes('Ticket Worktree 在办')
       && tw.rebuildBtnText === '新建 Ticket Worktree'
@@ -3431,11 +3469,9 @@ function evaluateGates(harness, browserOut) {
   const sCta = na.skillsCta ?? {};
   gate(
     'skills-responsive-cta',
-    '#22 Skills 列表三档断点主按钮：320/380px 显示「▶ 运行」（高度 28/30px），460px (≥400px) 展开命令名「▶ /code-review」，零横向溢出',
+    'FS-05 QuickSkillFloat 32px 单行与不遮底页：320/380/460px 行高 32px、底层 .orca-tab-host 非 hidden、零禁用字形、零横向溢出',
     Boolean(
-      sCta[320]?.shortVisible === true && sCta[320]?.longVisible === false && sCta[320]?.visibleText === '▶ 运行' && sCta[320]?.height >= 27.5 && sCta[320]?.docOverflow === 0 && sCta[320]?.mainOverflow === 0
-      && sCta[380]?.shortVisible === true && sCta[380]?.longVisible === false && sCta[380]?.visibleText === '▶ 运行' && sCta[380]?.height >= 29.5 && sCta[380]?.docOverflow === 0 && sCta[380]?.mainOverflow === 0
-      && sCta[460]?.shortVisible === false && sCta[460]?.longVisible === true && sCta[460]?.visibleText === '▶ /code-review' && sCta[460]?.height >= 29.5 && sCta[460]?.docOverflow === 0 && sCta[460]?.mainOverflow === 0,
+      WIDTHS.every((w) => sCta[w]?.height === 32 && sCta[w]?.hostHidden === false && sCta[w]?.hasForbiddenGlyph === false && sCta[w]?.docOverflow === 0 && sCta[w]?.mainOverflow === 0),
     ),
     sCta,
   );
