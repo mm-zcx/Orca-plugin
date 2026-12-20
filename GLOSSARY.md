@@ -1,6 +1,6 @@
-# Orca Plugin Suite (MattPocock Deck & Team Agent Router)
+# Orca FlowDeck (`mm-zcx/Orca-plugin`)
 
-Shared domain language for the Orca-native plugins in `mm-zcx/Orca-plugin`: the issue-tracker and engineering-skill workflow (`mattpocock-deck`) and the thin role-routing, pre-dispatch safety, and skill-evolution enhancement layer (`team-agent-router`).
+Shared domain language for **Orca FlowDeck**, the unified Orca-native engineering workbench and demand-driven multi-agent orchestration plugin replacing legacy `mattpocock-deck` and `team-agent-router`.
 
 ## Language
 
@@ -29,8 +29,7 @@ Passive, zero-file-edit awareness of active agent sessions, tool activity, and t
 _Avoid_: Auto-hook, background tracking
 
 **Explicit Rule Opt-in**:
-User-initiated writing or removal of a bounded, idempotent workflow rules block in project or user instructions (such as workspace `AGENTS.md`) so manually typed agent conversations also follow plugin conventions without silent repo edits.
-_Status_: Deferred in `mattpocock-deck` (v0.2/v0.3, see `docs/specs/orca-mattpocock-deck-v0.2.md` 附录 C.2); adopted in `team-agent-router` (`#75`) as an explicit panel action using marker comments.
+User-initiated writing, migration, or removal of a bounded, idempotent workflow rules block in workspace instructions (such as `AGENTS.md`) so manually typed agent conversations also follow plugin conventions without silent repository edits.
 _Avoid_: Auto-AGENTS injection, silent rules
 
 ### Sessions
@@ -154,11 +153,11 @@ _Avoid_: 结构改动（指已确认的）, 布局方案, 重排
 ### Multi-agent switching and shared skills
 
 **Effective Agent (生效 Agent)**:
-The agent that will actually be launched for the next dispatch in a workspace, resolved in strict order: explicit per-dispatch pick, workspace override, global `defaultAgent` setting, or `claude` fallback.
+The agent that will actually be launched for a dispatch in a workspace, resolved in strict five-level precedence: One-off Dispatch, Workspace Dispatch Preset, Smart Routing Module effective hop (when enabled), Global Default, or machine installed default fallback.
 _Avoid_: 当前模型, 默认终端, active provider
 
 **Canonical Skill Root (技能真源)**:
-The single machine-global directory (`~/.agents/skills/`) shared by plugins to store bundled or evolved skills alongside plugin-isolated manifests (`.matt-deck-skills.json`, `.tar-skills.json`), so multiple agents discover one copy without duplication.
+The single machine-global directory (`~/.agents/skills/`) where the plugin stores bundled skills alongside its unified skill manifest, so multiple agents discover one copy without duplication.
 _Avoid_: 通用目录, `.agent/skills`, 公共仓库
 
 **Managed Symlink (托管软链)**:
@@ -184,11 +183,11 @@ The lightweight floating popover anchored to the top bar for searching, quick-di
 _Avoid_: 技能页, 技能全屏抽屉, QuickPick 弹窗
 
 **Workspace Dispatch Preset (工作区派发预设)**:
-The workspace-scoped dispatch settings — Effective Agent, Surface, and default delivery mode — that override Global Defaults for one workspace without affecting other workspaces or requiring a dispatch to save.
+The workspace-scoped override — Effective Agent, model, reasoning effort, Surface, delivery mode, Workspace Isolation, and optional Smart Routing toggle — that overrides global settings for one workspace without affecting other workspaces.
 _Avoid_: 工作区覆写表单, 派发覆盖项, 局部配置
 
 **Global Default (全局默认)**:
-The plugin-wide dispatch and notification defaults owned by Orca plugin settings that apply to every workspace unless overridden by a Workspace Dispatch Preset or a One-off Dispatch.
+The plugin-wide baseline dispatch parameters stored in Unified Config that apply to every workspace unless overridden by Smart Routing (when enabled), a Workspace Dispatch Preset, or a One-off Dispatch.
 _Avoid_: 宿主配置副本, 本机设置, settings.yaml 默认
 
 **One-off Dispatch (单次派发)**:
@@ -198,7 +197,7 @@ _Avoid_: 临时覆写, 单票覆盖, 一次性设置
 ### Role routing
 
 **Team Advisor (编排顾问层)**:
-The planning-only role played by Team Agent Router when assisting a Coordinator Chat — resolving roles, Routing Tracks, write conflicts, and Role Briefs — while leaving Worker execution, messaging, and lifecycle control entirely to Orca's native Orchestration Run.
+The planning-only role played by the Smart Routing Module (formerly standalone Team Agent Router) when assisting a Coordinator Chat — resolving roles, Routing Tracks, write conflicts, and Role Briefs — while leaving Worker execution, messaging, and lifecycle control entirely to Orca's native Orchestration Run.
 _Avoid_: 领队代理, 团队调度器, 团队模式, Team Mode, 受监管派发执行器
 
 **Role Roster (角色名录)**:
@@ -246,6 +245,32 @@ _Avoid_: 负载均衡, 自动排队, 强制切模型, overflow retry
 **Agent Cooldown (Agent 冷却熔断)**:
 A temporary, plugin-private exclusion window — scoped either to an entire Agent or to a specific `(agent, model)` pair — triggered by verified quota, 429 rate-limit, availability failures, or manual one-click circuit-breaking so subsequent routes bypass the impaired target until reset or manual recovery.
 _Avoid_: 黑名单, 永久禁用, 熔断器状态机, ban list
+
+### Unified plugin, modularity, and migration
+
+**Orca FlowDeck (FlowDeck)**:
+The single unified Orca plugin combining issue tracking, skill workflows, and demand-driven multi-agent orchestration under one plugin identity, replacing legacy `mattpocock-deck` and `team-agent-router`.
+_Avoid_: 合并版 Deck, 新 TAR, 双插件整合包, WorkDeck
+
+**Smart Routing Module (智能路由模块)**:
+The single toggleable module (enabled by default) that bundles three-track auto-routing, Fallback Chains, Concurrency Spillover, Agent Cooldown, and Role Roster together; when disabled, the plugin degrades cleanly to a pure single-agent ticket and skill workflow.
+_Avoid_: 团队模式, 路由子插件, 角色开关, 自动派发模式
+
+**Unified Config (统一配置真源)**:
+The single plugin-owned configuration document that holds the Smart Routing Module switch, Global Defaults, routing policies, and Role Roster sources, eliminating split-brain settings across host settings and separate plugin configs.
+_Avoid_: 双头配置, 同步配置副本, settings.yaml
+
+**Host Settings (宿主基础设施设置)**:
+The minimal set of host-owned plugin preferences reserved strictly for plugin infrastructure and interaction ergonomics — data directory, desktop notifications, terminal auto-focus, and terminal auto-submit — with no dispatch or routing keys.
+_Avoid_: 全局派发配置, 路由宿主设置
+
+**Legacy Migration (双旧插件零损迁移)**:
+The idempotent, read-only copy pass run on first activation to import WorkRoute history, workspace presets, backend selections, routing rules, prompt packs, active cooldowns, and skill hash baselines from legacy `mattpocock-deck` and `team-agent-router` without altering or deleting legacy directories.
+_Avoid_: 原地覆盖升级, 自动卸载迁移, 强制迁仓
+
+**Coexistence Guard (共存防撞护栏)**:
+The non-blocking detection and write-isolation safeguard active whenever a legacy plugin remains installed alongside Orca FlowDeck, surfacing an uninstall reminder to prevent duplicate MCP token overhead and guarding shared skill metadata against concurrent writes.
+_Avoid_: 激活硬阻断, 强杀旧插件, 静默覆盖清单
 
 ### Skill evolution (deferred standalone plugin)
 
