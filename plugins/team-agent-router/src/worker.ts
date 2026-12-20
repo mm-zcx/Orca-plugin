@@ -302,7 +302,7 @@ function matchActiveWorkerDispatchId(
 /**
  * 6-gate passive Structured Chat cooldown probe (ADR-0007 §2.3):
  * 1. Only triggers on `mainAgent.outcome === "failure"`;
- * 2. Local-only (`hostId === "local"`, zero WSL wakeup, never calls `agent.listSessions`);
+ * 2. Local-only (`hostId === "local"`, zero WSL wakeup, zero host history API calls);
  * 3. Structured Chat only (`kind === "chat"`, never reads Terminal PTY text);
  * 4. Read-only probe (`worker-read --limit 5` for active Workers, `orca agent read --limit 5` for Chat, 5s timeout);
  * 5. Extracts latest terminal `role === "system"` `blocks[].failure` and passes to unified `classifyFailureForCooldown`;
