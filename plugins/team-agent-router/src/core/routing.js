@@ -31,10 +31,28 @@ export const WORKTREE_MODES = Object.freeze(['current', 'new-child']);
 export const WORKSPACE_ISOLATION_MODES = WORKTREE_MODES;
 export const PI_MODEL_FORMAT_RE = /^[^/\s]+\/[^/\s]+$/;
 
+export const MAX_COMPILED_CHAIN_LENGTH = 4;
+export const MAX_AGENT_POLICY_TRANSITIVE_DEPTH = 3;
+export const AUTO_RECOMMEND_MAX_FALLBACKS = 2;
+
+export const PREFERRED_AGENT_ORDER = Object.freeze([
+  'claude',
+  'codex',
+  'gemini',
+  'antigravity',
+  'dsh',
+  'opencode',
+  'pi',
+  'cursor',
+  'copilot',
+  'kimi',
+  'zcode',
+]);
+
 export const DEFAULT_TRACK_PROFILES = Object.freeze({
-  deep: Object.freeze({ agent: 'claude', model: 'auto', effort: 'high', worktreeMode: 'current' }),
-  balanced: Object.freeze({ agent: 'claude', model: 'auto', effort: 'medium', worktreeMode: 'current' }),
-  execution: Object.freeze({ agent: 'claude', model: 'auto', effort: 'low', worktreeMode: 'new-child' }),
+  deep: Object.freeze({ agent: 'claude', model: 'auto', effort: 'high', worktreeMode: 'current', fallbacks: Object.freeze([]) }),
+  balanced: Object.freeze({ agent: 'claude', model: 'auto', effort: 'medium', worktreeMode: 'current', fallbacks: Object.freeze([]) }),
+  execution: Object.freeze({ agent: 'claude', model: 'auto', effort: 'low', worktreeMode: 'new-child', fallbacks: Object.freeze([]) }),
 });
 
 export const TRACK_META = Object.freeze({
@@ -294,8 +312,8 @@ function highestEffort(candidates) {
 }
 
 /**
- * Evaluate Orca 1.4.314 Surface & Agent fidelity constraints (ADR-0004 Q3=B) without silent drops.
- * Every adjustment, step-down, or strip produces a structured record in `fidelityAdjustments[]`.
+ * Evaluate Orca 1.4.314 Surface & Agent fidelity constraints (ADR-0004 Q3=B + ADR-0006 Q2=A) without silent drops.
+ * Every adjustment, step-down, or strip produces a structured record in `fidelityAdjustments[]` tagged with `hopIndex` & `agent`.
  *
  * @param {{
  *   agent: string,
@@ -303,8 +321,10 @@ function highestEffort(candidates) {
  *   effort?: string,
  *   workspaceIsolation?: 'current' | 'new-child',
  *   executionPath?: 'worker-start' | 'quick-dispatch',
+ *   createsWorktree?: boolean,
  *   agentCatalog?: object | null,
  *   taskId?: string | null,
+ *   hopIndex?: number,
  * }} options
  */
 export function evaluateRouteFidelity({
@@ -313,13 +333,21 @@ export function evaluateRouteFidelity({
   effort = 'auto',
   workspaceIsolation = 'current',
   executionPath = 'worker-start',
+  createsWorktree = undefined,
   agentCatalog = null,
   taskId = null,
+  hopIndex = 0,
 } = {}) {
   const pathMode = executionPath === 'quick-dispatch' ? 'quick-dispatch' : 'worker-start';
   const normalizedAgent = normalizeOrcaAgent(agent) || 'claude';
   const isolation = normalizeWorktreeMode(workspaceIsolation) || 'current';
+  const willCreateWorktree = typeof createsWorktree === 'boolean'
+    ? createsWorktree
+    : (isolation === 'new-child');
+  const normalizedHopIndex = Number.isInteger(hopIndex) && hopIndex >= 0 ? hopIndex : 0;
   const catAgent = findCatalogAgent(agentCatalog, normalizedAgent);
+  const available = !(catAgent && !catAgent.available);
+  const eligibility = available ? 'eligible' : 'skipped_unavailable';
 
   let resolvedModel = normalizeModelId(model);
   let resolvedEffort = isNonEmptyString(effort) && effort.trim().toLowerCase() !== 'auto'
@@ -329,11 +357,14 @@ export function evaluateRouteFidelity({
   let recommendedSurface = null;
   let effortAdjusted = false;
   let availabilityWarning = null;
+  let worktreeReuseHint = null;
   const fidelityAdjustments = [];
 
   const pushAdjustment = (field, requested, effective, reason, actionHint) => {
     fidelityAdjustments.push({
       ...(taskId ? { taskId } : {}),
+      hopIndex: normalizedHopIndex,
+      agent: normalizedAgent,
       field,
       requested,
       effective,
@@ -342,7 +373,7 @@ export function evaluateRouteFidelity({
     });
   };
 
-  if (catAgent && !catAgent.available) {
+  if (!available) {
     availabilityWarning = `Agent "${normalizedAgent}" 当前不可用（${catAgent.unavailableReason || 'unavailable'}），请在 Orca 登录或切换到已就绪 Agent。`;
   }
 
@@ -371,7 +402,7 @@ export function evaluateRouteFidelity({
     }
   }
 
-  // 2. dsh Chat-only constraint (Q3=B):
+  // 2. dsh Chat-only constraint (Q3=B + #94 Terminal hard-reject):
   //    - worker-start has no --surface -> proactively strip BOTH --model and --effort
   //    - quick-dispatch -> full fidelity with automatic --surface chat
   if (normalizedAgent === 'dsh') {
@@ -403,11 +434,12 @@ export function evaluateRouteFidelity({
     }
   }
 
-  // 3. opencode constraints (both paths):
-  //    - new-child forbids --model (and therefore --effort)
-  //    - #variant model forbids --effort
+  // 3. opencode constraints (#94 createsWorktree finding):
+  //    - createsWorktree === true forbids --model (and therefore --effort)
+  //    - createsWorktree === false (e.g. current OR --retry-of reusing id:<worktree_id>) preserves --model/--effort
+  //    - #variant model always forbids --effort
   if (normalizedAgent === 'opencode') {
-    if (isolation === 'new-child') {
+    if (willCreateWorktree) {
       if (resolvedModel !== 'auto') {
         pushAdjustment(
           'model',
@@ -429,16 +461,21 @@ export function evaluateRouteFidelity({
         resolvedEffort = 'auto';
         effortAdjusted = true;
       }
-    } else if (resolvedModel !== 'auto' && resolvedModel.includes('#') && resolvedEffort !== 'auto') {
-      pushAdjustment(
-        'effort',
-        resolvedEffort,
-        'auto',
-        'opencode_effort_incompatible_with_variant',
-        `opencode 模型 "${resolvedModel}" 已包含 #variant，不能同时传 --effort，已省略 --effort。`,
-      );
-      resolvedEffort = 'auto';
-      effortAdjusted = true;
+    } else {
+      if (resolvedModel !== 'auto' && resolvedModel.includes('#') && resolvedEffort !== 'auto') {
+        pushAdjustment(
+          'effort',
+          resolvedEffort,
+          'auto',
+          'opencode_effort_incompatible_with_variant',
+          `opencode 模型 "${resolvedModel}" 已包含 #variant，不能同时传 --effort，已省略 --effort。`,
+        );
+        resolvedEffort = 'auto';
+        effortAdjusted = true;
+      }
+      if (pathMode === 'worker-start' && isolation === 'new-child' && resolvedModel !== 'auto') {
+        worktreeReuseHint = '当前按 --retry-of 复用既有 worktree（createsWorktree=false）保留 opencode --model/--effort；若触发 worker_workspace_gone 需重新 --worktree new-child，则必须剥离 --model/--effort。';
+      }
     }
   }
 
@@ -593,6 +630,7 @@ export function evaluateRouteFidelity({
   const effectiveCliEffort = effectiveCliModel && resolvedEffort !== 'auto' ? resolvedEffort : null;
 
   return {
+    hopIndex: normalizedHopIndex,
     agent: normalizedAgent,
     model: resolvedModel,
     effort: resolvedEffort,
@@ -601,12 +639,16 @@ export function evaluateRouteFidelity({
     effortSurface,
     recommendedSurface,
     effortAdjusted,
+    available,
+    eligibility,
+    createsWorktree: willCreateWorktree,
     availabilityWarning,
+    worktreeReuseHint,
     fidelityAdjustments,
   };
 }
 
-export function resolveOrcaRoute({
+function resolvePrimarySpec({
   member = null,
   track = null,
   agentOverride = null,
@@ -614,10 +656,7 @@ export function resolveOrcaRoute({
   effortOverride = null,
   workspaceIsolationOverride = null,
   worktreeModeOverride = null,
-  executionPath = 'worker-start',
-  taskId = null,
   config = {},
-  agentCatalog = null,
 } = {}) {
   const routing = isPlainObject(config?.routing) ? config.routing : {};
   const tracksCfg = isPlainObject(routing.tracks) ? routing.tracks : {};
@@ -644,8 +683,14 @@ export function resolveOrcaRoute({
     ? normalizeOrcaAgent(routing.divisions[member.division])
     : null;
 
+  const inheritedAgent = overrideAgent
+    || divisionAgent
+    || normalizeOrcaAgent(trackRow.agent)
+    || trackDefault.agent
+    || defaultAgent;
+
   const explicitAgent = normalizeOrcaAgent(agentOverride);
-  let resolvedAgent = normalizeOrcaAgent(trackRow.agent) || trackDefault.agent || defaultAgent;
+  let resolvedAgent = inheritedAgent;
   let routeSource = `track:${resolvedTrack}`;
 
   if (explicitAgent) {
@@ -660,18 +705,28 @@ export function resolveOrcaRoute({
   }
 
   // Model & effort resolution (explicit > member override > track config)
-  const rawModel = (isNonEmptyString(modelOverride) && modelOverride !== 'auto')
+  // Per ADR-0006 §1.2: when explicitAgent differs from inheritedAgent and no explicit model/effort
+  // was passed, reset model/effort to 'auto' rather than leaking another Agent's model ID.
+  const explicitAgentSwitched = Boolean(explicitAgent && explicitAgent !== inheritedAgent);
+
+  const hasExplicitModel = isNonEmptyString(modelOverride) && modelOverride.trim().toLowerCase() !== 'auto';
+  const rawModel = hasExplicitModel
     ? modelOverride.trim()
-    : (isNonEmptyString(overrideObj?.model) && overrideObj.model !== 'auto'
-        ? overrideObj.model.trim()
-        : (isNonEmptyString(trackRow.model) ? trackRow.model.trim() : trackDefault.model));
+    : (explicitAgentSwitched
+        ? 'auto'
+        : (isNonEmptyString(overrideObj?.model) && overrideObj.model !== 'auto'
+            ? overrideObj.model.trim()
+            : (isNonEmptyString(trackRow.model) ? trackRow.model.trim() : trackDefault.model)));
   const requestedModel = normalizeModelId(rawModel);
 
-  const rawEffort = (isNonEmptyString(effortOverride) && effortOverride !== 'auto')
+  const hasExplicitEffort = isNonEmptyString(effortOverride) && effortOverride.trim().toLowerCase() !== 'auto';
+  const rawEffort = hasExplicitEffort
     ? effortOverride.trim()
-    : (isNonEmptyString(overrideObj?.effort) && overrideObj.effort !== 'auto'
-        ? overrideObj.effort.trim()
-        : (isNonEmptyString(trackRow.effort) ? trackRow.effort.trim() : trackDefault.effort));
+    : (explicitAgentSwitched
+        ? 'auto'
+        : (isNonEmptyString(overrideObj?.effort) && overrideObj.effort !== 'auto'
+            ? overrideObj.effort.trim()
+            : (isNonEmptyString(trackRow.effort) ? trackRow.effort.trim() : trackDefault.effort)));
   const requestedEffort = normalizeEffort(rawEffort) !== 'auto' ? rawEffort.trim() : 'auto';
 
   const workspaceIsolation = normalizeWorktreeMode(workspaceIsolationOverride || worktreeModeOverride)
@@ -680,21 +735,276 @@ export function resolveOrcaRoute({
     || TRACK_META[resolvedTrack]?.defaultWorktreeMode
     || 'current';
 
-  const fidelity = evaluateRouteFidelity({
-    agent: resolvedAgent,
-    model: requestedModel,
-    effort: requestedEffort,
+  return {
+    routing,
+    resolvedTrack,
+    classified,
+    trackRow,
+    overrideObj,
+    resolvedAgent,
+    requestedModel,
+    requestedEffort,
     workspaceIsolation,
-    executionPath,
-    agentCatalog,
-    taskId,
+    routeSource,
+  };
+}
+
+function coerceFallbackHop(raw) {
+  if (typeof raw === 'string') {
+    const agent = normalizeOrcaAgent(raw);
+    if (!agent) return null;
+    return { agent, model: 'auto', effort: 'auto' };
+  }
+  if (!isPlainObject(raw)) return null;
+  const agent = normalizeOrcaAgent(raw.agent);
+  if (!agent) return null;
+  const model = raw.model !== undefined ? normalizeModelId(raw.model) : 'auto';
+  const effort = raw.effort !== undefined ? normalizeEffort(raw.effort) : 'auto';
+  return { agent, model, effort };
+}
+
+function collectRawHopsFromLayer(fallbacks, singularFallback) {
+  const out = [];
+  if (Array.isArray(fallbacks)) out.push(...fallbacks);
+  if (singularFallback !== undefined && singularFallback !== null) {
+    if (Array.isArray(singularFallback)) out.push(...singularFallback);
+    else out.push(singularFallback);
+  }
+  return out;
+}
+
+/**
+ * Compile the deterministic 3-layer static Fallback Chain (ADR-0006 §1.2):
+ *   Hop 0: Primary Route
+ *   Layer 1: Role Override `routing.agents[role].fallbacks[]`
+ *   Layer 2: Track `routing.tracks[track].fallbacks[]`
+ *   Layer 3: Agent Global `routing.agentPolicies[agent].fallbacks[]` (BFS, cycle-guarded, depth <= 3)
+ *
+ * Deduplicates by `${agent}::${model}::${effort}` (first occurrence wins),
+ * caps compiled candidate pool at `MAX_COMPILED_CHAIN_LENGTH = 4` (1 primary + up to 3 backups),
+ * and independently evaluates Surface fidelity on every hop without mutating config.
+ */
+export function compileFallbackChain({
+  member = null,
+  track = null,
+  agentOverride = null,
+  modelOverride = null,
+  effortOverride = null,
+  workspaceIsolationOverride = null,
+  worktreeModeOverride = null,
+  executionPath = 'worker-start',
+  createsWorktree = undefined,
+  taskId = null,
+  config = {},
+  agentCatalog = null,
+  maxChainLength = MAX_COMPILED_CHAIN_LENGTH,
+  maxTransitiveDepth = MAX_AGENT_POLICY_TRANSITIVE_DEPTH,
+} = {}) {
+  const effectiveMaxChain = Math.max(1, Math.min(MAX_COMPILED_CHAIN_LENGTH, Number(maxChainLength) || MAX_COMPILED_CHAIN_LENGTH));
+  const effectiveMaxDepth = Math.max(0, Number.isInteger(maxTransitiveDepth) ? maxTransitiveDepth : MAX_AGENT_POLICY_TRANSITIVE_DEPTH);
+
+  const primary = resolvePrimarySpec({
+    member,
+    track,
+    agentOverride,
+    modelOverride,
+    effortOverride,
+    workspaceIsolationOverride,
+    worktreeModeOverride,
+    config,
+  });
+
+  const effectiveCreatesWorktree = typeof createsWorktree === 'boolean'
+    ? createsWorktree
+    : (primary.workspaceIsolation === 'new-child');
+  const pathMode = executionPath === 'quick-dispatch' ? 'quick-dispatch' : 'worker-start';
+
+  const seenTriples = new Set();
+  const rawChain = [];
+
+  const pushCandidate = (hop, sourceLayer) => {
+    if (rawChain.length >= effectiveMaxChain) return false;
+    const key = `${hop.agent}::${hop.model}::${hop.effort}`;
+    if (seenTriples.has(key)) return false;
+    seenTriples.add(key);
+    rawChain.push({ ...hop, sourceLayer });
+    return true;
+  };
+
+  // Hop 0: Primary
+  pushCandidate(
+    {
+      agent: primary.resolvedAgent,
+      model: primary.requestedModel,
+      effort: primary.requestedEffort,
+    },
+    'primary',
+  );
+
+  // Layer 1: Role Override fallbacks
+  const roleFallbacks = collectRawHopsFromLayer(primary.overrideObj?.fallbacks, primary.overrideObj?.fallback);
+  for (const item of roleFallbacks) {
+    if (rawChain.length >= effectiveMaxChain) break;
+    const hop = coerceFallbackHop(item);
+    if (hop) pushCandidate(hop, 'role-override');
+  }
+
+  // Layer 2: Track fallbacks
+  const trackFallbacks = collectRawHopsFromLayer(primary.trackRow?.fallbacks, primary.trackRow?.fallback);
+  for (const item of trackFallbacks) {
+    if (rawChain.length >= effectiveMaxChain) break;
+    const hop = coerceFallbackHop(item);
+    if (hop) pushCandidate(hop, 'track');
+  }
+
+  // Layer 3: Agent-level global fallbacks (BFS from already-collected distinct agents, cycle-guarded, depth <= 3)
+  const rawPolicies = isPlainObject(primary.routing?.agentPolicies) ? primary.routing.agentPolicies : {};
+  const policiesByAgent = new Map();
+  for (const [k, v] of Object.entries(rawPolicies)) {
+    const normAgent = normalizeOrcaAgent(k);
+    if (normAgent && isPlainObject(v)) {
+      policiesByAgent.set(normAgent, v);
+    }
+  }
+
+  if (rawChain.length < effectiveMaxChain && policiesByAgent.size > 0 && effectiveMaxDepth > 0) {
+    const visitedAgents = new Set();
+    const queue = [];
+
+    for (const existing of rawChain) {
+      if (!visitedAgents.has(existing.agent)) {
+        visitedAgents.add(existing.agent);
+        queue.push({ agent: existing.agent, depth: 0 });
+      }
+    }
+
+    let head = 0;
+    while (head < queue.length && rawChain.length < effectiveMaxChain) {
+      const current = queue[head];
+      head += 1;
+      if (current.depth >= effectiveMaxDepth) continue;
+
+      const policy = policiesByAgent.get(current.agent);
+      if (!policy) continue;
+      const policyFallbacks = collectRawHopsFromLayer(policy.fallbacks, policy.fallback);
+
+      for (const item of policyFallbacks) {
+        if (rawChain.length >= effectiveMaxChain) break;
+        const hop = coerceFallbackHop(item);
+        if (!hop) continue;
+
+        // Same-agent self-loop with model:'auto' is always forbidden
+        if (hop.agent === current.agent && hop.model === 'auto') continue;
+
+        // Cross-agent cycle guard: never revisit an agent already seen in the chain/BFS
+        if (hop.agent !== current.agent && visitedAgents.has(hop.agent)) continue;
+
+        pushCandidate(hop, 'agent-policy');
+
+        if (!visitedAgents.has(hop.agent)) {
+          visitedAgents.add(hop.agent);
+          if (current.depth + 1 < effectiveMaxDepth) {
+            queue.push({ agent: hop.agent, depth: current.depth + 1 });
+          }
+        }
+      }
+    }
+  }
+
+  // Evaluate Surface fidelity independently on every compiled hop
+  const hops = rawChain.map((entry, hopIndex) => {
+    const fidelity = evaluateRouteFidelity({
+      agent: entry.agent,
+      model: entry.model,
+      effort: entry.effort,
+      workspaceIsolation: primary.workspaceIsolation,
+      executionPath: pathMode,
+      createsWorktree: effectiveCreatesWorktree,
+      agentCatalog,
+      taskId,
+      hopIndex,
+    });
+    return {
+      hopIndex,
+      sourceLayer: entry.sourceLayer,
+      requested: {
+        agent: entry.agent,
+        model: entry.model,
+        effort: entry.effort,
+      },
+      agent: fidelity.agent,
+      model: fidelity.model,
+      effort: fidelity.effort,
+      effectiveCliModel: fidelity.effectiveCliModel,
+      effectiveCliEffort: fidelity.effectiveCliEffort,
+      effortSurface: fidelity.effortSurface,
+      recommendedSurface: fidelity.recommendedSurface,
+      effortAdjusted: fidelity.effortAdjusted,
+      available: fidelity.available,
+      eligibility: fidelity.eligibility,
+      createsWorktree: fidelity.createsWorktree,
+      availabilityWarning: fidelity.availabilityWarning,
+      worktreeReuseHint: fidelity.worktreeReuseHint,
+      fidelityAdjustments: fidelity.fidelityAdjustments,
+    };
   });
 
   return {
-    track: resolvedTrack,
-    trackSource: classified.source,
-    trackLabel: TRACK_META[resolvedTrack]?.label || resolvedTrack,
-    trackHint: TRACK_META[resolvedTrack]?.hint || '',
+    track: primary.resolvedTrack,
+    trackSource: primary.classified.source,
+    trackLabel: TRACK_META[primary.resolvedTrack]?.label || primary.resolvedTrack,
+    trackHint: TRACK_META[primary.resolvedTrack]?.hint || '',
+    workspaceIsolation: primary.workspaceIsolation,
+    createsWorktree: effectiveCreatesWorktree,
+    executionPath: pathMode,
+    routeSource: primary.routeSource,
+    hops,
+    fidelityAdjustments: hops.flatMap((h) => h.fidelityAdjustments),
+  };
+}
+
+export function resolveOrcaRoute({
+  member = null,
+  track = null,
+  agentOverride = null,
+  modelOverride = null,
+  effortOverride = null,
+  workspaceIsolationOverride = null,
+  worktreeModeOverride = null,
+  executionPath = 'worker-start',
+  createsWorktree = undefined,
+  taskId = null,
+  config = {},
+  agentCatalog = null,
+} = {}) {
+  const primary = resolvePrimarySpec({
+    member,
+    track,
+    agentOverride,
+    modelOverride,
+    effortOverride,
+    workspaceIsolationOverride,
+    worktreeModeOverride,
+    config,
+  });
+
+  const fidelity = evaluateRouteFidelity({
+    agent: primary.resolvedAgent,
+    model: primary.requestedModel,
+    effort: primary.requestedEffort,
+    workspaceIsolation: primary.workspaceIsolation,
+    executionPath,
+    createsWorktree,
+    agentCatalog,
+    taskId,
+    hopIndex: 0,
+  });
+
+  return {
+    track: primary.resolvedTrack,
+    trackSource: primary.classified.source,
+    trackLabel: TRACK_META[primary.resolvedTrack]?.label || primary.resolvedTrack,
+    trackHint: TRACK_META[primary.resolvedTrack]?.hint || '',
     agent: fidelity.agent,
     model: fidelity.model,
     effort: fidelity.effort,
@@ -703,11 +1013,209 @@ export function resolveOrcaRoute({
     effortSurface: fidelity.effortSurface,
     recommendedSurface: fidelity.recommendedSurface,
     effortAdjusted: fidelity.effortAdjusted,
+    available: fidelity.available,
+    eligibility: fidelity.eligibility,
+    createsWorktree: fidelity.createsWorktree,
     fidelityAdjustments: fidelity.fidelityAdjustments,
-    workspaceIsolation,
-    worktreeMode: workspaceIsolation,
-    workspaceStrategy: workspaceIsolation === 'new-child' ? 'worktree' : 'inherit',
-    routeSource,
+    workspaceIsolation: primary.workspaceIsolation,
+    worktreeMode: primary.workspaceIsolation,
+    workspaceStrategy: primary.workspaceIsolation === 'new-child' ? 'worktree' : 'inherit',
+    routeSource: primary.routeSource,
     availabilityWarning: fidelity.availabilityWarning,
+    worktreeReuseHint: fidelity.worktreeReuseHint,
+  };
+}
+
+function pickTerminalEffort(modelInfo, preferredValues) {
+  if (!modelInfo || modelInfo.effortsKnown === false) return 'auto';
+  const { efforts } = supportedEfforts(modelInfo);
+  if (efforts.length === 0) return 'auto';
+  const values = new Set(efforts);
+  for (const cand of preferredValues) {
+    if (values.has(cand)) return cand;
+  }
+  return efforts[0];
+}
+
+function isFastModel(m) {
+  const hay = `${m?.id || ''} ${m?.label || ''} ${m?.description || ''}`.toLowerCase();
+  return /flash|haiku|luna|mini|fast|lite/.test(hay);
+}
+
+function isHeavyModel(m) {
+  const hay = `${m?.id || ''} ${m?.label || ''} ${m?.description || ''}`.toLowerCase();
+  return /opus|fable|astra|pro|carbon|max/.test(hay) && !isFastModel(m);
+}
+
+const TRACK_EFFORT_PREFERENCES = Object.freeze({
+  deep: Object.freeze(['xhigh', 'high', 'max', 'medium']),
+  balanced: Object.freeze(['medium', 'high', 'low']),
+  execution: Object.freeze(['low', 'medium', 'off']),
+});
+
+function pickModelForTrack(agentEntry, track) {
+  if (!agentEntry || agentEntry.supportsModel === false) return null;
+  const models = Array.isArray(agentEntry.models) ? agentEntry.models : [];
+  if (models.length === 0) return null;
+  const defaultModel = models.find((m) => m.isDefault) || models[0] || null;
+  const nonFastDefault = defaultModel && !isFastModel(defaultModel)
+    ? defaultModel
+    : (models.find((m) => !isFastModel(m)) || defaultModel);
+
+  if (track === 'deep') {
+    return models.find((m) => m.isDefault && !isFastModel(m))
+      || models.find(isHeavyModel)
+      || nonFastDefault
+      || defaultModel;
+  }
+  if (track === 'balanced') {
+    return nonFastDefault || defaultModel;
+  }
+  return models.find(isFastModel) || defaultModel;
+}
+
+function pickAlternativeModelSameAgent(agentEntry, track, primaryModelId) {
+  if (!agentEntry || agentEntry.supportsModel === false) return null;
+  const models = (Array.isArray(agentEntry.models) ? agentEntry.models : [])
+    .filter((m) => m && isNonEmptyString(m.id) && m.id !== primaryModelId);
+  if (models.length === 0) return null;
+
+  if (track === 'deep') {
+    return models.find((m) => m.isDefault && !isFastModel(m))
+      || models.find((m) => !isFastModel(m))
+      || models[0];
+  }
+  if (track === 'balanced') {
+    return models.find(isFastModel) || models[0];
+  }
+  return models.find((m) => m.isDefault && !isFastModel(m))
+    || models.find((m) => !isFastModel(m))
+    || models[0];
+}
+
+function sortAgentsByPreference(agents) {
+  return [...agents].sort((a, b) => {
+    const ia = PREFERRED_AGENT_ORDER.indexOf(a.id);
+    const ib = PREFERRED_AGENT_ORDER.indexOf(b.id);
+    const ra = ia === -1 ? 999 : ia;
+    const rb = ib === -1 ? 999 : ib;
+    if (ra !== rb) return ra - rb;
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
+function buildRecommendedFallbacksForTrack(track, primaryTrack, readyAgents) {
+  const fallbacks = [];
+  const seenKeys = new Set([`${primaryTrack.agent}::${primaryTrack.model}::${primaryTrack.effort}`]);
+  const effortPrefs = TRACK_EFFORT_PREFERENCES[track] || TRACK_EFFORT_PREFERENCES.balanced;
+
+  // Priority 1: Cross-Agent ready candidates (strongly preferred, up to 2)
+  const crossAgents = sortAgentsByPreference(
+    readyAgents.filter((a) => a && a.available && a.id !== primaryTrack.agent),
+  );
+  for (const backupAgent of crossAgents) {
+    if (fallbacks.length >= AUTO_RECOMMEND_MAX_FALLBACKS) break;
+    const pickedModel = pickModelForTrack(backupAgent, track);
+    const model = pickedModel ? pickedModel.id : 'auto';
+    const effort = pickedModel ? pickTerminalEffort(pickedModel, effortPrefs) : 'auto';
+    const key = `${backupAgent.id}::${model}::${effort}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    fallbacks.push({ agent: backupAgent.id, model, effort });
+  }
+
+  // Priority 2: Same-Agent alternative model ONLY when ready Agents < 2
+  if (readyAgents.length < 2 && fallbacks.length === 0) {
+    const primaryAgentObj = readyAgents.find((a) => a.id === primaryTrack.agent);
+    const altModel = pickAlternativeModelSameAgent(primaryAgentObj, track, primaryTrack.model);
+    if (altModel) {
+      const effort = pickTerminalEffort(altModel, effortPrefs);
+      const key = `${primaryTrack.agent}::${altModel.id}::${effort}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        fallbacks.push({ agent: primaryTrack.agent, model: altModel.id, effort });
+      }
+    }
+  }
+
+  return fallbacks;
+}
+
+/**
+ * Derive v5 3-track defaults + ordered `fallbacks[]` from live Orca agent catalog (`auto_recommend`, ADR-0006 §1.3).
+ * - Preserves v4 primary selection logic.
+ * - Prefers 1..2 cross-Agent ready backups using terminal-safe efforts (avoiding `chatEfforts`).
+ * - Falls back to 1 same-Agent alternative model ONLY when fewer than 2 ready Agents exist.
+ * - Does not touch `agents`, `agentPolicies`, or `concurrency`.
+ */
+export function suggestDefaultTracksFromCatalog(catalog) {
+  const agents = Array.isArray(catalog?.agents) ? catalog.agents : [];
+  const ready = agents.filter((a) => a && a.available);
+  const primary = ready.find((a) => a.supportsModel && Array.isArray(a.models) && a.models.length > 0)
+    || ready[0]
+    || agents[0];
+
+  if (!primary) {
+    return {
+      deep: { agent: 'claude', model: 'auto', effort: 'auto', worktreeMode: 'current', fallbacks: [] },
+      balanced: { agent: 'claude', model: 'auto', effort: 'auto', worktreeMode: 'current', fallbacks: [] },
+      execution: { agent: 'claude', model: 'auto', effort: 'auto', worktreeMode: 'new-child', fallbacks: [] },
+    };
+  }
+
+  const models = Array.isArray(primary.models) ? primary.models : [];
+  const defaultModel = models.find((m) => m.isDefault) || models[0] || null;
+  const nonFastDefault = defaultModel && !isFastModel(defaultModel)
+    ? defaultModel
+    : (models.find((m) => !isFastModel(m)) || defaultModel);
+
+  const deepModel = models.find((m) => m.isDefault && !isFastModel(m))
+    || models.find(isHeavyModel)
+    || nonFastDefault;
+  const balancedModel = nonFastDefault || defaultModel;
+  const fastModelSameAgent = models.find(isFastModel) || null;
+
+  let execAgent = primary;
+  let execModel = fastModelSameAgent || balancedModel;
+  if (!fastModelSameAgent) {
+    const otherFast = ready.find((a) => a.id !== primary.id && Array.isArray(a.models) && a.models.some(isFastModel));
+    if (otherFast) {
+      execAgent = otherFast;
+      execModel = otherFast.models.find(isFastModel) || otherFast.models[0];
+    }
+  }
+
+  const deepTrack = {
+    agent: primary.id,
+    model: deepModel ? deepModel.id : 'auto',
+    effort: deepModel ? pickTerminalEffort(deepModel, TRACK_EFFORT_PREFERENCES.deep) : 'auto',
+    worktreeMode: 'current',
+  };
+  const balancedTrack = {
+    agent: primary.id,
+    model: balancedModel ? balancedModel.id : 'auto',
+    effort: balancedModel ? pickTerminalEffort(balancedModel, TRACK_EFFORT_PREFERENCES.balanced) : 'auto',
+    worktreeMode: 'current',
+  };
+  const executionTrack = {
+    agent: execAgent.id,
+    model: execModel ? execModel.id : 'auto',
+    effort: execModel ? pickTerminalEffort(execModel, TRACK_EFFORT_PREFERENCES.execution) : 'auto',
+    worktreeMode: 'new-child',
+  };
+
+  return {
+    deep: {
+      ...deepTrack,
+      fallbacks: buildRecommendedFallbacksForTrack('deep', deepTrack, ready),
+    },
+    balanced: {
+      ...balancedTrack,
+      fallbacks: buildRecommendedFallbacksForTrack('balanced', balancedTrack, ready),
+    },
+    execution: {
+      ...executionTrack,
+      fallbacks: buildRecommendedFallbacksForTrack('execution', executionTrack, ready),
+    },
   };
 }
