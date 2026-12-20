@@ -45,7 +45,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'tar_plan_team',
-    description: '纯顾问编排规划器（单任务或 tasks[1..20] 批量 DAG）：校验依赖与写冲突矩阵、本机按需生成 Readonly Workspace Manifest、按 Q3=B 保真规则产出 fidelityAdjustments[]、在 <dataDir>/plans/<planId>/<taskId>.md（0600）原子物化标准 --spec-file（首行纯标题 + 第 2 行 TAR-META），并返回 environmentCapability 与由 Coordinator 亲自执行的 orca orchestration 命令模板。绝不代调 worker-start。',
+    description: '纯顾问编排规划器（单任务或 tasks[1..20] 批量 DAG）：校验依赖与写冲突矩阵、结合本机跨工作区活跃并发与双粒度冷却执行同波配额扣减与溢出分流（输出 concurrencySerializationEdges[] 与每任务紧凑 task.failover / 预编译 --retry-of 备用模板 / 5 行 failoverPlaybook）、按 Q3=B 保真规则产出 fidelityAdjustments[]、在 <dataDir>/plans/<planId>/<taskId>.md（0600）原子物化标准 --spec-file（首行纯标题 + 第 2 行 TAR-META v2），并返回 environmentCapability 与由 Coordinator 亲自执行的 orca orchestration 命令模板。绝不代调 worker-start。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -123,24 +123,55 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'tar_config',
-    description: '读写三轨路由配置（deep / balanced / execution）、分工与角色覆写，以及实时探测本机 Orca Agent 与模型/Effort 目录（discover / auto_recommend）。',
+    description: '读写三轨路由与备用链配置（deep / balanced / execution）、并发与 Agent 全局策略、实时探测 Orca Agent 目录（discover / auto_recommend），以及双粒度临时冷却管理（cooldown_set 经服务端分类器校验并按 dispatchId 幂等去重、cooldown_clear 立即恢复）。',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['get', 'set', 'discover', 'auto_recommend'] },
+        action: {
+          type: 'string',
+          enum: ['get', 'set', 'discover', 'auto_recommend', 'cooldown_set', 'cooldown_clear'],
+        },
         patch: { type: 'object' },
         forceRefresh: { type: 'boolean' },
+        agent: { type: 'string', description: 'cooldown_set / cooldown_clear 目标 Orca Agent ID' },
+        model: { type: 'string', description: '可选具体模型 ID（用于模型级冷却或失败上下文）' },
+        failureKind: { type: 'string', description: 'Coordinator 结构化失败类型（如 usageLimitReached / providerUnavailable / providerResponseFailed / modelUnavailable）' },
+        detailText: { type: 'string', description: '原始错误详情文本（用于校验 429/过载/余额不足/模型限流）' },
+        httpStatus: { type: 'integer', description: '可选 HTTP 状态码（如 429 / 401 / 402 / 529）' },
+        resetsAt: {
+          oneOf: [{ type: 'string' }, { type: 'number' }],
+          description: '可选 Provider 返回的额度重置时间（ISO 字符串或 epoch 毫秒/秒）',
+        },
+        dispatchId: { type: 'string', description: '可选 Orca dispatch_id（用于幂等去重，避免重复递增退避阶梯）' },
+        planId: { type: 'string', description: '可选 TAR planId 审计关联键' },
+        reasonKind: {
+          type: 'string',
+          enum: ['manual', 'usage_limit', 'rate_limit_429', 'model_unavailable', 'auth_or_billing', 'cli_missing'],
+          description: '手动/显式冷却原因分类',
+        },
+        scope: { type: 'string', enum: ['agent', 'model'], description: '手动模式冷却粒度（默认 agent）' },
+        preset: { type: 'string', enum: ['15m', '30m', '60m', 'manual'], description: '手动熔断时长预设（默认 30m；manual 需人工恢复）' },
+        ttlMs: { type: 'integer', minimum: 60000, description: '可选显式冷却毫秒数（钳位至 1m..24h）' },
+        message: { type: 'string', description: '简明可读原因摘要（<= 240 字符）' },
+        key: { type: 'string', description: 'cooldown_clear 指定完整键（如 agent:claude 或 model:claude:claude-opus-4-6）' },
+        includeModels: { type: 'boolean', description: 'cooldown_clear 清除整 Agent 时是否连带清除该 Agent 下模型级冷却' },
+        all: { type: 'boolean', description: 'cooldown_clear 设为 true 时清除全部活跃冷却并重置退避历史' },
       },
       required: ['action'],
     },
   },
   {
     name: 'tar_status',
-    description: '只读健康与编排态势快照：基于 Orca 原生只读 run-list / worker-list / agents.list、Role Roster 计数与 Skill Projection 就绪度。',
+    description: '只读健康与编排态势快照：view="routing_health" 仅返回极简实时并发水位、双粒度冷却与可用 Agent 健康快照（供重试或下波前低 Token 查询）；view="full"（默认）额外返回 run-list / worker-list / agents.list、Role Roster 计数与 Skill Projection 就绪度。',
     inputSchema: {
       type: 'object',
       properties: {
         workspace: { type: 'string' },
+        view: {
+          type: 'string',
+          enum: ['full', 'routing_health'],
+          description: '默认 "full"；传 "routing_health" 仅返回 probedAt / hostKind / concurrency / cooldowns / availableAgents 极简健康快照。',
+        },
       },
     },
   },
@@ -218,7 +249,7 @@ export async function readDiscovery(endpointDir = resolveEndpointDir()) {
   return parsed;
 }
 
-function isWriteCall(tool, args = {}) {
+export function isWriteCall(tool, args = {}) {
   if (!NON_IDEMPOTENT_WRITES.has(tool)) return false;
   if (tool === 'tar_config' && (args.action === 'get' || args.action === 'discover')) return false;
   if (tool === 'tar_prompt_manage' && (args.action === 'list' || args.action === 'read_persona' || args.action === 'preview')) {

@@ -1,14 +1,25 @@
 import crypto from 'node:crypto';
 import {
+  buildOrchestrationRetryCommand,
   buildOrchestrationRunCreateCommand,
   buildOrchestrationTaskCreateCommand,
   buildOrchestrationWorkerStartCommand,
 } from './orca-dispatcher.js';
 import { resolveOrcaCliCommand } from './orca-catalog.js';
+import { evaluateRouteFidelity } from './routing.js';
 
-export const TAR_META_VERSION = 1;
+export const TAR_META_VERSION = 2;
+export const SUPPORTED_TAR_META_VERSIONS = Object.freeze([1, 2]);
 export const TAR_META_MAX_BYTES = 1024;
 export const TAR_META_LINE_RE = /^<!-- TAR-META: (\{.*\}) -->$/;
+
+export const FAILOVER_PLAYBOOK_LINES = Object.freeze([
+  '1. 失败取证：先执行 orca orchestration worker-show --dispatch <id> --json --full 与 worker-read --dispatch <id> --json --limit 10（或查 Run Mailbox escalation），提取结构化 blocks[].failure。',
+  '2. uncertain 禁盲重：starting / start_unknown / outcome_unknown / unverifiable / providerRetrying / modelWait 严禁执行 --retry-of 或上报冷却。',
+  '3. 先报冷却再重试：确认额度/429/模型不可用/认证余额异常后先调 tar_config(action="cooldown_set", ...)，再执行 fallbackCandidates[].retryCommand（仅报 worker_workspace_gone 才改用 retryRecreateWorktreeCommand）。',
+  '4. 终端清理：自然 failed 且 owned 终端由 Orca U0/W0 异步释放；若经 worker-abandon、放弃重试或回执提示残留，须显式执行 orca orchestration worker-release --dispatch <id>。',
+  '5. 3 次熔断止损：failure_count >= 3（circuit_broken）按 Task 跨 Agent 累加，触发后严禁自动 task-create 绕过，须向用户升级或发起 Decision Gate；下波前先查 tar_status(view="routing_health")。',
+]);
 
 export const READONLY_GUARDRAIL_LINE =
   '- 只读护栏（提示词级守则，非宿主强制禁写）：严格按 Readonly Workspace Manifest 真实路径读取文件，禁止盲猜路径或修改代码；缺路径立即回报。';
@@ -107,43 +118,59 @@ export function recommendWorkspaceIsolation(member, { workspaceIsolation } = {})
 }
 
 /**
- * Format compact single-line `<!-- TAR-META: {...} -->` comment (strictly <= 1 KiB, v: 1)
- * placed on line 2 of every materialized `--spec-file` (ADR-0004 §2.2 & §2.3).
+ * Format compact single-line `<!-- TAR-META: {...} -->` comment (strictly <= 1 KiB, v: 2)
+ * placed on line 2 of every materialized `--spec-file` (ADR-0007 §5.1).
+ * Drops `personaSha256` and carries minimal failover provenance (`plannedPrimaryAgent`,
+ * `selectedAgent`, `selectedModel`, `selectedEffort`, `routingDecision`, `hopIndex`).
  */
 export function formatTarMetaComment({
   planId = '',
   planTaskId = '',
   roleKey = '',
   track = 'balanced',
-  personaSha256 = '',
   isolation = 'current',
   writeTools = false,
-  plannedAgent = 'claude',
-  plannedModel = 'auto',
-  plannedEffort = 'auto',
+  plannedPrimaryAgent = '',
+  selectedAgent = '',
+  selectedModel = '',
+  selectedEffort = '',
+  routingDecision = 'primary',
+  hopIndex = 0,
+  // Legacy v1 caller convenience fallbacks
+  plannedAgent = '',
+  plannedModel = '',
+  plannedEffort = '',
 } = {}) {
   const cleanStr = (v, max = 160) => sanitizeSingleLine(v, max);
+  const resolvedSelectedAgent = cleanStr(selectedAgent || plannedAgent || plannedPrimaryAgent, 48) || 'claude';
+  const resolvedPrimaryAgent = cleanStr(plannedPrimaryAgent || plannedAgent || resolvedSelectedAgent, 48) || resolvedSelectedAgent;
+  const resolvedSelectedModel = cleanStr(selectedModel || plannedModel, 160) || 'auto';
+  const resolvedSelectedEffort = cleanStr(selectedEffort || plannedEffort, 32) || 'auto';
+  const resolvedDecision = cleanStr(routingDecision, 32) || 'primary';
+  const resolvedHopIndex = Number.isInteger(hopIndex) && hopIndex >= 0 ? hopIndex : 0;
+
   const payload = {
     v: TAR_META_VERSION,
     planId: cleanStr(planId, 80),
     planTaskId: cleanStr(planTaskId, 80),
     roleKey: cleanStr(roleKey, 128),
     track: cleanStr(track, 32) || 'balanced',
-    personaSha256: cleanStr(personaSha256, 64),
     isolation: isolation === 'new-child' ? 'new-child' : 'current',
     writeTools: Boolean(writeTools),
-    plannedAgent: cleanStr(plannedAgent, 48) || 'claude',
-    plannedModel: cleanStr(plannedModel, 160) || 'auto',
-    plannedEffort: cleanStr(plannedEffort, 32) || 'auto',
+    plannedPrimaryAgent: resolvedPrimaryAgent,
+    selectedAgent: resolvedSelectedAgent,
+    selectedModel: resolvedSelectedModel,
+    selectedEffort: resolvedSelectedEffort,
+    routingDecision: resolvedDecision,
+    hopIndex: resolvedHopIndex,
   };
 
   let line = `<!-- TAR-META: ${JSON.stringify(payload)} -->`;
   if (Buffer.byteLength(line, 'utf8') > TAR_META_MAX_BYTES) {
-    payload.plannedModel = payload.plannedModel.slice(0, 64);
+    payload.selectedModel = payload.selectedModel.slice(0, 64);
     payload.roleKey = payload.roleKey.slice(0, 64);
     payload.planTaskId = payload.planTaskId.slice(0, 48);
     payload.planId = payload.planId.slice(0, 48);
-    payload.personaSha256 = payload.personaSha256.slice(0, 16);
     line = `<!-- TAR-META: ${JSON.stringify(payload)} -->`;
   }
   return { payload, line };
@@ -151,6 +178,7 @@ export function formatTarMetaComment({
 
 /**
  * Parse `<!-- TAR-META: {...} -->` from a materialized spec-file or `orca orchestration brief` text.
+ * Backward-compatible with `v: 1` (v0.4) and `v: 2` (v0.5).
  */
 export function parseTarMetaFromSpec(markdown) {
   if (typeof markdown !== 'string' || !markdown) return null;
@@ -162,7 +190,12 @@ export function parseTarMetaFromSpec(markdown) {
     if (!match) continue;
     try {
       const parsed = JSON.parse(match[1]);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.v === TAR_META_VERSION) {
+      if (
+        parsed
+        && typeof parsed === 'object'
+        && !Array.isArray(parsed)
+        && SUPPORTED_TAR_META_VERSIONS.includes(parsed.v)
+      ) {
         return parsed;
       }
     } catch {
@@ -239,9 +272,9 @@ function buildTaskScopeSection({
 }
 
 /**
- * Compile canonical v0.4 `--spec-file` markdown (ADR-0004 §2.2):
+ * Compile canonical v0.5 `--spec-file` markdown (ADR-0007 §5.1):
  * - Line 1: `# [<Role Name>] <Concise Task Title>` (clean single-line title for Orca Task title)
- * - Line 2: `<!-- TAR-META: {...} -->` (compact single-line JSON <= 1 KiB)
+ * - Line 2: `<!-- TAR-META: {...} -->` (compact single-line JSON v2 <= 1 KiB, zero `personaSha256`)
  * - Body: Role Persona, Collaboration Guardrails, Task Scope, Acceptance Criteria, optional Readonly Workspace Manifest.
  */
 export function buildPlanSpecFile({
@@ -249,10 +282,16 @@ export function buildPlanSpecFile({
   planTaskId,
   member,
   personaMarkdown = '',
-  personaSha256 = '',
   taskTitle = '',
   taskDescription = '',
   track = 'balanced',
+  plannedPrimaryAgent = '',
+  selectedAgent = '',
+  selectedModel = '',
+  selectedEffort = '',
+  routingDecision = 'primary',
+  hopIndex = 0,
+  // Legacy v1 caller convenience fallbacks
   plannedAgent = 'claude',
   plannedModel = 'auto',
   plannedEffort = 'auto',
@@ -272,20 +311,20 @@ export function buildPlanSpecFile({
 
   const resolvedPersona = String(personaMarkdown ?? '').trim()
     || `You are acting as ${roleName} (${roleKey}).`;
-  const computedPersonaSha = personaSha256
-    || crypto.createHash('sha256').update(resolvedPersona, 'utf8').digest('hex');
 
   const { payload: tarMeta, line: tarMetaLine } = formatTarMetaComment({
     planId,
     planTaskId,
     roleKey,
     track,
-    personaSha256: computedPersonaSha,
     isolation,
     writeTools,
-    plannedAgent,
-    plannedModel,
-    plannedEffort,
+    plannedPrimaryAgent: plannedPrimaryAgent || plannedAgent,
+    selectedAgent: selectedAgent || plannedAgent,
+    selectedModel: selectedModel || plannedModel,
+    selectedEffort: selectedEffort || plannedEffort,
+    routingDecision,
+    hopIndex,
   });
 
   const sections = [
@@ -313,7 +352,6 @@ export function buildPlanSpecFile({
     taskTitle: fullTaskTitle,
     tarMeta,
     tarMetaLine,
-    personaSha256: computedPersonaSha,
     markdown,
     briefSummary: { bytes, lines, sha256 },
   };
@@ -459,7 +497,124 @@ export function buildTaskOrchestrationCommands({
 }
 
 /**
- * Build top-level `orchestrationRecipe` for `tar_plan_team` responses (ADR-0004 §1.2).
+ * Compile ordered Path A `--retry-of` fallback candidate recipes (<= 3 hops, ADR-0007 §1.1 & §1.2).
+ * - Evaluates `retryCommand` with `createsWorktree: false` so same-host reuse preserves `opencode --model`
+ *   while `dsh` still strips `--model`/`--effort` and `claude` chatEfforts still step down.
+ * - For `new-child` non-SSH tasks, also compiles `retryRecreateWorktreeCommand` evaluated with
+ *   `createsWorktree: true` (stripping `opencode --model`/`--effort`), strictly annotated for
+ *   `worker_workspace_gone` (`effectsApplied: false`) recovery only.
+ */
+export function buildFallbackCandidateRecipes({
+  planTaskId,
+  fallbackCandidates = [],
+  compiledChain = null,
+  isolation = 'current',
+  runId = '',
+  environmentCapability = null,
+  agentCatalog = null,
+  cliCommand = resolveOrcaCliCommand(),
+} = {}) {
+  const hostKind = environmentCapability?.hostKind || 'local';
+  const serverName = environmentCapability?.serverName || environmentCapability?.hostId || '';
+  const hostId = environmentCapability?.hostId || 'local';
+  const isPaired = hostKind === 'paired-server';
+  const environment = isPaired ? '' : (hostKind === 'local' ? 'local' : hostId);
+  const targetServer = isPaired ? serverName : '';
+  const effectiveIsolation = isPaired ? 'new-child' : (hostKind === 'ssh' ? 'current' : isolation);
+  const taskIdPlaceholder = `<task_id_from_${planTaskId}>`;
+  const allowRecreateWorktree = effectiveIsolation === 'new-child' && hostKind !== 'ssh';
+
+  const hopsByIndex = new Map();
+  if (Array.isArray(compiledChain?.hops)) {
+    for (const h of compiledChain.hops) {
+      if (h && Number.isInteger(h.hopIndex)) hopsByIndex.set(h.hopIndex, h);
+    }
+  }
+
+  return (Array.isArray(fallbackCandidates) ? fallbackCandidates : [])
+    .slice(0, 3)
+    .map((cand) => {
+      const chainHop = hopsByIndex.get(cand.hopIndex) || null;
+      const requested = chainHop?.requested || {
+        agent: cand.agent,
+        model: cand.model,
+        effort: cand.effort,
+      };
+
+      // Reuse-context fidelity (`createsWorktree: false`) for same-host / paired-server `--retry-of`
+      const reuseFidelity = evaluateRouteFidelity({
+        agent: requested.agent,
+        model: requested.model,
+        effort: requested.effort,
+        workspaceIsolation: effectiveIsolation,
+        executionPath: 'worker-start',
+        createsWorktree: false,
+        agentCatalog,
+        taskId: planTaskId,
+        hopIndex: cand.hopIndex,
+      });
+
+      const retryBuilt = buildOrchestrationRetryCommand({
+        agent: reuseFidelity.agent,
+        model: reuseFidelity.effectiveCliModel,
+        effort: reuseFidelity.effectiveCliEffort,
+        taskId: taskIdPlaceholder,
+        retryOf: '<failed_dispatch_id>',
+        runId,
+        environment,
+        targetServer,
+        recreateWorktree: false,
+        cliCommand,
+      });
+
+      let retryRecreateWorktreeCommand = null;
+      let retryRecreateWorktreeNote = null;
+      if (allowRecreateWorktree) {
+        const recreateFidelity = evaluateRouteFidelity({
+          agent: requested.agent,
+          model: requested.model,
+          effort: requested.effort,
+          workspaceIsolation: 'new-child',
+          executionPath: 'worker-start',
+          createsWorktree: true,
+          agentCatalog,
+          taskId: planTaskId,
+          hopIndex: cand.hopIndex,
+        });
+        const recreateBuilt = buildOrchestrationRetryCommand({
+          agent: recreateFidelity.agent,
+          model: recreateFidelity.effectiveCliModel,
+          effort: recreateFidelity.effectiveCliEffort,
+          taskId: taskIdPlaceholder,
+          retryOf: '<failed_dispatch_id>',
+          runId,
+          environment,
+          targetServer,
+          recreateWorktree: true,
+          cliCommand,
+        });
+        retryRecreateWorktreeCommand = formatShellCommand(recreateBuilt.command, recreateBuilt.args);
+        retryRecreateWorktreeNote = '仅当 retryCommand 返回 worker_workspace_gone（effectsApplied: false）时使用（按 createsWorktree=true 评估保真）。';
+      }
+
+      return {
+        hopIndex: cand.hopIndex,
+        sourceLayer: cand.sourceLayer,
+        agent: reuseFidelity.agent,
+        model: reuseFidelity.effectiveCliModel || 'auto',
+        effort: reuseFidelity.effectiveCliEffort || 'auto',
+        statusAtPlanTime: cand.statusAtPlanTime,
+        statusNote: cand.statusNote ?? null,
+        retryCommand: formatShellCommand(retryBuilt.command, retryBuilt.args),
+        retryRecreateWorktreeCommand,
+        ...(retryRecreateWorktreeNote ? { retryRecreateWorktreeNote } : {}),
+        fidelityAdjustments: reuseFidelity.fidelityAdjustments,
+      };
+    });
+}
+
+/**
+ * Build top-level `orchestrationRecipe` for `tar_plan_team` responses (ADR-0004 §1.2, ADR-0007 §1.3).
  */
 export function buildOrchestrationRecipe({
   objective = '',
@@ -510,5 +665,6 @@ export function buildOrchestrationRecipe({
     notes,
     runCreate: formatShellCommand(runCreateBuilt.command, runCreateBuilt.args),
     readyCheck: formatShellCommand(cliCommand, readyCheckArgs),
+    failoverPlaybook: [...FAILOVER_PLAYBOOK_LINES],
   };
 }

@@ -379,14 +379,17 @@ describe('T3 · tar_plan_team 0600 materialization, TAR-META contract, and 7-day
 
       const meta = parseTarMetaFromSpec(specContent);
       assert.ok(meta);
-      assert.equal(meta?.v, 1);
+      assert.equal(meta?.v, 2);
       assert.equal(meta?.planId, planned.planId);
       assert.equal(meta?.planTaskId, 't1');
       assert.equal(meta?.roleKey, 'builtin/reviewer');
       assert.equal(meta?.isolation, 'current');
       assert.equal(meta?.writeTools, false);
-      assert.equal(meta?.plannedAgent, 'claude');
-      assert.match(String(meta?.personaSha256), /^[0-9a-f]{64}$/);
+      assert.equal(meta?.plannedPrimaryAgent, 'claude');
+      assert.equal(meta?.selectedAgent, 'claude');
+      assert.equal(meta?.routingDecision, 'primary');
+      assert.equal(meta?.hopIndex, 0);
+      assert.equal('personaSha256' in (meta || {}), false, 'TAR-META v2 must drop personaSha256');
 
       // Clean v0.4 copy: zero legacy terms, contains worker_done 3-sentence rule & Readonly Workspace Manifest
       assert.equal(specContent.includes('领队'), false);

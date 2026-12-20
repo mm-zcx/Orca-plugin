@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { allocateWaveConcurrencyAndFailover } from './concurrency-tracker.js';
 
 export const MAX_TASKS_PER_BATCH = 20;
 export const HIGH_WRITE_CONCURRENCY_THRESHOLD = 4;
@@ -443,5 +444,100 @@ export function planTaskDag(tasks) {
     warnings,
     decisions,
     elapsedMs: Number((performance.now() - t0).toFixed(3)),
+  };
+}
+
+/**
+ * Apply same-wave concurrency quota deduction, cooldown filtering, and failover selection
+ * on top of topological Kahn waves without polluting `writeConflictMatrix` or user `dependsOn`.
+ *
+ * Returns:
+ * - `decisionsByTaskId`: per-task failover/spillover allocation
+ * - `concurrencySerializationEdges`: synthetic `--deps` edges strictly separate from user deps & write conflicts
+ * - `syntheticDepsByTaskId`: map of `taskId -> string[]` synthetic predecessor task IDs
+ * - `effectiveDependsOnByTaskId`: merged & deduplicated `[...userDependsOn, ...syntheticDeps]` per task
+ * - `summary`: aggregate counts (`primaryCount`, `spilloverCount`, `failoverCount`, `serializedCount`, etc.)
+ */
+export function applyConcurrencyFailoverToDag({
+  dag = null,
+  taskInputs = [],
+  config = {},
+  agentCatalog = null,
+  concurrencySnapshot = null,
+  cooldownSnapshot = null,
+  now = Date.now(),
+  executionPath = 'worker-start',
+} = {}) {
+  const byId = new Map();
+  for (let i = 0; i < taskInputs.length; i += 1) {
+    const item = taskInputs[i];
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.planTaskId ?? item.id ?? `t${i + 1}`);
+    byId.set(id, { ...item, id, planTaskId: id, inputIndex: Number.isInteger(item.inputIndex) ? item.inputIndex : i });
+  }
+
+  let waveBuckets;
+  if (dag && Array.isArray(dag.waves) && dag.waves.length > 0) {
+    waveBuckets = dag.waves.map((w) =>
+      (Array.isArray(w.taskIds) ? w.taskIds : [])
+        .map((tid) => byId.get(String(tid)))
+        .filter(Boolean),
+    );
+  } else {
+    waveBuckets = [[...byId.values()]];
+  }
+
+  const allocation = allocateWaveConcurrencyAndFailover({
+    waves: waveBuckets,
+    config,
+    agentCatalog,
+    concurrencySnapshot,
+    cooldownSnapshot,
+    now,
+    executionPath,
+  });
+
+  const concurrencySerializationEdges = (allocation.concurrencySerializationEdges || []).map((edge) => ({
+    fromTaskId: edge.fromTaskId,
+    toTaskId: edge.toTaskId,
+    agent: edge.agent,
+    waveIndex: edge.waveIndex,
+    reason: edge.reason,
+  }));
+
+  const syntheticDepsByTaskId = {};
+  for (const edge of concurrencySerializationEdges) {
+    if (!syntheticDepsByTaskId[edge.toTaskId]) {
+      syntheticDepsByTaskId[edge.toTaskId] = [];
+    }
+    if (!syntheticDepsByTaskId[edge.toTaskId].includes(edge.fromTaskId)) {
+      syntheticDepsByTaskId[edge.toTaskId].push(edge.fromTaskId);
+    }
+  }
+
+  const effectiveDependsOnByTaskId = {};
+  for (const [tid, item] of byId.entries()) {
+    const userDeps = Array.isArray(item.dependsOn)
+      ? item.dependsOn.filter((d) => typeof d === 'string' && d.trim()).map((d) => d.trim())
+      : [];
+    const synDeps = syntheticDepsByTaskId[tid] || [];
+    const merged = [];
+    const seen = new Set();
+    for (const d of [...userDeps, ...synDeps]) {
+      if (!seen.has(d)) {
+        seen.add(d);
+        merged.push(d);
+      }
+    }
+    effectiveDependsOnByTaskId[tid] = merged;
+  }
+
+  return {
+    decisionsByTaskId: allocation.decisionsByTaskId,
+    orderedAllocations: allocation.orderedAllocations,
+    concurrencySerializationEdges,
+    syntheticDepsByTaskId,
+    effectiveDependsOnByTaskId,
+    summary: allocation.summary,
   };
 }

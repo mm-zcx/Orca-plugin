@@ -361,6 +361,66 @@ export function buildOrchestrationWorkerStartCommand({
 }
 
 /**
+ * Pure command-template builder for Coordinator-executed `orca orchestration worker-start --retry-of` (ADR-0007 §1.2).
+ * - Same-host reuse (`recreateWorktree: false`): omits `--worktree`, `--terminal`, `--spec*`, `--name`, `--repo`,
+ *   `--base-branch`, `--setup` so Orca auto-inherits `id:<worktree_id>` (`createsWorktree === false`).
+ * - Paired server: retains `--on <server>` and omits `--worktree` on reuse.
+ * - Pre-worktree escape hatch (`recreateWorktree: true`, strictly for `worker_workspace_gone` on non-SSH `new-child`):
+ *   re-passes `--worktree new-child` (plus `--repo id:<repoId>` on paired server).
+ */
+export function buildOrchestrationRetryCommand({
+  agent,
+  model = null,
+  effort = null,
+  taskId = '',
+  retryOf = '<failed_dispatch_id>',
+  runId = '',
+  environment = 'local',
+  targetServer = '',
+  repoId = '',
+  recreateWorktree = false,
+  cliCommand = null,
+} = {}) {
+  const command = nonEmptyString(cliCommand) || resolveOrcaCliCommand();
+  const effectiveModel = nonEmptyString(model) && model.trim() !== 'auto' ? model.trim() : null;
+  // Orca rule: --effort strictly requires --model
+  const effectiveEffort = effectiveModel && nonEmptyString(effort) && effort.trim() !== 'auto'
+    ? effort.trim()
+    : null;
+  const cleanServer = nonEmptyString(targetServer);
+  const args = ['orchestration', 'worker-start'];
+
+  if (cleanServer) {
+    args.push('--on', cleanServer);
+  } else if (nonEmptyString(environment)) {
+    args.push('--environment', environment.trim());
+  }
+
+  if (nonEmptyString(runId)) args.push('--run', runId.trim());
+  if (nonEmptyString(taskId)) args.push('--task', taskId.trim());
+  args.push('--retry-of', nonEmptyString(retryOf) || '<failed_dispatch_id>');
+
+  args.push('--agent', agent);
+  if (effectiveModel) args.push('--model', effectiveModel);
+  if (effectiveEffort) args.push('--effort', effectiveEffort);
+
+  if (recreateWorktree === true) {
+    args.push('--worktree', 'new-child');
+    if (cleanServer) {
+      args.push('--repo', nonEmptyString(repoId) ? `id:${repoId.trim()}` : 'id:<repoId>');
+    }
+  }
+
+  args.push('--json');
+  return {
+    command,
+    args,
+    mode: recreateWorktree === true ? 'orchestration-retry-recreate' : 'orchestration-retry-template',
+    warnings: [],
+  };
+}
+
+/**
  * Pure command-template builder for Coordinator-executed `orca orchestration task-create`.
  */
 export function buildOrchestrationTaskCreateCommand({
@@ -905,6 +965,95 @@ export async function getBrief({
         ? parsed.result.spec
         : (typeof parsed?.brief === 'string' ? parsed.brief : res.text));
   return { ok: true, brief: briefText, raw: parsed || res.text };
+}
+
+/**
+ * Read-only query: `orca agent list --json` (ADR-0006 §3.1, #94 §3).
+ * Reads Orca's in-memory local active agent snapshot across all local workspaces/hidden repos;
+ * NEVER touches host session-history APIs and NEVER wakes stopped WSL distros.
+ */
+export async function listLocalActiveAgents({
+  workspacePath = '',
+  cliCommand = resolveOrcaCliCommand(),
+  execFileImpl = execFileAsync,
+  timeoutMs = DEFAULT_ORCHESTRATION_QUERY_TIMEOUT_MS,
+} = {}) {
+  const args = ['agent', 'list', '--json'];
+  const res = await runReadOnlyOrchestrationCli(args, { cliCommand, execFileImpl, timeoutMs, workspacePath });
+  if (!res.ok) {
+    return { ok: false, agents: [], omittedHostIds: [], code: res.code, error: res.error };
+  }
+  const rawAgents = Array.isArray(res.data?.agents)
+    ? res.data.agents
+    : (Array.isArray(res.data?.items)
+        ? res.data.items
+        : (Array.isArray(res.data) ? res.data : []));
+  const agents = rawAgents.filter((row) => {
+    if (!row || typeof row !== 'object') return false;
+    const hostId = nonEmptyString(row.hostId);
+    return !hostId || hostId.toLowerCase() === 'local';
+  });
+  const rawOmitted = res.data?.hostScope?.omittedHostIds
+    ?? res.raw?.hostScope?.omittedHostIds
+    ?? [];
+  const omittedHostIds = Array.isArray(rawOmitted)
+    ? [...new Set(rawOmitted.filter((x) => nonEmptyString(x)).map((x) => x.trim()))]
+    : [];
+  return { ok: true, agents, omittedHostIds, raw: res.data };
+}
+
+/**
+ * Read-only query: `orca agent read <id> --json --limit 5` (ADR-0007 §2.3).
+ * Reads structured Chat messages for a local Structured Chat session without waking stopped WSL
+ * distros or touching host session-history APIs.
+ */
+export async function readStructuredAgentSession({
+  sessionId = '',
+  limit = 5,
+  workspacePath = '',
+  cliCommand = resolveOrcaCliCommand(),
+  execFileImpl = execFileAsync,
+  timeoutMs = DEFAULT_ORCHESTRATION_QUERY_TIMEOUT_MS,
+} = {}) {
+  const cleanSessionId = nonEmptyString(sessionId);
+  if (!cleanSessionId) {
+    return {
+      ok: false,
+      code: 'INVALID_ARGUMENT',
+      error: 'sessionId is required',
+      sessionId: '',
+      messages: [],
+      entries: [],
+    };
+  }
+  const effectiveLimit = Number.isInteger(limit) && limit > 0 ? limit : 5;
+  const args = ['agent', 'read', cleanSessionId, '--json', '--limit', String(effectiveLimit)];
+  const res = await runReadOnlyOrchestrationCli(args, { cliCommand, execFileImpl, timeoutMs, workspacePath });
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: res.code,
+      error: res.error,
+      sessionId: cleanSessionId,
+      messages: [],
+      entries: [],
+    };
+  }
+  const messages = Array.isArray(res.data?.messages)
+    ? res.data.messages
+    : (Array.isArray(res.data?.entries)
+        ? res.data.entries
+        : (Array.isArray(res.data?.items)
+            ? res.data.items
+            : (Array.isArray(res.data) ? res.data : [])));
+  return {
+    ok: true,
+    sessionId: cleanSessionId,
+    messages,
+    entries: messages,
+    data: res.data,
+    raw: res.raw,
+  };
 }
 
 export const listOrchestrationRuns = listRuns;

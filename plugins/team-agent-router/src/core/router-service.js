@@ -6,6 +6,7 @@ import {
   atomicWriteText,
 } from './atomic-fs.js';
 import {
+  buildFallbackCandidateRecipes,
   buildOrchestrationRecipe,
   buildPlanSpecFile,
   buildRoleBrief,
@@ -15,13 +16,22 @@ import {
 } from './brief-builder.js';
 import { listDivisions } from './catalog.js';
 import {
+  buildConcurrencyReport,
+  createConcurrencyTracker,
+} from './concurrency-tracker.js';
+import {
   loadConfig,
   mergeConfigPatch,
   saveConfig,
 } from './config.js';
 import {
+  checkHopCooldownFromSnapshot,
+  createCooldownStore,
+} from './cooldown-store.js';
+import {
   MAX_TASKS_PER_BATCH,
   VALID_WORKSPACE_ISOLATIONS,
+  applyConcurrencyFailoverToDag,
   planTaskDag,
 } from './dag-planner.js';
 import { readMigrationState } from './migration.js';
@@ -41,6 +51,7 @@ import {
   ORCA_AGENT_OPTIONS,
   RESPONSIBILITY_TRACKS,
   TRACK_META,
+  compileFallbackChain,
   evaluateRouteFidelity,
   normalizeWorktreeMode,
   resolveOrcaRoute,
@@ -66,6 +77,50 @@ const MAX_TRACKED_QUICK_DISPATCHES = 64;
 
 const LOCAL_HOST_ID = 'local';
 const PLAN_ID_EPOCH_RE = /^plan_(\d+)_/;
+
+function compactCooldownEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  return {
+    key: entry.key,
+    scope: entry.scope,
+    agent: entry.agent,
+    model: entry.model ?? null,
+    reasonKind: entry.reasonKind,
+    source: entry.source,
+    expiresAt: entry.expiresAt ?? null,
+    remainingMs: entry.remainingMs ?? null,
+    consecutiveHits: entry.consecutiveHits ?? 1,
+    resetsAtSource: entry.resetsAtSource ?? null,
+    message: entry.message || '',
+  };
+}
+
+function buildAvailableAgentsHealth(agentCatalog, cooldownSnap, concurrencyReport, currentNow = Date.now()) {
+  const agents = Array.isArray(agentCatalog?.agents) ? agentCatalog.agents : [];
+  const entries = Array.isArray(cooldownSnap?.entries) ? cooldownSnap.entries : [];
+  const byAgent = concurrencyReport?.byAgent && typeof concurrencyReport.byAgent === 'object'
+    ? concurrencyReport.byAgent
+    : {};
+  return agents.map((a) => {
+    const id = a.id;
+    if (!a.available) {
+      return { id, available: false, health: 'unavailable' };
+    }
+    const agentCooldown = checkHopCooldownFromSnapshot(cooldownSnap, { agent: id, model: 'auto' }, currentNow);
+    if (agentCooldown.cooled) {
+      return { id, available: true, health: 'cooled' };
+    }
+    const stats = byAgent[id];
+    if (stats && Number.isInteger(stats.cap) && stats.remaining === 0) {
+      return { id, available: true, health: 'cap_full' };
+    }
+    const hasModelCooldown = entries.some((e) => e.scope === 'model' && e.agent === id);
+    if (hasModelCooldown) {
+      return { id, available: true, health: 'partially_cooled' };
+    }
+    return { id, available: true, health: 'ready' };
+  });
+}
 
 function resolveRoleLayer(member) {
   const origin = String(member?.origin || 'builtin').toLowerCase();
@@ -276,11 +331,21 @@ export function createRouterService({
   void globalSkillsDir;
   void homeDir;
 
+  const nowFn = typeof hostBridge.now === 'function' ? hostBridge.now : Date.now;
   const manifestCache = createWorkspaceManifestCache();
   const agentCatalogCache = createOrcaCatalogCache({
     probeFn: typeof hostBridge.probeAgentCatalog === 'function'
       ? hostBridge.probeAgentCatalog
       : probeOrcaAgentCatalog,
+  });
+  const cooldownStore = createCooldownStore({
+    dataDir,
+    now: nowFn,
+  });
+  const concurrencyTracker = createConcurrencyTracker({
+    execCliImpl: typeof hostBridge.execConcurrencyCli === 'function' ? hostBridge.execConcurrencyCli : null,
+    execFileImpl: typeof hostBridge.execFileImpl === 'function' ? hostBridge.execFileImpl : null,
+    now: nowFn,
   });
 
   const registry = createPromptRegistry({
@@ -292,6 +357,34 @@ export function createRouterService({
   /** Bounded in-memory LRU (max 64 entries, zero disk I/O) correlating recent Path B Quick Dispatch launches. */
   let recentQuickDispatches = [];
 
+  async function resolveConcurrencyReport({ config = {}, hostKind = 'local', forceRefresh = false } = {}) {
+    if (hostKind !== 'local') {
+      return {
+        ...buildConcurrencyReport(
+          { probedAt: nowFn(), workingByAgent: {}, startingByAgent: {}, waitingByAgent: {}, omittedHostIds: [], sourceErrors: [] },
+          config,
+        ),
+        remoteConcurrencyUncounted: true,
+      };
+    }
+    if (typeof hostBridge.getConcurrencySnapshot === 'function') {
+      const injected = await hostBridge.getConcurrencySnapshot({ forceRefresh, config }).catch(() => null);
+      if (injected && typeof injected === 'object' && injected.byAgent && typeof injected.byAgent === 'object') {
+        return injected;
+      }
+      return buildConcurrencyReport(injected || { probedAt: nowFn() }, config);
+    }
+    if (typeof hostBridge.execConcurrencyCli === 'function' || process.env.ORCA_TAR_DISABLE_CLI_PROBE !== '1') {
+      return concurrencyTracker.getSnapshot({ forceRefresh, config }).catch(() =>
+        buildConcurrencyReport({ probedAt: nowFn(), workingByAgent: {}, startingByAgent: {}, waitingByAgent: {}, omittedHostIds: [], sourceErrors: [] }, config),
+      );
+    }
+    return buildConcurrencyReport(
+      { probedAt: nowFn(), workingByAgent: {}, startingByAgent: {}, waitingByAgent: {}, omittedHostIds: [], sourceErrors: [] },
+      config,
+    );
+  }
+
   async function resolveProbeWorkspacePath() {
     if (typeof hostBridge.getFocusedWorkspace !== 'function') return '';
     const focused = await hostBridge.getFocusedWorkspace().catch(() => null);
@@ -302,12 +395,30 @@ export function createRouterService({
   /** @returns {Promise<import('../protocol').OrcaAgentCatalog>} */
   async function getAgentCatalog({ forceRefresh = false } = {}) {
     try {
-      return await agentCatalogCache.getCatalog({
+      const catalog = await agentCatalogCache.getCatalog({
         forceRefresh,
         workspacePath: await resolveProbeWorkspacePath(),
       });
+      if (catalog?.source === 'orca-cli' && Array.isArray(catalog.agents) && catalog.agents.length > 0) {
+        const reconciled = await cooldownStore.reconcileWithCatalog(catalog).catch(() => ({ healed: [] }));
+        if (Array.isArray(reconciled?.healed) && reconciled.healed.length > 0) {
+          for (const h of reconciled.healed) {
+            await appendTarEvent(dataDir, {
+              event: 'cooldown_auto_healed',
+              key: h.key,
+              agent: h.agent,
+              reasonKind: h.reasonKind,
+              trigger: 'catalog_probe_available',
+            }).catch(() => {});
+          }
+          if (typeof hostBridge.onCooldownChanged === 'function') {
+            await Promise.resolve(hostBridge.onCooldownChanged()).catch(() => {});
+          }
+        }
+      }
+      return catalog;
     } catch {
-      return { probedAt: Date.now(), source: 'fallback', agents: [] };
+      return { probedAt: nowFn(), source: 'fallback', agents: [] };
     }
   }
 
@@ -641,14 +752,8 @@ export function createRouterService({
       }
     }
 
-    // Generate planId & materialize spec files atomically under <dataDir>/plans/<planId>/
-    const planId = `plan_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    const planDir = path.join(dataDir, 'plans', planId);
-    const usedFilenames = new Set();
-    const compiledTasks = [];
-    const ledgerTasks = [];
-
-    for (const item of prelim) {
+    // Finalize per-task workspaceIsolation and compile 3-layer Fallback Chains
+    const finalizedItems = prelim.map((item) => {
       const decision = dag?.decisions?.[item.planTaskId] || null;
       let finalIsolation = item.isolation;
       if (decision && !item.explicitIsolation) {
@@ -660,9 +765,10 @@ export function createRouterService({
           finalIsolation = decision.recommendedIsolation;
         }
       }
-
-      // Re-run fidelity check against the finalized workspaceIsolation (critical for opencode new-child)
-      const route = resolveOrcaRoute({
+      const userDependsOn = Array.isArray(item.raw.dependsOn)
+        ? item.raw.dependsOn.filter((d) => typeof d === 'string' && d.trim()).map((d) => d.trim())
+        : [];
+      const compiledChain = compileFallbackChain({
         member: item.member,
         track: item.raw.track,
         agentOverride: item.raw.agent,
@@ -670,34 +776,117 @@ export function createRouterService({
         effortOverride: item.raw.effort,
         workspaceIsolationOverride: finalIsolation,
         executionPath: 'worker-start',
+        createsWorktree: finalIsolation === 'new-child',
         taskId: item.planTaskId,
         config,
         agentCatalog,
       });
+      return {
+        ...item,
+        decision,
+        finalIsolation,
+        userDependsOn,
+        compiledChain,
+      };
+    });
 
-      if (Array.isArray(route.fidelityAdjustments) && route.fidelityAdjustments.length > 0) {
-        globalFidelityAdjustments.push(...route.fidelityAdjustments);
+    // Live cross-workspace concurrency + dual-granularity cooldown filtering & same-wave quota deduction
+    const [concurrencySnapshot, cooldownSnapshot] = await Promise.all([
+      resolveConcurrencyReport({ config, hostKind: envCap.hostKind }),
+      cooldownStore.getSnapshot(),
+    ]);
+
+    const failoverDag = applyConcurrencyFailoverToDag({
+      dag,
+      taskInputs: finalizedItems.map((item) => ({
+        id: item.planTaskId,
+        planTaskId: item.planTaskId,
+        inputIndex: item.index,
+        member: item.member,
+        track: item.compiledChain.track,
+        hostKind: envCap.hostKind,
+        dependsOn: item.userDependsOn,
+        compiledChain: item.compiledChain,
+      })),
+      config,
+      agentCatalog,
+      concurrencySnapshot,
+      cooldownSnapshot,
+      now: nowFn(),
+      executionPath: 'worker-start',
+    });
+
+    const concurrencySerializationEdges = failoverDag.concurrencySerializationEdges;
+
+    // Generate planId & materialize spec files atomically under <dataDir>/plans/<planId>/
+    const planId = `plan_${nowFn()}_${crypto.randomBytes(3).toString('hex')}`;
+    const planDir = path.join(dataDir, 'plans', planId);
+    const usedFilenames = new Set();
+    const compiledTasks = [];
+    const ledgerTasks = [];
+    const failoverSwitchedEvents = [];
+
+    for (const item of finalizedItems) {
+      const { finalIsolation, decision, userDependsOn } = item;
+      const allocation = failoverDag.decisionsByTaskId[item.planTaskId];
+      const selectedHop = allocation.selectedHop;
+      const effectiveDependsOn = failoverDag.effectiveDependsOnByTaskId[item.planTaskId] || userDependsOn;
+      const syntheticDependsOn = failoverDag.syntheticDepsByTaskId[item.planTaskId] || [];
+
+      const fallbackCandidates = buildFallbackCandidateRecipes({
+        planTaskId: item.planTaskId,
+        fallbackCandidates: allocation.fallbackCandidates,
+        compiledChain: allocation.compiledChain,
+        isolation: finalIsolation,
+        runId,
+        environmentCapability: envCap,
+        agentCatalog,
+        cliCommand,
+      });
+
+      if (Array.isArray(selectedHop.fidelityAdjustments) && selectedHop.fidelityAdjustments.length > 0) {
+        globalFidelityAdjustments.push(...selectedHop.fidelityAdjustments);
+      }
+      for (const cand of fallbackCandidates) {
+        if (Array.isArray(cand.fidelityAdjustments) && cand.fidelityAdjustments.length > 0) {
+          globalFidelityAdjustments.push(...cand.fidelityAdjustments);
+        }
       }
 
-      if (route.availabilityWarning) {
+      if (selectedHop.availabilityWarning) {
         globalWarnings.push({
           code: 'AGENT_UNAVAILABLE',
           severity: 'warning',
           taskId: item.planTaskId,
-          agent: route.agent,
-          message: route.availabilityWarning,
+          agent: selectedHop.agent,
+          message: selectedHop.availabilityWarning,
+        });
+      }
+
+      if (allocation.warning) {
+        const warnCode = allocation.routingDecision === 'serialized_all_full'
+          ? 'CONCURRENCY_SERIALIZED_ALL_FULL'
+          : (allocation.routingDecision === 'degraded_all_cooled'
+              ? 'FAILOVER_DEGRADED_ALL_COOLED'
+              : 'FAILOVER_UNAVAILABLE_ALL');
+        globalWarnings.push({
+          code: warnCode,
+          severity: 'warning',
+          taskId: item.planTaskId,
+          agent: selectedHop.agent,
+          message: allocation.warning,
         });
       }
 
       if (
         (envCap.hostKind === 'paired-server' || envCap.hostKind === 'ssh')
-        && (route.effectiveCliModel || route.effectiveCliEffort)
+        && (selectedHop.effectiveCliModel || selectedHop.effectiveCliEffort)
       ) {
         globalWarnings.push({
           code: 'UNVERIFIED_ON_REMOTE',
           severity: 'warning',
           taskId: item.planTaskId,
-          agent: route.agent,
+          agent: selectedHop.agent,
           message: `远端环境（${envCap.hostKind}）未实时探测模型/Effort 可用性（unverified_on_remote），执行前请确认远端已配置对应模型。`,
         });
       }
@@ -762,10 +951,13 @@ export function createRouterService({
         personaMarkdown,
         taskTitle: item.raw.taskTitle || '',
         taskDescription: item.raw.taskDescription || '',
-        track: route.track,
-        plannedAgent: route.agent,
-        plannedModel: route.effectiveCliModel || 'auto',
-        plannedEffort: route.effectiveCliEffort || 'auto',
+        track: allocation.track,
+        plannedPrimaryAgent: allocation.plannedPrimary.agent,
+        selectedAgent: selectedHop.agent,
+        selectedModel: selectedHop.effectiveCliModel || 'auto',
+        selectedEffort: selectedHop.effectiveCliEffort || 'auto',
+        routingDecision: allocation.routingDecision,
+        hopIndex: allocation.selectedHopIndex,
         isolation: finalIsolation,
         writeTools: item.enableWriteTools,
         files: Array.isArray(item.raw.files) ? item.raw.files : [],
@@ -782,23 +974,45 @@ export function createRouterService({
         dirMode: PLAN_DIR_MODE,
       });
 
-      const dependsOn = Array.isArray(item.raw.dependsOn)
-        ? item.raw.dependsOn.filter((d) => typeof d === 'string' && d.trim()).map((d) => d.trim())
-        : [];
-
       const orchestrationCommands = buildTaskOrchestrationCommands({
         planTaskId: item.planTaskId,
         taskTitle: spec.taskTitle,
         specFilePath,
-        agent: route.agent,
-        model: route.effectiveCliModel,
-        effort: route.effectiveCliEffort,
+        agent: selectedHop.agent,
+        model: selectedHop.effectiveCliModel,
+        effort: selectedHop.effectiveCliEffort,
         isolation: finalIsolation,
         runId,
-        dependsOn,
+        dependsOn: effectiveDependsOn,
         environmentCapability: envCap,
         cliCommand,
       });
+
+      const taskFailoverBlock = {
+        routingDecision: allocation.routingDecision,
+        selectedHopIndex: allocation.selectedHopIndex,
+        plannedPrimary: allocation.plannedPrimary,
+        skipReasons: allocation.skipReasons,
+        concurrencyDeduction: allocation.concurrencyDeduction,
+        degradedAllCooled: allocation.degradedAllCooled,
+        fallbackCandidates,
+      };
+
+      if (allocation.selectedHopIndex > 0) {
+        failoverSwitchedEvents.push({
+          event: 'failover_switched',
+          path: 'path_a_plan',
+          refId: planId,
+          planTaskId: item.planTaskId,
+          stage: 'preflight',
+          fromAgent: allocation.plannedPrimary.agent,
+          fromModel: allocation.plannedPrimary.model,
+          toAgent: selectedHop.agent,
+          toModel: selectedHop.effectiveCliModel || 'auto',
+          toHopIndex: allocation.selectedHopIndex,
+          reasonCode: allocation.skipReasons[0]?.reason || allocation.routingDecision,
+        });
+      }
 
       const roleLayer = resolveRoleLayer(item.member);
       compiledTasks.push({
@@ -809,17 +1023,18 @@ export function createRouterService({
           roleKey: item.member.key,
           name: suggestRoleName(item.member),
           layer: roleLayer,
-          personaSha256: spec.personaSha256,
         },
         routing: {
-          track: route.track,
-          agent: route.agent,
-          model: route.effectiveCliModel || 'auto',
-          effort: route.effectiveCliEffort || 'auto',
+          track: allocation.track,
+          agent: selectedHop.agent,
+          model: selectedHop.effectiveCliModel || 'auto',
+          effort: selectedHop.effectiveCliEffort || 'auto',
           workspaceIsolation: finalIsolation,
           enableWriteTools: item.enableWriteTools,
         },
-        dependsOn,
+        failover: taskFailoverBlock,
+        dependsOn: userDependsOn,
+        ...(syntheticDependsOn.length > 0 ? { concurrencyDependsOn: syntheticDependsOn } : {}),
         workspaceManifest: manifestSummary,
         specFilePath,
         briefSummary: spec.briefSummary,
@@ -831,11 +1046,21 @@ export function createRouterService({
         planTaskId: item.planTaskId,
         roleKey: item.member.key,
         roleLayer,
-        personaSha256: spec.personaSha256,
-        track: route.track,
-        plannedAgent: route.agent,
-        plannedModel: route.effectiveCliModel || 'auto',
-        plannedEffort: route.effectiveCliEffort || 'auto',
+        track: allocation.track,
+        plannedPrimary: allocation.plannedPrimary,
+        selectedHopIndex: allocation.selectedHopIndex,
+        routingDecision: allocation.routingDecision,
+        selectedAgent: selectedHop.agent,
+        selectedModel: selectedHop.effectiveCliModel || 'auto',
+        selectedEffort: selectedHop.effectiveCliEffort || 'auto',
+        skipReasons: allocation.skipReasons,
+        fallbackChainSummary: allocation.compiledChain.hops.map((h) => ({
+          hopIndex: h.hopIndex,
+          sourceLayer: h.sourceLayer,
+          agent: h.agent,
+          model: h.effectiveCliModel || 'auto',
+          effort: h.effectiveCliEffort || 'auto',
+        })),
         isolation: finalIsolation,
         writeTools: item.enableWriteTools,
         specFilePath,
@@ -859,9 +1084,9 @@ export function createRouterService({
           isolatedWriteCount: compiledTasks.filter((t) => t.routing.enableWriteTools && t.routing.workspaceIsolation === 'new-child').length,
         }];
 
-    const createdAt = new Date().toISOString();
+    const createdAt = new Date(nowFn()).toISOString();
     const planLedger = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       planId,
       createdAt,
       mode,
@@ -870,6 +1095,7 @@ export function createRouterService({
       hostId: envCap.hostId,
       environmentCapability: envCap,
       writeConflictMatrix,
+      concurrencySerializationEdges,
       fidelityAdjustments: globalFidelityAdjustments,
       tasks: ledgerTasks,
     };
@@ -886,23 +1112,19 @@ export function createRouterService({
       mode,
       hostKind: envCap.hostKind,
       taskCount: ledgerTasks.length,
+      spilloverCount: failoverDag.summary.spilloverCount,
+      failoverCount: failoverDag.summary.failoverCount,
+      serializedCount: failoverDag.summary.serializedCount,
       conflictCount: writeConflictMatrix.length,
       fidelityAdjustmentCount: globalFidelityAdjustments.length,
-      tasks: ledgerTasks.map((t) => ({
-        planTaskId: t.planTaskId,
-        roleKey: t.roleKey,
-        track: t.track,
-        personaSha256: t.personaSha256,
-        plannedAgent: t.plannedAgent,
-        plannedModel: t.plannedModel,
-        plannedEffort: t.plannedEffort,
-        isolation: t.isolation,
-        writeTools: t.writeTools,
-      })),
     }).catch(() => {});
 
+    for (const ev of failoverSwitchedEvents) {
+      await appendTarEvent(dataDir, ev).catch(() => {});
+    }
+
     // Lazy 7-day / 200-plan cap garbage collection (non-blocking fail-open)
-    await gcPlansDir(dataDir).catch(() => {});
+    await gcPlansDir(dataDir, { now: nowFn() }).catch(() => {});
 
     const objective = isBatch
       ? compiledTasks.map((t) => t.taskTitle).slice(0, 3).join('; ')
@@ -923,6 +1145,7 @@ export function createRouterService({
       mode,
       environmentCapability: envCap,
       writeConflictMatrix,
+      concurrencySerializationEdges,
       waves,
       fidelityAdjustments: globalFidelityAdjustments,
       warnings: globalWarnings,
@@ -1377,7 +1600,7 @@ export function createRouterService({
         },
       });
       await saveConfig(dataDir, next);
-      await appendTarEvent(dataDir, { event: 'config_auto_recommend' }).catch(() => {});
+      await appendTarEvent(dataDir, { event: 'config_auto_recommend', configVersion: 5, action: 'auto_recommend' }).catch(() => {});
       return { ok: true, config: next, agentCatalog };
     }
 
@@ -1391,15 +1614,63 @@ export function createRouterService({
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
       }
       await saveConfig(dataDir, next);
-      await appendTarEvent(dataDir, { event: 'config_update' }).catch(() => {});
+      await appendTarEvent(dataDir, { event: 'config_update', configVersion: 5, action: 'set' }).catch(() => {});
       return { ok: true, config: next };
     }
 
-    const { config, agentCatalog } = await loadEffectiveConfig({ forceProbe: Boolean(args.forceRefresh) });
+    if (action === 'cooldown_set') {
+      const res = await cooldownStore.setCooldown(args);
+      if (res.ok && res.applied && res.entry) {
+        await appendTarEvent(dataDir, {
+          event: 'cooldown_set',
+          key: res.entry.key,
+          scope: res.entry.scope,
+          agent: res.entry.agent,
+          model: res.entry.model,
+          reasonKind: res.entry.reasonKind,
+          source: res.entry.source,
+          ttlMs: res.entry.lastTtlMs,
+          resetsAtSource: res.entry.resetsAtSource,
+          consecutiveHits: res.entry.consecutiveHits,
+          ...(res.entry.evidence?.dispatchId ? { dispatchId: res.entry.evidence.dispatchId } : {}),
+        }).catch(() => {});
+        if (typeof hostBridge.onCooldownChanged === 'function') {
+          await Promise.resolve(hostBridge.onCooldownChanged()).catch(() => {});
+        }
+      }
+      return res;
+    }
+
+    if (action === 'cooldown_clear') {
+      const res = await cooldownStore.clearCooldown(args);
+      if (res.ok && Array.isArray(res.clearedKeys) && res.clearedKeys.length > 0) {
+        await appendTarEvent(dataDir, {
+          event: 'cooldown_cleared',
+          clearedKeys: res.clearedKeys,
+          trigger: args.all === true
+            ? 'clear_all'
+            : (args.trigger === 'manual_panel' ? 'manual_panel' : 'manual_mcp'),
+        }).catch(() => {});
+        if (typeof hostBridge.onCooldownChanged === 'function') {
+          await Promise.resolve(hostBridge.onCooldownChanged()).catch(() => {});
+        }
+      }
+      return res;
+    }
+
+    const [{ config, agentCatalog }, cooldownSnap] = await Promise.all([
+      loadEffectiveConfig({ forceProbe: Boolean(args.forceRefresh) }),
+      cooldownStore.getSnapshot(),
+    ]);
     return {
       ok: true,
       config,
       agentCatalog,
+      cooldownsSummary: {
+        activeCount: cooldownSnap.activeCount,
+        earliestExpiresAt: cooldownSnap.earliestExpiresAt,
+        entries: cooldownSnap.entries.map(compactCooldownEntry),
+      },
       meta: {
         tracks: RESPONSIBILITY_TRACKS,
         trackMeta: TRACK_META,
@@ -1409,10 +1680,14 @@ export function createRouterService({
   }
 
   /**
-   * Read-only `tar_status` snapshot backed by Orca native `run-list`/`worker-list`/`agents.list`,
-   * Role Roster counts, and Skill Projection readiness.
+   * Read-only `tar_status` snapshot:
+   * - `view: "routing_health"`: ultra-low-token live concurrency, cooldowns & availableAgents snapshot
+   * - `view: "full"` (default): includes all routing_health fields plus runs/workers/catalog/skillProjection
    */
   async function status(args = {}) {
+    const view = String(args.view || 'full').trim().toLowerCase() === 'routing_health'
+      ? 'routing_health'
+      : 'full';
     const { config, agentCatalog } = await loadEffectiveConfig();
     const wsCtx = await resolveWorkspaceContext(args.workspace);
     const envCap = await classifyEnvironmentCapability({
@@ -1420,6 +1695,37 @@ export function createRouterService({
       kind: wsCtx.kind,
       workspacePath: wsCtx.workspacePath,
     });
+
+    const [concurrency, cooldownSnap] = await Promise.all([
+      resolveConcurrencyReport({
+        config,
+        hostKind: envCap.hostKind,
+        forceRefresh: Boolean(args.forceRefresh),
+      }),
+      cooldownStore.getSnapshot(),
+    ]);
+
+    const currentNow = nowFn();
+    const cooldowns = {
+      activeCount: cooldownSnap.activeCount,
+      earliestExpiresAt: cooldownSnap.earliestExpiresAt,
+      entries: cooldownSnap.entries.map(compactCooldownEntry),
+    };
+    const availableAgents = buildAvailableAgentsHealth(agentCatalog, cooldownSnap, concurrency, currentNow);
+    const probedAt = Number.isFinite(concurrency?.probedAt) ? concurrency.probedAt : currentNow;
+
+    if (view === 'routing_health') {
+      return {
+        ok: true,
+        view: 'routing_health',
+        probedAt,
+        hostKind: envCap.hostKind,
+        concurrency,
+        cooldowns,
+        availableAgents,
+      };
+    }
+
     const localRosterWorkspace = envCap.canScanLocalL3Prompts ? wsCtx.workspacePath : '';
 
     const canQueryLocalOrcaCli = process.env.ORCA_TAR_DISABLE_CLI_PROBE !== '1'
@@ -1524,6 +1830,9 @@ export function createRouterService({
 
     return {
       ok: true,
+      view: 'full',
+      probedAt,
+      hostKind: envCap.hostKind,
       pluginVersion,
       dataDir,
       focusedWorkspace: wsCtx.focused,
@@ -1545,6 +1854,9 @@ export function createRouterService({
         workers,
       },
       routing: config.routing,
+      concurrency,
+      cooldowns,
+      availableAgents,
       agentCatalog,
       manifestCacheSize: manifestCache.size,
       recentStats: stats,
@@ -1576,6 +1888,8 @@ export function createRouterService({
     dataDir,
     pluginRoot,
     registry,
+    cooldownStore,
+    concurrencyTracker,
     getAgentCatalog,
     loadEffectiveConfig,
     catalogSearch,
@@ -1586,7 +1900,7 @@ export function createRouterService({
     configAction,
     status,
     executeTool,
-    gcPlans: (opts) => gcPlansDir(dataDir, opts),
+    gcPlans: (opts) => gcPlansDir(dataDir, { now: nowFn(), ...(opts || {}) }),
     findTrackedDispatch,
     updateTrackedDispatch,
   };
