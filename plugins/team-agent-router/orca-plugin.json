@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "team-agent-router",
   "name": "Team Agent Router",
-  "version": "0.4.0",
-  "description": "Team Advisor & Skill Evolution Layer on Orca native orchestration: layered Role Roster with CJK search, 3-track live routing, Write Conflict Matrix, Readonly Workspace Manifest, and SkillLens + SkillOpt $0 evolution loop.",
+  "version": "0.5.0",
+  "description": "Team Advisor layer on Orca native orchestration: layered Role Roster with CJK search, 3-track live routing with fallback chains & cooldown failover, Write Conflict Matrix, and Readonly Workspace Manifest.",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.314"
@@ -34,10 +34,6 @@
       {
         "id": "team-router.reloadCatalog",
         "title": "Team Agent Router: Reload Role Roster"
-      },
-      {
-        "id": "team-router.runSkilloptHarvest",
-        "title": "Team Agent Router: Run SkillLens $0 Diagnostics"
       }
     ],
     "statusBarItems": [
@@ -59,18 +55,12 @@
         "on": "agent.status.changed"
       }
     ],
-    "hooks": [
-      {
-        "event": "agent.tool.after",
-        "onError": "pass"
-      }
-    ],
     "settings": [
       {
         "key": "dataDir",
         "title": "Data Directory",
         "type": "string",
-        "description": "Optional custom root directory for router config, materialized plans, imported prompts, SkillOpt data, logs, and MCP IPC endpoint (defaults to ~/.orca/team-agent-router).",
+        "description": "Optional custom root directory for router config, materialized plans, imported prompts, cooldown state, logs, and MCP IPC endpoint (defaults to ~/.orca/team-agent-router).",
         "default": "",
         "placeholder": "~/.orca/team-agent-router"
       },
@@ -104,9 +94,6 @@
     },
     {
       "kind": "agent:read"
-    },
-    {
-      "kind": "history:read"
     },
     {
       "kind": "notifications:show"

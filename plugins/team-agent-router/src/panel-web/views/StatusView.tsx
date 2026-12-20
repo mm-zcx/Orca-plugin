@@ -181,7 +181,7 @@ export function StatusView({ state, controller }: StatusViewProps): VNode {
         <div className="tar-metrics-grid">
           <div className="tar-metric-tile">
             <span className="tar-metric-label">插件版本</span>
-            <span className="tar-metric-value tar-mono">{snap?.pluginVersion || '0.4.0'}</span>
+            <span className="tar-metric-value tar-mono">{snap?.pluginVersion || '0.5.0'}</span>
           </div>
           <div className="tar-metric-tile">
             <span className="tar-metric-label">运行环境</span>
@@ -208,7 +208,7 @@ export function StatusView({ state, controller }: StatusViewProps): VNode {
           <div className="tar-metric-tile">
             <span className="tar-metric-label">数据迁移状态</span>
             <span className="tar-metric-value tar-mono">
-              v{migration?.schemaVersion ?? 4} · {migration?.status || 'ok'}
+              v{migration?.schemaVersion ?? 5} · {migration?.status || 'ok'}
             </span>
           </div>
         </div>

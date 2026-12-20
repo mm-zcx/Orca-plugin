@@ -194,195 +194,14 @@ export type LiveAgentInfo = {
   task?: { title: string } | null
 }
 
-export type RegressionAlert = {
-  priority: 'P1'
-  code: 'POST_ADOPT_REGRESSION'
-  targetKey: string
-  targetType?: string
-  targetName?: string
-  runId: string | null
-  proposalId: string | null
-  adoptedAt?: string | null
-  model?: string | null
-  preValidSessions?: number
-  postValidSessions?: number
-  preSObs?: number
-  postSObs?: number
-  deltaObs?: number
-  preFailureRate?: number
-  postFailureRate?: number
-  deltaFailureRate?: number
-  deltaErrorRate?: number
-  preAvgMarginalTokens?: number
-  postAvgMarginalTokens?: number
-  tokenGrowthRatio?: number
-  triggers?: number
-  baselineHealth: number
-  currentHealth: number
-  failureRate: number
-  recommendation: string
-}
-
-export type ModelMismatchSuggestion = {
-  priority: 'P2'
-  code: 'TARGET_MODEL_MISMATCH'
-  targetKey: string
-  recommendedTrack: TrackKey
-  recommendedModel?: string | null
-  recommendedAgent: string | null
-  triggers: number
-  healthScore: number
-  modelComparison?: Record<string, unknown> | null
-  recommendation: string
-}
-
-export type CoverageReport = {
-  orchestrationWorkers: {
-    level: 'full' | 'unavailable'
-    scannedDispatches: number
-    note: string
-  }
-  localHookedTools: {
-    level: 'partial'
-    hookedAgents: string[]
-    observedEvents?: number
-    note: string
-  }
-  sessionTokenMetadata: {
-    level: 'partial'
-    scannedSessions: number
-    enrichedSessions?: number
-    note: string
-  }
-  freeSessionsSummary: {
-    level: 'summary_only'
-    scannedSessions?: number
-    note: string
-  }
-  explicitBlindSpots: string[]
-}
-
-export type SkillOptAttentionSnapshot = {
-  regressionCount: number
-  stagedProposalCount: number
-  driftCount: number
-  activeRegressionKeys: string[]
-  stagedProposalIds: string[]
-  lastHarvestAt?: string | null
-  coverageReport?: CoverageReport | null
-}
-
-export type StatusBarPriority = 'P0' | 'P1' | 'P2' | 'P3' | 'P4'
+export type StatusBarPriority = 'P0' | 'P1' | 'P2' | 'P3'
 
 export type NavigationIntent = {
   id: string
-  view: 'roster' | 'routing' | 'skillopt' | 'skills' | 'status' | string
+  view: 'roster' | 'routing' | 'skills' | 'status' | string
   filter?: string
   createdAt: number
   expiresAt: number
-}
-
-export type SkillOptProposalSummary = {
-  proposalId: string
-  runId: string
-  status: string
-  proposalKind?: string
-  targetType?: string
-  assetClass?: string
-  targetName?: string
-  memberKey?: string
-  sourcePath?: string
-  targetPath?: string
-  scope?: string
-  mode?: string
-  ownershipCategory?: string
-  createdAt?: string
-  updatedAt?: string
-  gatePassed?: boolean
-  notes?: string
-  evalJudge?: {
-    rubricVersion?: string
-    baselineScores?: Record<string, number>
-    candidateScores?: Record<string, number>
-    abOrderWinner?: string
-    baOrderWinner?: string
-    summary?: string
-  } | null
-}
-
-export type SkillOptDriftItem = {
-  runId: string | null
-  proposalId: string | null
-  targetKey: string
-  targetType: string
-  targetName: string
-  targetPath: string
-  upstreamDrifted: boolean
-  targetModifiedSinceAdopt: boolean
-  driftKind?: string
-  reason?: string
-}
-
-export type SkillOptDefectTarget = {
-  targetKey: string
-  triggers: number
-  successCount: number
-  failureCount: number
-  healthScore: number
-  sObs?: number
-  failureExcerpts?: string[]
-  successExcerpts?: string[]
-}
-
-export type SkillOptProposalDetail = SkillOptProposalSummary & {
-  candidateContent?: string
-  diff?: string
-  gate?: {
-    passed: boolean
-    reasons?: string[]
-  } | null
-}
-
-export type SkillOptHarvestReport = {
-  ok: boolean
-  status: string
-  source?: string
-  windowDays: number
-  scannedEvents: number
-  scannedDispatches?: number
-  scannedOrcaSessions: number
-  validSessions: number
-  coverageReport?: CoverageReport
-  watermark: {
-    schemaVersion?: number
-    lastRunAt: string | null
-    lastEventCount: number
-    tarLogOffset?: number
-    orchestrationCursors?: Record<string, unknown>
-    referencedPlanIds?: string[]
-    notifiedKeys?: {
-      regressions: Record<string, string>
-      proposals: Record<string, string>
-    }
-  }
-  diagnostics: {
-    outcomeBreakdown?: Record<string, unknown>
-    triageSummary?: Record<string, unknown>
-    buckets?: Array<Record<string, unknown>>
-    triageDecisions: Array<Record<string, unknown>>
-    regressionAlerts: RegressionAlert[]
-    modelMismatchSuggestions: ModelMismatchSuggestion[]
-    selectedTargets: Array<{
-      targetKey: string
-      triggers: number
-      successCount: number
-      failureCount: number
-      healthScore: number
-      sObs?: number
-      failureExcerpts?: string[]
-      successExcerpts?: string[]
-    }>
-  }
 }
 
 export type RouterStatusSnapshot = {
@@ -422,19 +241,6 @@ export type RouterStatusSnapshot = {
   recentStats: Record<string, unknown>
   liveAgents: LiveAgentInfo[]
   dispatches?: TrackedDispatch[]
-  attentionSnapshot?: SkillOptAttentionSnapshot
-  skilloptSummary: {
-    stagedCount: number
-    adoptedCount: number
-    totalProposals: number
-    driftCount?: number
-    drifts?: SkillOptDriftItem[]
-    regressionAlerts: RegressionAlert[]
-    modelMismatchSuggestions: ModelMismatchSuggestion[]
-    selectedTargets?: SkillOptDefectTarget[]
-    lastHarvestAt: string | null
-    coverageReport?: CoverageReport | null
-  }
 }
 
 declare module 'orca' {
@@ -446,7 +252,6 @@ declare module 'orca' {
         limit?: number
         forceReload?: boolean
         forceProbe?: boolean
-        selectedProposalId?: string
       }
       output: {
         ok: boolean
@@ -462,10 +267,7 @@ declare module 'orca' {
         }
         config: RouterConfigData
         agentCatalog: OrcaAgentCatalog
-        proposals: SkillOptProposalSummary[]
-        activeProposalDetail: SkillOptProposalDetail | null
         pendingNavigationIntent?: NavigationIntent | null
-        attentionSnapshot?: SkillOptAttentionSnapshot
         skillProjection?: Record<string, unknown> | null
         rulesOptIn?: Record<string, unknown> | null
       }
@@ -604,15 +406,6 @@ declare module 'orca' {
         error?: string
       }
     }
-    'router.skilloptHarvest': {
-      input: {
-        windowDays?: number
-        minTriggers?: number
-        maxTargets?: number
-        includeFreeSessions?: boolean
-      }
-      output: SkillOptHarvestReport
-    }
     'router.skillsSync': {
       input: {
         action?: 'inspect' | 'sync' | 'adoptOwnership'
@@ -737,43 +530,6 @@ declare module 'orca' {
       input: { forceRefresh?: boolean }
       output: { ok: boolean; config?: RouterConfigData; agentCatalog?: OrcaAgentCatalog; error?: string }
     }
-    'router.skillopt': {
-      input: {
-        action: 'harvest' | 'list' | 'list_proposals' | 'get' | 'get_proposal' | 'stage_proposal' | 'reject' | 'reject_proposal' | 'check_drift'
-        windowDays?: number
-        minTriggers?: number
-        maxTargets?: number
-        runId?: string
-        proposalId?: string
-        status?: string
-        reason?: string
-        targetType?: 'skill' | 'prompt'
-        assetClass?: string
-        targetName?: string
-        memberKey?: string
-        baseContent?: string
-        candidateContent?: string
-        evalJudge?: Record<string, unknown>
-        availableSuccessCount?: number
-        proposalKind?: 'refinement' | 'incubation'
-        sourcePath?: string
-        targetPath?: string
-        notes?: string
-      }
-      output: Record<string, unknown>
-    }
-    'router.skilloptApply': {
-      input: {
-        action: 'adopt' | 'rollback' | 'reject' | 'adoptOwnership' | 'check_drift'
-        runId?: string
-        proposalId?: string
-        skillName?: string
-        scope?: string
-        force?: boolean
-        reason?: string
-      }
-      output: { ok: boolean; error?: string; [key: string]: unknown }
-    }
     'router.dismissMigrationNotice': {
       input: Record<string, never>
       output: { ok: boolean; migrationState: MigrationState }
@@ -788,7 +544,6 @@ declare module 'orca' {
     'router.updated': {
       reason: string
       workspaceName: string | null
-      regressionCount: number
     }
     'router.navigate': {
       id: string

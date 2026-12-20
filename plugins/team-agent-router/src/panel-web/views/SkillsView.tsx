@@ -65,7 +65,7 @@ export function SkillsView({ state, controller }: SkillsViewProps): VNode {
           <div className="tar-col" style={{ gap: '2px' }}>
             <strong className="tar-section-title">共享技能投影（4 类 Agent 矩阵）</strong>
             <span className="tar-muted tar-small">
-              就绪 {proj?.readyCount ?? 0}/{proj?.totalBundledCount ?? 3} · 待处理 {proj?.issueCount ?? 0}
+              就绪 {proj?.readyCount ?? 0}/{proj?.totalBundledCount ?? 2} · 待处理 {proj?.issueCount ?? 0}
               {proj?.canonicalRoot ? ` · ${proj.canonicalRoot}` : ''}
             </span>
           </div>
@@ -142,7 +142,7 @@ export function SkillsView({ state, controller }: SkillsViewProps): VNode {
           <div className="tar-col" style={{ gap: '8px' }}>
             {bundled.length > 0 ? (
               <div className="tar-list">
-                <span className="tar-label">捆绑技能（/team-router · /team-role · /skillopt-review）</span>
+                <span className="tar-label">捆绑技能（/team-router · /team-role）</span>
                 {bundled.map(renderSkillRow)}
               </div>
             ) : null}
@@ -181,13 +181,13 @@ export function SkillsView({ state, controller }: SkillsViewProps): VNode {
         ) : null}
       </div>
 
-      {/* Retired Legacy Skills Notice (/team-on | /team-off) */}
+      {/* Retired Legacy Skills Notice */}
       {retired.length > 0 ? (
         <div className="tar-card is-warning" data-testid="retired-skills-card">
-          <strong className="tar-section-title">退场旧技能提示（/team-on · /team-off）</strong>
+          <strong className="tar-section-title">退场旧技能提示</strong>
           <span className="tar-small">
-            v0.4.0 已退役旧版开关技能 <code className="tar-mono">/team-on</code> 与{' '}
-            <code className="tar-mono">/team-off</code>，改用显式 <code className="tar-mono">/team-router</code> 与{' '}
+            已退役旧版技能，保留用户手工改动副本；当前捆绑技能为{' '}
+            <code className="tar-mono">/team-router</code> 与{' '}
             <code className="tar-mono">/team-role</code>。
           </span>
           <div className="tar-list">
@@ -205,7 +205,8 @@ export function SkillsView({ state, controller }: SkillsViewProps): VNode {
       <div className="tar-card" data-testid="adopt-skill-ownership-card">
         <strong className="tar-section-title">显式纳入 TAR 技能托管（Q1=B）</strong>
         <span className="tar-muted tar-small">
-          仅 <code className="tar-mono">.tar-skills.json</code> 声明归属的实目录技能允许 SkillOpt 全局演进；系统将自动硬拒 11 个 Orca 保留技能、
+          将 <code className="tar-mono">~/.agents/skills/</code> 下的实目录技能纳入{' '}
+          <code className="tar-mono">.tar-skills.json</code> 托管并同步跨 Agent 投影；系统将自动硬拒 11 个 Orca 保留技能、
           <code className="tar-mono">mattpocock-deck</code> 托管技能与符号链接。
         </span>
         <div className="tar-row">

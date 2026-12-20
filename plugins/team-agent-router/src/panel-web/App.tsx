@@ -9,7 +9,6 @@ import {
 } from './state'
 import { RosterView } from './views/RosterView'
 import { RoutingView } from './views/RoutingView'
-import { SkillOptView } from './views/SkillOptView'
 import { SkillsView } from './views/SkillsView'
 import { StatusView } from './views/StatusView'
 
@@ -22,12 +21,6 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
   const status = state.status
   const focusedWs = status?.focusedWorkspace
   const isLocal = isLocalWorkspace(status)
-  const regressions = status?.skilloptSummary?.regressionAlerts?.length
-    ?? state.attentionSnapshot?.regressionCount
-    ?? 0
-  const staged = status?.skilloptSummary?.stagedCount
-    ?? state.attentionSnapshot?.stagedProposalCount
-    ?? 0
   const skillIssues = Number(state.skillProjection?.issueCount ?? status?.skillProjection?.issueCount ?? 0)
   const activeWorkers = (status?.liveAgents || []).filter(
     (a) => a.state === 'working' || a.state === 'blocked',
@@ -41,15 +34,6 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
   }> = [
     { id: 'roster', label: '角色' },
     { id: 'routing', label: '路由' },
-    {
-      id: 'skillopt',
-      label: '进化',
-      ...(regressions > 0
-        ? { badge: regressions, badgeTone: 'is-danger' as const }
-        : staged > 0
-          ? { badge: staged, badgeTone: 'is-warning' as const }
-          : {}),
-    },
     {
       id: 'skills',
       label: '技能',
@@ -164,8 +148,6 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
           <RosterView state={state} controller={controller} />
         ) : state.activeView === 'routing' ? (
           <RoutingView state={state} controller={controller} />
-        ) : state.activeView === 'skillopt' ? (
-          <SkillOptView state={state} controller={controller} />
         ) : state.activeView === 'skills' ? (
           <SkillsView state={state} controller={controller} />
         ) : (

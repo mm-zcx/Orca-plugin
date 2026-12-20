@@ -182,7 +182,6 @@
     "router.routing.probe",
     "router.routing.autoRecommend",
     "router.quickDispatch",
-    "router.skilloptHarvest",
     "router.skillsSync"
   ]);
   function readHostTheme(doc) {
@@ -299,8 +298,6 @@
     switch (String(raw || "").trim().toLowerCase()) {
       case "routing":
         return "routing";
-      case "skillopt":
-        return "skillopt";
       case "skills":
         return "skills";
       case "status":
@@ -308,18 +305,6 @@
       case "roster":
       default:
         return "roster";
-    }
-  }
-  function normalizeSkillOptFilter(raw) {
-    switch (String(raw || "").trim().toLowerCase()) {
-      case "regressions":
-        return "regressions";
-      case "staged":
-        return "staged";
-      case "drift":
-        return "drift";
-      default:
-        return "all";
     }
   }
   function isValidNavigationIntent(value, nowMs = Date.now()) {
@@ -356,7 +341,6 @@
     return {
       theme: initialTheme,
       activeView: "roster",
-      skillOptFilter: "all",
       loading: true,
       refreshing: false,
       bootstrapError: null,
@@ -367,16 +351,8 @@
       divisions: [],
       members: [],
       totalCatalogMembers: 0,
-      proposals: [],
-      selectedProposalId: "",
-      activeProposalDetail: null,
-      proposalDetailLoading: false,
-      proposalDetailError: null,
-      attentionSnapshot: null,
       skillProjection: null,
       rulesOptIn: null,
-      lastHarvestReport: null,
-      drifts: [],
       rosterQuery: "",
       rosterLayerFilter: "all",
       rosterDivisionFilter: "all",
@@ -407,9 +383,6 @@
         worktreeMode: ""
       },
       routingBusy: false,
-      skillOptBusy: false,
-      forceRollback: null,
-      unmanagedAdoptHintSkill: null,
       skillsBusy: false,
       confirmOverwriteConflicts: false,
       adoptSkillInput: "",
@@ -469,42 +442,27 @@
       const catalog = res.catalog || {};
       const config = res.config || null;
       const agentCatalog = res.agentCatalog || status?.agentCatalog || null;
-      const proposals = Array.isArray(res.proposals) ? res.proposals : [];
-      const activeProposalDetail = res.activeProposalDetail || null;
-      const attentionSnapshot = res.attentionSnapshot || status?.attentionSnapshot || null;
       const skillProjection = res.skillProjection || status?.skillProjection || null;
       const rulesOptIn = res.rulesOptIn || null;
       const members = Array.isArray(catalog.members) ? catalog.members : [];
       const nextSelectedRole = state.selectedRoleKey && members.some((m) => m.key === state.selectedRoleKey) ? state.selectedRoleKey : members[0]?.key || "";
-      const nextSelectedProposal = activeProposalDetail?.proposalId || (state.selectedProposalId && proposals.some((p) => p.proposalId === state.selectedProposalId) ? state.selectedProposalId : proposals[0]?.proposalId || "");
       let nextView = state.activeView;
-      let nextFilter = state.skillOptFilter;
       if (consumeIntent && isValidNavigationIntent(res.pendingNavigationIntent)) {
         nextView = normalizeTarView(res.pendingNavigationIntent.view);
-        if (nextView === "skillopt" && res.pendingNavigationIntent.filter) {
-          nextFilter = normalizeSkillOptFilter(res.pendingNavigationIntent.filter);
-        }
       }
-      const drifts = Array.isArray(status?.skilloptSummary?.drifts) ? status.skilloptSummary.drifts : state.drifts;
       setState({
         loading: false,
         refreshing: false,
         bootstrapError: null,
         activeView: nextView,
-        skillOptFilter: nextFilter,
         status,
         config,
         agentCatalog,
         divisions: Array.isArray(catalog.divisions) ? catalog.divisions : [],
         members,
         totalCatalogMembers: Number(catalog.totalCatalogMembers ?? members.length),
-        proposals,
-        selectedProposalId: nextSelectedProposal,
-        activeProposalDetail,
-        attentionSnapshot,
         skillProjection,
         rulesOptIn,
-        drifts,
         selectedRoleKey: nextSelectedRole,
         routingTracksDraft: config?.routing?.tracks ? {
           deep: { ...config.routing.tracks.deep },
@@ -527,11 +485,8 @@
           setState({ theme: mode });
         }
       },
-      setView(view, filter) {
-        setState({
-          activeView: view,
-          ...filter ? { skillOptFilter: filter } : {}
-        });
+      setView(view) {
+        setState({ activeView: view });
       },
       dismissNotice() {
         setNotice(null);
@@ -557,8 +512,7 @@
             division: state.rosterDivisionFilter !== "all" ? state.rosterDivisionFilter : void 0,
             limit: 50,
             forceReload: Boolean(opts.forceReload),
-            forceProbe: Boolean(opts.forceProbe),
-            selectedProposalId: state.selectedProposalId || void 0
+            forceProbe: Boolean(opts.forceProbe)
           });
           if (res?.ok === false) {
             throw new Error(String(res.error || "router.bootstrap 返回失败"));
@@ -579,11 +533,7 @@
         const visible = opts.isVisible ? opts.isVisible() : isPanelVisibleForNavigation();
         if (!visible) return false;
         const nextView = normalizeTarView(intent.view);
-        const nextFilter = intent.filter ? normalizeSkillOptFilter(intent.filter) : void 0;
-        setState({
-          activeView: nextView,
-          ...nextView === "skillopt" && nextFilter ? { skillOptFilter: nextFilter } : {}
-        });
+        setState({ activeView: nextView });
         await rpc.call("router.intent.ack", { id: intent.id }).catch(() => {
         });
         return true;
@@ -1081,222 +1031,6 @@
           setNotice({ level: "error", text: `移除失败：${errorMessageOf(err)}` });
         }
       },
-      // ── SkillOpt ───────────────────────────────────────────────────────────
-      async runSkillOptHarvest() {
-        setState({ skillOptBusy: true });
-        try {
-          const report = await rpc.call("router.skilloptHarvest", {
-            windowDays: 7,
-            minTriggers: 3,
-            maxTargets: 3
-          });
-          setState({
-            skillOptBusy: false,
-            lastHarvestReport: report
-          });
-          const regCount = report?.diagnostics?.regressionAlerts?.length ?? 0;
-          const p2Count = report?.diagnostics?.modelMismatchSuggestions?.length ?? 0;
-          const p3Count = report?.diagnostics?.selectedTargets?.length ?? 0;
-          setNotice({
-            level: regCount > 0 ? "warning" : "success",
-            text: `$0 诊断完成：有效会话 ${report?.validSessions ?? 0}，P1 回归 ${regCount}，P2 升轨 ${p2Count}，P3 缺陷 ${p3Count}`
-          });
-          await controller.bootstrap();
-        } catch (err) {
-          setState({ skillOptBusy: false });
-          setNotice({ level: "error", text: `$0 诊断失败：${errorMessageOf(err)}` });
-        }
-      },
-      async selectProposal(proposalId, runId) {
-        setState({
-          selectedProposalId: proposalId,
-          proposalDetailLoading: true,
-          proposalDetailError: null,
-          unmanagedAdoptHintSkill: null
-        });
-        try {
-          const target = state.proposals.find((p) => p.proposalId === proposalId);
-          const res = await rpc.call("router.skillopt", {
-            action: "get_proposal",
-            proposalId,
-            runId: runId || target?.runId || ""
-          });
-          if (!res?.ok || !res.proposal) throw new Error(res?.error || `无法加载提案 ${proposalId}`);
-          setState({
-            proposalDetailLoading: false,
-            activeProposalDetail: res.proposal
-          });
-        } catch (err) {
-          setState({
-            proposalDetailLoading: false,
-            proposalDetailError: errorMessageOf(err)
-          });
-        }
-      },
-      async adoptProposal(proposalId, runId, scope) {
-        setState({ skillOptBusy: true, unmanagedAdoptHintSkill: null });
-        try {
-          const res = await rpc.call("router.skilloptApply", {
-            action: "adopt",
-            proposalId,
-            runId: runId || "",
-            ...scope ? { scope } : {}
-          });
-          setState({ skillOptBusy: false });
-          if (!res?.ok) {
-            if (res?.code === "UNMANAGED_SKILL_GLOBAL_FORBIDDEN") {
-              const targetName = state.activeProposalDetail?.targetName || "";
-              setState({ unmanagedAdoptHintSkill: targetName || null });
-            }
-            setNotice({
-              level: "error",
-              text: `采纳被护栏阻止（${res?.code || "ADOPT_FAILED"}）：${res?.error || "未知错误"}`
-            });
-            return;
-          }
-          setNotice({
-            level: "success",
-            text: `提案已采纳落盘（${res.mode || "overlay"}）`,
-            detail: res.targetPath || void 0
-          });
-          await controller.bootstrap();
-        } catch (err) {
-          setState({ skillOptBusy: false });
-          setNotice({ level: "error", text: `采纳请求异常：${errorMessageOf(err)}` });
-        }
-      },
-      async rejectProposal(proposalId, runId) {
-        setState({ skillOptBusy: true });
-        try {
-          const res = await rpc.call("router.skilloptApply", {
-            action: "reject",
-            proposalId,
-            runId: runId || ""
-          });
-          setState({ skillOptBusy: false });
-          if (!res?.ok) throw new Error(res?.error || "驳回提案失败");
-          setNotice({ level: "info", text: `已驳回提案 ${proposalId}` });
-          await controller.bootstrap();
-        } catch (err) {
-          setState({ skillOptBusy: false });
-          setNotice({ level: "error", text: `驳回失败：${errorMessageOf(err)}` });
-        }
-      },
-      async rollbackProposal(proposalId, runId, force = false) {
-        setState({ skillOptBusy: true });
-        try {
-          const res = await rpc.call("router.skilloptApply", {
-            action: "rollback",
-            proposalId,
-            runId: runId || "",
-            force
-          });
-          setState({ skillOptBusy: false });
-          if (!res?.ok) {
-            if (res?.code === "TARGET_MODIFIED_SINCE_ADOPT" && !force) {
-              setState({
-                forceRollback: {
-                  runId: res.runId || runId || "",
-                  proposalId: res.proposalId || proposalId,
-                  targetPath: res.targetPath || "",
-                  expectedSha256: res.expectedSha256,
-                  actualSha256: res.actualSha256,
-                  diff: res.diff || "",
-                  reason: res.error || "目标文件在采纳后被手工修改，需审阅 Diff 后二次确认强制回滚。"
-                }
-              });
-              setNotice({
-                level: "warning",
-                text: "检测到目标文件在采纳后存在手工修改（TARGET_MODIFIED_SINCE_ADOPT），已阻断自动覆盖；请审阅下方 Diff 后决定是否强制回滚。"
-              });
-              return;
-            }
-            setNotice({
-              level: "error",
-              text: `回滚失败（${res?.code || "ROLLBACK_FAILED"}）：${res?.error || "未知错误"}`
-            });
-            return;
-          }
-          setState({ forceRollback: null });
-          setNotice({
-            level: "success",
-            text: force ? `已强制回滚并恢复基线：${proposalId}` : `已无损回滚并恢复基线：${proposalId}`,
-            detail: res.targetPath || void 0
-          });
-          await controller.bootstrap();
-        } catch (err) {
-          setState({ skillOptBusy: false });
-          setNotice({ level: "error", text: `回滚请求异常：${errorMessageOf(err)}` });
-        }
-      },
-      cancelForceRollback() {
-        setState({ forceRollback: null });
-      },
-      async checkDrift() {
-        setState({ skillOptBusy: true });
-        try {
-          const res = await rpc.call("router.skilloptApply", { action: "check_drift" });
-          setState({
-            skillOptBusy: false,
-            drifts: Array.isArray(res.drifts) ? res.drifts : []
-          });
-          setNotice({
-            level: (res.driftCount ?? 0) > 0 ? "warning" : "success",
-            text: (res.driftCount ?? 0) > 0 ? `检测到 ${res.driftCount} 项上游或本地漂移` : "所有活跃 SkillOpt 覆盖均与基线一致，无漂移。"
-          });
-        } catch (err) {
-          setState({ skillOptBusy: false });
-          setNotice({ level: "error", text: `漂移检查失败：${errorMessageOf(err)}` });
-        }
-      },
-      async launchSkillOptReview(targetKey) {
-        const cmd = targetKey ? `/skillopt-review 请优先分析目标 ${targetKey} 的失败证据并生成 Gate 1-3 提案` : "/skillopt-review";
-        if (!isQuickDispatchAllowed(state.status)) {
-          await controller.copyText(cmd, "远端工作区不支持一键启动，已复制 /skillopt-review 命令，请在对话中粘贴执行。");
-          return;
-        }
-        setState({ skillOptBusy: true });
-        try {
-          const defaultTrack = state.config?.routing?.tracks?.deep || state.config?.routing?.tracks?.balanced;
-          const res = await rpc.call(
-            "router.quickDispatch",
-            {
-              roleKey: "builtin/reviewer",
-              agentKey: "builtin/reviewer",
-              taskTitle: "SkillOpt 进化审查",
-              taskDescription: cmd,
-              track: "deep",
-              agent: defaultTrack?.agent || "claude",
-              model: defaultTrack?.model || "auto",
-              effort: defaultTrack?.effort || "auto",
-              workspaceIsolation: "current"
-            }
-          );
-          setState({ skillOptBusy: false });
-          if (!res?.ok) {
-            setNotice({
-              level: "error",
-              text: `拉起 /skillopt-review 失败：${res?.error || res?.code || "未知错误"}`,
-              copyText: cmd,
-              copyLabel: "复制命令"
-            });
-            return;
-          }
-          setNotice({
-            level: "success",
-            text: "已在本机拉起 /skillopt-review 审查会话。",
-            detail: res.dispatch?.focusHint || void 0
-          });
-        } catch (err) {
-          setState({ skillOptBusy: false });
-          setNotice({
-            level: "error",
-            text: `拉起 /skillopt-review 异常：${errorMessageOf(err)}`,
-            copyText: cmd,
-            copyLabel: "复制命令"
-          });
-        }
-      },
       async dismissMigrationNotice() {
         try {
           const res = await rpc.call(
@@ -1308,7 +1042,7 @@
               status: {
                 ...state.status,
                 migrationState: res?.migrationState || {
-                  ...state.status.migrationState || { schemaVersion: 4 },
+                  ...state.status.migrationState || { schemaVersion: 5 },
                   showLegacyWeeklyAutomationNotice: false
                 }
               }
@@ -1349,7 +1083,7 @@
           });
           setNotice({
             level: "success",
-            text: overwriteConflicts ? "已完成冲突备份覆写并重新投影 3 个捆绑技能。" : "已完成技能同步检查与投影更新。"
+            text: overwriteConflicts ? "已完成冲突备份覆写并重新投影 2 个捆绑技能。" : "已完成技能同步检查与投影更新。"
           });
         } catch (err) {
           setState({ skillsBusy: false });
@@ -1378,7 +1112,6 @@
           }
           setState({
             adoptSkillInput: "",
-            unmanagedAdoptHintSkill: null,
             skillProjection: res.snapshot || state.skillProjection
           });
           setNotice({
@@ -1431,9 +1164,7 @@
           const snap = await rpc.call("router.statusRefresh", {});
           setState({
             statusBusy: false,
-            status: snap,
-            attentionSnapshot: snap.attentionSnapshot || state.attentionSnapshot,
-            drifts: Array.isArray(snap.skilloptSummary?.drifts) ? snap.skilloptSummary.drifts : state.drifts
+            status: snap
           });
         } catch (err) {
           setState({ statusBusy: false });
@@ -2052,350 +1783,6 @@
     )))) : null));
   }
 
-  // plugins/team-agent-router/src/panel-web/components/CoverageBanner.tsx
-  function levelBadgeClass(level) {
-    if (level === "full") return "tar-badge is-success";
-    if (level === "partial") return "tar-badge is-info";
-    if (level === "summary_only") return "tar-badge is-warning";
-    return "tar-badge is-danger";
-  }
-  function CoverageBanner({
-    coverageReport,
-    lastHarvestAt,
-    busy,
-    onRunHarvest,
-    onCheckDrift
-  }) {
-    const blindSpots = coverageReport?.explicitBlindSpots || [];
-    return /* @__PURE__ */ h("div", { className: "tar-card tar-card-compact", "data-testid": "coverage-banner" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "2px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "SkillLens $0 观测覆盖率与盲区"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "最近扫描：", lastHarvestAt ? lastHarvestAt.replace("T", " ").slice(0, 19) : "尚未执行")), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-outline",
-        "data-testid": "skillopt-check-drift-btn",
-        disabled: busy,
-        onClick: onCheckDrift
-      },
-      "漂移检测"
-    ), /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-primary",
-        "data-testid": "skillopt-harvest-btn",
-        disabled: busy,
-        onClick: onRunHarvest
-      },
-      busy ? "扫描中…" : "立即 $0 诊断"
-    ))), coverageReport ? /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "6px" } }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h("span", { className: levelBadgeClass(coverageReport.orchestrationWorkers?.level) }, "编排 Worker: ", coverageReport.orchestrationWorkers?.level || "unavailable", " (", coverageReport.orchestrationWorkers?.scannedDispatches ?? 0, ")"), /* @__PURE__ */ h("span", { className: levelBadgeClass(coverageReport.localHookedTools?.level) }, "本机 Hook: ", coverageReport.localHookedTools?.level || "partial", " (", coverageReport.localHookedTools?.observedEvents ?? 0, ")"), /* @__PURE__ */ h("span", { className: levelBadgeClass(coverageReport.sessionTokenMetadata?.level) }, "Token 元数据: ", coverageReport.sessionTokenMetadata?.level || "partial", " (", coverageReport.sessionTokenMetadata?.scannedSessions ?? 0, ")"), /* @__PURE__ */ h("span", { className: levelBadgeClass(coverageReport.freeSessionsSummary?.level) }, "自由会话: ", coverageReport.freeSessionsSummary?.level || "summary_only")), blindSpots.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-banner is-warning", "data-testid": "coverage-blindspots" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "显式观测盲区（", blindSpots.length, "）"), blindSpots.map((spot, idx) => /* @__PURE__ */ h("span", { key: idx, className: "tar-small" }, "• ", spot))) : null) : /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "点击「立即 $0 诊断」以零 LLM 成本扫描 L1 编排 Worker、L2 本机 Hook 与 L3 会话元数据。"));
-  }
-
-  // plugins/team-agent-router/src/panel-web/diff.ts
-  function parseUnifiedDiff(raw) {
-    const text = typeof raw === "string" ? raw.replace(/\r\n/g, "\n") : "";
-    if (!text.trim()) {
-      return { lines: [], additions: 0, deletions: 0, hunks: 0, empty: true };
-    }
-    const rawLines = text.split("\n");
-    const lines = [];
-    let additions = 0;
-    let deletions = 0;
-    let hunks = 0;
-    for (let i = 0; i < rawLines.length; i += 1) {
-      const line = rawLines[i];
-      if (i === rawLines.length - 1 && line === "") continue;
-      if (line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("diff --git ") || line.startsWith("index ")) {
-        lines.push({ kind: "meta", prefix: "", text: line, lineNumber: i + 1 });
-      } else if (line.startsWith("@@")) {
-        hunks += 1;
-        lines.push({ kind: "hunk", prefix: "@@", text: line, lineNumber: i + 1 });
-      } else if (line.startsWith("+")) {
-        additions += 1;
-        lines.push({ kind: "add", prefix: "+", text: line.slice(1), lineNumber: i + 1 });
-      } else if (line.startsWith("-")) {
-        deletions += 1;
-        lines.push({ kind: "del", prefix: "-", text: line.slice(1), lineNumber: i + 1 });
-      } else {
-        const hasLeadSpace = line.startsWith(" ");
-        lines.push({
-          kind: "context",
-          prefix: hasLeadSpace ? " " : "",
-          text: hasLeadSpace ? line.slice(1) : line,
-          lineNumber: i + 1
-        });
-      }
-    }
-    return {
-      lines,
-      additions,
-      deletions,
-      hunks,
-      empty: lines.length === 0
-    };
-  }
-
-  // plugins/team-agent-router/src/panel-web/components/DiffViewer.tsx
-  function DiffViewer({ diff, title = "Unified Diff", testId = "tar-diff-viewer" }) {
-    const parsed = parseUnifiedDiff(diff);
-    if (parsed.empty) {
-      return /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": testId }, /* @__PURE__ */ h("span", null, "暂无可展示的 Diff 内容。"));
-    }
-    return /* @__PURE__ */ h("div", { className: "tar-diff", "data-testid": testId }, /* @__PURE__ */ h("div", { className: "tar-diff-header" }, /* @__PURE__ */ h("span", null, title), /* @__PURE__ */ h("span", { className: "tar-mono" }, "+", parsed.additions, " / -", parsed.deletions, "（", parsed.hunks, " 块）")), /* @__PURE__ */ h("div", { className: "tar-diff-body", role: "region", "aria-label": title }, parsed.lines.map((line, idx) => /* @__PURE__ */ h(
-      "div",
-      {
-        key: idx,
-        className: `tar-diff-line is-${line.kind}`,
-        "data-diff-kind": line.kind
-      },
-      /* @__PURE__ */ h("span", { className: "tar-diff-gutter" }, line.prefix),
-      /* @__PURE__ */ h("span", null, line.text)
-    ))));
-  }
-
-  // plugins/team-agent-router/src/panel-web/views/SkillOptView.tsx
-  function fmtPct(v) {
-    if (typeof v !== "number" || !Number.isFinite(v)) return "—";
-    return `${Math.round(v * 100)}%`;
-  }
-  function fmtNum(v, digits = 2) {
-    if (typeof v !== "number" || !Number.isFinite(v)) return "—";
-    return v.toFixed(digits);
-  }
-  function ownershipLabel(proposal) {
-    if (proposal.targetType === "prompt") {
-      if (proposal.scope === "workspace" || proposal.mode === "l3-override") {
-        return { label: "L3 工作区提示词覆写 (.tar/prompts/)", tone: "is-info" };
-      }
-      return { label: "L2 全局提示词覆写 (dataDir/prompts/overrides/)", tone: "is-info" };
-    }
-    const cat = proposal.ownershipCategory || "";
-    if (cat === "deck-managed" || proposal.mode === "patch") {
-      return { label: "只读 Patch 导出（保护非 TAR 技能）", tone: "is-warning" };
-    }
-    if (cat === "tar-managed" || cat === "tar-incubated") {
-      return { label: "TAR 托管全局技能 (~/.agents/skills/ · 自动投影)", tone: "is-success" };
-    }
-    if (proposal.scope === "workspace") {
-      return { label: "本机工作区技能覆写 (<ws>/.agents/skills/)", tone: "is-info" };
-    }
-    return { label: `技能提案（按 Q1=B 所有权护栏裁决 · ${proposal.assetClass || "auto"}）`, tone: "" };
-  }
-  function SkillOptView({ state, controller }) {
-    const summary = state.status?.skilloptSummary;
-    const regressions = state.lastHarvestReport?.diagnostics?.regressionAlerts || summary?.regressionAlerts || [];
-    const mismatches = state.lastHarvestReport?.diagnostics?.modelMismatchSuggestions || summary?.modelMismatchSuggestions || [];
-    const defects = state.lastHarvestReport?.diagnostics?.selectedTargets || summary?.selectedTargets || [];
-    const coverageReport = state.lastHarvestReport?.coverageReport || summary?.coverageReport || state.attentionSnapshot?.coverageReport || null;
-    const drifts = state.drifts.length > 0 ? state.drifts : summary?.drifts || [];
-    const showLegacyNotice = Boolean(state.status?.migrationState?.showLegacyWeeklyAutomationNotice);
-    const quickAllowed = isQuickDispatchAllowed(state.status);
-    const filter = state.skillOptFilter;
-    const filteredProposals = filter === "staged" ? state.proposals.filter((p) => p.status === "staged") : state.proposals;
-    const activeProposal = state.activeProposalDetail;
-    const evalJudge = activeProposal?.evalJudge;
-    const filters = [
-      { id: "all", label: "全部" },
-      { id: "regressions", label: `P1 回归 (${regressions.length})` },
-      { id: "staged", label: `待审 (${state.proposals.filter((p) => p.status === "staged").length})` },
-      { id: "drift", label: `漂移 (${drifts.length})` }
-    ];
-    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-skillopt" }, showLegacyNotice ? /* @__PURE__ */ h("div", { className: "tar-banner is-warning", "data-testid": "legacy-weekly-automation-banner" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "v0.4.0 升级提醒：清理旧版每周定时任务"), /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-ghost",
-        "data-testid": "dismiss-legacy-automation-btn",
-        onClick: () => void controller.dismissMigrationNotice()
-      },
-      "不再提示"
-    )), /* @__PURE__ */ h("span", { className: "tar-small" }, "v0.4.0 已切换为 Worker 后台节流 $0 增量采集并裁撤 Automation 权限；如您在 v0.3.0 创建过", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "team-agent-router:skillopt-weekly:*"), " 定时任务，请前往 Orca Settings → Automations 手动停用或删除。")) : null, /* @__PURE__ */ h(
-      CoverageBanner,
-      {
-        coverageReport,
-        lastHarvestAt: state.lastHarvestReport?.watermark?.lastRunAt || summary?.lastHarvestAt,
-        busy: state.skillOptBusy,
-        onRunHarvest: () => void controller.runSkillOptHarvest(),
-        onCheckDrift: () => void controller.checkDrift()
-      }
-    ), /* @__PURE__ */ h("div", { className: "tar-pills", role: "group", "aria-label": "SkillOpt 筛选" }, filters.map((f) => /* @__PURE__ */ h(
-      "button",
-      {
-        key: f.id,
-        type: "button",
-        className: `tar-pill${filter === f.id ? " is-active" : ""}`,
-        "data-testid": `skillopt-filter-${f.id}`,
-        onClick: () => controller.setState({ skillOptFilter: f.id })
-      },
-      f.label
-    ))), (filter === "all" || filter === "regressions") && regressions.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-col", "data-testid": "p1-regression-section" }, regressions.map((alert, idx) => /* @__PURE__ */ h(
-      "div",
-      {
-        key: `${alert.proposalId || alert.targetKey}-${idx}`,
-        className: "tar-card is-danger",
-        "data-testid": `p1-regression-card-${alert.proposalId || idx}`
-      },
-      /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h("span", { className: "tar-badge is-danger" }, "P1 采纳后回归"), /* @__PURE__ */ h("strong", { className: "tar-mono" }, alert.targetKey)), alert.model ? /* @__PURE__ */ h("span", { className: "tar-badge" }, alert.model) : null),
-      /* @__PURE__ */ h("table", { className: "tar-table" }, /* @__PURE__ */ h("thead", null, /* @__PURE__ */ h("tr", null, /* @__PURE__ */ h("th", null, "指标"), /* @__PURE__ */ h("th", null, "采纳前 (pre)"), /* @__PURE__ */ h("th", null, "采纳后 (post)"))), /* @__PURE__ */ h("tbody", null, /* @__PURE__ */ h("tr", null, /* @__PURE__ */ h("td", null, "观测分 S_obs"), /* @__PURE__ */ h("td", null, fmtNum(alert.preSObs ?? alert.baselineHealth)), /* @__PURE__ */ h("td", null, fmtNum(alert.postSObs ?? alert.currentHealth))), /* @__PURE__ */ h("tr", null, /* @__PURE__ */ h("td", null, "失败率"), /* @__PURE__ */ h("td", null, fmtPct(alert.preFailureRate)), /* @__PURE__ */ h("td", null, fmtPct(alert.postFailureRate ?? alert.failureRate))), /* @__PURE__ */ h("tr", null, /* @__PURE__ */ h("td", null, "边际 Token"), /* @__PURE__ */ h("td", null, alert.preAvgMarginalTokens != null ? Math.round(alert.preAvgMarginalTokens) : "—"), /* @__PURE__ */ h("td", null, alert.postAvgMarginalTokens != null ? Math.round(alert.postAvgMarginalTokens) : "—", typeof alert.tokenGrowthRatio === "number" ? ` (${alert.tokenGrowthRatio.toFixed(2)}x)` : "")), /* @__PURE__ */ h("tr", null, /* @__PURE__ */ h("td", null, "有效样本"), /* @__PURE__ */ h("td", null, alert.preValidSessions ?? "—"), /* @__PURE__ */ h("td", null, alert.postValidSessions ?? alert.triggers ?? "—")))),
-      /* @__PURE__ */ h("span", { className: "tar-small" }, alert.recommendation),
-      alert.proposalId ? /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
-        "button",
-        {
-          type: "button",
-          className: "tar-btn is-danger",
-          "data-testid": `p1-rollback-btn-${alert.proposalId}`,
-          disabled: state.skillOptBusy,
-          onClick: () => void controller.rollbackProposal(alert.proposalId, alert.runId || "", false)
-        },
-        "一键无损回滚"
-      )) : null
-    ))) : null, state.forceRollback ? /* @__PURE__ */ h("div", { className: "tar-card is-warning", role: "alertdialog", "data-testid": "force-rollback-confirm-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "目标文件已被手工修改（TARGET_MODIFIED_SINCE_ADOPT）"), /* @__PURE__ */ h("span", { className: "tar-small" }, state.forceRollback.reason), state.forceRollback.targetPath ? /* @__PURE__ */ h("span", { className: "tar-mono tar-small" }, "目标：", state.forceRollback.targetPath) : null, /* @__PURE__ */ h(
-      DiffViewer,
-      {
-        diff: state.forceRollback.diff,
-        title: "采纳版本 vs 当前手工修改 Diff",
-        testId: "force-rollback-diff"
-      }
-    ), /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-danger",
-        "data-testid": "force-rollback-confirm-btn",
-        disabled: state.skillOptBusy,
-        onClick: () => void controller.rollbackProposal(
-          state.forceRollback.proposalId,
-          state.forceRollback.runId,
-          true
-        )
-      },
-      "强制回滚（覆盖手工修改）"
-    ), /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-outline",
-        "data-testid": "force-rollback-cancel-btn",
-        onClick: () => controller.cancelForceRollback()
-      },
-      "取消保留手工修改"
-    ))) : null, filter === "drift" || filter === "all" && drifts.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "skillopt-drift-section" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "已采纳资产漂移检测（", drifts.length, "）"), drifts.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "当前未检测到上游源码或本地手改漂移。") : /* @__PURE__ */ h("div", { className: "tar-list" }, drifts.map((d, idx) => /* @__PURE__ */ h("div", { key: `${d.proposalId || d.targetKey}-${idx}`, className: "tar-card tar-card-compact" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-mono" }, d.targetKey || d.targetName), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, d.upstreamDrifted ? /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, "上游漂移") : null, d.targetModifiedSinceAdopt ? /* @__PURE__ */ h("span", { className: "tar-badge is-danger" }, "本地已手改") : null)), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, d.reason || d.targetPath), d.proposalId ? /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-outline",
-        disabled: state.skillOptBusy,
-        onClick: () => void controller.rollbackProposal(d.proposalId, d.runId || "", false)
-      },
-      "检查并回滚"
-    )) : null)))) : null, filter === "all" || filter === "staged" ? /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "skillopt-proposals-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "SkillOpt 提案审阅（", filteredProposals.length, "）"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "仅面板人工可采纳/回滚")), filteredProposals.length === 0 ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "proposals-empty-state" }, /* @__PURE__ */ h("span", null, "当前暂无待审 SkillOpt 提案。")) : /* @__PURE__ */ h("div", { className: "tar-list" }, filteredProposals.map((p) => {
-      const isSel = p.proposalId === state.selectedProposalId;
-      const statusTone = p.status === "staged" ? "is-warning" : p.status === "adopted" ? "is-success" : p.status === "rejected" ? "is-danger" : "";
-      return /* @__PURE__ */ h(
-        "div",
-        {
-          key: p.proposalId,
-          className: `tar-list-item${isSel ? " is-selected" : ""}`,
-          "data-testid": `proposal-item-${p.proposalId}`,
-          onClick: () => void controller.selectProposal(p.proposalId, p.runId)
-        },
-        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-mono" }, p.memberKey || p.targetName || p.proposalId), /* @__PURE__ */ h("span", { className: `tar-badge ${statusTone}` }, p.status)),
-        /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h("span", { className: "tar-badge" }, p.targetType || "asset"), p.proposalKind ? /* @__PURE__ */ h("span", { className: "tar-badge" }, p.proposalKind) : null, p.evalJudge?.rubricVersion ? /* @__PURE__ */ h("span", { className: "tar-badge is-info" }, p.evalJudge.rubricVersion) : null)
-      );
-    })), state.proposalDetailLoading ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "proposal-detail-loading" }, /* @__PURE__ */ h("span", null, "正在加载提案 Diff 与 Gate 评审详情…")) : state.proposalDetailError ? /* @__PURE__ */ h("div", { className: "tar-state-box is-error", "data-testid": "proposal-detail-error" }, /* @__PURE__ */ h("strong", null, "加载提案详情失败"), /* @__PURE__ */ h("span", null, state.proposalDetailError)) : activeProposal ? /* @__PURE__ */ h("div", { className: "tar-col", "data-testid": "proposal-detail-panel" }, (() => {
-      const own = ownershipLabel(activeProposal);
-      return /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h("span", { className: `tar-badge ${own.tone}`, "data-testid": "proposal-ownership-badge" }, own.label), /* @__PURE__ */ h("span", { className: "tar-badge" }, "ID: ", activeProposal.proposalId));
-    })(), evalJudge || activeProposal.gate ? /* @__PURE__ */ h("div", { className: "tar-card tar-card-compact", "data-testid": "proposal-gate-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-small" }, "Gate 1–3 与 AB/BA 双盲评审", evalJudge?.rubricVersion ? ` (${evalJudge.rubricVersion})` : ""), activeProposal.gate ? /* @__PURE__ */ h("span", { className: `tar-badge ${activeProposal.gate.passed ? "is-success" : "is-danger"}` }, activeProposal.gate.passed ? "Gate 通过" : "Gate 未通过") : null), evalJudge?.baselineScores && evalJudge?.candidateScores ? /* @__PURE__ */ h("table", { className: "tar-table" }, /* @__PURE__ */ h("thead", null, /* @__PURE__ */ h("tr", null, /* @__PURE__ */ h("th", null, "评审维度"), /* @__PURE__ */ h("th", null, "基线"), /* @__PURE__ */ h("th", null, "候选"))), /* @__PURE__ */ h("tbody", null, Object.keys(evalJudge.candidateScores).map((dim) => /* @__PURE__ */ h("tr", { key: dim }, /* @__PURE__ */ h("td", { className: "tar-mono" }, dim), /* @__PURE__ */ h("td", null, evalJudge.baselineScores?.[dim] ?? "—"), /* @__PURE__ */ h("td", null, /* @__PURE__ */ h("strong", null, evalJudge.candidateScores?.[dim] ?? "—")))))) : null, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, evalJudge?.abOrderWinner ? /* @__PURE__ */ h("span", { className: "tar-badge is-info" }, "AB 顺序胜者: ", evalJudge.abOrderWinner) : null, evalJudge?.baOrderWinner ? /* @__PURE__ */ h("span", { className: "tar-badge is-info" }, "BA 顺序胜者: ", evalJudge.baOrderWinner) : null), evalJudge?.summary ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, evalJudge.summary) : null) : null, /* @__PURE__ */ h(
-      DiffViewer,
-      {
-        diff: activeProposal.diff,
-        title: `${activeProposal.memberKey || activeProposal.targetName || activeProposal.proposalId} Diff`,
-        testId: "proposal-diff-viewer"
-      }
-    ), state.unmanagedAdoptHintSkill ? /* @__PURE__ */ h("div", { className: "tar-banner is-warning", "data-testid": "unmanaged-adopt-hint" }, /* @__PURE__ */ h("span", null, "技能 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, state.unmanagedAdoptHintSkill), " 尚未纳入 TAR 托管（Q1=B）。您可先显式纳入托管，或仅导出只读 Patch："), /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-primary",
-        onClick: () => void controller.adoptSkillOwnership(state.unmanagedAdoptHintSkill)
-      },
-      "纳入 TAR 技能托管"
-    ), /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-outline",
-        onClick: () => void controller.adoptProposal(activeProposal.proposalId, activeProposal.runId, "patch")
-      },
-      "改为导出只读 Patch"
-    ))) : null, /* @__PURE__ */ h("div", { className: "tar-row" }, activeProposal.status === "staged" ? /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-primary",
-        "data-testid": "proposal-adopt-btn",
-        disabled: state.skillOptBusy,
-        onClick: () => void controller.adoptProposal(activeProposal.proposalId, activeProposal.runId)
-      },
-      "一键采纳 (Adopt)"
-    ) : null, activeProposal.status === "staged" ? /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-outline",
-        "data-testid": "proposal-reject-btn",
-        disabled: state.skillOptBusy,
-        onClick: () => void controller.rejectProposal(activeProposal.proposalId, activeProposal.runId)
-      },
-      "驳回 (Reject)"
-    ) : null, activeProposal.status === "adopted" ? /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-danger",
-        "data-testid": "proposal-rollback-btn",
-        disabled: state.skillOptBusy,
-        onClick: () => void controller.rollbackProposal(activeProposal.proposalId, activeProposal.runId, false)
-      },
-      "一键无损回滚"
-    ) : null)) : null) : null, filter === "all" && mismatches.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "p2-mismatch-section" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "P2 模型升轨建议（", mismatches.length, "）"), /* @__PURE__ */ h("div", { className: "tar-list" }, mismatches.map((item, idx) => /* @__PURE__ */ h("div", { key: `${item.targetKey}-${idx}`, className: "tar-card tar-card-compact", "data-testid": `p2-card-${idx}` }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-mono" }, item.targetKey), /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, "健康分 ", fmtNum(item.healthScore), " · 触发 ", item.triggers)), /* @__PURE__ */ h("span", { className: "tar-small" }, item.recommendation), /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-outline",
-        "data-testid": `p2-prefill-btn-${idx}`,
-        onClick: () => controller.prefillRoleOverride(item.targetKey, {
-          track: item.recommendedTrack,
-          agent: item.recommendedAgent,
-          model: item.recommendedModel
-        })
-      },
-      "去路由页预填升轨 (",
-      item.recommendedTrack,
-      ")"
-    )))))) : null, filter === "all" && defects.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "p3-defects-section" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "P3 缺陷候选与按需进化（", defects.length, "）"), /* @__PURE__ */ h("div", { className: "tar-list" }, defects.map((target, idx) => {
-      const reviewCmd = `/skillopt-review 请优先分析目标 ${target.targetKey} 的失败证据并生成 Gate 1-3 提案`;
-      return /* @__PURE__ */ h("div", { key: `${target.targetKey}-${idx}`, className: "tar-card tar-card-compact", "data-testid": `p3-card-${idx}` }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-mono" }, target.targetKey), /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, "成功 ", target.successCount, " / 失败 ", target.failureCount, " · 健康 ", fmtNum(target.sObs ?? target.healthScore))), target.failureExcerpts && target.failureExcerpts.length > 0 ? /* @__PURE__ */ h("pre", { className: "tar-code-block" }, target.failureExcerpts.slice(0, 3).join("\n")) : null, quickAllowed ? /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
-        "button",
-        {
-          type: "button",
-          className: "tar-btn is-sm is-primary",
-          "data-testid": `p3-review-btn-${idx}`,
-          disabled: state.skillOptBusy,
-          onClick: () => void controller.launchSkillOptReview(target.targetKey)
-        },
-        "运行 /skillopt-review 生成提案"
-      )) : /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "6px" }, "data-testid": `p3-remote-cmd-${idx}` }, /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "远端工作区不支持一键拉起，请复制命令到对话中执行："), /* @__PURE__ */ h("pre", { className: "tar-code-block" }, reviewCmd), /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
-        "button",
-        {
-          type: "button",
-          className: "tar-btn is-sm is-outline",
-          onClick: () => void controller.copyText(reviewCmd, "已复制 /skillopt-review 命令")
-        },
-        "复制 /skillopt-review 命令"
-      ))));
-    }))) : null);
-  }
-
   // plugins/team-agent-router/src/panel-web/views/SkillsView.tsx
   function statusBadgeTone(status) {
     if (status === "synced" || status === "evolved" || status === "reads-canonical") return "is-success";
@@ -2428,7 +1815,7 @@
     const isRemoteRules = Boolean(rules?.remoteReadOnly || rules?.state === "remote-readonly");
     const rulesInstalled = rules?.state === "installed" || rules?.state === "outdated";
     const rulesBlocked = rules?.state === "symlink-blocked" || rules?.state === "malformed" || rules?.state === "no-workspace";
-    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-skills" }, /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "skills-projection-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "2px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "共享技能投影（4 类 Agent 矩阵）"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "就绪 ", proj?.readyCount ?? 0, "/", proj?.totalBundledCount ?? 3, " · 待处理 ", proj?.issueCount ?? 0, proj?.canonicalRoot ? ` · ${proj.canonicalRoot}` : "")), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h(
+    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-skills" }, /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "skills-projection-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "2px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "共享技能投影（4 类 Agent 矩阵）"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "就绪 ", proj?.readyCount ?? 0, "/", proj?.totalBundledCount ?? 2, " · 待处理 ", proj?.issueCount ?? 0, proj?.canonicalRoot ? ` · ${proj.canonicalRoot}` : "")), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h(
       "button",
       {
         type: "button",
@@ -2476,7 +1863,7 @@
         onClick: () => controller.setState({ confirmOverwriteConflicts: true })
       },
       "冲突备份并覆写同步…"
-    )) : null, bundled.length === 0 && managed.length === 0 ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "skills-empty-state" }, /* @__PURE__ */ h("span", null, "尚未获取到技能投影快照，请点击「刷新检测」。")) : /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "8px" } }, bundled.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-list" }, /* @__PURE__ */ h("span", { className: "tar-label" }, "捆绑技能（/team-router · /team-role · /skillopt-review）"), bundled.map(renderSkillRow)) : null, managed.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-list" }, /* @__PURE__ */ h("span", { className: "tar-label" }, "已纳管 / 孵化技能（", managed.length, "）"), managed.map(renderSkillRow)) : null), dshShadows.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-banner is-warning", "data-testid": "dsh-shadow-warning" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "DSH 技能遮蔽提示（只读检测）"), /* @__PURE__ */ h("span", { className: "tar-small" }, "检测到 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "$DSH_HOME/skills"), " 中存在同名技能遮蔽：", dshShadows.join(", "), "。TAR 不会自动删除您的 DSH 本地文件，请按需清理。")) : null, hermesConfig?.configSnippet ? /* @__PURE__ */ h("div", { className: "tar-banner is-info", "data-testid": "hermes-config-card" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "Hermes 手动配置片段（manual-config）"), /* @__PURE__ */ h(
+    )) : null, bundled.length === 0 && managed.length === 0 ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "skills-empty-state" }, /* @__PURE__ */ h("span", null, "尚未获取到技能投影快照，请点击「刷新检测」。")) : /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "8px" } }, bundled.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-list" }, /* @__PURE__ */ h("span", { className: "tar-label" }, "捆绑技能（/team-router · /team-role）"), bundled.map(renderSkillRow)) : null, managed.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-list" }, /* @__PURE__ */ h("span", { className: "tar-label" }, "已纳管 / 孵化技能（", managed.length, "）"), managed.map(renderSkillRow)) : null), dshShadows.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-banner is-warning", "data-testid": "dsh-shadow-warning" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "DSH 技能遮蔽提示（只读检测）"), /* @__PURE__ */ h("span", { className: "tar-small" }, "检测到 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "$DSH_HOME/skills"), " 中存在同名技能遮蔽：", dshShadows.join(", "), "。TAR 不会自动删除您的 DSH 本地文件，请按需清理。")) : null, hermesConfig?.configSnippet ? /* @__PURE__ */ h("div", { className: "tar-banner is-info", "data-testid": "hermes-config-card" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "Hermes 手动配置片段（manual-config）"), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
@@ -2484,7 +1871,7 @@
         onClick: () => void controller.copyText(hermesConfig.configSnippet, "已复制 Hermes 配置片段")
       },
       "复制片段"
-    )), /* @__PURE__ */ h("pre", { className: "tar-code-block" }, hermesConfig.configSnippet)) : null), retired.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-card is-warning", "data-testid": "retired-skills-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "退场旧技能提示（/team-on · /team-off）"), /* @__PURE__ */ h("span", { className: "tar-small" }, "v0.4.0 已退役旧版开关技能 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "/team-on"), " 与", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "/team-off"), "，改用显式 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "/team-router"), " 与", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "/team-role"), "。"), /* @__PURE__ */ h("div", { className: "tar-list" }, retired.map((r, idx) => /* @__PURE__ */ h("div", { key: `${r.name}-${idx}`, className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono tar-small" }, "/", r.name), /* @__PURE__ */ h("span", { className: `tar-badge ${statusBadgeTone(r.status)}` }, r.status))))) : null, /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "adopt-skill-ownership-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "显式纳入 TAR 技能托管（Q1=B）"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "仅 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, ".tar-skills.json"), " 声明归属的实目录技能允许 SkillOpt 全局演进；系统将自动硬拒 11 个 Orca 保留技能、", /* @__PURE__ */ h("code", { className: "tar-mono" }, "mattpocock-deck"), " 托管技能与符号链接。"), /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
+    )), /* @__PURE__ */ h("pre", { className: "tar-code-block" }, hermesConfig.configSnippet)) : null), retired.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-card is-warning", "data-testid": "retired-skills-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "退场旧技能提示"), /* @__PURE__ */ h("span", { className: "tar-small" }, "已退役旧版技能，保留用户手工改动副本；当前捆绑技能为", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "/team-router"), " 与", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "/team-role"), "。"), /* @__PURE__ */ h("div", { className: "tar-list" }, retired.map((r, idx) => /* @__PURE__ */ h("div", { key: `${r.name}-${idx}`, className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono tar-small" }, "/", r.name), /* @__PURE__ */ h("span", { className: `tar-badge ${statusBadgeTone(r.status)}` }, r.status))))) : null, /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "adopt-skill-ownership-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "显式纳入 TAR 技能托管（Q1=B）"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "将 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "~/.agents/skills/"), " 下的实目录技能纳入", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, ".tar-skills.json"), " 托管并同步跨 Agent 投影；系统将自动硬拒 11 个 Orca 保留技能、", /* @__PURE__ */ h("code", { className: "tar-mono" }, "mattpocock-deck"), " 托管技能与符号链接。"), /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
       "input",
       {
         type: "text",
@@ -2613,7 +2000,7 @@
         /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", null, ag.task?.title || ag.title || ag.agent || "Agent 会话"), /* @__PURE__ */ h("span", { className: `tar-badge ${agentStateTone(ag.state)}` }, ag.state)),
         /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono tar-muted" }, ag.agent || "unknown", " · ", isTerminal ? `term:${ag.terminalId}` : "纯 Chat 会话", ag.stateStartedAt ? ` · ${formatAge(ag.stateStartedAt)}` : ""), /* @__PURE__ */ h("span", { className: "tar-badge" }, isTerminal ? "terminal.focus" : "workspace.open"))
       );
-    }))), /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "status-diagnostics-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "插件健康诊断、dataDir 与迁移状态"), /* @__PURE__ */ h("div", { className: "tar-metrics-grid" }, /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "插件版本"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.pluginVersion || "0.4.0")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "运行环境"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, envCap?.hostKind || focusedWs?.hostId || "local")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "默认隔离策略"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.defaultWorkspaceIsolation || "current")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "MCP IPC 端口"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.ipcPort ? `127.0.0.1:${snap.ipcPort}` : "未启用/隔离")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "角色名录 / 清单缓存"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-num" }, snap?.catalogSummary?.totalMembers ?? 0, " 角色 · ", snap?.manifestCacheSize ?? 0, " 缓存")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "数据迁移状态"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, "v", migration?.schemaVersion ?? 4, " · ", migration?.status || "ok"))), /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "4px" } }, /* @__PURE__ */ h("span", { className: "tar-label" }, "dataDir（唯一真源根目录）"), /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("code", { className: "tar-mono tar-small" }, snap?.dataDir || "—"), snap?.dataDir ? /* @__PURE__ */ h(
+    }))), /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "status-diagnostics-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "插件健康诊断、dataDir 与迁移状态"), /* @__PURE__ */ h("div", { className: "tar-metrics-grid" }, /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "插件版本"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.pluginVersion || "0.5.0")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "运行环境"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, envCap?.hostKind || focusedWs?.hostId || "local")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "默认隔离策略"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.defaultWorkspaceIsolation || "current")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "MCP IPC 端口"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.ipcPort ? `127.0.0.1:${snap.ipcPort}` : "未启用/隔离")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "角色名录 / 清单缓存"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-num" }, snap?.catalogSummary?.totalMembers ?? 0, " 角色 · ", snap?.manifestCacheSize ?? 0, " 缓存")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "数据迁移状态"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, "v", migration?.schemaVersion ?? 5, " · ", migration?.status || "ok"))), /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "4px" } }, /* @__PURE__ */ h("span", { className: "tar-label" }, "dataDir（唯一真源根目录）"), /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("code", { className: "tar-mono tar-small" }, snap?.dataDir || "—"), snap?.dataDir ? /* @__PURE__ */ h(
       "button",
       {
         type: "button",
@@ -2629,8 +2016,6 @@
     const status = state.status;
     const focusedWs = status?.focusedWorkspace;
     const isLocal = isLocalWorkspace(status);
-    const regressions = status?.skilloptSummary?.regressionAlerts?.length ?? state.attentionSnapshot?.regressionCount ?? 0;
-    const staged = status?.skilloptSummary?.stagedCount ?? state.attentionSnapshot?.stagedProposalCount ?? 0;
     const skillIssues = Number(state.skillProjection?.issueCount ?? status?.skillProjection?.issueCount ?? 0);
     const activeWorkers = (status?.liveAgents || []).filter(
       (a) => a.state === "working" || a.state === "blocked"
@@ -2638,11 +2023,6 @@
     const tabs = [
       { id: "roster", label: "角色" },
       { id: "routing", label: "路由" },
-      {
-        id: "skillopt",
-        label: "进化",
-        ...regressions > 0 ? { badge: regressions, badgeTone: "is-danger" } : staged > 0 ? { badge: staged, badgeTone: "is-warning" } : {}
-      },
       {
         id: "skills",
         label: "技能",
@@ -2713,7 +2093,7 @@
         onClick: () => void controller.bootstrap()
       },
       "重试加载"
-    ))) : state.activeView === "roster" ? /* @__PURE__ */ h(RosterView, { state, controller }) : state.activeView === "routing" ? /* @__PURE__ */ h(RoutingView, { state, controller }) : state.activeView === "skillopt" ? /* @__PURE__ */ h(SkillOptView, { state, controller }) : state.activeView === "skills" ? /* @__PURE__ */ h(SkillsView, { state, controller }) : /* @__PURE__ */ h(StatusView, { state, controller })));
+    ))) : state.activeView === "roster" ? /* @__PURE__ */ h(RosterView, { state, controller }) : state.activeView === "routing" ? /* @__PURE__ */ h(RoutingView, { state, controller }) : state.activeView === "skills" ? /* @__PURE__ */ h(SkillsView, { state, controller }) : /* @__PURE__ */ h(StatusView, { state, controller })));
   }
 
   // plugins/team-agent-router/src/panel-web/index.tsx

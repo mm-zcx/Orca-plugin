@@ -9,6 +9,22 @@ export const MAX_LOG_BYTES = 2 * 1024 * 1024;
 export const MAX_ARCHIVES = 3;
 export const TAIL_CHUNK_BYTES = 16 * 1024;
 
+/**
+ * Slimmed v0.5 audit event allowlist (8 low-volume troubleshooting & failover event classes;
+ * noisy `tool_after`, `agent_status`, `resolve_member`, and `tar/*` events are excluded).
+ */
+export const TAR_AUDIT_EVENT_TYPES = Object.freeze(new Set([
+  'plan_created',
+  'quick_dispatch',
+  'quick_dispatch_failed',
+  'failover_switched',
+  'cooldown_set',
+  'cooldown_cleared',
+  'cooldown_auto_healed',
+  'config_update',
+  'config_auto_recommend',
+]));
+
 const ARCHIVE_NAME_RE = /^tar\.archive\.(\d+)(?:-(\d+))?\.ndjson$/;
 const TRANSIENT_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const ensuredDirs = new Set();
@@ -27,6 +43,10 @@ async function ensureDataDir(dataDir, force = false) {
 
 export function getTarLogPath(dataDir) {
   return path.join(dataDir, 'tar.ndjson');
+}
+
+export function isAllowedTarAuditEvent(eventType) {
+  return typeof eventType === 'string' && TAR_AUDIT_EVENT_TYPES.has(eventType);
 }
 
 function parseArchiveName(name) {
@@ -115,13 +135,18 @@ export async function appendTarEvent(
     rotate = true,
   } = {},
 ) {
-  if (!dataDir || !event || typeof event !== 'object') return;
+  if (!dataDir || !event || typeof event !== 'object') return false;
+  const eventType = typeof event.event === 'string' ? event.event.trim() : '';
+  if (!isAllowedTarAuditEvent(eventType)) {
+    return false;
+  }
 
   // Read `t` off the event: a caller that spreads an object holding `t: undefined` must not blank the stamp
   const { t, ...fields } = event;
   const record = {
     t: typeof t === 'string' && t ? t : new Date().toISOString(),
     ...fields,
+    event: eventType,
   };
   const line = JSON.stringify(record) + '\n';
   const lineBytes = Buffer.byteLength(line, 'utf8');
@@ -145,6 +170,8 @@ export async function appendTarEvent(
 
     await appendLineSafe(dataDir, logPath, line);
   });
+
+  return true;
 }
 
 function tryParseJsonLine(lineBuf) {
@@ -271,58 +298,48 @@ export async function readTarEvents(dataDir, { limit = 50 } = {}) {
 
 export function summarizeTarStats(events = []) {
   const list = Array.isArray(events) ? events : [];
-  let memberResolvedCount = 0;
   let planCreatedCount = 0;
-  let complexityMissingCount = 0;
-  let dispatchCount = 0;
   let quickDispatchCount = 0;
-  let toolAfterCount = 0;
-  let skillLoadCount = 0;
+  let quickDispatchFailedCount = 0;
+  let failoverSwitchedCount = 0;
+  let cooldownSetCount = 0;
+  let cooldownClearedCount = 0;
+  let cooldownAutoHealedCount = 0;
+  let configUpdateCount = 0;
 
   for (const ev of list) {
     if (!ev || typeof ev !== 'object') continue;
     const type = typeof ev.event === 'string' && ev.event ? ev.event : ev.ev;
-
-    // Ignore obsolete v0.3 Antigravity-only event types gracefully
-    if (type === 'tar/subagent-observed' || type === 'tar/swarm-observed') {
-      continue;
-    }
+    if (!isAllowedTarAuditEvent(type)) continue;
 
     if (type === 'plan_created') {
       planCreatedCount += 1;
-    } else if (type === 'resolve_member' || type === 'tar/member-resolved') {
-      memberResolvedCount += 1;
-    } else if (type === 'tar/complexity-missing') {
-      complexityMissingCount += 1;
     } else if (type === 'quick_dispatch') {
-      dispatchCount += 1;
       quickDispatchCount += 1;
-    } else if (type === 'dispatch') {
-      dispatchCount += 1;
-    } else if (type === 'tool_after') {
-      toolAfterCount += 1;
-      if (ev.skillReadKind === 'runtime_load' || ev.skillInvoke === true) {
-        skillLoadCount += 1;
-      }
+    } else if (type === 'quick_dispatch_failed') {
+      quickDispatchFailedCount += 1;
+    } else if (type === 'failover_switched') {
+      failoverSwitchedCount += 1;
+    } else if (type === 'cooldown_set') {
+      cooldownSetCount += 1;
+    } else if (type === 'cooldown_cleared') {
+      cooldownClearedCount += 1;
+    } else if (type === 'cooldown_auto_healed') {
+      cooldownAutoHealedCount += 1;
+    } else if (type === 'config_update' || type === 'config_auto_recommend') {
+      configUpdateCount += 1;
     }
   }
 
-  const complexityMissingRate = memberResolvedCount > 0
-    ? Number((complexityMissingCount / memberResolvedCount).toFixed(4))
-    : 0;
-
   return {
-    dispatchCount,
-    quickDispatchCount,
     planCreatedCount,
-    memberResolvedCount,
-    complexityMissingCount,
-    complexityMissingRate,
-    toolAfterCount,
-    skillLoadCount,
-    subagentDefinedCount: 0,
-    subagentObservedCount: 0,
-    hostModelDriftCount: 0,
+    quickDispatchCount,
+    quickDispatchFailedCount,
+    failoverSwitchedCount,
+    cooldownSetCount,
+    cooldownClearedCount,
+    cooldownAutoHealedCount,
+    configUpdateCount,
     recentEvents: list,
   };
 }

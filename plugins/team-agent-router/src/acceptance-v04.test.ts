@@ -1,4 +1,3 @@
-import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
@@ -12,13 +11,6 @@ import {
   TAR_MANIFEST_FILE,
   hashTree,
 } from './core/skill-projection.js'
-import {
-  WATERMARK_SCHEMA_VERSION,
-  harvestOrcaObservations,
-  readWatermark,
-} from './core/skillopt/harvester.js'
-import { adoptProposal, rollbackProposal } from './core/skillopt/overlay-manager.js'
-import { stageProposal } from './core/skillopt/proposal-store.js'
 import * as workerMod from './worker'
 
 const env = process.env as Record<string, string | undefined>
@@ -42,19 +34,6 @@ const ISOLATED_ENV_KEYS = [
 ] as const
 
 type EnvKey = (typeof ISOLATED_ENV_KEYS)[number]
-
-const PASSING_JUDGE = {
-  rubricVersion: 'skilllens-3dim-v1',
-  independentJudge: true,
-  baselineScores: { failureMechanismEncoding: 2, actionableSpecificity: 2, highRiskBlacklist: 2 },
-  candidateScores: { failureMechanismEncoding: 4, actionableSpecificity: 4, highRiskBlacklist: 4 },
-  abOrderWinner: 'candidate_better',
-  baOrderWinner: 'candidate_better',
-  addressedFailureIds: ['fail-1'],
-  preservedSuccessIds: ['ok-1'],
-  regressionRisk: 'low',
-  summary: 'Tightened explicit verification checklist for reliable execution.',
-}
 
 const LEGACY_TEAM_ON_SKILL = `---
 name: team-on
@@ -177,7 +156,6 @@ function createHost(workspaceDir: string, options: { hostId?: string; settings?:
         truncated: false,
       },
       'agents.list': { agents: [] },
-      'agent.listSessions': { sessions: [] },
       'statusBar.update': { ok: true },
       'notifications.show': { delivered: true },
       'terminal.focus': { focused: true },
@@ -240,8 +218,8 @@ describe('§9.2 Core Experience Acceptance Pass (A1–A8)', () => {
         }
         assert.equal(synced, true, 'activate() should auto-sync bundled skills asynchronously')
 
-        // Verify 3 bundled skills exist and are projected as Managed Symlinks for Claude & Antigravity
-        for (const name of ['team-router', 'team-role', 'skillopt-review']) {
+        // Verify 2 bundled skills exist and are projected as Managed Symlinks for Claude & Antigravity
+        for (const name of ['team-router', 'team-role']) {
           assert.equal(await exists(path.join(skillsDir, name, 'SKILL.md')), true)
           const claudeLink = await fs.readlink(path.join(homeDir, '.claude', 'skills', name))
           const agyLink = await fs.readlink(path.join(homeDir, '.gemini', 'config', 'skills', name))
@@ -512,259 +490,6 @@ console.log(JSON.stringify({ ok: true, result: {} }));
     })
   })
 
-  test('A5 · SkillLens $0 observation loop: L1 worker-read + TAR-META feeds diagnostics with non-empty targetObservations and coverageReport', async () => {
-    await withAcceptanceSandbox(async ({ dataDir, workspaceDir }) => {
-      const nowMs = Date.UTC(2026, 11, 19, 14, 0, 0)
-      const planId = 'plan_acc_a5'
-      const planDir = path.join(dataDir, 'plans', planId)
-      await fs.mkdir(planDir, { recursive: true })
-      await fs.writeFile(
-        path.join(planDir, 'plan.json'),
-        JSON.stringify({
-          planId,
-          createdAt: new Date(nowMs - 3_600_000).toISOString(),
-          tasks: [
-            {
-              planTaskId: 't1',
-              roleKey: 'builtin/reviewer',
-              track: 'balanced',
-              personaSha256: 'sha256-reviewer-acc',
-              plannedAgent: 'claude',
-              plannedModel: 'claude-sonnet-4-6',
-              writeTools: false,
-            },
-          ],
-        }),
-        'utf8',
-      )
-
-      const specContent = [
-        '# [Code Reviewer] Inspect auth module',
-        `<!-- TAR-META: ${JSON.stringify({ v: 1, planId, planTaskId: 't1', roleKey: 'builtin/reviewer', track: 'balanced', personaSha256: 'sha256-reviewer-acc', isolation: 'current', writeTools: false, plannedAgent: 'claude', plannedModel: 'claude-sonnet-4-6', plannedEffort: 'high' })} -->`,
-        '',
-        'Review auth boundaries.',
-      ].join('\n')
-
-      const report = await harvestOrcaObservations({
-        dataDir,
-        windowDays: 7,
-        minTriggers: 1,
-        now: () => nowMs,
-        workspaceDirs: [workspaceDir],
-        cliRunner: async (args: string[]) => {
-          if (args[0] === 'orchestration' && args[1] === 'worker-list') {
-            // Mirror real Orca 1.4.314 `{ ok, result: { workers } }` envelope and `agent/model` format
-            return {
-              ok: true,
-              data: {
-                ok: true,
-                result: {
-                  workers: [
-                    {
-                      dispatchId: 'ctx_a5_1',
-                      runId: 'run_a5_1',
-                      taskId: 'task_a5_1',
-                      state: 'failed',
-                      agent: 'claude/claude-sonnet-4-6',
-                      startedAt: new Date(nowMs - 900_000).toISOString(),
-                      updatedAt: new Date(nowMs - 600_000).toISOString(),
-                      sessionId: 'sess-a5-1',
-                    },
-                  ],
-                },
-              },
-            }
-          }
-          if (args[0] === 'orchestration' && args[1] === 'worker-read') {
-            // Mirror real Orca 1.4.314 `{ ok, result: { transcript: { messages: [{ blocks }], nextCursor } } }`
-            return {
-              ok: true,
-              data: {
-                ok: true,
-                result: {
-                  dispatchId: 'ctx_a5_1',
-                  transcript: {
-                    nextCursor: 'cur-a5-1',
-                    messages: [
-                      {
-                        role: 'user',
-                        timestamp: nowMs - 850_000,
-                        blocks: [{ type: 'text', text: specContent }],
-                      },
-                      {
-                        role: 'assistant',
-                        timestamp: nowMs - 700_000,
-                        blocks: [
-                          { type: 'tool-call', callId: 'tc-1', name: 'bash', input: { command: 'npm test' }, exitCode: 1 },
-                          { type: 'tool-result', callId: 'tc-1', isError: true, output: 'AssertionError: expected 401 got 200' },
-                        ],
-                      },
-                    ],
-                  },
-                },
-              },
-            }
-          }
-          return { ok: false, error: 'unsupported' }
-        },
-        orcaSessions: [
-          {
-            sessionId: 'sess-a5-1',
-            agent: 'claude',
-            model: 'claude-sonnet-4-6',
-            totalTokens: 12400,
-            messageCount: 8,
-            updatedAt: new Date(nowMs - 600_000).toISOString(),
-          },
-        ],
-      })
-
-      assert.equal(report.ok, true)
-      assert.ok(report.validSessions >= 1)
-      assert.ok(report.diagnostics.buckets.length >= 1, 'diagnostics must receive non-empty targetObservations from L1')
-      assert.ok(report.diagnostics.buckets.some((b: { targetKey: string }) => b.targetKey === 'prompt:builtin/reviewer'))
-      assert.equal(report.coverageReport.orchestrationWorkers.level, 'full')
-      assert.equal(report.coverageReport.sessionTokenMetadata.enrichedSessions, 1)
-      assert.ok(Array.isArray(report.coverageReport.explicitBlindSpots) && report.coverageReport.explicitBlindSpots.length >= 1)
-      const wm = await readWatermark(dataDir)
-      assert.equal(wm.schemaVersion, WATERMARK_SCHEMA_VERSION)
-    })
-  })
-
-  test('A6 · SkillOpt strict Q1=B isolation, 1-click adopt (evolved + zero .tar-origin.json + projection), and secondary force rollback', async () => {
-    await withAcceptanceSandbox(async ({ homeDir, dataDir, skillsDir, workspaceDir }) => {
-      // Seed Deck skill (must be patch-only)
-      const deckDir = path.join(skillsDir, 'tdd')
-      await fs.mkdir(deckDir, { recursive: true })
-      const deckOriginal = makeSkillDoc('tdd')
-      await fs.writeFile(path.join(deckDir, 'SKILL.md'), deckOriginal, 'utf8')
-      const deckHash = await hashTree(deckDir)
-      await fs.writeFile(
-        path.join(skillsDir, MATT_DECK_MANIFEST_FILE),
-        JSON.stringify({ schemaVersion: 1, skills: { tdd: { treeSha256: deckHash.treeSha256, fileCount: deckHash.fileCount } } }),
-        'utf8',
-      )
-
-      const host = createHost(workspaceDir)
-      const worker = await mountWorker(workerMod, { host })
-      try {
-        // Wait for activation sync to register team-role in .tar-skills.json
-        for (let i = 0; i < 40; i += 1) {
-          if (await exists(path.join(skillsDir, TAR_MANIFEST_FILE))) break
-          await wait(30)
-        }
-
-        // 1. Deck skill -> global refused with DECK_OWNED_SKILL_PATCH_ONLY; read-only patch allowed & bytes untouched
-        const deckCandidate = makeSkillDoc('tdd', '- Added strict red-green-refactor assertion.')
-        const deckStage = await stageProposal({
-          dataDir,
-          runId: 'run-a6-deck',
-          proposalId: 'prop-a6-deck',
-          targetType: 'skill',
-          assetClass: 'A',
-          targetName: 'tdd',
-          baseContent: deckOriginal,
-          candidateContent: deckCandidate,
-          evalJudge: PASSING_JUDGE,
-          availableSuccessCount: 1,
-          skipDynamicReserved: true,
-        })
-        assert.equal(deckStage.ok, true, JSON.stringify(deckStage))
-
-        const deckGlobal = (await worker.request('router.skilloptApply', {
-          action: 'adopt',
-          runId: 'run-a6-deck',
-          proposalId: 'prop-a6-deck',
-          scope: 'global',
-        })) as { ok: boolean; code?: string }
-        assert.equal(deckGlobal.ok, false)
-        assert.equal(deckGlobal.code, 'DECK_OWNED_SKILL_PATCH_ONLY')
-
-        const deckPatch = (await worker.request('router.skilloptApply', {
-          action: 'adopt',
-          runId: 'run-a6-deck',
-          proposalId: 'prop-a6-deck',
-          scope: 'patch',
-        })) as { ok: boolean; mode?: string }
-        assert.equal(deckPatch.ok, true)
-        assert.equal(deckPatch.mode, 'patch')
-        assert.equal(await fs.readFile(path.join(deckDir, 'SKILL.md'), 'utf8'), deckOriginal)
-
-        // 2. TAR-managed skill (team-role) -> global adopt sets evolved:true, zero .tar-origin.json, refreshes symlinks
-        const roleSkillPath = path.join(skillsDir, 'team-role', 'SKILL.md')
-        const roleOriginal = await fs.readFile(roleSkillPath, 'utf8')
-        const roleCandidate = `${roleOriginal.trimEnd()}\n\n## Verification Rule\n- Always verify target files before editing.\n`
-        const roleStage = await stageProposal({
-          dataDir,
-          runId: 'run-a6-role',
-          proposalId: 'prop-a6-role',
-          targetType: 'skill',
-          assetClass: 'A',
-          targetName: 'team-role',
-          baseContent: roleOriginal,
-          candidateContent: roleCandidate,
-          evalJudge: PASSING_JUDGE,
-          availableSuccessCount: 1,
-          skipDynamicReserved: true,
-        })
-        assert.equal(roleStage.ok, true, JSON.stringify(roleStage))
-
-        const adoptRes = await adoptProposal({
-          dataDir,
-          runId: 'run-a6-role',
-          proposalId: 'prop-a6-role',
-          scope: 'global',
-          homeDir,
-          globalSkillsDir: skillsDir,
-          installedAgents: ['claude', 'antigravity', 'dsh'],
-          skipDynamicReserved: true,
-        })
-        assert.equal(adoptRes.ok, true, JSON.stringify(adoptRes))
-        assert.equal(adoptRes.mode, 'global-tar-managed')
-        assert.equal(await fs.readFile(roleSkillPath, 'utf8'), roleCandidate)
-        assert.equal(await exists(path.join(skillsDir, 'team-role', '.tar-origin.json')), false, 'zero .tar-origin.json allowed')
-
-        const tarManifest = JSON.parse(await fs.readFile(path.join(skillsDir, TAR_MANIFEST_FILE), 'utf8')) as {
-          skills: Record<string, { evolved?: boolean }>
-        }
-        assert.equal(tarManifest.skills['team-role']?.evolved, true)
-        assert.equal(await fs.readlink(path.join(homeDir, '.claude', 'skills', 'team-role')), '../../.agents/skills/team-role')
-
-        // Subsequent manual sync must NOT overwrite evolved skill
-        await worker.request('router.skillsSync', { action: 'sync', overwriteConflicts: false })
-        assert.equal(await fs.readFile(roleSkillPath, 'utf8'), roleCandidate)
-
-        // 3. Hand-edit evolved target -> rollback blocks with TARGET_MODIFIED_SINCE_ADOPT, then force:true restores atomically
-        const handEdited = `${roleCandidate}\n<!-- manual user note -->\n`
-        await fs.writeFile(roleSkillPath, handEdited, 'utf8')
-        const blockedRollback = await rollbackProposal({
-          dataDir,
-          runId: 'run-a6-role',
-          proposalId: 'prop-a6-role',
-          homeDir,
-          force: false,
-          installedAgents: ['claude', 'antigravity'],
-        })
-        assert.equal(blockedRollback.ok, false)
-        assert.equal(blockedRollback.code, 'TARGET_MODIFIED_SINCE_ADOPT')
-        assert.ok(typeof blockedRollback.diff === 'string' && blockedRollback.diff.includes('manual user note'))
-
-        const forcedRollback = await rollbackProposal({
-          dataDir,
-          runId: 'run-a6-role',
-          proposalId: 'prop-a6-role',
-          homeDir,
-          force: true,
-          installedAgents: ['claude', 'antigravity'],
-        })
-        assert.equal(forcedRollback.ok, true)
-        assert.equal(await fs.readFile(roleSkillPath, 'utf8'), roleOriginal)
-      } finally {
-        await worker.deactivate()
-      }
-    })
-  })
-
   test('A7 · tar-status 300ms ACK handshake (open vs closed panel) and idempotent AGENTS.md opt-in preserving user bytes', async () => {
     await withAcceptanceSandbox(async ({ workspaceDir }) => {
       const existingAgentsMd = '# My Project Rules\r\n\r\nKeep all APIs backwards compatible.\r\n'
@@ -816,9 +541,9 @@ console.log(JSON.stringify({ ok: true, result: {} }));
     })
   })
 
-  test('A8 · Realistic v0.3.0 -> v0.4.0 upgrade migration preserves orphan registry packs, relocates .tar-origin.json, upgrades config/watermark/sessions', async () => {
-    await withAcceptanceSandbox(async ({ dataDir, skillsDir, workspaceDir }) => {
-      // Seed realistic v0.3.0 dataDir matching live user install
+  test('A8 · Realistic chained v0.3/v0.4 -> v0.5 upgrade migration preserves orphan registry packs, zero-surprise upgrades config to v5, archives sessions, and removes legacy skillopt dir', async () => {
+    await withAcceptanceSandbox(async ({ dataDir, workspaceDir }) => {
+      // Seed realistic v0.3/v0.4 dataDir matching live user install
       const packDir = path.join(dataDir, 'prompts', 'packs', 'team-agents', 'design')
       await fs.mkdir(packDir, { recursive: true })
       await fs.writeFile(
@@ -873,48 +598,49 @@ console.log(JSON.stringify({ ok: true, result: {} }));
       )
 
       await fs.writeFile(path.join(dataDir, 'sessions.json'), JSON.stringify({ workspaces: {} }), 'utf8')
-      await fs.mkdir(path.join(dataDir, 'skillopt'), { recursive: true })
+      const legacyDir = path.join(dataDir, 'skillopt')
+      await fs.mkdir(path.join(legacyDir, 'origins'), { recursive: true })
       await fs.writeFile(
-        path.join(dataDir, 'skillopt', 'watermark.json'),
-        JSON.stringify({ schemaVersion: 1, lastRunAt: '2026-12-19T14:00:00.000Z', lastEventCount: 100, windowDays: 7 }),
-        'utf8',
-      )
-
-      // Seed legacy .tar-origin.json sidecar inside ~/.agents/skills/legacy-skill
-      const legacySkillDir = path.join(skillsDir, 'legacy-skill')
-      await fs.mkdir(legacySkillDir, { recursive: true })
-      const legacySkillContent = makeSkillDoc('legacy-skill')
-      await fs.writeFile(path.join(legacySkillDir, 'SKILL.md'), legacySkillContent, 'utf8')
-      const legacySha = crypto.createHash('sha256').update(legacySkillContent).digest('hex')
-      await fs.writeFile(
-        path.join(legacySkillDir, '.tar-origin.json'),
-        JSON.stringify({
-          schemaVersion: 1,
-          runId: 'run-v03-1',
-          proposalId: 'prop-v03-1',
-          targetType: 'skill',
-          targetId: 'skill:legacy-skill',
-          targetPath: path.join(legacySkillDir, 'SKILL.md'),
-          candidateSha256: legacySha,
-          status: 'active',
-        }),
+        path.join(legacyDir, 'watermark.json'),
+        JSON.stringify({ schemaVersion: 2, lastRunAt: '2026-12-19T14:00:00.000Z', lastEventCount: 100 }),
         'utf8',
       )
 
       const host = createHost(workspaceDir, { settings: { defaultDispatchMode: 'worktree' } })
       const worker = await mountWorker(workerMod, { host })
       try {
-        // 1. Migration state recorded at schemaVersion 4
+        // 1. Migration state recorded at schemaVersion 5
         const migState = JSON.parse(await fs.readFile(getMigrationStatePath(dataDir), 'utf8')) as {
           schemaVersion: number
           status: string
           upgradedFromV03: boolean
         }
         assert.equal(migState.schemaVersion, MIGRATION_SCHEMA_VERSION)
+        assert.equal(migState.schemaVersion, 5)
         assert.equal(migState.status, 'completed')
         assert.equal(migState.upgradedFromV03, true)
 
-        // 2. Orphan registry.json source merged into config.json, selection dropped, defaultDispatchMode -> new-child
+        // 2. Raw config.json upgraded to v5 with zero-surprise empty fallbacks/agentPolicies/concurrency defaults
+        const rawCfg = JSON.parse(await fs.readFile(path.join(dataDir, 'config.json'), 'utf8')) as {
+          version: number
+          defaultWorkspaceIsolation: string
+          routing: {
+            tracks: Record<string, { agent: string; model: string; fallbacks: unknown[] }>
+            agentPolicies: Record<string, unknown>
+            concurrency: { overflowPolicy: string; countWaitingAsActive: boolean }
+          }
+        }
+        assert.equal(rawCfg.version, 5)
+        assert.equal(rawCfg.defaultWorkspaceIsolation, 'new-child')
+        assert.equal(rawCfg.routing.tracks.deep.agent, 'claude')
+        assert.equal(rawCfg.routing.tracks.deep.model, 'glm-5.4[1m]')
+        assert.deepEqual(rawCfg.routing.tracks.deep.fallbacks, [])
+        assert.deepEqual(rawCfg.routing.tracks.balanced.fallbacks, [])
+        assert.deepEqual(rawCfg.routing.tracks.execution.fallbacks, [])
+        assert.deepEqual(rawCfg.routing.agentPolicies, {})
+        assert.deepEqual(rawCfg.routing.concurrency, { overflowPolicy: 'spillover', countWaitingAsActive: false })
+
+        // Orphan registry.json source merged into config.json, selection dropped
         const cfg = await loadConfig(dataDir)
         assert.ok(cfg.prompts.sources.some((s: { id: string }) => s.id === 'team-agents'))
         assert.equal(cfg.defaultWorkspaceIsolation, 'new-child')
@@ -926,18 +652,11 @@ console.log(JSON.stringify({ ok: true, result: {} }));
         }
         assert.ok(search.members.some((r) => r.key.includes('ux-architect')))
 
-        // 3. Legacy .tar-origin.json relocated to dataDir/skillopt/origins/ and removed from skills dir
-        assert.equal(await exists(path.join(legacySkillDir, '.tar-origin.json')), false)
-        assert.equal(
-          await exists(path.join(dataDir, 'skillopt', 'origins', 'run-v03-1', 'prop-v03-1', 'origin.json')),
-          true,
-        )
-
-        // 4. sessions.json archived and watermark.json upgraded to schemaVersion 2
+        // 3. sessions.json archived, legacy skillopt/ deleted, cooldowns.json kept lazy (not pre-created)
         assert.equal(await exists(path.join(dataDir, 'sessions.json')), false)
         assert.equal(await exists(path.join(dataDir, 'sessions.v03.bak.json')), true)
-        const wm = await readWatermark(dataDir)
-        assert.equal(wm.schemaVersion, WATERMARK_SCHEMA_VERSION)
+        assert.equal(await exists(legacyDir), false)
+        assert.equal(await exists(path.join(dataDir, 'cooldowns.json')), false)
       } finally {
         await worker.deactivate()
       }

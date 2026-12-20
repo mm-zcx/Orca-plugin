@@ -15,7 +15,7 @@ import {
 } from './core/ipc-server.js'
 import {
   dismissLegacyWeeklyAutomationNotice,
-  runV04Migration,
+  runV05Migration,
 } from './core/migration.js'
 import { probeOrcaAgentCatalog } from './core/orca-catalog.js'
 import { dispatchViaOrcaCli } from './core/orca-dispatcher.js'
@@ -26,40 +26,27 @@ import {
   inspectSkillProjections,
   syncBundledSkills,
 } from './core/skill-projection.js'
-import {
-  DEFAULT_MAX_DISPATCHES_PER_TICK,
-  buildSanitizedToolAfterEvent,
-  readWatermark,
-  updateWatermarkNotifiedKeys,
-} from './core/skillopt/harvester.js'
 import type {
   FocusedWorkspaceInfo,
   NavigationIntent,
-  SkillOptAttentionSnapshot,
-  SkillOptHarvestReport,
-  SkillOptProposalDetail,
   StatusBarPriority,
   WorkspaceIsolation,
 } from './protocol'
 
-const PLUGIN_VERSION = '0.4.0'
+const PLUGIN_VERSION = '0.5.0'
 const MAX_TRACKED_AGENT_PANES = 500
-const DEFAULT_HARVEST_SETTLE_DELAY_MS = 30_000
-const DEFAULT_HARVEST_COOLDOWN_MS = 15 * 60_000
-const DEFAULT_HARVEST_PERIODIC_MS = 6 * 60 * 60_000
 const DEFAULT_NAVIGATION_INTENT_TTL_MS = 15_000
 const DEFAULT_NAVIGATION_ACK_TIMEOUT_MS = 300
 
 const VIEW_LABELS: Record<string, string> = {
   roster: '角色名录',
   routing: '三轨路由',
-  skillopt: 'SkillOpt 工作台',
   skills: '技能投影',
   status: '编排态势',
 }
 
 export type TarStatusBarInput = {
-  attentionSnapshot: SkillOptAttentionSnapshot
+  activeCooldownCount?: number
   skillIssueCount: number
   activeWorkers: number
   workspaceName: string
@@ -76,65 +63,45 @@ export type TarStatusBarState = {
   icon: string
   tone: 'danger' | 'warning' | 'accent' | 'neutral'
   tooltip: string
-  target: { view: 'roster' | 'routing' | 'skillopt' | 'skills' | 'status'; filter?: string }
+  target: { view: 'roster' | 'routing' | 'skills' | 'status'; filter?: string }
   guideActive: boolean
 }
 
 /**
- * Pure 5-level priority state machine for the single `tar-status` status bar item:
- * P0 danger (regressions) > P1 warning (staged/drift) > P2 warning (skills) > P3 accent (active workers) > P4 neutral (ready),
+ * Pure 4-level priority state machine for the single `tar-status` status bar item (#93 Q3=A):
+ * P0 warning (active cooldown) > P1 warning (skills) > P2 accent (active workers) > P3 neutral (ready),
  * with temporary 15s accent guide override when clicked while panel is closed.
  */
 export function computeTarStatusBarState(input: TarStatusBarInput): TarStatusBarState {
   const nowMs = Number.isFinite(input.nowMs) ? Number(input.nowMs) : Date.now()
-  const snap = input.attentionSnapshot || {
-    regressionCount: 0,
-    stagedProposalCount: 0,
-    driftCount: 0,
-    activeRegressionKeys: [],
-    stagedProposalIds: [],
-  }
+  const activeCooldownCount = Math.max(0, Number(input.activeCooldownCount ?? 0))
   const wsLabel = input.workspaceName || 'global'
   const rosterPart = `角色 ${input.rosterCount}`
   const skillsPart = `技能投影 ${input.bundledReadyCount}/${input.bundledTotalCount}`
 
-  let priority: StatusBarPriority = 'P4'
+  let priority: StatusBarPriority = 'P3'
   let text = 'TAR: 就绪'
   let icon = 'bot'
   let tone: 'danger' | 'warning' | 'accent' | 'neutral' = 'neutral'
-  let target: { view: 'roster' | 'routing' | 'skillopt' | 'skills' | 'status'; filter?: string } = { view: 'roster' }
+  let target: { view: 'roster' | 'routing' | 'skills' | 'status'; filter?: string } = { view: 'roster' }
   let statusDetail = '当前无待处理告警'
 
-  if (snap.regressionCount > 0) {
+  if (activeCooldownCount > 0) {
     priority = 'P0'
-    text = `TAR: 回归(${snap.regressionCount})`
-    icon = 'warning'
-    tone = 'danger'
-    target = { view: 'skillopt', filter: 'regressions' }
-    statusDetail = `检测到 ${snap.regressionCount} 项采纳后回归，请前往面板一键回滚`
-  } else if (snap.stagedProposalCount > 0) {
-    priority = 'P1'
-    text = `TAR: 待审(${snap.stagedProposalCount})`
-    icon = 'lightbulb'
-    tone = 'warning'
-    target = { view: 'skillopt', filter: 'staged' }
-    statusDetail = `${snap.stagedProposalCount} 项 SkillOpt 待审提案`
-  } else if (snap.driftCount > 0) {
-    priority = 'P1'
-    text = `TAR: 漂移(${snap.driftCount})`
+    text = `TAR: 冷却(${activeCooldownCount})`
     icon = 'warning'
     tone = 'warning'
-    target = { view: 'skillopt', filter: 'drift' }
-    statusDetail = `${snap.driftCount} 项已采纳资产发生上游或本地漂移`
+    target = { view: 'status', filter: 'cooldowns' }
+    statusDetail = `${activeCooldownCount} 项路由处于冷却熔断中`
   } else if (input.skillIssueCount > 0) {
-    priority = 'P2'
+    priority = 'P1'
     text = 'TAR: 技能待处理'
     icon = 'warning'
     tone = 'warning'
     target = { view: 'skills' }
     statusDetail = `${input.skillIssueCount} 项技能投影存在缺失、冲突或非托管软链`
   } else if (input.activeWorkers > 0) {
-    priority = 'P3'
+    priority = 'P2'
     text = `TAR: 运行中(${input.activeWorkers})`
     icon = 'bot'
     tone = 'accent'
@@ -289,15 +256,8 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let statusBarGuideOverride: { text: string; view: string; expiresAt: number } | null = null
   let navAckTimer: ReturnType<typeof setTimeout> | null = null
   let navExpiryTimer: ReturnType<typeof setTimeout> | null = null
-  let harvestDebounceTimer: ReturnType<typeof setTimeout> | null = null
-  let harvestPeriodicTimer: ReturnType<typeof setInterval> | null = null
-  let harvestInFlight: Promise<SkillOptHarvestReport> | null = null
   let activationSyncPromise: Promise<unknown> | null = null
-  let lastAutoHarvestAtMs = 0
 
-  const harvestSettleMs = readEnvMs('ORCA_TAR_HARVEST_SETTLE_MS', DEFAULT_HARVEST_SETTLE_DELAY_MS)
-  const harvestCooldownMs = readEnvMs('ORCA_TAR_HARVEST_COOLDOWN_MS', DEFAULT_HARVEST_COOLDOWN_MS)
-  const harvestPeriodicMs = readEnvMs('ORCA_TAR_HARVEST_PERIODIC_MS', DEFAULT_HARVEST_PERIODIC_MS)
   const navAckTimeoutMs = readEnvMs('ORCA_TAR_NAV_ACK_MS', DEFAULT_NAVIGATION_ACK_TIMEOUT_MS)
   const navIntentTtlMs = readEnvMs('ORCA_TAR_NAV_TTL_MS', DEFAULT_NAVIGATION_INTENT_TTL_MS)
 
@@ -315,14 +275,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   activeCleanupCallbacks.push(async () => {
     deactivated = true
     clearNavTimers()
-    if (harvestDebounceTimer) {
-      clearTimeout(harvestDebounceTimer)
-      harvestDebounceTimer = null
-    }
-    if (harvestPeriodicTimer) {
-      clearInterval(harvestPeriodicTimer)
-      harvestPeriodicTimer = null
-    }
     if (activationSyncPromise) {
       await activationSyncPromise.catch(() => {})
       activationSyncPromise = null
@@ -376,16 +328,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     try {
       const res = await orca.host.call('agents.list')
       return res?.agents || []
-    } catch {
-      return []
-    }
-  }
-
-  async function listOrcaSessions() {
-    if (!orca.host.has('agent.listSessions')) return []
-    try {
-      const res = await orca.host.call('agent.listSessions', { limit: 200 })
-      return res?.sessions || []
     } catch {
       return []
     }
@@ -470,23 +412,21 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
-  // Run idempotent v0.3 -> v0.4 data migration before service reads config/watermark/origins
-  const [initialFocused, initialIsolationSetting, legacyDispatchModeSetting] = await Promise.all([
+  // Run idempotent v0.4 -> v0.5 (chained v0.3 -> v0.4) data migration before service reads config
+  const [, initialIsolationSetting, legacyDispatchModeSetting] = await Promise.all([
     resolveFocusedWorkspace().catch(() => null),
     readSettingString('defaultWorkspaceIsolation'),
     readSettingString('defaultDispatchMode'),
   ])
   try {
-    const migrationRes = await runV04Migration({
+    const migrationRes = await runV05Migration({
       dataDir,
       realHome,
-      globalSkillsDir,
-      workspacePath: initialFocused?.path || '',
       legacyDefaultDispatchMode: legacyDispatchModeSetting,
       currentDefaultWorkspaceIsolation: initialIsolationSetting,
     })
     if (!migrationRes.alreadyMigrated) {
-      orca.log(`[migration] v0.3->v0.4 ${migrationRes.state.status} (upgradedFromV03=${migrationRes.state.upgradedFromV03})`)
+      orca.log(`[migration] v0.4->v0.5 ${migrationRes.state.status} (fromVersion=${migrationRes.state.fromVersion})`)
     }
   } catch (err) {
     orca.log(`[migration] skipped after error: ${err instanceof Error ? err.message : String(err)}`)
@@ -542,7 +482,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     hostBridge: {
       getFocusedWorkspace: resolveFocusedWorkspace,
       listAgents: listWorkspaceAgents,
-      listSessions: listOrcaSessions,
       probeAgentCatalog,
       getDefaultWorkspaceIsolation: () => defaultWorkspaceIsolation,
       dispatch: async (req) => {
@@ -714,10 +653,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   const lastAgentStateByPane = new Map<string, string>()
 
   async function computeCurrentStatusBarState(focused: FocusedWorkspaceInfo | null): Promise<TarStatusBarState> {
-    const [attentionSnapshot, liveAgents] = await Promise.all([
-      service.getAttentionSnapshot(),
-      listWorkspaceAgents().catch(() => []),
-    ])
+    const liveAgents = await listWorkspaceAgents().catch(() => [])
     const activeWorkers = (Array.isArray(liveAgents) ? liveAgents : []).filter(
       (a) => a && (a.state === 'working' || a.state === 'blocked'),
     ).length
@@ -727,13 +663,13 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       totalBundledCount?: number
     } | null
     const state = computeTarStatusBarState({
-      attentionSnapshot,
+      activeCooldownCount: 0,
       skillIssueCount: Number(proj?.issueCount ?? 0),
       activeWorkers,
       workspaceName: focused?.name || 'global',
       rosterCount: cachedRosterCount,
-      bundledReadyCount: Number(proj?.readyCount ?? 3),
-      bundledTotalCount: Number(proj?.totalBundledCount ?? 3),
+      bundledReadyCount: Number(proj?.readyCount ?? 2),
+      bundledTotalCount: Number(proj?.totalBundledCount ?? 2),
       guideOverride: statusBarGuideOverride,
     })
     lastComputedStatusBarState = state
@@ -763,136 +699,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     const now = Date.now()
     if (forcePost || now - lastPanelPostAt >= 2000) {
       lastPanelPostAt = now
-      const regCount = service.getRegressionCount ? service.getRegressionCount() : 0
       orca.panels.post('router.updated', {
         reason,
         workspaceName: focused?.name || null,
-        regressionCount: regCount,
       })
     }
     return state
-  }
-
-  /**
-   * Low-noise deduplicated desktop notification budget persisted in `watermark.json.notifiedKeys`:
-   * ONLY newly detected P1 regressions and newly staged SkillOpt proposals trigger passive notifications.
-   */
-  async function maybeNotifyAttentionDeltas(attention: SkillOptAttentionSnapshot): Promise<void> {
-    if (deactivated || !orca.host.has('notifications.show')) return
-    const wm = await readWatermark(dataDir)
-    const nowIso = new Date().toISOString()
-    const newRegressions: Record<string, string> = {}
-    const newProposals: Record<string, string> = {}
-
-    const unseenRegressions = attention.activeRegressionKeys.filter(
-      (key) => !wm.notifiedKeys.regressions[key],
-    )
-    const unseenProposals = attention.stagedProposalIds.filter(
-      (id) => !wm.notifiedKeys.proposals[id],
-    )
-
-    if (unseenRegressions.length > 0) {
-      await orca.host.call('notifications.show', {
-        title: 'Team Agent Router · 回归告警',
-        body: `检测到 ${unseenRegressions.length} 项 SkillOpt 采纳后 P1 回归，请打开面板一键无损回滚。`,
-      }).catch(() => {})
-      for (const key of unseenRegressions) {
-        newRegressions[key] = nowIso
-      }
-    }
-
-    if (unseenProposals.length > 0) {
-      await orca.host.call('notifications.show', {
-        title: 'Team Agent Router · SkillOpt 待审提案',
-        body: `新增 ${unseenProposals.length} 项 SkillOpt 待审提案，可前往面板审阅 Diff 并决定是否采纳。`,
-      }).catch(() => {})
-      for (const id of unseenProposals) {
-        newProposals[id] = nowIso
-      }
-    }
-
-    if (Object.keys(newRegressions).length > 0 || Object.keys(newProposals).length > 0) {
-      await updateWatermarkNotifiedKeys(dataDir, {
-        regressions: newRegressions,
-        proposals: newProposals,
-      }).catch(() => {})
-    }
-  }
-
-  /**
-   * Single-flight $0 harvest runner shared by background debounced ticks, 6h periodic sweep, and manual triggers.
-   */
-  async function runSingleFlightHarvest(options: {
-    trigger: 'background_debounce' | 'background_periodic' | 'manual'
-    windowDays?: number
-    minTriggers?: number
-    maxTargets?: number
-    includeFreeSessions?: boolean
-  }): Promise<SkillOptHarvestReport> {
-    if (harvestInFlight) {
-      return harvestInFlight
-    }
-    const task = (async () => {
-      const report = await service.skilloptAction({
-        action: 'harvest',
-        windowDays: options.windowDays ?? 7,
-        minTriggers: options.minTriggers ?? 3,
-        maxTargets: options.maxTargets ?? 2,
-        maxDispatches: DEFAULT_MAX_DISPATCHES_PER_TICK,
-        includeFreeSessions: Boolean(options.includeFreeSessions),
-      }) as SkillOptHarvestReport
-      if (options.trigger !== 'manual') {
-        lastAutoHarvestAtMs = Date.now()
-      }
-      if (!deactivated) {
-        const attention = await service.getAttentionSnapshot()
-        await maybeNotifyAttentionDeltas(attention)
-        await syncStatusBar(`harvest:${options.trigger}`)
-      }
-      return report
-    })()
-
-    harvestInFlight = task
-    try {
-      return await task
-    } finally {
-      if (harvestInFlight === task) {
-        harvestInFlight = null
-      }
-    }
-  }
-
-  function scheduleDebouncedBackgroundHarvest(reason: string): void {
-    if (deactivated || process.env.ORCA_TAR_DISABLE_BG_HARVEST === '1') return
-    if (harvestDebounceTimer) return
-    const now = Date.now()
-    const sinceLast = lastAutoHarvestAtMs > 0 ? now - lastAutoHarvestAtMs : Infinity
-    const remainingCooldown = sinceLast < harvestCooldownMs ? harvestCooldownMs - sinceLast : 0
-    const delayMs = Math.max(harvestSettleMs, remainingCooldown)
-
-    harvestDebounceTimer = setTimeout(() => {
-      harvestDebounceTimer = null
-      if (deactivated) return
-      void runSingleFlightHarvest({ trigger: 'background_debounce' }).catch((err) => {
-        orca.log(`[harvest:bg:${reason}] error: ${err instanceof Error ? err.message : String(err)}`)
-      })
-    }, delayMs)
-    if (typeof (harvestDebounceTimer as { unref?: () => void }).unref === 'function') {
-      (harvestDebounceTimer as { unref: () => void }).unref()
-    }
-  }
-
-  // 6-hour periodic fallback $0 sweep
-  if (process.env.ORCA_TAR_DISABLE_BG_HARVEST !== '1' && harvestPeriodicMs > 0) {
-    harvestPeriodicTimer = setInterval(() => {
-      if (deactivated) return
-      void runSingleFlightHarvest({ trigger: 'background_periodic' }).catch((err) => {
-        orca.log(`[harvest:periodic] error: ${err instanceof Error ? err.message : String(err)}`)
-      })
-    }, harvestPeriodicMs)
-    if (typeof (harvestPeriodicTimer as { unref?: () => void }).unref === 'function') {
-      (harvestPeriodicTimer as { unref: () => void }).unref()
-    }
   }
 
   if (process.env.ORCA_TAR_DISABLE_IPC !== '1') {
@@ -906,21 +718,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         onExec: async ({ tool, args }: IpcExecRequest) => {
           let execArgs = args
           if (tool === 'tar_prompt_manage' && String(args.action ?? '').trim().toLowerCase() === 'export_override') {
-            // Over MCP this only exports. Supplied `content`, or a workspace overlay to export from, would write
-            // the same override file as a panel-gated adopt.
             const { content: _content, workspace: _workspace, ...exportOnly } = args
             execArgs = exportOnly
           }
           const result = await service.executeTool(tool, execArgs)
-          if (tool === 'tar_skillopt' && String(args.action ?? '').trim().toLowerCase() === 'stage_proposal' && result?.ok) {
-            const attention = await service.getAttentionSnapshot()
-            await maybeNotifyAttentionDeltas(attention)
-          }
-          if (
-            tool === 'tar_config'
-            || tool === 'tar_prompt_manage'
-            || tool === 'tar_skillopt'
-          ) {
+          if (tool === 'tar_config' || tool === 'tar_prompt_manage') {
             await syncStatusBar(`mcp:${tool}`)
           }
           return result
@@ -966,7 +768,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (input?.forceProbe) {
       await service.getAgentCatalog({ forceRefresh: true })
     }
-    const [snap, catalog, configRes, listRes, attentionSnapshot, rulesState] = await Promise.all([
+    const [snap, catalog, configRes, rulesState] = await Promise.all([
       service.status({}),
       service.catalogSearch({
         query: input?.query || '',
@@ -975,32 +777,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         forceReload: Boolean(input?.forceReload),
       }),
       service.loadEffectiveConfig(),
-      service.skilloptAction({ action: 'list_proposals' }),
-      service.getAttentionSnapshot(),
       inspectWorkspaceRulesOptIn().catch(() => null),
     ])
     if (!skillProjectionSnapshot) {
       await refreshSkillProjectionInspection().catch(() => null)
     }
     cachedRosterCount = Number(catalog?.totalCatalogMembers ?? cachedRosterCount)
-    const proposals = Array.isArray(listRes?.proposals) ? listRes.proposals : []
-    const wantedId = input?.selectedProposalId
-      && proposals.some((p: { proposalId: string }) => p.proposalId === input.selectedProposalId)
-      ? input.selectedProposalId
-      : (proposals[0]?.proposalId || '')
-    let activeProposalDetail: SkillOptProposalDetail | null = null
-    if (wantedId) {
-      const target = proposals.find((p: { proposalId: string }) => p.proposalId === wantedId)
-      const detailRes = await service.skilloptAction({
-        action: 'get_proposal',
-        proposalId: wantedId,
-        runId: target?.runId || '',
-      })
-      const proposal = detailRes.proposal
-      if (detailRes.ok === true && proposal && typeof proposal === 'object') {
-        activeProposalDetail = proposal as SkillOptProposalDetail
-      }
-    }
 
     // Cold-start one-shot consumption of pendingNavigationIntent
     let consumedIntent: NavigationIntent | null = null
@@ -1024,15 +806,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       status: {
         ...leanSnap,
         ipcPort: activeIpcServer?.port ?? null,
-        attentionSnapshot,
       },
       catalog,
       config: configRes.config,
       agentCatalog: configRes.agentCatalog,
-      proposals,
-      activeProposalDetail,
       pendingNavigationIntent: consumedIntent,
-      attentionSnapshot,
       skillProjection: skillProjectionSnapshot,
       rulesOptIn: rulesState,
     }))
@@ -1140,17 +918,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return { ok: false, focused: false, mode: 'none' as const, error: 'terminalId or workspaceId is required.' }
   })
 
-  // §6.2 router.skilloptHarvest
-  orca.panels.handle('router.skilloptHarvest', async (input) => {
-    return runSingleFlightHarvest({
-      trigger: 'manual',
-      windowDays: input?.windowDays,
-      minTriggers: input?.minTriggers,
-      maxTargets: input?.maxTargets,
-      includeFreeSessions: input?.includeFreeSessions,
-    })
-  })
-
   // §6.2 router.skillsSync
   orca.panels.handle('router.skillsSync', async (input) => {
     const action = input?.action || 'inspect'
@@ -1228,15 +995,11 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   // §6.2 router.statusRefresh (and legacy router.status)
   const handleStatusRequest = async (input: { workspace?: string } | undefined) => {
     await activeIpcServer?.ensureDiscoveryFile()
-    const [snap, attentionSnapshot] = await Promise.all([
-      service.status(input || {}),
-      service.getAttentionSnapshot(),
-    ])
+    const snap = await service.status(input || {})
     cachedRosterCount = Number(snap.catalogSummary?.totalMembers ?? cachedRosterCount)
     return {
       ...snap,
       ipcPort: activeIpcServer?.port ?? null,
-      attentionSnapshot,
       skillProjection: skillProjectionSnapshot,
     }
   }
@@ -1277,26 +1040,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.panels.handle('router.configAutoRecommend', async (input) => {
     const res = await service.configAction({ action: 'auto_recommend', forceRefresh: Boolean(input?.forceRefresh) })
     await syncStatusBar('panel:configAutoRecommend')
-    return res
-  })
-
-  orca.panels.handle('router.skillopt', async (input) => {
-    const res = await service.skilloptAction(input)
-    if (input.action === 'stage_proposal' && res?.ok) {
-      const attention = await service.getAttentionSnapshot()
-      await maybeNotifyAttentionDeltas(attention)
-    }
-    await syncStatusBar(`panel:skillopt:${input.action}`)
-    return res
-  })
-
-  // Panel-only privileged SkillOpt mutations (`adopt` / `rollback` / `reject` / `adoptOwnership` / `check_drift`)
-  orca.panels.handle('router.skilloptApply', async (input) => {
-    const res = await service.skilloptApplyAction({ ...input, force: Boolean((input as { force?: boolean }).force) })
-    if (input.action === 'adoptOwnership' || input.action === 'adopt' || input.action === 'rollback') {
-      await refreshSkillProjectionInspection()
-    }
-    await syncStatusBar(`panel:skilloptApply:${input.action}`)
     return res
   })
 
@@ -1387,7 +1130,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   orca.commands.register('team-router.syncSkills', async () => {
     await runSkillSync('manual', false)
     const proj = skillProjectionSnapshot as { readyCount?: number; totalBundledCount?: number; issueCount?: number } | null
-    const summary = `Skill sync complete: ${proj?.readyCount ?? 0}/${proj?.totalBundledCount ?? 3} 就绪，待处理 ${proj?.issueCount ?? 0}`
+    const summary = `Skill sync complete: ${proj?.readyCount ?? 0}/${proj?.totalBundledCount ?? 2} 就绪，待处理 ${proj?.issueCount ?? 0}`
     await syncStatusBar('command:syncSkills')
     if (orca.host.has('notifications.show')) {
       await orca.host.call('notifications.show', {
@@ -1410,36 +1153,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       }).catch(() => {})
     }
     return summary
-  })
-
-  orca.commands.register('team-router.runSkilloptHarvest', async () => {
-    const report = await runSingleFlightHarvest({ trigger: 'manual' })
-    const summary = `SkillLens $0 诊断完成：${report.status}（有效会话 ${report.validSessions}，回归告警 ${report.diagnostics.regressionAlerts.length}）`
-    if (orca.host.has('notifications.show')) {
-      await orca.host.call('notifications.show', {
-        title: 'Team Agent Router · SkillLens',
-        body: summary,
-      }).catch(() => {})
-    }
-    return summary
-  })
-
-  // =========================================================================
-  // Observe-only Hook (broadened O(1) sanitized metadata)
-  // =========================================================================
-  orca.hooks.on('agent.tool.after', async (event) => {
-    const workspaceDirs = focusedWorkspaceCache?.path ? [focusedWorkspaceCache.path] : []
-    const sanitized = buildSanitizedToolAfterEvent(event, { workspaceDirs })
-    if (!sanitized) return
-    const tracked = service.findTrackedDispatch({
-      terminalId: sanitized.terminalId,
-      sessionId: sanitized.sessionId,
-      workspaceId: sanitized.workspaceId,
-    })
-    void service.recordToolEvent({
-      ...sanitized,
-      ...(tracked ? { memberKey: tracked.memberKey, dispatchId: tracked.id } : {}),
-    })
   })
 
   // =========================================================================
@@ -1474,24 +1187,6 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         sessionId: payload.sessionId || '',
         paneKey: payload.paneKey || '',
       })
-    }
-    void service.recordToolEvent({
-      event: 'agent_status',
-      state: payload.state,
-      terminalId: payload.terminalId || null,
-      workspaceId: payload.workspaceId,
-      sessionId: payload.sessionId || null,
-      paneKey: payload.paneKey || null,
-      outcome,
-      ...(tracked ? { memberKey: tracked.memberKey, dispatchId: tracked.id } : {}),
-    })
-    if (
-      payload.state === 'done'
-      || outcome === 'success'
-      || outcome === 'failure'
-      || outcome === 'cancellation'
-    ) {
-      scheduleDebouncedBackgroundHarvest('agent_status_terminal')
     }
     await syncStatusBar('event:agent.status.changed', { forcePost: false })
   })

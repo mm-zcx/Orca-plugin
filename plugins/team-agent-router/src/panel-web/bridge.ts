@@ -37,7 +37,6 @@ const SLOW_ROUTES = new Set([
   'router.routing.probe',
   'router.routing.autoRecommend',
   'router.quickDispatch',
-  'router.skilloptHarvest',
   'router.skillsSync',
 ])
 
@@ -183,15 +182,12 @@ export function createTarRpcClient(
   }
 }
 
-export type TarViewId = 'roster' | 'routing' | 'skillopt' | 'skills' | 'status'
-export type SkillOptFilterId = 'all' | 'regressions' | 'staged' | 'drift'
+export type TarViewId = 'roster' | 'routing' | 'skills' | 'status'
 
 export function normalizeTarView(raw: string | null | undefined): TarViewId {
   switch (String(raw || '').trim().toLowerCase()) {
     case 'routing':
       return 'routing'
-    case 'skillopt':
-      return 'skillopt'
     case 'skills':
       return 'skills'
     case 'status':
@@ -199,19 +195,6 @@ export function normalizeTarView(raw: string | null | undefined): TarViewId {
     case 'roster':
     default:
       return 'roster'
-  }
-}
-
-export function normalizeSkillOptFilter(raw: string | null | undefined): SkillOptFilterId {
-  switch (String(raw || '').trim().toLowerCase()) {
-    case 'regressions':
-      return 'regressions'
-    case 'staged':
-      return 'staged'
-    case 'drift':
-      return 'drift'
-    default:
-      return 'all'
   }
 }
 

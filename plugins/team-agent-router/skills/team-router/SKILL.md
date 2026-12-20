@@ -32,8 +32,7 @@ description: "以编排协调者（Coordinator）身份在 Orca 中规划多角�
 - 仅需单个角色快速咨询或单 Worker 委派时，优先使用更轻量的 `/team-role`。
 - 右侧 **Team Agent Router** 面板的 **Quick Dispatch / Confirm Dispatch** 仅用于本机桌面拉起独立非编排专业会话（不绑定当前 Coordinator 的 `Orchestration Run`）；非本机工作区中请始终在 Coordinator 中通过 `orca orchestration` 配合 `--on` 编排。
 
-## 规则 4：统筹核对、只读态势与 SkillOpt 权限边界
+## 规则 4：统筹核对与只读态势
 - 具体调研、实现、测试与评审交由 Worker 完成，Coordinator 聚焦拆解、冲突把关、合入与验证。
-- 随时调用 `tar_status` 查看只读的 Orca 活跃 Run/Worker 态势、角色名录、技能投影就绪度与 SkillOpt 注意力摘要。
-- 本插件的 3 个捆绑技能（`/team-router`、`/team-role`、`/skillopt-review`）在激活期自动投影到 `~/.agents/skills/` 及已安装 Agent，无需手工拷贝。
-- 任何 SkillOpt 落盘采纳与回滚均严格限定在 Orca 右侧 **Team Agent Router → SkillOpt** 面板由人工触发，Agent 绝不直接改写磁盘上的技能或提示词文件。
+- 随时调用 `tar_status` 查看只读的 Orca 活跃 Run/Worker 态势、角色名录与技能投影就绪度。
+- 本插件的 2 个捆绑技能（`/team-router`、`/team-role`）在激活期自动投影到 `~/.agents/skills/` 及已安装 Agent，无需手工拷贝。

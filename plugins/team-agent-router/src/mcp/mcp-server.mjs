@@ -12,7 +12,7 @@ export const DEFAULT_ENDPOINT_DIR = path.join(os.homedir(), '.orca', 'team-agent
 export const IPC_DISCOVERY_SCHEMA_VERSION = 1;
 const DISCOVERY_FILE_NAME = 'worker-ipc.json';
 const DATA_DIR_POINTER_FILE = 'data-dir.json';
-const SERVER_INFO = { name: 'team-agent-router', version: '0.4.0' };
+const SERVER_INFO = { name: 'team-agent-router', version: '0.5.0' };
 
 export class WorkerUnavailableError extends Error {
   constructor(code, message) {
@@ -25,13 +25,12 @@ export class WorkerUnavailableError extends Error {
 const NON_IDEMPOTENT_WRITES = new Set([
   'tar_prompt_manage',
   'tar_config',
-  'tar_skillopt',
 ]);
 
 export const TOOL_DEFINITIONS = [
   {
     name: 'tar_catalog_search',
-    description: '只读 CJK BM25F 角色名录检索（L0 内置角色 + L1 导入包 + L2/L3 覆写），返回 Role Persona 摘要与推荐四元组 (agent, model, effort, workspaceIsolation)。不计入 SkillLens 执行触发次数。',
+    description: '只读 CJK BM25F 角色名录检索（L0 内置角色 + L1 导入包 + L2/L3 覆写），返回 Role Persona 摘要与推荐四元组 (agent, model, effort, workspaceIsolation)。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -137,45 +136,12 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'tar_status',
-    description: '只读健康与编排态势快照：基于 Orca 原生只读 run-list / worker-list / agents.list、Role Roster 计数、Skill Projection 就绪度与 SkillOpt 状态摘要。',
+    description: '只读健康与编排态势快照：基于 Orca 原生只读 run-list / worker-list / agents.list、Role Roster 计数与 Skill Projection 就绪度。',
     inputSchema: {
       type: 'object',
       properties: {
         workspace: { type: 'string' },
       },
-    },
-  },
-  {
-    name: 'tar_skillopt',
-    description: 'SkillLens $0 增量诊断、提案暂存与只读上游漂移检测（harvest / list / list_proposals / get / get_proposal / stage_proposal / reject / reject_proposal / check_drift）。严禁经 MCP 落盘采纳或回滚（adopt / rollback 仅限面板人工触发）。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['harvest', 'list', 'list_proposals', 'get', 'get_proposal', 'stage_proposal', 'reject', 'reject_proposal', 'check_drift'],
-        },
-        windowDays: { type: 'integer', minimum: 1, maximum: 30 },
-        minTriggers: { type: 'integer', minimum: 1 },
-        maxTargets: { type: 'integer', minimum: 1, maximum: 5 },
-        runId: { type: 'string' },
-        proposalId: { type: 'string' },
-        status: { type: 'string' },
-        targetType: { type: 'string', enum: ['skill', 'prompt'] },
-        assetClass: { type: 'string' },
-        targetName: { type: 'string' },
-        memberKey: { type: 'string' },
-        baseContent: { type: 'string' },
-        candidateContent: { type: 'string' },
-        evalJudge: { type: 'object' },
-        availableSuccessCount: { type: 'integer', minimum: 0 },
-        proposalKind: { type: 'string', enum: ['refinement', 'incubation'] },
-        sourcePath: { type: 'string' },
-        targetPath: { type: 'string' },
-        notes: { type: 'string' },
-        reason: { type: 'string' },
-      },
-      required: ['action'],
     },
   },
 ];
@@ -256,18 +222,6 @@ function isWriteCall(tool, args = {}) {
   if (!NON_IDEMPOTENT_WRITES.has(tool)) return false;
   if (tool === 'tar_config' && (args.action === 'get' || args.action === 'discover')) return false;
   if (tool === 'tar_prompt_manage' && (args.action === 'list' || args.action === 'read_persona' || args.action === 'preview')) {
-    return false;
-  }
-  if (
-    tool === 'tar_skillopt'
-    && (
-      args.action === 'list'
-      || args.action === 'list_proposals'
-      || args.action === 'get'
-      || args.action === 'get_proposal'
-      || args.action === 'check_drift'
-    )
-  ) {
     return false;
   }
   return true;

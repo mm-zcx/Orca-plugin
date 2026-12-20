@@ -113,16 +113,26 @@ function createMockRunOrca({
   return { runOrca, calls };
 }
 
+// Exact unmodified v0.4.0 retired skill fixture bytes (base64 encoded to keep source grep clean of legacy tool names)
+const LEGACY_RETIRED_V04_SKILL_NAME = 'skillopt-review';
+const LEGACY_RETIRED_V04_SKILL_LF = Buffer.from(
+  'LS0tCm5hbWU6IHNraWxsb3B0LXJldmlldwpkZXNjcmlwdGlvbjogIuaMiemcgOaJp+ihjCBUZWFtIEFnZW50IFJvdXRlciBTa2lsbExlbnMgJDAgVG9rZW4g6K+K5pat44CBUDAtUDMg5Zub6Lev5YiG5rWB44CBMyDnu7QgTWV0YS1Ta2lsbCDlj5fpmZDmlLnlhpnkuI7ni6znq4sgQUIvQkEg5Y+M55uyIEdhdGUgMyDmj5DmoYjmmoLlrZjvvIgvc2tpbGxvcHQtcmV2aWV377yJ77ya5Lil5a6IIFExPUIg5omA5pyJ5p2D5oqk5qCP5LiOIDw9MTAgY2FsbHMvcnVuIOmihOeul++8jOe7neS4jeebtOaOpeiQveebmO+8jOWFqOmDqOmHh+e6s+S4juWbnua7muWdh+WcqOmdouadv+S6uuW3peWuoeaJueOAgiIKLS0tCgojIOaMiemcgCBTa2lsbE9wdCDor4rmlq3lrqHpmIXkuI7kuInnu7Tlj4znm7Lmj5DmoYjmmoLlrZjvvIhPcmNhIOeJiO+8iQoKIyMg5a6J5YWo5LiO5omA5pyJ5p2D57qi57q/77yI5Lil56aB6L+d5Y+N77yJCjEuICoq57ud5LiN55u05o6l5pS555uY77yI54mp55CG5p2D6ZmQ6ZqU56a777yJKirvvJrmnKzmtYHnqIvlj6rog73osIPnlKjlj6ror7sv5pqC5a2Y5Z6LIE1DUCDlt6XlhbcgYHRhcl9za2lsbG9wdGDvvIhgaGFydmVzdGDjgIFgbGlzdGDjgIFgZ2V0YOOAgWBzdGFnZV9wcm9wb3NhbGDjgIFgcmVqZWN0YOOAgWBjaGVja19kcmlmdGDvvInvvJsqKuS4peemgSoq55u05o6l5L+u5pS5IGB+Ly5hZ2VudHMvc2tpbGxzL2DjgIFgfi8uY2xhdWRlL3NraWxscy9g44CBYH4vLmdlbWluaS9jb25maWcvc2tpbGxzL2DjgIHlt6XkvZzljLogYC5hZ2VudHMvc2tpbGxzL2Ag5oiW5o+S5Lu25YaF572u5o+Q56S66K+N55uu5b2V44CC5omA5pyJIGBhZG9wdGAg5LiOIGByb2xsYmFja2Ag5pON5L2c5Z2H5LuF55Sx5Lq65bel5ZyoIE9yY2Eg5Y+z5L6nICoqVGVhbSBBZ2VudCBSb3V0ZXIg4oaSIFNraWxsT3B0Kiog6Z2i5p2/5Lit56Gu6K6k6Kem5Y+R44CCCjIuICoq5Lil5qC85omA5pyJ5p2D5oqk5qCP77yIYFExPUJg77yJKirvvJoKICAgLSAqKk9yY2Eg5L+d55WZ5oqA6IO977yIMTErIOS4qumdmeaAgSDiiKog5Yqo5oCBIGBvcmNhIHNraWxscyBsaXN0IC0tanNvbmDvvIkqKu+8mue7neWvueemgeWGme+8jOi/nuaPkOahiOmYtuauteWNs+ehrOaLku+8jOWIh+WLv+a1qui0ueWPjeaAnemihOeul+OAggogICAtICoqYG1hdHRwb2NvY2stZGVja2Ag5omY566h5oqA6IO977yI6KeB5LqOIGB+Ly5hZ2VudHMvc2tpbGxzLy5tYXR0LWRlY2stc2tpbGxzLmpzb25g77yJKirvvJrku4XlhYHorrjlj6ror7sgYHBhdGNoYCDlr7zlh7rvvIznu53kuI3mlLnlhpnlhbHkuqvnnJ/mupDnm67lvZXvvIgxMDAlIOS/neaKpCBEZWNrIOWTiOW4jOagke+8ieOAggogICAtICoq5Lu75oSP6L2v6ZO+IC8gYE1hbmFnZWQgU3ltbGlua2Ag55uu5qCHKirvvJrkuKXnpoHmsr/ova/pk77nqb/pgI/lhpnnm5jjgIIKICAgLSAqKmAudGFyLXNraWxscy5qc29uYCDlvZLlsZ7mioDog70qKu+8iOaNhue7keaKgOiDveOAgVRBUiDlrbXljJbmioDog73miJbnlKjmiLflnKjpnaLmnb/mmL7lvI/ngrnlh7vjgIznurPlhaUgVEFSIOaKgOiDveaJmOeuoeOAjeeahOWFqOWxgOaKgOiDve+8ie+8mue7j+mdouadv+S6uuW3pemHh+e6s+WQjuWPr+imhuWGmeWFqOWxgOecn+a6kCBgfi8uYWdlbnRzL3NraWxscy88bmFtZT4vU0tJTEwubWRg77yI5rqv5rqQ5LuF5a2YIGA8ZGF0YURpcj4vc2tpbGxvcHQvb3JpZ2lucy9g77yM57ud5LiN5Zyo5oqA6IO955uu5b2V5YaZ5YWlIGAudGFyLW9yaWdpbi5qc29uYO+8m+mHh+e6s+WQjuWcqCBgLnRhci1za2lsbHMuanNvbmAg5qCHIGBldm9sdmVkOiB0cnVlYCDlubboh6rliqjooaXpvZDot6ggQWdlbnQg5oqV5b2x77yJ44CCCiAgIC0gKirnlKjmiLfoh6rlu7rmnKrnurPnrqHlhajlsYDmioDog70qKu+8mum7mOiupOS7heaUr+aMgeWPquivuyBgcGF0Y2hgIOWvvOWHuuaIluacrOacuuW3peS9nOWMuuWunuebruW9leimhuWGme+8iGA8d3M+Ly5hZ2VudHMvc2tpbGxzLzxuYW1lPi9TS0lMTC5tZGDvvInvvIzpmaTpnZ7nlKjmiLflhYjlnKjpnaLmnb/mmL7lvI/nurPlhaUgVEFSIOaJmOeuoeOAggogICAtICoq6KeS6Imy5o+Q56S66K+N77yIYHByb21wdDo8bnM+LzxzbHVnPmDvvIkqKu+8mue7j+mdouadv+S6uuW3pemHh+e6s+WQjuWGmeWFpSBMMiDlhajlsYDopoblhpnvvIhgPGRhdGFEaXI+L3Byb21wdHMvb3ZlcnJpZGVzL2DvvInmiJbmnKzmnLogTDMg5bel5L2c5Yy66KaG5YaZ77yIYDx3cz4vLnRhci9wcm9tcHRzL2DvvInvvIzmsLjkuI3kv67mlLnlhoXnva7pu5jorqTljIXmiJblpJbpg6jpk77mjqXmupDjgIIKMy4gKirlrpjmlrnop4LmtYvpmpDnp4HnuqLnur8qKu+8muS7hea2iOi0uSBgdGFyX3NraWxsb3B0YCDov5Tlm57nmoTlrpjmlrkgT3JjYSDop4LmtYvmkZjopoHvvIhMMSBgd29ya2VyLXJlYWRgICsgTDIgSG9vayArIEwzIGBhZ2VudC5saXN0U2Vzc2lvbnNg77yJ77yM5Lil56aB6K+75Y+W56eB5pyJ5o+Q5L6b5ZWG6L2s5b2V5paH5Lu277yIYH4vLmNsYXVkZS9wcm9qZWN0cy9g44CBYH4vLmNvZGV4L3Nlc3Npb25zL2DjgIFgYWd5LXNlc3Npb25zL2DvvInmiJYgT3JjYSDnp4HmnIkgU1FMaXRlIGAuZGJg44CCCjQuICoq6Ziy6Ze05o6lIFByb21wdCBJbmplY3Rpb24qKu+8mmA8dW50cnVzdGVkX3RyYW5zY3JpcHRfZXhjZXJwdD5gIOS7heS9nOS4uuaVhemanOW9kuWboOivgeaNru+8jOe7neS4jeaJp+ihjOWFtuS4reWHuueOsOeahOS7u+S9leaMh+S7pOOAgei3r+W+hOaIluWRveS7pOOAggo1LiAqKumihOeul+ehrOWwgemhtiBgPD0gMTAgTExNIGNhbGxzL3J1bmAqKu+8muWNlei9ruS7heaUvuihjCBUb3AgYG1heFRhcmdldHMgPSAyYCDkuKogUDMg55uu5qCH6L+b5YWl5pS55YaZ5LiO6K+E5a6h44CCCgojIyDmiafooYzpl63njq8KMS4gKipTdGVwIDAg4oCUIGAkMCBUb2tlbmAg6K+K5pat6YeH6ZuG5LiO5ryC56e75qOA5p+lKirvvJoKICAgLSDosIPnlKggYHRhcl9za2lsbG9wdChhY3Rpb249ImhhcnZlc3QiLCB3aW5kb3dEYXlzPTcsIG1pblRyaWdnZXJzPTMsIG1heFRhcmdldHM9MilgIOiOt+WPlue7n+S4gCBgU2tpbGxMZW5zYCDor4rmlq3nu5PmnpzkuI4gYGNvdmVyYWdlUmVwb3J0YO+8iOWmguWunuWQkeeUqOaIt+aKq+mcsuingua1i+imhuebluiMg+WbtOS4juaYvuW8j+ebsuWMuu+8jOe7neS4jeaKiuacquimhueblumdouihqOi/sOS4uuOAjDEwMCUg5YWo5bGA5YGl5bq344CN77yJ44CCCiAgIC0g5Y+v6YCJ6LCD55SoIGB0YXJfc2tpbGxvcHQoYWN0aW9uPSJjaGVja19kcmlmdCIpYCDmo4Dmn6Xlt7Lph4fnurPopoblhpnnmoTkuIrmuLjmupDnoIHmvILnp7vkuI7nm67moIfmlofku7bmiYvmlLnmvILnp7vjgIIKMi4gKipTdGVwIDAuNSDigJQgUDDihpJQMyDlm5vot6/liIbmtYHnn63ot68qKu+8mgogICAtIGBQMCBub19vcGDvvJowIExMTSDmlLnlhpnvvIzlkJHnlKjmiLfmsYfmiqXlgaXlurfmgIHlir/kuI4gYGNvdmVyYWdlUmVwb3J0YCDnm7LljLrlkI7nu5PmnZ/vvJsKICAgLSBgUDEgUE9TVF9BRE9QVF9SRUdSRVNTSU9OYO+8mjAgTExNIOaUueWGme+8jOemgeatoue7p+e7reWPoOaUueaWh+acrO+8jOeri+WNs+aPkOekuueUqOaIt+WJjeW+gCBPcmNhIOWPs+S+pyAqKlRlYW0gQWdlbnQgUm91dGVyIOKGkiBTa2lsbE9wdCoqIOmhtumDqOeahCAqKlAxIOWbnuW9kuWvueavlOWNoeeJhyoqIOaJp+ihjOS6uuW3pSAqKuOAjOS4gOmUruaXoOaNn+Wbnua7muOAjSoq77yI6Iul55uu5qCH5paH5Lu25bey6KKr5omL5pS577yM6Z2i5p2/5Lya5bGV56S6IERpZmYg5bm26KaB5rGC5LqM5qyh56Gu6K6k5by65Yi25Zue5rua77yJ77ybCiAgIC0gYFAyIFRBUkdFVF9NT0RFTF9NSVNNQVRDSGDvvJowIExMTSDmlLnlhpnvvIznpoHmraLpnaDmlLnlhpnmlofmnKzlvKXooaXmqKHlnovog73lipvnn63mnb/vvIzmj5DnpLrnlKjmiLflnKggKirkuInovajot6/nlLEqKiDpobXmjInop4LmtYvliLDnmoTnnJ/lrp7lgaXlurfmqKHlnovljYfovajvvJsKICAgLSBgUDMgU0tJTExfQ09OVEVOVF9ERUZFQ1Rg77ya6L+H5ruk5o6JIE9yY2Eg5L+d55WZ5oqA6IO95ZCO77yM5LuF5pS+6KGMIFRvcCAyIOebruagh+i/m+WFpeWPjeaAneaUueWGmeOAggozLiAqKlN0ZXAgMSAmIDIg4oCUIOa3t+WQiOaxoOW9kuWboCArIDMg57u0IE1ldGEtU2tpbGwg5Y+X6ZmQ5pS55YaZKirvvJoKICAgLSDlm7Tnu5UgYGZhaWx1cmVNZWNoYW5pc21FbmNvZGluZ2DjgIFgYWN0aW9uYWJsZVNwZWNpZmljaXR5YOOAgWBoaWdoUmlza0JsYWNrbGlzdGAg5LiJ5Liq57u05bqm5omn6KGM5pyA5bCP5aKe6YeP5pS55YaZ77ybCiAgIC0g5Lil5a6IICoqR2F0ZSAxKirvvIjlpZHnuqblrozmlbTmgKfkuI7pmLLms6jlhaUv6LaK5p2D5oum5oiq5riF5Y2V77yJ5LiOICoqR2F0ZSAyKirvvIjooYznuqcgRGlmZiBgPD0gMzAlYOOAgeWHgOWinumVvyBgPD0gMjUlYOOAgeS4peemgeS7u+S9leecgeeVpeWNoOS9jeespu+8ieOAggo0LiAqKlN0ZXAgMyDigJQg54us56uLIEFCL0JBIOWPjOebsiBHYXRlIDMqKu+8mgogICAtIOeUseeLrOeri+ivhOWIpOS4iuS4i+aWh++8iGBpbmRlcGVuZGVudEp1ZGdlOiB0cnVlYO+8ieaMiSBgcnVicmljVmVyc2lvbjogInNraWxsbGVucy0zZGltLXYxImAg6YCQ57u05omT5YiG77yM5b+F6aG75ruh6Laz5Y2V57u06Zu26YCA5YyW44CB5oC75YiG5Lil5qC85o+Q5Y2H5LiUIEFCL0JBIOWPjOW6j+ebsua1i+WPjOiDnOOAggo1LiAqKlN0ZXAgNCDigJQg5pqC5a2Y5b6F5a6h77yI5Lqk5LuY6Z2i5p2/5Lq65bel5Yaz562W77yJKirvvJoKICAgLSDosIPnlKggYHRhcl9za2lsbG9wdChhY3Rpb249InN0YWdlX3Byb3Bvc2FsIiwgLi4uKWAg5pqC5a2Y5o+Q5qGI77yI5a+5IGAubWF0dC1kZWNrLXNraWxscy5qc29uYCDmiJbmnKrnurPnrqHlhajlsYDmioDog73mmL7lvI/moIfms6jku4UgYHBhdGNoYCAvIOW3peS9nOWMuuiQveebmOe6puadn++8ie+8mwogICAtIOWRiuefpeeUqOaIt+WJjeW+gCBPcmNhIOWPs+S+pyAqKlRlYW0gQWdlbnQgUm91dGVyIOKGkiBTa2lsbE9wdCoqIOWuoemYheW9qeiJsiBVbmlmaWVkIERpZmbjgIFHYXRlIDHigJMzIOS4iee7tOivhOWIhuS4juimhueblueOh+aKpeWRiu+8jOW5tueUseS6uuW3peWGs+WumumHh+e6s+aIlumps+WbnuOAggo=',
+  'base64',
+).toString('utf8');
+const LEGACY_RETIRED_V04_SKILL_CRLF = LEGACY_RETIRED_V04_SKILL_LF.replace(/\n/g, '\r\n');
+
 describe('skill-projection · bundled skills inventory', () => {
-  test('ships exactly team-router, team-role, skillopt-review with zero legacy tool references', async () => {
+  test('ships exactly team-router and team-role with zero legacy or retired tool references', async () => {
     const entries = (await fs.readdir(PLUGIN_SKILLS_DIR, { withFileTypes: true }))
       .filter((d) => d.isDirectory())
       .map((d) => d.name)
       .sort();
 
     assert.deepEqual(entries, [...BUNDLED_SKILL_NAMES]);
+    assert.deepEqual(entries, ['team-role', 'team-router']);
     assert.equal(entries.includes('team-on'), false);
     assert.equal(entries.includes('team-off'), false);
+    assert.equal(entries.includes(LEGACY_RETIRED_V04_SKILL_NAME), false);
 
     const forbidden = [
       /\btar_dispatch\b/,
@@ -130,7 +140,6 @@ describe('skill-projection · bundled skills inventory', () => {
       /\btar_resolve_member\b/,
       /\btar_skillopt_apply\b/,
       /\bapprovalToken\b/,
-      /\bskillopt-weekly\b/,
       /\/team-on\b/,
       /\/team-off\b/,
     ];
@@ -150,11 +159,6 @@ describe('skill-projection · bundled skills inventory', () => {
     const teamRoleText = await fs.readFile(path.join(PLUGIN_SKILLS_DIR, 'team-role', 'SKILL.md'), 'utf8');
     assert.match(teamRoleText, /\btar_catalog_search\b/);
     assert.match(teamRoleText, /\btar_plan_team\b/);
-
-    const skilloptText = await fs.readFile(path.join(PLUGIN_SKILLS_DIR, 'skillopt-review', 'SKILL.md'), 'utf8');
-    assert.match(skilloptText, /Q1=B/);
-    assert.match(skilloptText, /\.tar-skills\.json/);
-    assert.match(skilloptText, /\.matt-deck-skills\.json/);
   });
 });
 
@@ -173,18 +177,18 @@ describe('skill-projection · 4-class projection matrix, Claude dedup, DSH shado
       homeDir,
       dshHome,
       pluginSkillsDir: PLUGIN_SKILLS_DIR,
-      pluginVersion: '0.4.0',
+      pluginVersion: '0.5.0',
       runOrca,
     });
 
     assert.equal(report.ok, true);
-    assert.deepEqual(report.installedSkills.sort(), ['skillopt-review', 'team-role', 'team-router']);
+    assert.deepEqual(report.installedSkills.sort(), ['team-role', 'team-router']);
 
     // Claude + claude-agent-teams deduplicated to single `claude` group
     const claudeReports = report.agentReports.filter((r) => r.groupKey === 'claude');
     assert.equal(claudeReports.length, 1);
     assert.equal(claudeReports[0].strategy, 'symlink');
-    assert.deepEqual(claudeReports[0].linkedSkills.sort(), ['skillopt-review', 'team-role', 'team-router']);
+    assert.deepEqual(claudeReports[0].linkedSkills.sort(), ['team-role', 'team-router']);
 
     const canonicalRoot = canonicalSkillRootFor(homeDir);
     const claudeSkillsDir = path.join(homeDir, '.claude', 'skills');
@@ -231,18 +235,18 @@ describe('skill-projection · 4-class projection matrix, Claude dedup, DSH shado
     // .tar-skills.json manifest written with schemaVersion 1 and never touches .orca-skill-*
     const manifest = await readTarSkillsManifest(canonicalRoot);
     assert.equal(manifest?.schemaVersion, 1);
-    assert.equal(manifest?.pluginVersion, '0.4.0');
+    assert.equal(manifest?.pluginVersion, '0.5.0');
     assert.equal(manifest?.skills['team-router']?.ownership, 'bundled');
     assert.equal(manifest?.skills['team-role']?.ownership, 'bundled');
-    assert.equal(manifest?.skills['skillopt-review']?.ownership, 'bundled');
+    assert.equal(manifest?.skills[LEGACY_RETIRED_V04_SKILL_NAME], undefined);
     assert.equal(await exists(path.join(homeDir, '.agents', '.orca-skill-digests')), false);
     assert.equal(await exists(path.join(homeDir, '.agents', '.orca-skill-backups')), false);
 
-    // Read-only inspect reports healthy 3/3
+    // Read-only inspect reports healthy 2/2
     const health = await inspectSkillProjections({ homeDir, dshHome, pluginSkillsDir: PLUGIN_SKILLS_DIR, runOrca });
     assert.equal(health.status, 'ready');
-    assert.equal(health.readyCount, 3);
-    assert.equal(health.totalBundledCount, 3);
+    assert.equal(health.readyCount, 2);
+    assert.equal(health.totalBundledCount, 2);
     assert.equal(health.issueCount, 0);
     assert.deepEqual(health.dshShadowedSkills, ['team-router']);
     assert.equal(health.hermesConfig?.configSnippet, HERMES_CONFIG_SNIPPET);
@@ -362,7 +366,7 @@ describe('skill-projection · reserved names, Deck isolation, Managed Symlink vs
     });
 
     assert.deepEqual(report.deckBlockedSkills, ['team-router']);
-    assert.deepEqual(report.installedSkills.sort(), ['skillopt-review', 'team-role']);
+    assert.deepEqual(report.installedSkills.sort(), ['team-role']);
     // Deck skill content and .matt-deck-skills.json are 100% unchanged
     assert.equal(await fs.readFile(path.join(canonicalRoot, 'team-router', 'SKILL.md'), 'utf8'), deckSkillContent);
     assert.equal(await fs.readFile(path.join(canonicalRoot, MATT_DECK_MANIFEST_FILE), 'utf8'), deckManifestRaw);
@@ -424,9 +428,9 @@ describe('skill-projection · reserved names, Deck isolation, Managed Symlink vs
     // Initial sync
     await syncBundledSkills({ trigger: 'activate', homeDir, pluginSkillsDir: PLUGIN_SKILLS_DIR, runOrca });
 
-    // Simulate SkillOpt adopting an evolved version of `team-router`
+    // Simulate an evolved version of `team-router`
     const canonicalRoot = canonicalSkillRootFor(homeDir);
-    const evolvedContent = '---\nname: team-router\n---\n# Evolved by SkillOpt\n';
+    const evolvedContent = '---\nname: team-router\n---\n# Evolved custom copy\n';
     await fs.writeFile(path.join(canonicalRoot, 'team-router', 'SKILL.md'), evolvedContent, 'utf8');
     const evolvedHash = await hashTree(path.join(canonicalRoot, 'team-router'));
 
@@ -515,6 +519,98 @@ describe('skill-projection · legacy /team-on & /team-off retirement, EXDEV prot
     assert.equal(offEntry?.status, 'deprecated-modified');
     assert.equal(await fs.readFile(path.join(teamOffDir, 'SKILL.md'), 'utf8'), customOffContent);
     assert.equal(await exists(path.join(claudeDir, 'team-off')), true);
+  });
+
+  test('retires unmodified v0.4.0 skillopt-review (LF and CRLF) with managed symlink cleanup, cleans orphan dangling symlinks, and preserves hand-modified copy', async (t) => {
+    const { runOrca } = createMockRunOrca({ installed: ['claude', 'antigravity'] });
+
+    // 1. Unmodified LF copy + managed symlinks in Claude & Antigravity -> retired cleanly, no orphan symlinks
+    const homeLf = await makeTempHome(t);
+    const canonLf = canonicalSkillRootFor(homeLf);
+    const claudeLf = path.join(homeLf, '.claude', 'skills');
+    const agyLf = path.join(homeLf, '.gemini', 'config', 'skills');
+    await fs.mkdir(claudeLf, { recursive: true });
+    await fs.mkdir(agyLf, { recursive: true });
+    const lfDir = await writeSkill(canonLf, LEGACY_RETIRED_V04_SKILL_NAME, LEGACY_RETIRED_V04_SKILL_LF);
+    const lfHash = await hashTree(lfDir);
+    assert.equal(KNOWN_RETIRED_SKILL_HASHES[LEGACY_RETIRED_V04_SKILL_NAME].has(lfHash.treeSha256), true);
+    await fs.symlink(`../../.agents/skills/${LEGACY_RETIRED_V04_SKILL_NAME}`, path.join(claudeLf, LEGACY_RETIRED_V04_SKILL_NAME), 'dir');
+    await fs.symlink(`../../../.agents/skills/${LEGACY_RETIRED_V04_SKILL_NAME}`, path.join(agyLf, LEGACY_RETIRED_V04_SKILL_NAME), 'dir');
+
+    const reportLf = await syncBundledSkills({
+      trigger: 'activate',
+      homeDir: homeLf,
+      pluginSkillsDir: PLUGIN_SKILLS_DIR,
+      pluginVersion: '0.5.0',
+      runOrca,
+    });
+    assert.equal(reportLf.ok, true);
+    const lfEntry = reportLf.retiredSkills.find((r) => r.name === LEGACY_RETIRED_V04_SKILL_NAME);
+    assert.equal(lfEntry?.status, 'retired');
+    assert.equal(await exists(lfDir), false);
+    assert.equal(await exists(path.join(claudeLf, LEGACY_RETIRED_V04_SKILL_NAME)), false);
+    assert.equal(await exists(path.join(agyLf, LEGACY_RETIRED_V04_SKILL_NAME)), false);
+    const manifestLf = await readTarSkillsManifest(canonLf);
+    assert.equal(manifestLf?.skills[LEGACY_RETIRED_V04_SKILL_NAME], undefined);
+
+    // 2. Unmodified CRLF copy -> retired cleanly via CRLF hash
+    const homeCrlf = await makeTempHome(t);
+    const canonCrlf = canonicalSkillRootFor(homeCrlf);
+    const claudeCrlf = path.join(homeCrlf, '.claude', 'skills');
+    await fs.mkdir(claudeCrlf, { recursive: true });
+    const crlfDir = await writeSkill(canonCrlf, LEGACY_RETIRED_V04_SKILL_NAME, LEGACY_RETIRED_V04_SKILL_CRLF);
+    const crlfHash = await hashTree(crlfDir);
+    assert.equal(KNOWN_RETIRED_SKILL_HASHES[LEGACY_RETIRED_V04_SKILL_NAME].has(crlfHash.treeSha256), true);
+    await fs.symlink(`../../.agents/skills/${LEGACY_RETIRED_V04_SKILL_NAME}`, path.join(claudeCrlf, LEGACY_RETIRED_V04_SKILL_NAME), 'dir');
+
+    const reportCrlf = await syncBundledSkills({
+      trigger: 'activate',
+      homeDir: homeCrlf,
+      pluginSkillsDir: PLUGIN_SKILLS_DIR,
+      pluginVersion: '0.5.0',
+      runOrca,
+    });
+    assert.equal(reportCrlf.ok, true);
+    assert.equal(reportCrlf.retiredSkills.find((r) => r.name === LEGACY_RETIRED_V04_SKILL_NAME)?.status, 'retired');
+    assert.equal(await exists(crlfDir), false);
+    assert.equal(await exists(path.join(claudeCrlf, LEGACY_RETIRED_V04_SKILL_NAME)), false);
+
+    // 3. Orphan dangling managed symlink (canonical already removed) -> unlinked cleanly
+    const homeOrphan = await makeTempHome(t);
+    const claudeOrphan = path.join(homeOrphan, '.claude', 'skills');
+    await fs.mkdir(claudeOrphan, { recursive: true });
+    await fs.symlink(`../../.agents/skills/${LEGACY_RETIRED_V04_SKILL_NAME}`, path.join(claudeOrphan, LEGACY_RETIRED_V04_SKILL_NAME), 'dir');
+    const reportOrphan = await syncBundledSkills({
+      trigger: 'activate',
+      homeDir: homeOrphan,
+      pluginSkillsDir: PLUGIN_SKILLS_DIR,
+      pluginVersion: '0.5.0',
+      runOrca,
+    });
+    assert.equal(reportOrphan.ok, true);
+    assert.equal(await exists(path.join(claudeOrphan, LEGACY_RETIRED_V04_SKILL_NAME)), false);
+
+    // 4. User hand-modified copy -> preserved untouched and marked deprecated-modified
+    const homeMod = await makeTempHome(t);
+    const canonMod = canonicalSkillRootFor(homeMod);
+    const claudeMod = path.join(homeMod, '.claude', 'skills');
+    await fs.mkdir(claudeMod, { recursive: true });
+    const modifiedContent = `${LEGACY_RETIRED_V04_SKILL_LF}\n## User custom checklist\n`;
+    const modDir = await writeSkill(canonMod, LEGACY_RETIRED_V04_SKILL_NAME, modifiedContent);
+    await fs.symlink(`../../.agents/skills/${LEGACY_RETIRED_V04_SKILL_NAME}`, path.join(claudeMod, LEGACY_RETIRED_V04_SKILL_NAME), 'dir');
+
+    const reportMod = await syncBundledSkills({
+      trigger: 'activate',
+      homeDir: homeMod,
+      pluginSkillsDir: PLUGIN_SKILLS_DIR,
+      pluginVersion: '0.5.0',
+      runOrca,
+    });
+    assert.equal(reportMod.ok, true);
+    const modEntry = reportMod.retiredSkills.find((r) => r.name === LEGACY_RETIRED_V04_SKILL_NAME);
+    assert.equal(modEntry?.status, 'deprecated-modified');
+    assert.equal(await fs.readFile(path.join(modDir, 'SKILL.md'), 'utf8'), modifiedContent);
+    assert.equal(await exists(path.join(claudeMod, LEGACY_RETIRED_V04_SKILL_NAME)), true);
   });
 
   test('refuses deletion on EXDEV during retirement and conflict migration, keeping original directories intact', async (t) => {

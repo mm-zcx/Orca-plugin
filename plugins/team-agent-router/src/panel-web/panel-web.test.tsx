@@ -10,13 +10,10 @@ import type {
   MemberSummary,
   NavigationIntent,
   OrcaAgentCatalog,
-  RegressionAlert,
   RouterConfigData,
   RouterStatusSnapshot,
-  SkillOptProposalDetail,
 } from '../protocol'
 import { h, findByTestId, renderToHtml, textOfVNode } from './ui-runtime'
-import { parseUnifiedDiff } from './diff'
 import {
   applyHostTheme,
   createTarRpcClient,
@@ -208,9 +205,6 @@ function makeMembers(): MemberSummary[] {
 interface MockFixtureOptions {
   hostKind?: 'local' | 'paired-server' | 'ssh' | 'wsl'
   pendingNavigationIntent?: NavigationIntent | null
-  regression?: RegressionAlert | null
-  rollbackModified?: boolean
-  showLegacyWeeklyNotice?: boolean
   bootstrapThrows?: string | null
 }
 
@@ -222,9 +216,7 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
   const calls: Array<{ route: string; input: Record<string, unknown> }> = []
   const copied: string[] = []
   const listeners = new Map<string, Set<(payload: unknown) => void>>()
-  let themeListeners = new Set<(payload: { colorScheme: 'light' | 'dark' }) => void>()
-  let proposalStatus = 'staged'
-  let legacyNoticeVisible = opts.showLegacyWeeklyNotice ?? true
+  const themeListeners = new Set<(payload: { colorScheme: 'light' | 'dark' }) => void>()
   let rulesState: Record<string, unknown> = hostKind === 'local'
     ? {
         ok: true,
@@ -240,40 +232,9 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
         snippet: '<!-- team-agent-router:rules:start v1 -->\n## Team Agent Router\n<!-- team-agent-router:rules:end -->',
       }
 
-  const proposalDetail: SkillOptProposalDetail = {
-    proposalId: 'prop-1',
-    runId: 'run-1',
-    status: proposalStatus,
-    proposalKind: 'refinement',
-    targetType: 'skill',
-    assetClass: 'A',
-    targetName: 'team-router',
-    ownershipCategory: 'tar-managed',
-    scope: 'global',
-    mode: 'global-tar-managed',
-    evalJudge: {
-      rubricVersion: 'skilllens-3dim-v1',
-      baselineScores: { failureMechanismEncoding: 2, actionableSpecificity: 2, highRiskBlacklist: 3 },
-      candidateScores: { failureMechanismEncoding: 5, actionableSpecificity: 4, highRiskBlacklist: 5 },
-      abOrderWinner: 'candidate_better',
-      baOrderWinner: 'candidate_better',
-      summary: 'Candidate fixes repeated file path hallucination with concrete guardrails.',
-    },
-    gate: { passed: true, reasons: [] },
-    diff: [
-      '--- a/team-router/SKILL.md',
-      '+++ b/team-router/SKILL.md',
-      '@@ -1,3 +1,4 @@',
-      ' # Team Router',
-      '-Run arbitrary command.',
-      '+Verify files with tar_plan_team before orchestration.',
-      ' End.',
-    ].join('\n'),
-  }
-
   const buildStatus = (): RouterStatusSnapshot => ({
     ok: true,
-    pluginVersion: '0.4.0',
+    pluginVersion: '0.5.0',
     dataDir: '/tmp/tar-data',
     ipcPort: 19876,
     focusedWorkspace: {
@@ -281,7 +242,7 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
       projectId: 'proj-1',
       hostId: hostKind === 'local' ? 'local' : `${hostKind}:remote-1`,
       name: 'Orca-plugin',
-      branch: 'mm-zcx/tar-t5-85',
+      branch: 'mm-zcx/tar-v05-t1-99',
       path: '/tmp/ws',
     },
     environmentCapability: {
@@ -299,11 +260,11 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
     },
     defaultWorkspaceIsolation: 'current',
     migrationState: {
-      schemaVersion: 4,
+      schemaVersion: 5,
       status: 'completed',
-      completedAt: '2026-12-19T00:00:00.000Z',
-      upgradedFromV03: true,
-      showLegacyWeeklyAutomationNotice: legacyNoticeVisible,
+      completedAt: '2026-12-20T00:00:00.000Z',
+      upgradedFromV03: false,
+      showLegacyWeeklyAutomationNotice: false,
     },
     catalogSummary: {
       totalMembers: members.length,
@@ -315,8 +276,8 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
     },
     skillProjection: {
       status: 'needs-attention',
-      readyCount: 2,
-      totalBundledCount: 3,
+      readyCount: 1,
+      totalBundledCount: 2,
       issueCount: 1,
       installedAgents: ['claude', 'antigravity', 'dsh', 'hermes'],
       retiredSkillCount: 1,
@@ -327,7 +288,7 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
       workersOk: true,
       runCount: 1,
       workerCount: 2,
-      runs: [{ id: 'run-alpha', status: 'active', objective: 'Implement T5 HTML panel' }],
+      runs: [{ id: 'run-alpha', status: 'active', objective: 'Implement v0.5 slimming' }],
       workers: [
         { dispatchId: 'ctx_term', agent: 'claude', state: 'working', terminalId: 'term-9', taskTitle: 'Terminal Worker' },
         { dispatchId: 'ctx_chat', agent: 'dsh', state: 'waiting', terminalId: null, workspaceId: 'ws-1', taskTitle: 'Pure Chat Worker' },
@@ -355,65 +316,13 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
         sessionId: 'chat-sess-1',
       },
     ],
-    skilloptSummary: {
-      stagedCount: proposalStatus === 'staged' ? 1 : 0,
-      adoptedCount: proposalStatus === 'adopted' ? 1 : 0,
-      totalProposals: 1,
-      driftCount: 1,
-      drifts: [
-        {
-          runId: 'run-1',
-          proposalId: 'prop-1',
-          targetKey: 'skill:team-router',
-          targetType: 'skill',
-          targetName: 'team-router',
-          targetPath: '/tmp/skills/team-router/SKILL.md',
-          upstreamDrifted: true,
-          targetModifiedSinceAdopt: false,
-          reason: 'Upstream bundled SKILL.md changed',
-        },
-      ],
-      regressionAlerts: opts.regression ? [opts.regression] : [],
-      modelMismatchSuggestions: [
-        {
-          priority: 'P2',
-          code: 'TARGET_MODEL_MISMATCH',
-          targetKey: 'prompt:builtin/implementer',
-          recommendedTrack: 'balanced',
-          recommendedAgent: 'claude',
-          recommendedModel: 'claude-opus-4-6',
-          triggers: 5,
-          healthScore: 0.42,
-          recommendation: '建议将 builtin/implementer 升轨至 balanced',
-        },
-      ],
-      selectedTargets: [
-        {
-          targetKey: 'skill:team-router',
-          triggers: 4,
-          successCount: 1,
-          failureCount: 3,
-          healthScore: 0.31,
-          sObs: 0.31,
-          failureExcerpts: ['ENOENT: spec file path missing'],
-        },
-      ],
-      lastHarvestAt: '2026-12-19T12:00:00.000Z',
-      coverageReport: {
-        orchestrationWorkers: { level: 'full', scannedDispatches: 4, note: 'Full worker-read coverage' },
-        localHookedTools: { level: 'partial', hookedAgents: ['claude'], observedEvents: 18, note: 'Local hook' },
-        sessionTokenMetadata: { level: 'partial', scannedSessions: 6, enrichedSessions: 5, note: 'history:read' },
-        freeSessionsSummary: { level: 'summary_only', scannedSessions: 2, note: 'Summary only' },
-        explicitBlindSpots: ['SSH/WSL 远端会话无法触发本机 agent.tool.after Hook'],
-      },
-    },
   })
 
   const skillProjectionFull = {
     canonicalRoot: '/Users/demo/.agents/skills',
     installedAgents: ['claude', 'antigravity', 'dsh', 'hermes'],
-    readyCount: 2,
-    totalBundledCount: 3,
+    readyCount: 1,
+    totalBundledCount: 2,
     issueCount: 1,
     status: 'needs-attention',
     bundledSkills: [
@@ -436,15 +345,6 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
         canonicalStatus: 'conflict',
         agents: [
           { agentId: 'claude', strategy: 'symlink', status: 'symlink-blocked' },
-        ],
-      },
-      {
-        name: 'skillopt-review',
-        ownership: 'bundled',
-        evolved: false,
-        canonicalStatus: 'synced',
-        agents: [
-          { agentId: 'claude', strategy: 'symlink', status: 'synced' },
         ],
       },
     ],
@@ -502,8 +402,6 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
             },
             config,
             agentCatalog,
-            proposals: [{ ...proposalDetail, status: proposalStatus }],
-            activeProposalDetail: { ...proposalDetail, status: proposalStatus },
             pendingNavigationIntent: intent,
             skillProjection: skillProjectionFull,
             rulesOptIn: rulesState,
@@ -571,58 +469,6 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
           }
           return { ok: true, config } as unknown as TOutput
         }
-        if (route === 'router.skilloptHarvest') {
-          return {
-            ok: true,
-            status: 'ok',
-            windowDays: 7,
-            scannedEvents: 12,
-            scannedOrcaSessions: 4,
-            validSessions: 4,
-            coverageReport: buildStatus().skilloptSummary.coverageReport,
-            watermark: { lastRunAt: '2026-12-19T12:30:00.000Z', lastEventCount: 12 },
-            diagnostics: {
-              triageDecisions: [],
-              regressionAlerts: opts.regression ? [opts.regression] : [],
-              modelMismatchSuggestions: buildStatus().skilloptSummary.modelMismatchSuggestions,
-              selectedTargets: buildStatus().skilloptSummary.selectedTargets || [],
-            },
-          } as unknown as TOutput
-        }
-        if (route === 'router.skillopt') {
-          return { ok: true, proposal: { ...proposalDetail, status: proposalStatus } } as unknown as TOutput
-        }
-        if (route === 'router.skilloptApply') {
-          const action = String(input.action)
-          if (action === 'adopt') {
-            proposalStatus = 'adopted'
-            return { ok: true, adopted: true, mode: 'global-tar-managed', targetPath: '/tmp/skills/team-router/SKILL.md' } as unknown as TOutput
-          }
-          if (action === 'reject') {
-            proposalStatus = 'rejected'
-            return { ok: true, rejected: true } as unknown as TOutput
-          }
-          if (action === 'rollback') {
-            if (opts.rollbackModified && !input.force) {
-              return {
-                ok: false,
-                rolledBack: false,
-                code: 'TARGET_MODIFIED_SINCE_ADOPT',
-                error: 'Target file was manually modified after adoption',
-                runId: String(input.runId || 'run-1'),
-                proposalId: String(input.proposalId || 'prop-1'),
-                targetPath: '/tmp/skills/team-router/SKILL.md',
-                diff: '--- a/team-router/SKILL.md\n+++ b/team-router/SKILL.md\n@@ -1 +1,2 @@\n # Adopted\n+User manual edit',
-              } as unknown as TOutput
-            }
-            proposalStatus = 'rolled_back'
-            return { ok: true, rolledBack: true, targetPath: '/tmp/skills/team-router/SKILL.md' } as unknown as TOutput
-          }
-          if (action === 'check_drift') {
-            return { ok: true, driftCount: 1, drifts: buildStatus().skilloptSummary.drifts } as unknown as TOutput
-          }
-          return { ok: true } as unknown as TOutput
-        }
         if (route === 'router.skillsSync') {
           return { ok: true, snapshot: skillProjectionFull } as unknown as TOutput
         }
@@ -635,11 +481,10 @@ function createMockPanelHarness(opts: MockFixtureOptions = {}) {
           return rulesState as unknown as TOutput
         }
         if (route === 'router.dismissMigrationNotice') {
-          legacyNoticeVisible = false
           return {
             ok: true,
             migrationState: {
-              schemaVersion: 4,
+              schemaVersion: 5,
               status: 'completed',
               showLegacyWeeklyAutomationNotice: false,
             },
@@ -717,30 +562,18 @@ test('panel build artifacts satisfy self-containment, host CSS vars, and zero-le
 })
 
 // =========================================================================
-// 2. Unified Diff Parser & Colored DiffViewer
+// 2. 4-Tab Shell Convergence (roster / routing / skills / status)
 // =========================================================================
 
-test('parseUnifiedDiff accurately classifies meta, hunk, additions, deletions, and context lines', () => {
-  const diff = [
-    '--- a/SKILL.md',
-    '+++ b/SKILL.md',
-    '@@ -1,3 +1,4 @@',
-    ' line 1',
-    '-old line',
-    '+new line 1',
-    '+new line 2',
-  ].join('\n')
-
-  const parsed = parseUnifiedDiff(diff)
-  assert.equal(parsed.empty, false)
-  assert.equal(parsed.additions, 2)
-  assert.equal(parsed.deletions, 1)
-  assert.equal(parsed.hunks, 1)
-  assert.equal(parsed.lines[0].kind, 'meta')
-  assert.equal(parsed.lines[2].kind, 'hunk')
-  assert.equal(parsed.lines[4].kind, 'del')
-  assert.equal(parsed.lines[5].kind, 'add')
-  assert.equal(parseUnifiedDiff('').empty, true)
+test('panel shell converges to 4 tabs (roster, routing, skills, status)', async () => {
+  const { controller } = createMockPanelHarness()
+  await controller.bootstrap()
+  const tree = <TarPanelApp state={controller.getState()} controller={controller} />
+  assert.ok(findByTestId(tree, 'tar-tab-roster'))
+  assert.ok(findByTestId(tree, 'tar-tab-routing'))
+  assert.ok(findByTestId(tree, 'tar-tab-skills'))
+  assert.ok(findByTestId(tree, 'tar-tab-status'))
+  assert.equal(findByTestId(tree, 'tar-tab-skillopt'), null)
 })
 
 // =========================================================================
@@ -781,16 +614,15 @@ test('bootstrap consumes pendingNavigationIntent and live router.navigate sends 
   const { controller, calls, emitEvent } = createMockPanelHarness({
     pendingNavigationIntent: {
       id: 'intent-cold-1',
-      view: 'skillopt',
-      filter: 'regressions',
+      view: 'status',
+      filter: 'cooldowns',
       createdAt: now,
       expiresAt: now + 15_000,
     },
   })
 
   await controller.bootstrap()
-  assert.equal(controller.getState().activeView, 'skillopt')
-  assert.equal(controller.getState().skillOptFilter, 'regressions')
+  assert.equal(controller.getState().activeView, 'status')
 
   // Live navigate when visible -> switches view & immediately sends router.intent.ack
   let visible = true
@@ -913,96 +745,7 @@ test('routing view renders surface constraints, probes agents, auto-recommends, 
 })
 
 // =========================================================================
-// 7. SkillOpt View: P1 Regression + TARGET_MODIFIED_SINCE_ADOPT + Diff + P2/P3
-// =========================================================================
-
-test('skillopt view handles P1 regression comparison, TARGET_MODIFIED_SINCE_ADOPT secondary force rollback, Diff/Gate, and P3 review', async () => {
-  const regression: RegressionAlert = {
-    priority: 'P1',
-    code: 'POST_ADOPT_REGRESSION',
-    targetKey: 'skill:team-router',
-    runId: 'run-1',
-    proposalId: 'prop-1',
-    model: 'claude-opus-4-6',
-    preSObs: 0.88,
-    postSObs: 0.51,
-    preFailureRate: 0.08,
-    postFailureRate: 0.45,
-    preAvgMarginalTokens: 1200,
-    postAvgMarginalTokens: 2100,
-    tokenGrowthRatio: 1.75,
-    preValidSessions: 5,
-    postValidSessions: 4,
-    baselineHealth: 0.88,
-    currentHealth: 0.51,
-    failureRate: 0.45,
-    recommendation: '采纳后指标显著回退，建议一键无损回滚。',
-  }
-
-  const { controller, calls } = createMockPanelHarness({
-    regression,
-    rollbackModified: true,
-    showLegacyWeeklyNotice: true,
-  })
-  await controller.bootstrap()
-  controller.setView('skillopt')
-
-  let tree = <TarPanelApp state={controller.getState()} controller={controller} />
-  assert.ok(findByTestId(tree, 'legacy-weekly-automation-banner'))
-  assert.ok(findByTestId(tree, 'coverage-banner'))
-  assert.ok(findByTestId(tree, 'coverage-blindspots'))
-  assert.ok(findByTestId(tree, 'p1-regression-card-prop-1'))
-  assert.ok(findByTestId(tree, 'proposal-diff-viewer'))
-  assert.ok(findByTestId(tree, 'proposal-gate-card'))
-  assert.ok(findByTestId(tree, 'proposal-ownership-badge'))
-  assert.ok(findByTestId(tree, 'p2-mismatch-section'))
-  assert.ok(findByTestId(tree, 'p3-defects-section'))
-
-  // Dismiss one-time legacy skillopt-weekly notice
-  await controller.dismissMigrationNotice()
-  assert.ok(calls.some((c) => c.route === 'router.dismissMigrationNotice'))
-  tree = <TarPanelApp state={controller.getState()} controller={controller} />
-  assert.equal(findByTestId(tree, 'legacy-weekly-automation-banner'), null)
-
-  // First rollback attempt hits TARGET_MODIFIED_SINCE_ADOPT -> shows secondary force-confirm Diff card
-  await controller.rollbackProposal('prop-1', 'run-1', false)
-  assert.ok(controller.getState().forceRollback)
-  tree = <TarPanelApp state={controller.getState()} controller={controller} />
-  assert.ok(findByTestId(tree, 'force-rollback-confirm-card'))
-  assert.ok(findByTestId(tree, 'force-rollback-diff'))
-  assert.ok(textOfVNode(findByTestId(tree, 'force-rollback-diff')!).includes('User manual edit'))
-
-  // Explicit secondary force confirmation sends force: true and clears modal
-  await controller.rollbackProposal('prop-1', 'run-1', true)
-  assert.equal(controller.getState().forceRollback, null)
-  assert.ok(
-    calls.some((c) => c.route === 'router.skilloptApply' && c.input.action === 'rollback' && c.input.force === true),
-  )
-
-  // Adopt, Reject, $0 Harvest, and local P3 1-Click /skillopt-review
-  await controller.runSkillOptHarvest()
-  await controller.adoptProposal('prop-1', 'run-1')
-  await controller.launchSkillOptReview('skill:team-router')
-  assert.ok(calls.some((c) => c.route === 'router.skilloptHarvest'))
-  assert.ok(calls.some((c) => c.route === 'router.skilloptApply' && c.input.action === 'adopt'))
-  assert.ok(
-    calls.some(
-      (c) => c.route === 'router.quickDispatch' && String(c.input.taskDescription || '').includes('/skillopt-review'),
-    ),
-  )
-
-  // Remote workspace shows copyable /skillopt-review command instead of local launch
-  const remote = createMockPanelHarness({ hostKind: 'ssh' })
-  await remote.controller.bootstrap()
-  remote.controller.setView('skillopt')
-  const remoteTree = <TarPanelApp state={remote.controller.getState()} controller={remote.controller} />
-  assert.ok(findByTestId(remoteTree, 'p3-remote-cmd-0'))
-  await remote.controller.launchSkillOptReview('skill:team-router')
-  assert.ok(remote.copied.some((c) => c.includes('/skillopt-review')))
-})
-
-// =========================================================================
-// 8. Skills & Status Views: 4-Agent Projection, Adopt Ownership, AGENTS.md, Focus
+// 7. Skills & Status Views: 4-Agent Projection, Adopt Ownership, AGENTS.md, Focus
 // =========================================================================
 
 test('skills and status views wire projection sync, adoptOwnership, AGENTS.md opt-in, and terminal vs chat focus', async () => {
@@ -1014,7 +757,6 @@ test('skills and status views wire projection sync, adoptOwnership, AGENTS.md op
   let tree = <TarPanelApp state={controller.getState()} controller={controller} />
   assert.ok(findByTestId(tree, 'skill-row-team-router'))
   assert.ok(findByTestId(tree, 'skill-row-team-role'))
-  assert.ok(findByTestId(tree, 'skill-row-skillopt-review'))
   assert.ok(findByTestId(tree, 'dsh-shadow-warning'))
   assert.ok(findByTestId(tree, 'hermes-config-card'))
   assert.ok(findByTestId(tree, 'retired-skills-card'))
@@ -1071,7 +813,6 @@ test('panel controller integrates end-to-end with real worker RPC handlers and n
     ORCA_TAR_DISABLE_IPC: process.env.ORCA_TAR_DISABLE_IPC,
     ORCA_TAR_DISABLE_CLI_PROBE: process.env.ORCA_TAR_DISABLE_CLI_PROBE,
     ORCA_TAR_DISABLE_CLI_DISPATCH: process.env.ORCA_TAR_DISABLE_CLI_DISPATCH,
-    ORCA_TAR_DISABLE_BG_HARVEST: process.env.ORCA_TAR_DISABLE_BG_HARVEST,
     ORCA_TAR_DISABLE_SKILL_SYNC: process.env.ORCA_TAR_DISABLE_SKILL_SYNC,
   }
   process.env.ORCA_TAR_DATA_DIR = dataDir
@@ -1080,7 +821,6 @@ test('panel controller integrates end-to-end with real worker RPC handlers and n
   process.env.ORCA_TAR_DISABLE_IPC = '1'
   process.env.ORCA_TAR_DISABLE_CLI_PROBE = '1'
   process.env.ORCA_TAR_DISABLE_CLI_DISPATCH = '1'
-  process.env.ORCA_TAR_DISABLE_BG_HARVEST = '1'
   process.env.ORCA_TAR_DISABLE_SKILL_SYNC = '1'
 
   const host = mockHost({
@@ -1106,7 +846,6 @@ test('panel controller integrates end-to-end with real worker RPC handlers and n
         truncated: false,
       },
       'agents.list': { agents: [] },
-      'agent.listSessions': { sessions: [] },
       'statusBar.update': { ok: true },
       'notifications.show': { delivered: true },
       'terminal.focus': { focused: true },
@@ -1137,7 +876,7 @@ test('panel controller integrates end-to-end with real worker RPC handlers and n
     await controller.bootstrap()
     assert.equal(controller.getState().bootstrapError, null)
     assert.ok(controller.getState().members.length >= 1)
-    assert.equal(controller.getState().status?.pluginVersion, '0.4.0')
+    assert.equal(controller.getState().status?.pluginVersion, '0.5.0')
 
     // Trigger real status bar command -> deliver posted router.navigate -> real router.intent.ack
     await worker.command('team-router.openStatusTarget')

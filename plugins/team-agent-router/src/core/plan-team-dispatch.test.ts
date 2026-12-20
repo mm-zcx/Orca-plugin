@@ -226,11 +226,11 @@ async function withTempWorkspace(fn: (ctx: { root: string; dataDir: string; repo
 }
 
 // ---------------------------------------------------------------------------
-// 1. 6-Tool MCP Contract & tar_status Native Snapshot
+// 1. 5-Tool MCP Contract & tar_status Native Snapshot
 // ---------------------------------------------------------------------------
 
-describe('T3 · 6-tool MCP contract and tar_status native read-only snapshot', () => {
-  test('TOOL_DEFINITIONS exposes exactly 6 v0.4 tools with zero legacy tools, aliases, or approvalToken', () => {
+describe('T3 · 5-tool MCP contract and tar_status native read-only snapshot', () => {
+  test('TOOL_DEFINITIONS exposes exactly 5 v0.5 tools with zero legacy or removed tools', () => {
     const names = TOOL_DEFINITIONS.map((t) => t.name);
     assert.deepEqual(names, [
       'tar_catalog_search',
@@ -238,10 +238,9 @@ describe('T3 · 6-tool MCP contract and tar_status native read-only snapshot', (
       'tar_prompt_manage',
       'tar_config',
       'tar_status',
-      'tar_skillopt',
     ]);
 
-    for (const removed of ['tar_dispatch', 'tar_session_mode', 'tar_skillopt_apply', 'tar_resolve_member']) {
+    for (const removed of ['tar_dispatch', 'tar_session_mode', 'tar_skillopt_apply', 'tar_resolve_member', 'tar_skillopt']) {
       assert.equal(names.includes(removed), false, `${removed} must be removed from MCP`);
     }
 
@@ -254,16 +253,9 @@ describe('T3 · 6-tool MCP contract and tar_status native read-only snapshot', (
       assert.equal(planProps?.[legacyAlias], undefined, `tar_plan_team must drop legacy alias ${legacyAlias}`);
       assert.equal(taskProps?.[legacyAlias], undefined, `tar_plan_team.tasks[] must drop legacy alias ${legacyAlias}`);
     }
-
-    const skilloptTool = TOOL_DEFINITIONS.find((t) => t.name === 'tar_skillopt');
-    const skilloptProps = skilloptTool?.inputSchema?.properties as Record<string, { enum?: string[] }>;
-    assert.ok(skilloptProps?.action?.enum?.includes('check_drift'));
-    assert.equal(skilloptProps?.action?.enum?.includes('adopt'), false);
-    assert.equal(skilloptProps?.action?.enum?.includes('rollback'), false);
-    assert.equal(skilloptProps?.approvalToken, undefined);
   });
 
-  test('executeTool enforces 6-tool boundary and tar_status uses Orca native run-list/worker-list/agents.list + Skill Projection', async () => {
+  test('executeTool enforces 5-tool boundary and tar_status uses Orca native run-list/worker-list/agents.list + Skill Projection', async () => {
     await withTempWorkspace(async ({ dataDir, repoDir }) => {
       const service = createRouterService({
         pluginRoot: PLUGIN_ROOT,
@@ -284,8 +276,8 @@ describe('T3 · 6-tool MCP contract and tar_status native read-only snapshot', (
           listWorkers: async () => ({ ok: true, workers: [{ dispatchId: 'disp-1', runId: 'run-1', agent: 'claude', state: 'running' }] }),
           getSkillProjectionStatus: async () => ({
             status: 'ready',
-            readyCount: 3,
-            totalBundledCount: 3,
+            readyCount: 2,
+            totalBundledCount: 2,
             issueCount: 0,
             installedAgents: ['claude', 'antigravity'],
             retiredSkills: [],
@@ -294,18 +286,11 @@ describe('T3 · 6-tool MCP contract and tar_status native read-only snapshot', (
         },
       });
 
-      for (const removed of ['tar_dispatch', 'tar_session_mode', 'tar_skillopt_apply', 'tar_resolve_member']) {
+      for (const removed of ['tar_dispatch', 'tar_session_mode', 'tar_skillopt_apply', 'tar_resolve_member', 'tar_skillopt']) {
         const res = await service.executeTool(removed, {});
         assert.equal(res.ok, false);
         assert.equal((res as { code?: string }).code, 'UNKNOWN_TOOL');
       }
-
-      const driftRes = await service.executeTool('tar_skillopt', { action: 'check_drift' });
-      assert.equal(driftRes.ok, true);
-
-      const adoptBlocked = await service.executeTool('tar_skillopt', { action: 'adopt', proposalId: 'p1' });
-      assert.equal(adoptBlocked.ok, false);
-      assert.equal((adoptBlocked as { code?: string }).code, 'PANEL_ONLY_OPERATION');
 
       const status = await service.executeTool('tar_status', {}) as Record<string, unknown>;
       assert.equal(status.ok, true);
@@ -315,8 +300,8 @@ describe('T3 · 6-tool MCP contract and tar_status native read-only snapshot', (
       assert.equal(orch.workerCount, 1);
       const proj = status.skillProjection as { status: string; readyCount: number; totalBundledCount: number };
       assert.equal(proj.status, 'ready');
-      assert.equal(proj.readyCount, 3);
-      assert.equal(proj.totalBundledCount, 3);
+      assert.equal(proj.readyCount, 2);
+      assert.equal(proj.totalBundledCount, 2);
       const recentStats = status.recentStats as Record<string, unknown>;
       assert.equal('subagentObservedCount' in recentStats, false, 'deprecated Antigravity counters must be removed');
       assert.equal('subagentDefinedCount' in recentStats, false);
@@ -456,10 +441,11 @@ describe('T3 · tar_plan_team 0600 materialization, TAR-META contract, and 7-day
     });
   });
 
-  test('gcPlansDir prunes plans > 7 days and enforces maxPlans cap while protecting watermark and active origin references', async () => {
+  test('gcPlansDir prunes plans > 7 days and enforces pure 200-plan maxPlans cap', async () => {
     await withTempWorkspace(async ({ dataDir }) => {
       const now = Date.now();
       const tenDaysAgo = new Date(now - PLANS_TTL_MS - 3 * 86_400_000).toISOString();
+      const threeDaysAgo = new Date(now - 3 * 86_400_000).toISOString();
       const twoDaysAgo = new Date(now - 2 * 86_400_000).toISOString();
       const oneDayAgo = new Date(now - 1 * 86_400_000).toISOString();
 
@@ -470,42 +456,22 @@ describe('T3 · tar_plan_team 0600 materialization, TAR-META contract, and 7-day
         await fs.writeFile(path.join(dir, 't1.md'), '# test\n', 'utf8');
       };
 
-      await seedPlan('plan_old_unprotected', tenDaysAgo);
-      await seedPlan('plan_old_watermark', tenDaysAgo);
-      await seedPlan('plan_old_active_origin', tenDaysAgo);
-      await seedPlan('plan_old_inactive_origin', tenDaysAgo);
-      await seedPlan('plan_recent_oldest', twoDaysAgo);
-      await seedPlan('plan_recent_newest', oneDayAgo);
+      await seedPlan('plan_old_1', tenDaysAgo);
+      await seedPlan('plan_old_2', tenDaysAgo);
+      await seedPlan('plan_recent_3d', threeDaysAgo);
+      await seedPlan('plan_recent_2d', twoDaysAgo);
+      await seedPlan('plan_recent_1d', oneDayAgo);
 
-      // Pin plan_old_watermark in watermark.json
-      await fs.mkdir(path.join(dataDir, 'skillopt'), { recursive: true });
-      await fs.writeFile(
-        path.join(dataDir, 'skillopt', 'watermark.json'),
-        JSON.stringify({ schemaVersion: 2, referencedPlanIds: ['plan_old_watermark'] }),
-      );
-
-      // Pin plan_old_active_origin via active origin; leave plan_old_inactive_origin inactive
-      const activeOriginDir = path.join(dataDir, 'skillopt', 'origins', 'run-1', 'prop-active');
-      const inactiveOriginDir = path.join(dataDir, 'skillopt', 'origins', 'run-1', 'prop-rolledback');
-      await Promise.all([
-        fs.mkdir(activeOriginDir, { recursive: true }),
-        fs.mkdir(inactiveOriginDir, { recursive: true }),
-      ]);
-      await Promise.all([
-        fs.writeFile(path.join(activeOriginDir, 'origin.json'), JSON.stringify({ active: true, planId: 'plan_old_active_origin' })),
-        fs.writeFile(path.join(inactiveOriginDir, 'origin.json'), JSON.stringify({ active: false, planId: 'plan_old_inactive_origin' })),
-      ]);
-
-      // Run GC with maxPlans = 3 -> 2 protected plans + 1 newest unprotected survive; old unprotected & rolled-back origin & oldest recent cap-exceeded are pruned
-      const gcRes = await gcPlansDir(dataDir, { now, ttlMs: PLANS_TTL_MS, maxPlans: 3 });
-      assert.equal(gcRes.protectedCount, 2);
+      // Run GC with maxPlans = 2 -> both expired (>7d) and oldest remaining (3d) are pruned; newest 2 survive
+      const gcRes = await gcPlansDir(dataDir, { now, ttlMs: PLANS_TTL_MS, maxPlans: 2 });
       assert.deepEqual(
         gcRes.deletedPlanIds.sort(),
-        ['plan_old_inactive_origin', 'plan_old_unprotected', 'plan_recent_oldest'],
+        ['plan_old_1', 'plan_old_2', 'plan_recent_3d'],
       );
+      assert.equal(gcRes.kept, 2);
 
       const remaining = (await fs.readdir(path.join(dataDir, 'plans'))).sort();
-      assert.deepEqual(remaining, ['plan_old_active_origin', 'plan_old_watermark', 'plan_recent_newest']);
+      assert.deepEqual(remaining, ['plan_recent_1d', 'plan_recent_2d']);
     });
   });
 
@@ -744,7 +710,7 @@ describe('T3 · Q4=B 4-tier environmentCapability and non-local degradation', ()
       assert.equal(wsl.quickDispatchAllowed, false);
       assert.equal(wsl.canScanLocalManifest, false);
       assert.equal(wsl.manifestUnavailableReason, 'wsl_fs_unavailable');
-      assert.ok(wsl.degradedCapabilities.includes('agent_tool_after_hook_unavailable_on_wsl'));
+      assert.ok(wsl.degradedCapabilities.includes('panel_quick_dispatch_disabled'));
     });
   });
 
