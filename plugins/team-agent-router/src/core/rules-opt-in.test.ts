@@ -29,16 +29,15 @@ async function exists(target: string): Promise<boolean> {
 }
 
 describe('rules-opt-in · AGENTS.md idempotent marker engine', () => {
-  test('getSnippet returns v1 marker block referencing tar_catalog_search, tar_plan_team, and tar_skillopt', () => {
+  test('getSnippet returns v1 marker block referencing tar_catalog_search and tar_plan_team with zero removed tool references', () => {
     const snippet = getSnippet();
     assert.equal(snippet.startsWith(RULES_START_MARKER), true);
     assert.equal(snippet.endsWith(RULES_END_MARKER), true);
     assert.match(snippet, /\btar_catalog_search\b/);
     assert.match(snippet, /\btar_plan_team\b/);
-    assert.match(snippet, /\btar_skillopt\b/);
     assert.match(snippet, /\/team-role/);
     assert.match(snippet, /\/team-router/);
-    assert.equal(/\btar_dispatch\b|\btar_session_mode\b|\btar_skillopt_apply\b/.test(snippet), false);
+    assert.equal(/\btar_dispatch\b|\btar_session_mode\b|\btar_skillopt_apply\b|\btar_skillopt\b|SkillOpt|SkillLens/i.test(snippet), false);
   });
 
   test('creates AGENTS.md when absent, is idempotent on repeat writes, and deletes empty file on remove', async (t) => {

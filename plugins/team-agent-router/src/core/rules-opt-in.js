@@ -15,8 +15,7 @@ const DEFAULT_RULE_LINES = Object.freeze([
   RULES_START_MARKER,
   '## Team Agent Router (Orca)',
   '- When a task clearly benefits from a specialist persona or parallel multi-role split, check available roles via `tar_catalog_search` or suggest `/team-role` (single specialist) / `/team-router` (multi-role Orchestration Run).',
-  '- Use `tar_plan_team` for routing tracks, write-conflict checks, and readonly file manifests; execute supervised orchestration directly with `orca orchestration` from this session.',
-  '- Never modify skill or persona files directly on disk for SkillOpt; stage proposals via `tar_skillopt` for panel approval.',
+  '- Use `tar_plan_team` for routing tracks, fallback chains, write-conflict checks, and readonly file manifests; execute supervised orchestration directly with `orca orchestration` from this session.',
   RULES_END_MARKER,
 ]);
 

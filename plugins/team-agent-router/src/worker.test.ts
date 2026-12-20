@@ -10,23 +10,18 @@ import { loadConfig } from './core/config.js'
 import { createIpcServer, getDataDirPointerPath, getDiscoveryFilePath, resolveEndpointDir } from './core/ipc-server.js'
 import {
   MIGRATION_SCHEMA_VERSION,
-  TAR_SKILLS_MANIFEST_FILE_NAME,
-  WATERMARK_V2_SCHEMA_VERSION,
   dismissLegacyWeeklyAutomationNotice,
   getMigrationStatePath,
-  runV04Migration,
+  runV05Migration,
 } from './core/migration.js'
 import { resolveOrcaCliCommand, suggestDefaultTracksFromCatalog } from './core/orca-catalog.js'
 import { buildOrcaDispatchCommand, buildOrcaLaunchArgs, buildOrchestrationWorkerStartCommand } from './core/orca-dispatcher.js'
 import { createPromptRegistry } from './core/prompt-registry.js'
 import { createRouterService } from './core/router-service.js'
-import { evaluateProposalGates, generateUnifiedDiff } from './core/skillopt/gate-evaluator.js'
-import { harvestOrcaObservations, readEventTimeMs } from './core/skillopt/harvester.js'
-import { resolveApplyTarget } from './core/skillopt/overlay-manager.js'
-import { appendTarEvent, readTarEvents, summarizeTarStats } from './core/tar-log.js'
+import { TAR_AUDIT_EVENT_TYPES, appendTarEvent, readTarEvents, summarizeTarStats } from './core/tar-log.js'
 import { collectWorkspaceManifest } from './core/workspace-manifest.js'
 import { DEFAULT_PROTOCOL_VERSION, WorkerUnavailableError, readDiscovery } from './mcp/mcp-server.mjs'
-import type { RegressionAlert, TrackKey, WorktreeMode } from './protocol'
+import type { TrackKey, WorktreeMode } from './protocol'
 import * as workerMod from './worker'
 
 // The project ships no Node typings, so `process` and every `node:` module are untyped under tsc
@@ -433,31 +428,7 @@ const createRegistry = createPromptRegistry as unknown as (options: {
   dataDir: string
   configProvider?: null
 }) => { manageSource: (params: { action: string; path?: string; mode?: string }) => Promise<ImportResult> }
-// ...as do the skillopt modules and workspace-manifest.js
-type ApplyTargetOptions = {
-  proposal: { assetClass: string; targetType: string; targetName: string; sourcePath: string }
-  dataDir: string
-  globalSkillsDir: string
-}
-const resolveTarget = resolveApplyTarget as unknown as (options: ApplyTargetOptions) => {
-  ok: boolean
-  code?: string
-  targetPath?: string
-  mode?: string
-}
-const runHarvest = harvestOrcaObservations as unknown as (options: {
-  dataDir: string
-  globalSkillsDir: string
-  windowDays: number
-  minTriggers: number
-  maxTargets: number
-}) => HarvestView & { scannedEvents: number }
-const evaluateGates = evaluateProposalGates as unknown as (options: {
-  targetType: string
-  memberKey: string
-  baseContent: string
-  candidateContent: string
-}) => { passed: boolean }
+// ...as does workspace-manifest.js
 type ManifestResult = { source: string; sourceKind: string; skippedScan?: boolean; files: string[] }
 const collectManifest = collectWorkspaceManifest as unknown as (
   dir: string,
@@ -471,92 +442,6 @@ function makeService(ctx: TestDir) {
     globalSkillsDir: ctx.skillsDir,
     hostBridge: { probeAgentCatalog: async () => MOCK_CATALOG },
   })
-}
-
-const PASSING_JUDGE = {
-  rubricVersion: 'skilllens-3dim-v1',
-  independentJudge: true,
-  baselineScores: { failureMechanismEncoding: 2, actionableSpecificity: 2, highRiskBlacklist: 2 },
-  candidateScores: { failureMechanismEncoding: 4, actionableSpecificity: 4, highRiskBlacklist: 4 },
-  abOrderWinner: 'candidate_better',
-  baOrderWinner: 'candidate_better',
-  addressedFailureIds: ['s1', 's2'],
-  preservedSuccessIds: ['s3'],
-  regressionRisk: 'low',
-  summary: 'Added an explicit pre-check.',
-}
-
-type HarvestView = {
-  ok: boolean
-  status: string
-  validSessions: number
-  diagnostics: {
-    regressionAlerts: RegressionAlert[]
-    selectedTargets: Array<{ targetKey: string }>
-  }
-}
-const asHarvest = (res: Record<string, unknown>): HarvestView => res as unknown as HarvestView
-
-async function stageReviewerProposal(service: ReturnType<typeof makeService>, ids: { runId: string; proposalId: string }) {
-  const baseContent = await fs.readFile(REVIEWER_PROMPT, 'utf8')
-  const staged = await service.skilloptAction({
-    action: 'stage_proposal',
-    ...ids,
-    targetType: 'prompt',
-    assetClass: 'builtin_prompt',
-    memberKey: 'builtin/reviewer',
-    baseContent,
-    candidateContent: `${baseContent.trimEnd()}\n- 审查前先核对 Workspace File Manifest 中的真实文件路径，严禁臆测未存在文件。\n`,
-    sourcePath: REVIEWER_PROMPT,
-    availableSuccessCount: 1,
-    evalJudge: PASSING_JUDGE,
-  })
-  assert.equal(staged.ok, true, JSON.stringify(staged))
-  return baseContent
-}
-
-// Field for field what dispatchMember and the agent.status.changed handler append to tar.ndjson
-async function recordOutcome(
-  dataDir: string,
-  spec: {
-    dispatchId: string
-    memberKey?: string
-    terminalId?: string | null
-    sessionId?: string | null
-    outcome?: 'success' | 'failure'
-    taskSummary?: string
-    at?: string
-  },
-): Promise<void> {
-  const common = {
-    ...(spec.at ? { t: spec.at } : {}),
-    dispatchId: spec.dispatchId,
-    terminalId: spec.terminalId ?? null,
-    workspaceId: 'ws-1',
-    ...(spec.sessionId ? { sessionId: spec.sessionId } : {}),
-  }
-  if (spec.memberKey) {
-    await appendTarEvent(dataDir, {
-      ...common,
-      event: 'dispatch',
-      memberKey: spec.memberKey,
-      track: 'balanced',
-      agent: 'claude',
-      model: 'glm-5.4[1m]',
-      effort: 'medium',
-      mode: 'launch',
-      taskSummary: spec.taskSummary ?? `task ${spec.dispatchId}`,
-    })
-  }
-  if (spec.outcome) {
-    await appendTarEvent(dataDir, {
-      ...common,
-      event: 'agent_status',
-      state: 'done',
-      outcome: spec.outcome,
-      ...(spec.memberKey ? { memberKey: spec.memberKey } : {}),
-    })
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -701,58 +586,12 @@ test('router-service auto-initializes 3 tracks from probe and plans dynamic DAG 
   })
 })
 
-test('SkillLens $0 harvest, 3-dim AB/BA Gate 3 staging, Tier overlay adopt, and lossless rollback', async () => {
-  await withTempDir(async (ctx) => {
-    const service = makeService(ctx)
-    // The worker writes a dispatch event and a separate agent_status event per outcome
-    await recordOutcome(ctx.dataDir, { dispatchId: 's1', memberKey: 'builtin/reviewer', terminalId: 'term-s1', sessionId: 'sess-s1', outcome: 'failure', taskSummary: 'missed security boundary' })
-    await recordOutcome(ctx.dataDir, { dispatchId: 's2', memberKey: 'builtin/reviewer', terminalId: 'term-s2', sessionId: 'sess-s2', outcome: 'failure', taskSummary: 'did not verify file existence' })
-    await recordOutcome(ctx.dataDir, { dispatchId: 's3', memberKey: 'builtin/reviewer', terminalId: 'term-s3', sessionId: 'sess-s3', outcome: 'success', taskSummary: 'clean review' })
-
-    const harvest = asHarvest(await service.skilloptAction({ action: 'harvest', windowDays: 7, minTriggers: 3, maxTargets: 2 }))
-    assert.equal(harvest.ok, true)
-    assert.equal(harvest.status, 'candidates_ready')
-
-    const baseContent = await fs.readFile(REVIEWER_PROMPT, 'utf8')
-    const candidateContent = `${baseContent.trimEnd()}\n- 审查前先核对 Workspace File Manifest 中的真实文件路径，严禁臆测未存在文件。\n`
-
-    const staged = await service.skilloptAction({
-      action: 'stage_proposal',
-      runId: 'run-2026w50',
-      proposalId: 'prop-reviewer-1',
-      targetType: 'prompt',
-      assetClass: 'builtin_prompt',
-      memberKey: 'builtin/reviewer',
-      baseContent,
-      candidateContent,
-      sourcePath: REVIEWER_PROMPT,
-      availableSuccessCount: 1,
-      evalJudge: {
-        ...PASSING_JUDGE,
-        summary: 'Added explicit manifest pre-check preventing blind file reads.',
-      },
-    })
-    assert.equal(staged.ok, true)
-
-    const ids = { runId: 'run-2026w50', proposalId: 'prop-reviewer-1' }
-    const adopted = await service.skilloptApplyAction({ action: 'adopt', ...ids })
-    assert.equal(adopted.ok, true)
-
-    const overrideFile = path.join(ctx.dataDir, 'prompts', 'overrides', 'builtin', 'reviewer.md')
-    assert.match(await fs.readFile(overrideFile, 'utf8'), /Workspace File Manifest/)
-
-    const rolledBack = await service.skilloptApplyAction({ action: 'rollback', ...ids })
-    assert.equal(rolledBack.ok, true)
-    assert.equal(await exists(overrideFile), false)
-  })
-})
-
-test('mcp-server.mjs exposes exactly 6 v0.4 tar_* tools including tar_plan_team and tar_config discover via Worker IPC', async () => {
+test('mcp-server.mjs exposes exactly 5 v0.5 tar_* tools including tar_plan_team and tar_config discover via Worker IPC', async () => {
   await withTempDir(async (ctx) => {
     const service = makeService(ctx)
     const ipcOptions = {
       dataDir: ctx.dataDir,
-      pluginVersion: '0.4.0',
+      pluginVersion: '0.5.0',
       onExec: ({ tool, args }: { tool: string; args: Json }) => service.executeTool(tool, args),
     }
     const ipc = createIpcServer(ipcOptions)
@@ -766,7 +605,7 @@ test('mcp-server.mjs exposes exactly 6 v0.4 tar_* tools including tar_plan_team 
         const tools = (await mcp.send('tools/list')).result?.tools ?? []
         assert.deepEqual(
           tools.map((t) => t.name),
-          ['tar_catalog_search', 'tar_plan_team', 'tar_prompt_manage', 'tar_config', 'tar_status', 'tar_skillopt'],
+          ['tar_catalog_search', 'tar_plan_team', 'tar_prompt_manage', 'tar_config', 'tar_status'],
         )
 
         const search = await mcp.callTool('tar_catalog_search', { query: '架构' })
@@ -839,7 +678,7 @@ describe('P0 · MCP endpoint decoupling and discovery file safety', () => {
         // As Orca launches it: the copy in the endpoint dir, finding the worker through its own dir
         const mcp = await startMcpClient(path.join(endpointDir, 'mcp-server.mjs'), endpointDir)
         try {
-          assert.equal((await mcp.send('tools/list')).result?.tools?.length, 6)
+          assert.equal((await mcp.send('tools/list')).result?.tools?.length, 5)
           const statusTool = await mcp.callTool('tar_status')
           assert.equal(statusTool.message.result?.isError, false)
           assert.equal(statusTool.data.ok, true)
@@ -1316,43 +1155,10 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
             receivedAt: Date.now(),
           })
           await settle()
-          let events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
-          assert.equal(events.length, 1)
-          assert.equal(events[0].state, 'working')
-          assert.equal(events[0].terminalId, 'term-cli-1')
-          assert.equal(typeof events[0].t, 'string')
-
-          // The same state reported again is not logged twice
-          await app.worker.emit('agent.status.changed', {
-            workspaceId: 'ws-1',
-            paneKey: 'pane-1',
-            terminalId: 'term-cli-1',
-            state: 'working',
-            receivedAt: Date.now(),
-          })
-          await settle()
-          assert.equal((await app.tarEvents()).filter((e) => e.event === 'agent_status').length, 1)
-
-          await app.worker.emit('agent.status.changed', {
-            workspaceId: 'ws-1',
-            paneKey: 'pane-2',
-            terminalId: 'term-human',
-            state: 'working',
-            receivedAt: Date.now(),
-            sessionId: 'sess-human',
-          })
-          await settle()
-          events = (await app.tarEvents()).filter((e) => e.event === 'agent_status')
-          assert.equal(events.length, 2)
-          assert.equal(events[1].terminalId, 'term-human')
-
-          // A tar_* tool call is logged with the terminal it ran in
-          await app.worker.hooks.fire('agent.tool.after', { agent: 'claude', workspaceId: 'ws-1', terminalId: 'term-cli-1', tool: 'tar_status', input: {} })
-          await settle()
-          const toolEvents = (await app.tarEvents()).filter((e) => e.event === 'tool_after')
-          assert.equal(toolEvents.length, 1)
-          assert.equal(toolEvents[0].tool, 'tar_status')
-          assert.equal(toolEvents[0].terminalId, 'term-cli-1')
+          // v0.5 tar.ndjson drops high-frequency agent_status noise while keeping quick_dispatch audit events
+          const allEvents = await app.tarEvents()
+          assert.equal(allEvents.filter((e) => e.event === 'agent_status').length, 0)
+          assert.equal(allEvents.filter((e) => e.event === 'quick_dispatch').length, 1)
 
           const snap = await app.worker.request('router.status', {})
           assert.equal('dispatches' in snap, false)
@@ -1385,74 +1191,30 @@ describe('P1 · Safe dispatch, fallback and status attribution', () => {
 })
 
 // ---------------------------------------------------------------------------
-// P1: physical privilege isolation (MCP cannot adopt/rollback; check_drift is under tar_skillopt)
+// P1: MCP 5-tool boundary & prompt namespace isolation
 // ---------------------------------------------------------------------------
 
-describe('P1 · Privileged gate and Tier B safety boundary', () => {
-  test('tar_skillopt_apply and approvalToken are removed from MCP; check_drift lives in tar_skillopt and adopt/rollback are Panel-only', async () => {
+describe('P1 · MCP 5-tool boundary and prompt namespace isolation', () => {
+  test('MCP exposes strictly 5 tools and rejects removed tools over IPC', async () => {
     await withTempDir(async (ctx) => {
       ctx.setEnv({ ORCA_TAR_DISABLE_IPC: undefined, ORCA_TAR_ENDPOINT_DIR: ctx.endpointDir })
       const discoveryPath = getDiscoveryFilePath(ctx.endpointDir)
       await withApp(ctx, {}, async (app) => {
-        const { worker, dataDir, endpointDir } = app
-        const ids = { runId: 'run-v1', proposalId: 'prop-reviewer-v1' }
-        const baseContent = await fs.readFile(REVIEWER_PROMPT, 'utf8')
-        const overrideFile = path.join(dataDir, 'prompts', 'overrides', 'builtin', 'reviewer.md')
+        const { worker, endpointDir } = app
 
-        const staged = await app.ipc('tar_skillopt', {
-          action: 'stage_proposal',
-          ...ids,
-          targetType: 'prompt',
-          assetClass: 'builtin_prompt',
-          memberKey: 'builtin/reviewer',
-          baseContent,
-          candidateContent: `${baseContent.trimEnd()}\n- verify before review\n`,
-          sourcePath: REVIEWER_PROMPT,
-          availableSuccessCount: 1,
-          evalJudge: PASSING_JUDGE,
-        })
-        assert.equal(staged.data?.ok, true, JSON.stringify(staged))
-
-        // tar_skillopt_apply is completely removed from MCP / IPC
-        const removedApply = await app.ipc('tar_skillopt_apply', { action: 'adopt', ...ids })
-        assert.equal(removedApply.data?.ok, false)
-        assert.equal(removedApply.data?.code, 'UNKNOWN_TOOL')
-        assert.equal(await exists(overrideFile), false)
-
-        // tar_skillopt itself refuses adopt & rollback
-        for (const action of ['adopt', 'rollback']) {
-          const blocked = await app.ipc('tar_skillopt', { action, ...ids })
-          assert.equal(blocked.data?.ok, false)
-          assert.equal(blocked.data?.code, 'PANEL_ONLY_OPERATION')
-          assert.equal(await exists(overrideFile), false)
+        for (const removed of ['tar_dispatch', 'tar_session_mode', 'tar_resolve_member', 'tar_skillopt', 'tar_skillopt_apply']) {
+          const res = await app.ipc(removed, { action: 'list' })
+          assert.equal(res.data?.ok, false)
+          assert.equal(res.data?.code, 'UNKNOWN_TOOL')
         }
 
-        // Read-only check_drift is folded into tar_skillopt
-        const drift = await app.ipc('tar_skillopt', { action: 'check_drift', ...ids })
-        assert.equal(drift.data?.ok, true, JSON.stringify(drift.data))
-
-        // Panel RPC adopts cleanly without any approvalToken ceremony
-        const adopted = await worker.request('router.skilloptApply', { action: 'adopt', ...ids })
-        assert.equal(adopted.ok, true, JSON.stringify(adopted))
-        assert.match(await fs.readFile(overrideFile, 'utf8'), /verify before review/)
-
-        // Hand edit blocks non-forced rollback on the Panel path, then succeeds with force: true
-        await fs.appendFile(overrideFile, 'edited by hand\n')
-        const blockedRollback = await worker.request('router.skilloptApply', { action: 'rollback', ...ids })
-        assert.equal(blockedRollback.ok, false)
-        assert.equal(blockedRollback.code, 'TARGET_MODIFIED_SINCE_ADOPT')
-
-        const forced = await worker.request('router.skilloptApply', { action: 'rollback', ...ids, force: true })
-        assert.equal(forced.ok, true, JSON.stringify(forced))
-        assert.equal(await exists(overrideFile), false)
-
-        // MCP tools/list exposes neither tar_skillopt_apply nor approvalToken
         const mcp = await startMcpClient(path.join(endpointDir, 'mcp-server.mjs'), endpointDir)
         try {
           const tools = (await mcp.send('tools/list')).result?.tools ?? []
-          assert.equal(tools.some((t) => t.name === 'tar_skillopt_apply'), false)
-          const skilloptProps = tools.find((t) => t.name === 'tar_skillopt')?.inputSchema?.properties
-          assert.equal(skilloptProps?.approvalToken, undefined)
+          assert.deepEqual(
+            tools.map((t) => t.name),
+            ['tar_catalog_search', 'tar_plan_team', 'tar_prompt_manage', 'tar_config', 'tar_status'],
+          )
         } finally {
           await mcp.close()
         }
@@ -1552,8 +1314,8 @@ describe('P1 · Privileged gate and Tier B safety boundary', () => {
     await withTempDir(async (ctx) => {
       const before = Date.now()
       const oldStamp = daysAgo(3)
-      await appendTarEvent(ctx.dataDir, { event: 'agent_status', state: 'working', terminalId: 'term-x', workspaceId: 'ws-1', t: undefined })
-      await appendTarEvent(ctx.dataDir, { event: 'agent_status', state: 'done', terminalId: 'term-x', workspaceId: 'ws-1', t: oldStamp })
+      await appendTarEvent(ctx.dataDir, { event: 'plan_created', planId: 'p1', taskCount: 1, t: undefined })
+      await appendTarEvent(ctx.dataDir, { event: 'config_update', configVersion: 5, t: oldStamp })
       const events = (await readTarEvents(ctx.dataDir, { limit: 10 })) as TarEvent[]
 
       assert.equal(events.length, 2)
@@ -1565,344 +1327,93 @@ describe('P1 · Privileged gate and Tier B safety boundary', () => {
       assert.equal(events[1].t, oldStamp)
     })
   })
-
-  test('Tier B only overwrites TAR-managed <skills-root>/<skill>/SKILL.md, never a shell rc file or a data-dir file', async () => {
-    await withTempDir(async (ctx) => {
-      await fs.mkdir(path.join(ctx.skillsDir, 'my-skill'), { recursive: true })
-      await fs.writeFile(
-        path.join(ctx.skillsDir, '.tar-skills.json'),
-        JSON.stringify({
-          schemaVersion: 1,
-          skills: { 'my-skill': { ownership: 'user-opted-in', treeSha256: 'abc', projections: [] } },
-        }),
-      )
-      const proposal = (sourcePath: string) => ({ assetClass: 'B', targetType: 'skill', targetName: 'my-skill', sourcePath })
-      const target = (sourcePath: string) => resolveTarget({
-        proposal: proposal(sourcePath),
-        dataDir: ctx.dataDir,
-        globalSkillsDir: ctx.skillsDir,
-      })
-
-      assert.equal(target(path.join(os.homedir(), '.zshrc')).code, 'FORBIDDEN_TARGET_PATH')
-      assert.equal(target(path.join(ctx.dataDir, 'config.json')).code, 'FORBIDDEN_DATA_DIR_WRITE')
-      assert.equal(target(path.join(ctx.skillsDir, 'my-skill', 'scripts', 'run.sh')).code, 'FORBIDDEN_TARGET_PATH')
-      assert.equal(target(path.join(ctx.root, 'elsewhere', 'SKILL.md')).code, 'FORBIDDEN_TARGET_PATH')
-      assert.equal(target(path.join(PLUGIN_ROOT, 'skills', 'team-router', 'SKILL.md')).code, 'FORBIDDEN_PLUGIN_ROOT_WRITE')
-
-      const allowed = target(path.join(ctx.skillsDir, 'my-skill', 'SKILL.md'))
-      assert.equal(allowed.ok, true)
-      assert.equal(allowed.targetPath, path.join(ctx.skillsDir, 'my-skill', 'SKILL.md'))
-      assert.equal(allowed.mode, 'inplace')
-
-      // The same boundary holds on the way in: an adopted proposal cannot reach the data dir
-      const service = makeService(ctx)
-      const staged = await service.skilloptAction({
-        action: 'stage_proposal',
-        runId: 'run-tier-b',
-        proposalId: 'prop-data-dir',
-        targetType: 'skill',
-        assetClass: 'B',
-        targetName: 'my-skill',
-        baseContent: skillText('my-skill', ''),
-        candidateContent: skillText('my-skill', '- Added by the proposal.\n'),
-        sourcePath: path.join(ctx.dataDir, 'config.json'),
-        evalJudge: PASSING_JUDGE,
-        availableSuccessCount: 1,
-      })
-      assert.equal(staged.ok, true, JSON.stringify(staged))
-      const adopted = await service.skilloptApplyAction({ action: 'adopt', runId: 'run-tier-b', proposalId: 'prop-data-dir' })
-      assert.equal(adopted.ok, false)
-      assert.equal(adopted.code, 'FORBIDDEN_DATA_DIR_WRITE')
-      assert.equal(await exists(path.join(ctx.skillsDir, 'my-skill', 'SKILL.md')), false)
-    })
-  })
-
-  test('rollback keeps a target edited after adoption until the panel forces it', async () => {
-    await withTempDir(async (ctx) => {
-      const service = makeService(ctx)
-      const ids = { runId: 'run-guard', proposalId: 'prop-guard' }
-      await stageReviewerProposal(service, ids)
-      assert.equal((await service.skilloptApplyAction({ action: 'adopt', ...ids })).ok, true)
-      const overrideFile = path.join(ctx.dataDir, 'prompts', 'overrides', 'builtin', 'reviewer.md')
-      const adoptedContent = await fs.readFile(overrideFile, 'utf8')
-
-      await fs.appendFile(overrideFile, '- edited by hand after adoption\n')
-      const refused = await service.skilloptApplyAction({ action: 'rollback', ...ids })
-      assert.equal(refused.ok, false)
-      assert.equal(refused.code, 'TARGET_MODIFIED_SINCE_ADOPT')
-      assert.equal(await fs.readFile(overrideFile, 'utf8'), `${adoptedContent}- edited by hand after adoption\n`)
-
-      const forced = await service.skilloptApplyAction({ action: 'rollback', ...ids, force: true })
-      assert.equal(forced.ok, true, JSON.stringify(forced))
-      assert.equal(await exists(overrideFile), false)
-      const origin = JSON.parse(await fs.readFile(path.join(ctx.dataDir, 'skillopt', 'origins', ids.runId, ids.proposalId, 'origin.json'), 'utf8'))
-      assert.equal(origin.active, false)
-    })
-  })
-
-  test('a Tier A overlay rollback restores SKILL.md and the subdirectories that existed before adoption', async () => {
-    await withTempDir(async (ctx) => {
-      const sourceDir = path.join(ctx.root, 'upstream', 'demo-skill')
-      const targetDir = path.join(ctx.skillsDir, 'demo-skill')
-      const installedSkill = 'An older copy of the skill that was installed by hand.\n'
-      await Promise.all([
-        fs.mkdir(path.join(sourceDir, 'scripts'), { recursive: true }),
-        fs.mkdir(path.join(sourceDir, 'references'), { recursive: true }),
-        fs.mkdir(path.join(targetDir, 'scripts'), { recursive: true }),
-      ])
-      await Promise.all([
-        fs.writeFile(path.join(sourceDir, 'SKILL.md'), skillText('demo-skill', '')),
-        fs.writeFile(path.join(sourceDir, 'scripts', 'run.sh'), '#!/bin/sh\necho upstream\n'),
-        fs.writeFile(path.join(sourceDir, 'references', 'notes.md'), 'upstream notes'),
-        fs.writeFile(path.join(targetDir, 'SKILL.md'), installedSkill),
-        fs.writeFile(path.join(targetDir, 'scripts', 'legacy.sh'), '#!/bin/sh\necho mine, written before adoption\n'),
-        fs.writeFile(
-          path.join(ctx.skillsDir, '.tar-skills.json'),
-          JSON.stringify({
-            schemaVersion: 1,
-            skills: { 'demo-skill': { ownership: 'user-opted-in', treeSha256: 'initial', projections: [] } },
-          }),
-        ),
-      ])
-
-      const service = makeService(ctx)
-      const ids = { runId: 'run-overlay', proposalId: 'prop-overlay' }
-      const staged = await service.skilloptAction({
-        action: 'stage_proposal',
-        ...ids,
-        targetType: 'skill',
-        assetClass: 'A',
-        targetName: 'demo-skill',
-        baseContent: skillText('demo-skill', ''),
-        candidateContent: skillText('demo-skill', '- Re-run the verification script after every change and compare with the baseline.\n'),
-        sourcePath: path.join(sourceDir, 'SKILL.md'),
-        evalJudge: PASSING_JUDGE,
-        availableSuccessCount: 1,
-      })
-      assert.equal(staged.ok, true, JSON.stringify(staged))
-      const adopted = await service.skilloptApplyAction({ action: 'adopt', ...ids, scope: 'global' })
-      assert.equal(adopted.ok, true, JSON.stringify(adopted))
-      assert.equal((adopted as { mode?: string }).mode, 'global-tar-managed')
-
-      // The overlay replaced SKILL.md, brought the upstream subdirectories along, wrote ZERO .tar-origin.json, and marked evolved: true
-      assert.match(await fs.readFile(path.join(targetDir, 'SKILL.md'), 'utf8'), /Re-run the verification script/)
-      assert.equal(await exists(path.join(targetDir, 'scripts', 'run.sh')), true)
-      assert.equal(await exists(path.join(targetDir, 'references', 'notes.md')), true)
-      assert.equal(await exists(path.join(targetDir, '.tar-origin.json')), false, 'Q1=B forbids .tar-origin.json inside skill dirs')
-      assert.equal(await fs.readFile(path.join(targetDir, 'scripts', 'legacy.sh'), 'utf8'), '#!/bin/sh\necho mine, written before adoption\n')
-
-      await fs.appendFile(path.join(targetDir, 'SKILL.md'), '- edited by hand after adoption\n')
-      const refused = await service.skilloptApplyAction({ action: 'rollback', ...ids })
-      assert.equal(refused.code, 'TARGET_MODIFIED_SINCE_ADOPT')
-      assert.equal(await exists(path.join(targetDir, 'references', 'notes.md')), true, 'a refused rollback changes nothing')
-
-      const rolledBack = await service.skilloptApplyAction({ action: 'rollback', ...ids, force: true })
-      assert.equal(rolledBack.ok, true, JSON.stringify(rolledBack))
-      assert.equal(await fs.readFile(path.join(targetDir, 'SKILL.md'), 'utf8'), installedSkill)
-      // What existed before adoption is byte-for-byte back; what adoption added is gone
-      assert.equal(await fs.readFile(path.join(targetDir, 'scripts', 'legacy.sh'), 'utf8'), '#!/bin/sh\necho mine, written before adoption\n')
-      assert.equal(await exists(path.join(targetDir, 'scripts', 'run.sh')), false)
-      assert.equal(await exists(path.join(targetDir, 'references')), false)
-      assert.equal(await exists(path.join(targetDir, '.tar-origin.json')), false)
-    })
-  })
-
-  test('a Tier B adopt rewrites the skill in place only while it still matches the staged base, and rollback restores it', async () => {
-    await withTempDir(async (ctx) => {
-      const skillDir = path.join(ctx.skillsDir, 'inplace-skill')
-      await fs.mkdir(skillDir, { recursive: true })
-      const skillFile = path.join(skillDir, 'SKILL.md')
-      const original = skillText('inplace-skill', '')
-      await fs.writeFile(skillFile, original)
-      await fs.writeFile(
-        path.join(ctx.skillsDir, '.tar-skills.json'),
-        JSON.stringify({
-          schemaVersion: 1,
-          skills: { 'inplace-skill': { ownership: 'user-opted-in', treeSha256: 'initial', projections: [] } },
-        }),
-      )
-      const service = makeService(ctx)
-      const stage = (proposalId: string) => service.skilloptAction({
-        action: 'stage_proposal',
-        runId: 'run-inplace',
-        proposalId,
-        targetType: 'skill',
-        assetClass: 'B',
-        targetName: 'inplace-skill',
-        baseContent: original,
-        candidateContent: skillText('inplace-skill', '- Check the upstream release notes before upgrading any dependency.\n'),
-        sourcePath: skillFile,
-        evalJudge: PASSING_JUDGE,
-        availableSuccessCount: 1,
-      })
-      const adopt = (proposalId: string) => service.skilloptApplyAction({ action: 'adopt', runId: 'run-inplace', proposalId })
-
-      // The file changed after staging: the staged base no longer describes it
-      assert.equal((await stage('prop-stale')).ok, true)
-      await fs.appendFile(skillFile, '- changed after staging\n')
-      const stale = await adopt('prop-stale')
-      assert.equal(stale.ok, false)
-      assert.equal(stale.code, 'BASE_HASH_MISMATCH')
-      assert.equal(await fs.readFile(skillFile, 'utf8'), `${original}- changed after staging\n`)
-
-      await fs.writeFile(skillFile, original)
-      assert.equal((await stage('prop-inplace')).ok, true)
-      const adopted = await adopt('prop-inplace')
-      assert.equal(adopted.ok, true, JSON.stringify(adopted))
-      assert.equal((adopted as { mode?: string }).mode, 'inplace')
-      assert.equal(await fs.readFile(skillFile, 'utf8'), skillText('inplace-skill', '- Check the upstream release notes before upgrading any dependency.\n'))
-
-      const rolledBack = await service.skilloptApplyAction({ action: 'rollback', runId: 'run-inplace', proposalId: 'prop-inplace' })
-      assert.equal(rolledBack.ok, true, JSON.stringify(rolledBack))
-      assert.equal(await fs.readFile(skillFile, 'utf8'), original)
-    })
-  })
 })
 
 // ---------------------------------------------------------------------------
-// P1: SkillLens closed loop, hook gate and directory import budget
+// P1: Slimmed 8-event tar.ndjson audit log, 4-level status bar, and directory import budget
 // ---------------------------------------------------------------------------
 
-describe('P1 · SkillLens closed loop, hook gate and directory import budget', () => {
-  test('summarizeTarStats counts the events the worker really writes', async () => {
+describe('P1 · Slimmed tar-log audit events, 4-level status bar, and directory import budget', () => {
+  test('tar-log allows only the 8 low-volume audit event classes and drops noisy events', async () => {
     await withTempDir(async (ctx) => {
-      await appendTarEvent(ctx.dataDir, { event: 'resolve_member', memberKey: 'builtin/reviewer', track: 'balanced', agent: 'claude' })
-      await recordOutcome(ctx.dataDir, { dispatchId: 'd1', memberKey: 'builtin/reviewer', terminalId: 'term-1', sessionId: 'sess-1', outcome: 'failure' })
-      await recordOutcome(ctx.dataDir, { dispatchId: 'd2', memberKey: 'builtin/reviewer', terminalId: 'term-2', sessionId: 'sess-2', outcome: 'success' })
-      await appendTarEvent(ctx.dataDir, { event: 'dispatch_failed', dispatchId: 'd3', memberKey: 'builtin/reviewer', code: 'runtime_timeout', reason: 'timed out', uncertain: true })
-      await appendTarEvent(ctx.dataDir, { event: 'prompt_gate', reason: 'direct-mention', mentions: ['@builtin/reviewer'], agent: 'claude' })
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('plan_created'), true)
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('quick_dispatch'), true)
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('quick_dispatch_failed'), true)
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('failover_switched'), true)
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('cooldown_set'), true)
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('cooldown_cleared'), true)
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('cooldown_auto_healed'), true)
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('config_update'), true)
+      assert.equal(TAR_AUDIT_EVENT_TYPES.has('config_auto_recommend'), true)
+
+      // Noisy/obsolete events are rejected cleanly
+      assert.equal(await appendTarEvent(ctx.dataDir, { event: 'tool_after', tool: 'bash' }), false)
+      assert.equal(await appendTarEvent(ctx.dataDir, { event: 'agent_status', state: 'working' }), false)
+      assert.equal(await appendTarEvent(ctx.dataDir, { event: 'resolve_member', memberKey: 'builtin/reviewer' }), false)
+      assert.equal(await appendTarEvent(ctx.dataDir, { event: 'tar/complexity-missing' }), false)
+
+      // All 8 low-volume event classes are persisted
+      await appendTarEvent(ctx.dataDir, { event: 'plan_created', planId: 'p1', taskCount: 2 })
+      await appendTarEvent(ctx.dataDir, { event: 'quick_dispatch', quickDispatchId: 'qd1', agent: 'claude' })
+      await appendTarEvent(ctx.dataDir, { event: 'quick_dispatch_failed', quickDispatchId: 'qd2', code: 'CLI_DISPATCH_FAILED' })
+      await appendTarEvent(ctx.dataDir, { event: 'failover_switched', fromAgent: 'claude', toAgent: 'codex', toHopIndex: 1 })
+      await appendTarEvent(ctx.dataDir, { event: 'cooldown_set', key: 'agent:claude', reasonKind: 'usage_limit' })
+      await appendTarEvent(ctx.dataDir, { event: 'cooldown_cleared', clearedKeys: ['agent:claude'] })
+      await appendTarEvent(ctx.dataDir, { event: 'cooldown_auto_healed', key: 'agent:claude', trigger: 'expired' })
+      await appendTarEvent(ctx.dataDir, { event: 'config_update', configVersion: 5 })
+      await appendTarEvent(ctx.dataDir, { event: 'config_auto_recommend', configVersion: 5 })
 
       const events = (await readTarEvents(ctx.dataDir, { limit: 50 })) as TarEvent[]
-      assert.deepEqual(
-        events.map((e) => e.event),
-        ['resolve_member', 'dispatch', 'agent_status', 'dispatch', 'agent_status', 'dispatch_failed', 'prompt_gate'],
-      )
+      assert.equal(events.length, 9)
       assert.ok(events.every((e) => typeof e.t === 'string' && Number.isFinite(Date.parse(e.t))))
 
       const stats = summarizeTarStats(events)
-      assert.equal(stats.dispatchCount, 2)
-      assert.equal(stats.memberResolvedCount, 1)
-      assert.equal(stats.subagentObservedCount, 0)
-      assert.equal(stats.subagentDefinedCount, 0)
-      assert.equal(stats.hostModelDriftCount, 0)
+      assert.equal(stats.planCreatedCount, 1)
+      assert.equal(stats.quickDispatchCount, 1)
+      assert.equal(stats.quickDispatchFailedCount, 1)
+      assert.equal(stats.failoverSwitchedCount, 1)
+      assert.equal(stats.cooldownSetCount, 1)
+      assert.equal(stats.cooldownClearedCount, 1)
+      assert.equal(stats.cooldownAutoHealedCount, 1)
+      assert.equal(stats.configUpdateCount, 2)
     })
   })
 
-  test('the harvester honours windowDays on real timestamps and attributes status events to the member of their dispatch', async () => {
-    await withTempDir(async (ctx) => {
-      const dataDir = ctx.dataDir
-      const reviewer = { memberKey: 'builtin/reviewer' }
-      // Outside a 7-day window
-      await recordOutcome(dataDir, { dispatchId: 'd-old', ...reviewer, terminalId: 'term-old', outcome: 'failure', at: daysAgo(20) })
-      // Inside it
-      await recordOutcome(dataDir, { dispatchId: 'd-a', ...reviewer, terminalId: 'term-a', sessionId: 'sess-a', outcome: 'failure' })
-      await recordOutcome(dataDir, { dispatchId: 'd-b', ...reviewer, terminalId: 'term-b', sessionId: 'sess-b', outcome: 'success' })
-      await recordOutcome(dataDir, { dispatchId: 'd-c', ...reviewer, terminalId: 'term-c', sessionId: 'sess-c' })
-      await appendTarEvent(dataDir, { event: 'agent_status', state: 'working', terminalId: 'term-c', workspaceId: 'ws-1', sessionId: 'sess-c', ...reviewer, dispatchId: 'd-c' })
-      await appendTarEvent(dataDir, { event: 'agent_status', state: 'done', terminalId: null, workspaceId: 'ws-1', sessionId: 'sess-c', outcome: 'failure', ...reviewer, dispatchId: 'd-c' })
-      // A person's own terminal: a real event with a sessionId, but no dispatch behind it
-      await appendTarEvent(dataDir, { event: 'agent_status', state: 'done', terminalId: 'term-human', workspaceId: 'ws-1', sessionId: 'sess-human', outcome: 'failure' })
+  test('computeTarStatusBarState enforces 4-level priority (P0 cooldown > P1 skills > P2 active > P3 ready)', () => {
+    const base = {
+      activeCooldownCount: 0,
+      skillIssueCount: 0,
+      activeWorkers: 0,
+      workspaceName: 'repo',
+      rosterCount: 7,
+      bundledReadyCount: 2,
+      bundledTotalCount: 2,
+    }
 
-      assert.equal(readEventTimeMs({ t: daysAgo(20) }, -1), Date.parse(daysAgo(20)))
+    const p3 = workerMod.computeTarStatusBarState(base)
+    assert.equal(p3.priority, 'P3')
+    assert.equal(p3.text, 'TAR: 就绪')
+    assert.equal(p3.tone, 'neutral')
+    assert.equal(p3.target.view, 'roster')
 
-      const harvest = async (windowDays: number) => {
-        const report = await runHarvest({ dataDir, globalSkillsDir: ctx.skillsDir, windowDays, minTriggers: 3, maxTargets: 2 })
-        const summary = JSON.parse(await fs.readFile(path.join(dataDir, 'skillopt', 'harvest-summary.json'), 'utf8')) as Summary
-        return { report, summary }
-      }
-      type Summary = { schemaVersion: number; windowDays: number; byTarget: Record<string, { triggers: number; successCount: number; failureCount: number }> }
-      const tallyOf = (summary: Summary, targetKey: string) => {
-        const { triggers, successCount, failureCount } = summary.byTarget[targetKey] ?? {}
-        return { triggers, successCount, failureCount }
-      }
+    const p2 = workerMod.computeTarStatusBarState({ ...base, activeWorkers: 2 })
+    assert.equal(p2.priority, 'P2')
+    assert.equal(p2.text, 'TAR: 运行中(2)')
+    assert.equal(p2.tone, 'accent')
+    assert.equal(p2.target.view, 'status')
 
-      const week = await harvest(7)
-      assert.equal(week.report.ok, true)
-      assert.equal(week.report.scannedEvents, 10)
-      assert.equal(week.report.validSessions, 4)
-      assert.deepEqual(Object.keys(week.summary.byTarget), ['prompt:builtin/reviewer'])
-      assert.deepEqual(tallyOf(week.summary, 'prompt:builtin/reviewer'), { triggers: 3, successCount: 1, failureCount: 2 })
-      assert.equal(week.report.status, 'candidates_ready')
-      assert.equal(week.report.diagnostics.selectedTargets[0]?.targetKey, 'prompt:builtin/reviewer')
-      assert.equal(week.report.diagnostics.regressionAlerts.length, 0)
-      assert.equal(week.summary.schemaVersion, 1)
-      assert.equal(week.summary.windowDays, 7)
+    const p1 = workerMod.computeTarStatusBarState({ ...base, skillIssueCount: 1, activeWorkers: 2 })
+    assert.equal(p1.priority, 'P1')
+    assert.equal(p1.text, 'TAR: 技能待处理')
+    assert.equal(p1.tone, 'warning')
+    assert.equal(p1.target.view, 'skills')
 
-      // Widening the window brings the old failure back
-      const month = await harvest(30)
-      assert.equal(month.report.scannedEvents, 10)
-      assert.deepEqual(tallyOf(month.summary, 'prompt:builtin/reviewer'), { triggers: 4, successCount: 1, failureCount: 3 })
-    })
-  })
-
-  test('a health drop after adoption raises POST_ADOPT_REGRESSION, which clears once the proposal is rolled back', async () => {
-    await withTempDir(async (ctx) => {
-      const service = makeService(ctx)
-      const harvest = async () => asHarvest(await service.skilloptAction({ action: 'harvest', windowDays: 7, minTriggers: 3, maxTargets: 2 }))
-      const reviewer = { memberKey: 'builtin/reviewer' }
-
-      // A healthy history becomes the baseline the adoption records
-      for (const [index, outcome] of (['success', 'success', 'failure', 'success', 'success'] as const).entries()) {
-        await recordOutcome(ctx.dataDir, { dispatchId: `d-base-${index}`, ...reviewer, terminalId: `term-base-${index}`, sessionId: `sess-base-${index}`, outcome })
-      }
-      assert.equal((await harvest()).status, 'candidates_ready')
-
-      const ids = { runId: 'run-regress', proposalId: 'prop-regress' }
-      await stageReviewerProposal(service, ids)
-      assert.equal((await service.skilloptApplyAction({ action: 'adopt', ...ids })).ok, true)
-      const origin = JSON.parse(await fs.readFile(path.join(ctx.dataDir, 'skillopt', 'origins', ids.runId, ids.proposalId, 'origin.json'), 'utf8'))
-      assert.equal(origin.postAdoptBaseline.healthScore, 0.83)
-      assert.equal(origin.proposalId, ids.proposalId)
-
-      // Everything dispatched after the adoption fails
-      for (const index of [0, 1, 2]) {
-        await recordOutcome(ctx.dataDir, { dispatchId: `d-after-${index}`, ...reviewer, terminalId: `term-after-${index}`, sessionId: `sess-after-${index}`, outcome: 'failure' })
-      }
-      const degraded = await harvest()
-      assert.equal(degraded.status, 'regression_detected')
-      assert.equal(degraded.diagnostics.regressionAlerts.length, 1)
-      const alert = degraded.diagnostics.regressionAlerts[0]
-      assert.equal(alert.priority, 'P1')
-      assert.equal(alert.code, 'POST_ADOPT_REGRESSION')
-      assert.equal(alert.targetKey, 'prompt:builtin/reviewer')
-      assert.equal(alert.runId, ids.runId)
-      assert.equal(alert.proposalId, ids.proposalId)
-      assert.equal(alert.model, 'glm-5.4[1m]')
-      assert.equal(alert.preValidSessions, 5)
-      assert.equal(alert.postValidSessions, 3)
-      assert.equal(alert.baselineHealth, 0.83)
-      assert.equal(alert.currentHealth, 0.15)
-      assert.equal(alert.deltaObs, -0.68)
-      assert.equal(service.getRegressionCount(), 1)
-      assert.equal((await service.status({})).skilloptSummary.regressionAlerts.length, 1)
-
-      assert.equal((await service.skilloptApplyAction({ action: 'rollback', ...ids })).ok, true)
-      assert.equal(service.getRegressionCount(), 0)
-    })
-  })
-
-  test('the gate evaluator finishes a 3000-line input quickly', () => {
-    const baseLines = Array.from({ length: 3000 }, (_, i) => `Rule ${i}: verify every referenced path against the workspace manifest before reading it.`)
-    const candidateLines = [...baseLines]
-    candidateLines[1500] = 'Rule 1500: verify referenced paths and report the ones that are missing.'
-    const baseContent = baseLines.join('\n')
-    const candidateContent = candidateLines.join('\n')
-
-    const started = performance.now()
-    const diff = generateUnifiedDiff(baseContent, candidateContent)
-    const gates = evaluateGates({ targetType: 'prompt', memberKey: 'builtin/reviewer', baseContent, candidateContent })
-    const elapsedMs = performance.now() - started
-
-    assert.ok(elapsedMs < 2000, `the gate took ${elapsedMs.toFixed(0)}ms on 3000 lines`)
-    assert.deepEqual(diff.split('\n').filter((line) => line.startsWith('-Rule')), ['-Rule 1500: verify every referenced path against the workspace manifest before reading it.'])
-    assert.deepEqual(diff.split('\n').filter((line) => line.startsWith('+Rule')), ['+Rule 1500: verify referenced paths and report the ones that are missing.'])
-    assert.equal(typeof gates.passed, 'boolean')
-
-    // No unique line to split on and far over the LCS budget: still bounded, still fast
-    const repeated = `${'same line\n'.repeat(3000)}one different line\n`
-    const startedAgain = performance.now()
-    assert.ok(generateUnifiedDiff(repeated, `${repeated}another line\n`).includes('+another line'))
-    assert.ok(performance.now() - startedAgain < 2000)
+    const p0 = workerMod.computeTarStatusBarState({ ...base, activeCooldownCount: 1, skillIssueCount: 1, activeWorkers: 2 })
+    assert.equal(p0.priority, 'P0')
+    assert.equal(p0.text, 'TAR: 冷却(1)')
+    assert.equal(p0.tone, 'warning')
+    assert.equal(p0.target.view, 'status')
+    assert.equal(p0.target.filter, 'cooldowns')
   })
 
   test('a directory import stops at its budget of 500 files and reports IMPORT_DIR_TRUNCATED', async () => {
@@ -1941,18 +1452,18 @@ describe('P1 · SkillLens closed loop, hook gate and directory import budget', (
 })
 
 // ---------------------------------------------------------------------------
-// T1: Manifest 9->6 convergence, persistSourcesToConfig fix, unified dataDir/endpointDir,
-//     and idempotent v0.3 -> v0.4 data migration
+// T1: Manifest 5-capability / 0-hook / 3-command convergence, persistSourcesToConfig,
+//     unified dataDir/endpointDir, and idempotent v0.4 -> v0.5 (chained v0.3->v0.4) migration
 // ---------------------------------------------------------------------------
 
-describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDir, and v0.3->v0.4 migration', () => {
-  test('orca-plugin.json and package.json match v0.4.0 6-capability HTML-panel contract', async () => {
+describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDir, and v0.4->v0.5 migration', () => {
+  test('orca-plugin.json and package.json match v0.5.0 5-capability / 0-hook / 3-command HTML-panel contract', async () => {
     const manifest = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'orca-plugin.json'), 'utf8')) as {
       version: string
       engines: { orca: string }
       contributes: {
         panels: Array<{ id: string; title: string; icon: string; entry: string; ui: string }>
-        hooks: Array<{ event: string; onError: string }>
+        hooks?: Array<{ event: string; onError: string }>
         statusBarItems: Array<{ id: string; text: string; icon: string; tone: string; alignment: string; command: string }>
         commands: Array<{ id: string }>
         settings: Array<{ key: string; enum?: string[]; default?: unknown }>
@@ -1961,8 +1472,8 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
     }
     const pkg = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'package.json'), 'utf8')) as { version: string }
 
-    assert.equal(manifest.version, '0.4.0')
-    assert.equal(pkg.version, '0.4.0')
+    assert.equal(manifest.version, '0.5.0')
+    assert.equal(pkg.version, '0.5.0')
     assert.equal(manifest.engines.orca, '>=1.4.314')
     assert.deepEqual(manifest.contributes.panels, [
       { id: 'router', title: 'Team Agent Router', icon: 'bot', entry: 'panel/index.html', ui: 'html' },
@@ -1970,9 +1481,9 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
     assert.equal(await exists(path.join(PLUGIN_ROOT, 'panel', 'index.html')), true)
     assert.deepEqual(
       manifest.capabilities.map((c) => c.kind).sort(),
-      ['agent:read', 'history:read', 'notifications:show', 'settings:own', 'workspace:read', 'workspace:write'],
+      ['agent:read', 'notifications:show', 'settings:own', 'workspace:read', 'workspace:write'],
     )
-    assert.deepEqual(manifest.contributes.hooks, [{ event: 'agent.tool.after', onError: 'pass' }])
+    assert.equal(manifest.contributes.hooks, undefined)
     assert.equal(manifest.contributes.statusBarItems.length, 1)
     assert.equal(manifest.contributes.statusBarItems[0].id, 'tar-status')
     assert.equal(manifest.contributes.statusBarItems[0].text, 'TAR: 就绪')
@@ -1983,7 +1494,6 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
         'team-router.openStatusTarget',
         'team-router.syncSkills',
         'team-router.reloadCatalog',
-        'team-router.runSkilloptHarvest',
       ],
     )
     assert.deepEqual(manifest.contributes.settings.map((s) => s.key), ['dataDir', 'defaultWorkspaceIsolation'])
@@ -2094,41 +1604,140 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
     })
   })
 
-  test('v0.3->v0.4 migration merges orphan registry.json, relocates .tar-origin.json, marks evolved skills, maps config, archives sessions, upgrades watermark, and is idempotent', async () => {
+  test('v0.4->v0.5 zero-surprise migration preserves prompt sources & 3-track primaries without inventing fallbacks, removes legacy skillopt dir, and is idempotent', async () => {
     await withTempDir(async (ctx) => {
       const dataDir = ctx.dataDir
-      const globalSkillsDir = path.join(ctx.root, 'real-home', '.agents', 'skills')
-      const workspaceDir = path.join(ctx.root, 'project-ws')
-      const oldDataDir = path.join(ctx.root, 'old-data-dir')
-
-      // 1. Seed P0 orphan registry.json + config.json + preserved packs/overrides/workspace prompts
-      const packTarget = path.join(dataDir, 'prompts', 'packs', 'orphan-pack')
-      const overrideFile = path.join(dataDir, 'prompts', 'overrides', 'builtin', 'reviewer.md')
-      const wsPromptFile = path.join(workspaceDir, '.tar', 'prompts', 'team', 'helper.md')
+      const legacySkilloptDir = path.join(dataDir, 'skillopt')
       await Promise.all([
-        fs.mkdir(packTarget, { recursive: true }),
-        fs.mkdir(path.dirname(overrideFile), { recursive: true }),
-        fs.mkdir(path.dirname(wsPromptFile), { recursive: true }),
-        fs.mkdir(path.join(dataDir, 'skillopt'), { recursive: true }),
-        fs.mkdir(path.join(globalSkillsDir, 'team-router'), { recursive: true }),
-        fs.mkdir(path.join(globalSkillsDir, 'corrupt-skill'), { recursive: true }),
-        fs.mkdir(path.join(workspaceDir, '.agents', 'skills', 'ws-skill'), { recursive: true }),
+        fs.mkdir(path.join(legacySkilloptDir, 'origins', 'run-1', 'prop-1'), { recursive: true }),
+        fs.mkdir(path.join(legacySkilloptDir, 'proposals', 'run-1', 'prop-1'), { recursive: true }),
       ])
       await Promise.all([
-        fs.writeFile(path.join(packTarget, 'alpha.md'), '# Alpha\n'),
-        fs.writeFile(overrideFile, '# Preserved L2 override\n'),
-        fs.writeFile(wsPromptFile, '# Preserved L3 workspace prompt\n'),
+        fs.writeFile(
+          path.join(dataDir, 'migration-state.json'),
+          JSON.stringify({ schemaVersion: 4, fromVersion: '0.3.0', toVersion: '0.4.0', status: 'completed', upgradedFromV03: false }),
+        ),
         fs.writeFile(
           path.join(dataDir, 'config.json'),
           JSON.stringify({
             version: 4,
-            defaultDispatchMode: 'worktree',
-            selection: { mode: 'rule-table', fallback: 'reject', defaultAgent: 'builtin/implementer', rulesFile: null },
+            defaultWorkspaceIsolation: 'new-child',
             prompts: {
               fallbackMode: 'always-include',
               sources: [
-                { id: 'cfg-src', mode: 'link', enabled: true, path: '/tmp/existing-link', namespace: 'cfg' },
+                { id: 'team-pack', mode: 'link', enabled: true, path: '/tmp/team-pack', namespace: 'team', label: 'Team Pack' },
               ],
+            },
+            routing: {
+              autoInitialized: true,
+              defaultAgent: 'claude',
+              tracks: {
+                deep: { agent: 'claude', model: 'claude-opus-4-6', effort: 'max', worktreeMode: 'current' },
+                balanced: { agent: 'claude', model: 'claude-sonnet-4-6', effort: 'high', worktreeMode: 'current' },
+                execution: { agent: 'codex', model: 'gpt-5.4', effort: 'low', worktreeMode: 'new-child' },
+              },
+              divisions: { engineering: 'claude' },
+              agents: { 'builtin/reviewer': { track: 'deep', agent: 'claude', model: 'claude-opus-4-6' } },
+            },
+          }, null, 2),
+        ),
+        fs.writeFile(path.join(legacySkilloptDir, 'watermark.json'), JSON.stringify({ schemaVersion: 2 })),
+        fs.writeFile(path.join(legacySkilloptDir, 'origins', 'run-1', 'prop-1', 'origin.json'), JSON.stringify({ active: true })),
+      ])
+
+      const first = await runV05Migration({ dataDir })
+      assert.equal(first.ok, true)
+      assert.equal(first.alreadyMigrated, false)
+      assert.equal(first.state.schemaVersion, MIGRATION_SCHEMA_VERSION)
+      assert.equal(first.state.schemaVersion, 5)
+      assert.equal(first.state.status, 'completed')
+      assert.equal(first.state.toVersion, '0.5.0')
+
+      // Legacy <dataDir>/skillopt/ removed completely; cooldowns.json kept lazy (not pre-created)
+      assert.equal(await exists(legacySkilloptDir), false)
+      assert.equal(await exists(path.join(dataDir, 'cooldowns.json')), false)
+
+      // Zero-surprise v5 config.json preserves all v4 sources, primaries, divisions, agents, and initializes empty fallbacks
+      const upgraded = JSON.parse(await fs.readFile(path.join(dataDir, 'config.json'), 'utf8')) as {
+        version: number
+        defaultWorkspaceIsolation: string
+        prompts: { fallbackMode: string; sources: Array<{ id: string; path?: string }> }
+        routing: {
+          autoInitialized: boolean
+          defaultAgent: string
+          tracks: Record<'deep' | 'balanced' | 'execution', { agent: string; model: string; effort: string; worktreeMode: string; fallbacks: unknown[] }>
+          divisions: Record<string, string>
+          agents: Record<string, Record<string, unknown>>
+          agentPolicies: Record<string, unknown>
+          concurrency: { overflowPolicy: string; countWaitingAsActive: boolean }
+        }
+      }
+      assert.equal(upgraded.version, 5)
+      assert.equal(upgraded.defaultWorkspaceIsolation, 'new-child')
+      assert.equal(upgraded.prompts.sources.length, 1)
+      assert.equal(upgraded.prompts.sources[0].id, 'team-pack')
+      assert.equal(upgraded.routing.autoInitialized, true)
+      assert.equal(upgraded.routing.defaultAgent, 'claude')
+      assert.deepEqual(upgraded.routing.tracks.deep, {
+        agent: 'claude',
+        model: 'claude-opus-4-6',
+        effort: 'max',
+        worktreeMode: 'current',
+        fallbacks: [],
+      })
+      assert.deepEqual(upgraded.routing.tracks.balanced, {
+        agent: 'claude',
+        model: 'claude-sonnet-4-6',
+        effort: 'high',
+        worktreeMode: 'current',
+        fallbacks: [],
+      })
+      assert.deepEqual(upgraded.routing.tracks.execution, {
+        agent: 'codex',
+        model: 'gpt-5.4',
+        effort: 'low',
+        worktreeMode: 'new-child',
+        fallbacks: [],
+      })
+      assert.deepEqual(upgraded.routing.divisions, { engineering: 'claude' })
+      assert.deepEqual(upgraded.routing.agents, {
+        'builtin/reviewer': { track: 'deep', agent: 'claude', model: 'claude-opus-4-6' },
+      })
+      assert.deepEqual(upgraded.routing.agentPolicies, {})
+      assert.deepEqual(upgraded.routing.concurrency, { overflowPolicy: 'spillover', countWaitingAsActive: false })
+
+      // Idempotent re-entry does not rewrite or corrupt v5 state
+      const rawBeforeRerun = await fs.readFile(path.join(dataDir, 'config.json'), 'utf8')
+      const rerun = await runV05Migration({ dataDir })
+      assert.equal(rerun.ok, true)
+      assert.equal(rerun.alreadyMigrated, true)
+      assert.equal(await fs.readFile(path.join(dataDir, 'config.json'), 'utf8'), rawBeforeRerun)
+    })
+  })
+
+  test('chained v0.3->v0.4->v0.5 migration merges orphan registry.json, rewrites snapshotDir, archives sessions, and removes legacy skillopt dir', async () => {
+    await withTempDir(async (ctx) => {
+      const dataDir = ctx.dataDir
+      const oldDataDir = path.join(ctx.root, 'old-data-dir')
+      const packTarget = path.join(dataDir, 'prompts', 'packs', 'orphan-pack')
+      const overrideFile = path.join(dataDir, 'prompts', 'overrides', 'builtin', 'reviewer.md')
+      await Promise.all([
+        fs.mkdir(packTarget, { recursive: true }),
+        fs.mkdir(path.dirname(overrideFile), { recursive: true }),
+        fs.mkdir(path.join(dataDir, 'skillopt'), { recursive: true }),
+      ])
+      await Promise.all([
+        fs.writeFile(path.join(packTarget, 'alpha.md'), '# Alpha\n'),
+        fs.writeFile(overrideFile, '# Preserved L2 override\n'),
+        fs.writeFile(
+          path.join(dataDir, 'config.json'),
+          JSON.stringify({
+            version: 3,
+            defaultDispatchMode: 'worktree',
+            selection: { mode: 'rule-table', fallback: 'reject', defaultAgent: 'builtin/implementer' },
+            prompts: {
+              fallbackMode: 'always-include',
+              sources: [{ id: 'cfg-src', mode: 'link', enabled: true, path: '/tmp/existing-link', namespace: 'cfg' }],
             },
             routing: { defaultAgent: 'claude' },
           }, null, 2),
@@ -2137,7 +1746,6 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
           path.join(dataDir, 'prompts', 'registry.json'),
           JSON.stringify({
             schemaVersion: 1,
-            generation: 2,
             sources: [
               { id: 'cfg-src', mode: 'link', enabled: true, path: '/tmp/existing-link', namespace: 'cfg' },
               {
@@ -2149,162 +1757,51 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
                 namespace: 'team',
               },
             ],
-            snapshotIndex: {
-              'orphan-snap': path.join(oldDataDir, 'prompts', 'packs', 'orphan-pack'),
-            },
+            snapshotIndex: { 'orphan-snap': path.join(oldDataDir, 'prompts', 'packs', 'orphan-pack') },
           }, null, 2),
         ),
-        // 2. Seed legacy .tar-origin.json in global bundled skill + workspace skill + corrupt sidecar
-        fs.writeFile(
-          path.join(globalSkillsDir, 'team-router', 'SKILL.md'),
-          '# Evolved team-router\n',
-        ),
-        fs.writeFile(
-          path.join(globalSkillsDir, 'team-router', '.tar-origin.json'),
-          JSON.stringify({
-            schemaVersion: 1,
-            runId: 'run-legacy-global',
-            proposalId: 'prop-router-evolved',
-            active: true,
-            targetType: 'skill',
-            targetName: 'team-router',
-            targetKey: 'skill:team-router',
-            targetPath: path.join(globalSkillsDir, 'team-router', 'SKILL.md'),
-            targetDir: path.join(globalSkillsDir, 'team-router'),
-            scope: 'global',
-            candidateSha256: 'abc123evolved',
-            metadataPath: path.join(globalSkillsDir, 'team-router', '.tar-origin.json'),
-            adoptedAt: '2026-12-10T00:00:00.000Z',
-          }, null, 2),
-        ),
-        fs.writeFile(
-          path.join(workspaceDir, '.agents', 'skills', 'ws-skill', '.tar-origin.json'),
-          JSON.stringify({
-            schemaVersion: 1,
-            runId: 'run-legacy-ws',
-            proposalId: 'prop-ws-1',
-            active: true,
-            targetType: 'skill',
-            targetName: 'ws-skill',
-            scope: 'workspace',
-            metadataPath: path.join(workspaceDir, '.agents', 'skills', 'ws-skill', '.tar-origin.json'),
-          }, null, 2),
-        ),
-        fs.writeFile(
-          path.join(globalSkillsDir, 'corrupt-skill', '.tar-origin.json'),
-          '{ invalid json',
-        ),
-        // 3. Seed legacy sessions.json and v1 watermark.json
-        fs.writeFile(
-          path.join(dataDir, 'sessions.json'),
-          JSON.stringify({ schemaVersion: 1, defaultEnabled: true, sessions: {} }),
-        ),
-        fs.writeFile(
-          path.join(dataDir, 'skillopt', 'watermark.json'),
-          JSON.stringify({ schemaVersion: 1, lastRunAt: '2026-12-15T12:00:00.000Z', lastEventCount: 42 }),
-        ),
+        fs.writeFile(path.join(dataDir, 'sessions.json'), JSON.stringify({ schemaVersion: 1, defaultEnabled: true, sessions: {} })),
+        fs.writeFile(path.join(dataDir, 'skillopt', 'watermark.json'), JSON.stringify({ schemaVersion: 1, lastEventCount: 42 })),
       ])
 
-      // Also verify symlinks are never traversed during sidecar relocation
-      const symlinkTarget = path.join(ctx.root, 'external-real-skill')
-      await fs.mkdir(symlinkTarget, { recursive: true })
-      await fs.writeFile(path.join(symlinkTarget, '.tar-origin.json'), JSON.stringify({ runId: 'r-sym', proposalId: 'p-sym' }))
-      await fs.symlink(symlinkTarget, path.join(globalSkillsDir, 'symlinked-skill')).catch(() => {})
+      const res = await runV05Migration({ dataDir, previousDataDir: oldDataDir })
+      assert.equal(res.ok, true)
+      assert.equal(res.state.schemaVersion, 5)
+      assert.equal(res.state.status, 'completed')
+      assert.equal(res.state.upgradedFromV03, true)
+      assert.equal(res.state.showLegacyWeeklyAutomationNotice, true)
 
-      const first = await runV04Migration({
-        dataDir,
-        globalSkillsDir,
-        workspacePath: workspaceDir,
-        previousDataDir: oldDataDir,
-      })
-
-      // Because corrupt-skill/.tar-origin.json failed parse, status is partial and corrupt source is preserved!
-      assert.equal(first.state.schemaVersion, MIGRATION_SCHEMA_VERSION)
-      assert.equal(first.state.status, 'partial')
-      assert.equal(first.state.upgradedFromV03, true)
-      assert.equal(first.state.showLegacyWeeklyAutomationNotice, true)
-      assert.equal(await exists(path.join(globalSkillsDir, 'corrupt-skill', '.tar-origin.json')), true, 'corrupt sidecar must never be deleted')
-      assert.equal(await exists(path.join(symlinkTarget, '.tar-origin.json')), true, 'symlinked skill must never be traversed')
-
-      // P0.1: prompts/registry.json U config.json merged + snapshotDir rewritten + packs/overrides/ws preserved
       const migratedCfg = JSON.parse(await fs.readFile(path.join(dataDir, 'config.json'), 'utf8')) as {
+        version: number
         selection?: unknown
         defaultDispatchMode?: unknown
         defaultWorkspaceIsolation: string
         prompts: { sources: Array<{ id: string; snapshotDir?: string }> }
+        routing: { tracks: Record<string, { fallbacks: unknown[] }>; agentPolicies: Record<string, unknown> }
       }
+      assert.equal(migratedCfg.version, 5)
       assert.equal('selection' in migratedCfg, false)
       assert.equal('defaultDispatchMode' in migratedCfg, false)
       assert.equal(migratedCfg.defaultWorkspaceIsolation, 'new-child')
       assert.deepEqual(migratedCfg.prompts.sources.map((s) => s.id), ['cfg-src', 'orphan-snap'])
       assert.equal(migratedCfg.prompts.sources[1].snapshotDir, packTarget)
+      assert.deepEqual(migratedCfg.routing.tracks.deep.fallbacks, [])
+      assert.deepEqual(migratedCfg.routing.agentPolicies, {})
       assert.equal(await fs.readFile(overrideFile, 'utf8'), '# Preserved L2 override\n')
-      assert.equal(await fs.readFile(wsPromptFile, 'utf8'), '# Preserved L3 workspace prompt\n')
-      assert.equal(await fs.readFile(path.join(packTarget, 'alpha.md'), 'utf8'), '# Alpha\n')
-
-      // P0.2: valid .tar-origin.json relocated to dataDir/skillopt/origins with metadataPath=null & source removed
-      const globalCanonPath = path.join(dataDir, 'skillopt', 'origins', 'run-legacy-global', 'prop-router-evolved', 'origin.json')
-      const wsCanonPath = path.join(dataDir, 'skillopt', 'origins', 'run-legacy-ws', 'prop-ws-1', 'origin.json')
-      assert.equal(await exists(globalCanonPath), true)
-      assert.equal(await exists(wsCanonPath), true)
-      assert.equal(await exists(path.join(globalSkillsDir, 'team-router', '.tar-origin.json')), false)
-      assert.equal(await exists(path.join(workspaceDir, '.agents', 'skills', 'ws-skill', '.tar-origin.json')), false)
-      const globalCanon = JSON.parse(await fs.readFile(globalCanonPath, 'utf8')) as { metadataPath: unknown; targetName: string }
-      assert.equal(globalCanon.metadataPath, null)
-      assert.equal(globalCanon.targetName, 'team-router')
-
-      // P0.3: active origin targeting TAR bundled skill auto-marks evolved: true in .tar-skills.json
-      const skillsManifest = JSON.parse(
-        await fs.readFile(path.join(globalSkillsDir, TAR_SKILLS_MANIFEST_FILE_NAME), 'utf8'),
-      ) as { schemaVersion: number; skills: Record<string, { ownership: string; evolved: boolean; evolvedSha256?: string; originRef?: string }> }
-      assert.equal(skillsManifest.schemaVersion, 1)
-      assert.equal(skillsManifest.skills['team-router']?.evolved, true)
-      assert.equal(skillsManifest.skills['team-router']?.evolvedSha256, 'abc123evolved')
-      assert.equal(skillsManifest.skills['team-router']?.originRef, 'run-legacy-global/prop-router-evolved')
-
-      // P2.1: sessions.json archived -> sessions.v03.bak.json
       assert.equal(await exists(path.join(dataDir, 'sessions.json')), false)
       assert.equal(await exists(path.join(dataDir, 'sessions.v03.bak.json')), true)
-
-      // P2.2: watermark.json upgraded v1 -> v2 preserving v1 values
-      const wm = JSON.parse(await fs.readFile(path.join(dataDir, 'skillopt', 'watermark.json'), 'utf8')) as {
-        schemaVersion: number
-        lastRunAt: string
-        lastEventCount: number
-        tarLogOffset: number
-        orchestrationCursors: Record<string, unknown>
-        referencedPlanIds: string[]
-        notifiedKeys: { regressions: Record<string, unknown>; proposals: Record<string, unknown> }
-      }
-      assert.equal(wm.schemaVersion, WATERMARK_V2_SCHEMA_VERSION)
-      assert.equal(wm.lastRunAt, '2026-12-15T12:00:00.000Z')
-      assert.equal(wm.lastEventCount, 42)
-      assert.equal(wm.tarLogOffset, 0)
-      assert.deepEqual(wm.orchestrationCursors, {})
-      assert.deepEqual(wm.referencedPlanIds, [])
-      assert.deepEqual(wm.notifiedKeys, { regressions: {}, proposals: {} })
-
-      // Remove corrupt sidecar, re-run -> completes cleanly and persists migration-state.json
-      await fs.unlink(path.join(globalSkillsDir, 'corrupt-skill', '.tar-origin.json'))
-      const completed = await runV04Migration({ dataDir, globalSkillsDir, workspacePath: workspaceDir })
-      assert.equal(completed.ok, true)
-      assert.equal(completed.state.status, 'completed')
+      assert.equal(await exists(path.join(dataDir, 'skillopt')), false)
       assert.equal(await exists(getMigrationStatePath(dataDir)), true)
 
-      // Dismiss one-time legacy weekly automation notice and verify persistence across idempotent re-entry
       const dismissed = await dismissLegacyWeeklyAutomationNotice(dataDir)
       assert.equal(dismissed.showLegacyWeeklyAutomationNotice, false)
-      assert.ok(dismissed.legacyWeeklyAutomationNoticeDismissedAt)
-
-      const rerun = await runV04Migration({ dataDir, globalSkillsDir, workspacePath: workspaceDir })
-      assert.equal(rerun.ok, true)
+      const rerun = await runV05Migration({ dataDir })
       assert.equal(rerun.alreadyMigrated, true)
       assert.equal(rerun.state.showLegacyWeeklyAutomationNotice, false)
-      assert.equal(rerun.state.legacyWeeklyAutomationNoticeDismissedAt, dismissed.legacyWeeklyAutomationNoticeDismissedAt)
     })
   })
 
-  test('worker activate runs migration automatically and exposes router.dismissMigrationNotice', async () => {
+  test('worker activate runs v0.5 migration automatically and exposes router.dismissMigrationNotice', async () => {
     await withTempDir(async (ctx) => {
       await fs.mkdir(ctx.dataDir, { recursive: true })
       await fs.writeFile(path.join(ctx.dataDir, 'sessions.json'), JSON.stringify({ schemaVersion: 1, defaultEnabled: false, sessions: {} }))
@@ -2316,7 +1813,7 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
       await withApp(ctx, {}, async ({ worker }) => {
         const snap = await worker.request('router.status', {})
         assert.equal(snap.defaultWorkspaceIsolation, 'current')
-        assert.equal(snap.migrationState?.schemaVersion, 4)
+        assert.equal(snap.migrationState?.schemaVersion, 5)
         assert.equal(snap.migrationState?.showLegacyWeeklyAutomationNotice, true)
         assert.equal(await exists(path.join(ctx.dataDir, 'sessions.v03.bak.json')), true)
         assert.equal(await exists(path.join(ctx.dataDir, 'sessions.json')), false)
@@ -2332,20 +1829,3 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
     })
   })
 })
-
-// A skill file long enough that adding one line stays inside the gate's growth ceilings
-function skillText(name: string, extraLine: string): string {
-  return [
-    '---',
-    `name: ${name}`,
-    'description: A skill used to exercise adoption and rollback of the overlay tiers.',
-    '---',
-    '',
-    `# ${name}`,
-    '',
-    'Read ./references/notes.md before changing anything.',
-    'Run ./scripts/run.sh to verify the result.',
-    ...Array.from({ length: 8 }, (_, i) => `- Guideline ${i + 1}: keep every referenced path explicit and verify it exists before relying on it.`),
-    extraLine,
-  ].join('\n')
-}

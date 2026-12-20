@@ -443,10 +443,10 @@ export function buildTaskOrchestrationCommands({
     );
   }
   if (hostKind === 'ssh') {
-    notes.push('SSH 远端工作区未做本地模型/Effort 校验，且本机 agent.tool.after 与 agent.listSessions 不可观测。');
+    notes.push('SSH 远端工作区未做本地模型/Effort 校验，且禁止生成 new-child worktree。');
   }
   if (hostKind === 'wsl') {
-    notes.push('WSL 工作区不触发本机 agent.tool.after Hook，建议依赖受监管 worker-read 获取完整观测。');
+    notes.push('WSL 工作区禁用面板 Quick Dispatch，请使用 Coordinator 原生 orca orchestration 编排。');
   }
 
   return {

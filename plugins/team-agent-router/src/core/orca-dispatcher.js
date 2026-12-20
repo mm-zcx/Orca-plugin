@@ -178,7 +178,6 @@ export async function classifyEnvironmentCapability({
       'panel_quick_dispatch_disabled',
     );
     prohibitedClaims.push(
-      'local_agent_tool_after_hook_observes_remote_workers',
       'local_filesystem_visible_to_remote_worker',
     );
   } else if (hostKind === 'ssh') {
@@ -187,23 +186,20 @@ export async function classifyEnvironmentCapability({
       'local_l3_prompt_scan',
       'ssh_new_worktree_forbidden',
       'remote_model_probe_unverified',
-      'local_session_history_unavailable',
       'panel_quick_dispatch_disabled',
     );
     prohibitedClaims.push(
-      'local_agent_tool_after_hook_observes_ssh_workers',
       'ssh_supports_new_child_worktree',
       'local_cli_routing_on_ssh',
     );
   } else if (hostKind === 'wsl') {
     degradedCapabilities.push(
-      'agent_tool_after_hook_unavailable_on_wsl',
       'panel_quick_dispatch_disabled',
     );
     if (!resolvedWslFsAccessible) {
       degradedCapabilities.push('readonly_workspace_manifest', 'local_l3_prompt_scan');
     }
-    prohibitedClaims.push('local_agent_tool_after_hook_observes_wsl_workers');
+    prohibitedClaims.push('wsl_panel_quick_dispatch_supported');
   }
 
   const serverName = hostKind === 'paired-server'
@@ -737,7 +733,7 @@ export async function dispatchViaOrcaCli({
 }
 
 // ---------------------------------------------------------------------------
-// Read-only `orca orchestration` query helpers (shared by tar_status & T4 SkillLens)
+// Read-only `orca orchestration` query helpers (shared by tar_status & concurrency tracking)
 // Strictly read-only: NEVER calls run-create, task-create, worker-start, send, ask, reply, or check.
 // ---------------------------------------------------------------------------
 

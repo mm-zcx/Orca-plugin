@@ -165,7 +165,7 @@ body {
 
 .tar-tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 2px;
   padding: 2px;
   border-radius: var(--tar-radius-lg);
@@ -681,7 +681,7 @@ body {
   background: color-mix(in srgb, var(--tar-accent) 65%, var(--tar-card));
 }
 
-/* ── Metrics Table & P1 Regression Comparison ──────────────────────────── */
+/* ── Metrics Grid & Table ──────────────────────────────────────────────── */
 .tar-metrics-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -726,72 +726,6 @@ body {
 }
 
 .tar-table th {
-  color: var(--tar-muted-fg);
-  font-weight: 500;
-}
-
-/* ── Colored Unified Diff Viewer ───────────────────────────────────────── */
-.tar-diff {
-  border: 1px solid var(--tar-border);
-  border-radius: var(--tar-radius-md);
-  background: var(--tar-card);
-  overflow: hidden;
-}
-
-.tar-diff-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 8px;
-  background: var(--tar-muted);
-  border-bottom: 1px solid var(--tar-border);
-  font-size: 11px;
-  color: var(--tar-muted-fg);
-}
-
-.tar-diff-body {
-  overflow-x: auto;
-  max-height: 280px;
-  font-family: var(--tar-font-mono);
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.tar-diff-line {
-  display: flex;
-  white-space: pre;
-  padding: 0 8px;
-  min-width: max-content;
-}
-
-.tar-diff-gutter {
-  display: inline-block;
-  width: 24px;
-  flex: 0 0 24px;
-  user-select: none;
-  color: var(--tar-muted-fg);
-  opacity: 0.75;
-}
-
-.tar-diff-line.is-add {
-  background: var(--tar-success-bg);
-  color: var(--tar-success-text);
-}
-
-.tar-diff-line.is-del {
-  background: var(--tar-danger-bg);
-  color: var(--tar-danger-text);
-}
-
-.tar-diff-line.is-hunk {
-  background: var(--tar-info-bg);
-  color: var(--tar-info-text);
-  font-weight: 500;
-}
-
-.tar-diff-line.is-meta {
-  background: var(--tar-muted);
   color: var(--tar-muted-fg);
   font-weight: 500;
 }

@@ -22,7 +22,7 @@ export const DEFAULT_PLUGIN_SKILLS_DIR = path.resolve(
   '..',
   'skills',
 );
-export const DEFAULT_PLUGIN_VERSION = '0.4.0';
+export const DEFAULT_PLUGIN_VERSION = '0.5.0';
 
 /** Static 11 Orca built-in reserved skill names — always hard-rejected before touching disk. */
 export const ORCA_RESERVED_SKILL_NAMES = Object.freeze(new Set([
@@ -40,21 +40,26 @@ export const ORCA_RESERVED_SKILL_NAMES = Object.freeze(new Set([
 ]));
 
 export const BUNDLED_SKILL_NAMES = Object.freeze([
-  'skillopt-review',
   'team-role',
   'team-router',
 ]);
 
 export const RETIRED_SKILL_NAMES = Object.freeze([
+  'skillopt-review',
   'team-off',
   'team-on',
 ]);
 
 /**
- * Known unmodified v0.3 treeSha256 hashes (LF and CRLF variants) for retired `/team-on` and `/team-off`.
+ * Known unmodified treeSha256 hashes (LF and CRLF variants) for retired skills
+ * (`/team-on`, `/team-off` from v0.3.0; `/skillopt-review` from v0.4.0).
  * Computed with the repository `hashTree` algorithm (`relPath + "\0" + bytes + "\0"`).
  */
 export const KNOWN_RETIRED_SKILL_HASHES = Object.freeze({
+  'skillopt-review': Object.freeze(new Set([
+    '1ce9a58ed14d1e93f8f5131f9ed33b2c0a5537afba0bc766c8391cd2876f3328', // v0.4.0 LF
+    '900c292dabaf57647597867c684c9b2697c6a250ed9dc603eb647f22c2c0b6d6', // v0.4.0 CRLF
+  ])),
   'team-on': Object.freeze(new Set([
     '68141013159887e9a60bba80946ac9183e233be498eeeaecd026089511928333', // v0.3.0 LF
     '2dce7f024f3ca3db06e58f4655f7df4ccb80e1183652dccdde0c80039064d151', // v0.3.0 CRLF
@@ -1070,8 +1075,22 @@ function isKnownUnmodifiedRetiredSkill(legacyName, treeSha256, tarManifest) {
   const known = KNOWN_RETIRED_SKILL_HASHES[legacyName];
   if (known && known.has(treeSha256)) return true;
   const entry = tarManifest?.skills?.[legacyName];
-  if (entry && entry.treeSha256 === treeSha256) return true;
+  if (entry && !entry.evolved && entry.treeSha256 === treeSha256) return true;
   return false;
+}
+
+async function isDanglingManagedRetiredSymlink(destDir, canonicalLegacyDir) {
+  try {
+    const rawTarget = await fs.readlink(destDir);
+    const parentReal = (await realpathOrNull(path.dirname(destDir))) || path.dirname(destDir);
+    const resolvedTarget = path.resolve(parentReal, rawTarget);
+    const canonicalParentReal = (await realpathOrNull(path.dirname(canonicalLegacyDir))) || path.dirname(canonicalLegacyDir);
+    const expectedCanonical = path.join(canonicalParentReal, path.basename(canonicalLegacyDir));
+    return normalizePathForCompare(resolvedTarget) === normalizePathForCompare(expectedCanonical)
+      || normalizePathForCompare(path.resolve(path.dirname(destDir), rawTarget)) === normalizePathForCompare(path.resolve(canonicalLegacyDir));
+  } catch {
+    return false;
+  }
 }
 
 async function retireLegacySkills({
@@ -1196,11 +1215,25 @@ async function retireLegacySkills({
       continue;
     }
 
-    // Canonical absent: still check if any symlink agent directory holds an orphan real-dir copy of `/team-on` or `/team-off`
+    // Canonical absent: clean up any dangling managed symlinks or orphan unmodified real-dir copies
     for (const profile of symlinkProfiles) {
       const destDir = path.join(profile.targetDir, legacyName);
       const st = await lstatOrNull(destDir);
-      if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+      if (!st) continue;
+      if (st.isSymbolicLink()) {
+        if (await isDanglingManagedRetiredSymlink(destDir, canonicalLegacyDir)) {
+          await fs.unlink(destDir).catch(() => {});
+          removedNames.add(legacyName);
+          retiredSkills.push({
+            name: legacyName,
+            status: 'retired',
+            removedSymlinks: [destDir],
+            agentId: profile.agentId,
+          });
+        }
+        continue;
+      }
+      if (!st.isDirectory()) continue;
       try {
         const agentHash = await hashTree(destDir);
         if (isKnownUnmodifiedRetiredSkill(legacyName, agentHash.treeSha256, tarManifest)) {
@@ -1325,7 +1358,7 @@ export async function syncBundledSkills(opts = {}) {
     const prevEntry = prevManifest?.skills?.[name];
     const destDir = path.join(canonicalRoot, name);
 
-    // Protect SkillOpt-evolved skills from being overwritten on sync
+    // Protect evolved skills from being overwritten on sync
     if (prevEntry?.evolved === true && !overwriteEvolved) {
       report.evolvedSkippedSkills.push(name);
       if ((await isRealDirectory(destDir)) && (await isRegularFile(path.join(destDir, SKILL_FILE)))) {
@@ -1538,7 +1571,7 @@ export async function syncBundledSkills(opts = {}) {
 
 /**
  * Projects a single canonical skill (`<realHome>/.agents/skills/<skillName>`) to all installed agents.
- * Used by both `syncBundledSkills` and SkillOpt (`#77`) after adopting an overlay or incubating a skill.
+ * Used by `syncBundledSkills` and ownership adoption when projecting canonical skills.
  */
 export async function projectSkillToInstalledAgents(skillName, opts = {}) {
   if (!isValidSkillName(skillName)) {

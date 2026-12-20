@@ -1,5 +1,5 @@
 /**
- * Reactive panel state store & Worker RPC controller for Team Agent Router v0.4.0.
+ * Reactive panel state store & Worker RPC controller for Team Agent Router v0.5.0.
  *
  * Aligns 1:1 with the Worker internal RPC contract in `src/worker.ts` & `src/protocol.ts`:
  * - `router.bootstrap` (with one-shot 15s `pendingNavigationIntent` consumption)
@@ -7,7 +7,6 @@
  * - `router.roster.*` (`search`, `detail`, `manage`, `reload`)
  * - `router.routing.*` (`get`, `set`, `probe`, `autoRecommend`)
  * - `router.quickDispatch`, `router.focusSession`
- * - `router.skillopt`, `router.skilloptHarvest`, `router.skilloptApply`
  * - `router.skillsSync`, `router.rulesOptIn`
  * - `router.statusRefresh`, `router.dismissMigrationNotice`
  */
@@ -21,21 +20,14 @@ import type {
   OrcaAgentCatalog,
   RouterConfigData,
   RouterStatusSnapshot,
-  SkillOptAttentionSnapshot,
-  SkillOptDriftItem,
-  SkillOptHarvestReport,
-  SkillOptProposalDetail,
-  SkillOptProposalSummary,
   TrackKey,
   WorkspaceIsolation,
 } from '../protocol'
 import {
   isPanelVisibleForNavigation,
   isValidNavigationIntent,
-  normalizeSkillOptFilter,
   normalizeTarView,
   type Disposable,
-  type SkillOptFilterId,
   type TarRpcClient,
   type TarViewId,
   type ThemeMode,
@@ -64,16 +56,6 @@ export interface ConfirmDispatchDraft {
   readonly submitting: boolean
   readonly error: string | null
   readonly fidelityAdjustments: FidelityAdjustment[]
-}
-
-export interface ForceRollbackPrompt {
-  readonly runId: string
-  readonly proposalId: string
-  readonly targetPath: string
-  readonly expectedSha256?: string
-  readonly actualSha256?: string | null
-  readonly diff: string
-  readonly reason: string
 }
 
 export interface RoutingOverrideDraft {
@@ -146,7 +128,6 @@ export interface RulesOptInStateData {
 export interface TarPanelState {
   readonly theme: ThemeMode
   readonly activeView: TarViewId
-  readonly skillOptFilter: SkillOptFilterId
   readonly loading: boolean
   readonly refreshing: boolean
   readonly bootstrapError: string | null
@@ -159,16 +140,8 @@ export interface TarPanelState {
   readonly divisions: DivisionSummary[]
   readonly members: MemberSummary[]
   readonly totalCatalogMembers: number
-  readonly proposals: SkillOptProposalSummary[]
-  readonly selectedProposalId: string
-  readonly activeProposalDetail: SkillOptProposalDetail | null
-  readonly proposalDetailLoading: boolean
-  readonly proposalDetailError: string | null
-  readonly attentionSnapshot: SkillOptAttentionSnapshot | null
   readonly skillProjection: SkillProjectionSnapshotData | null
   readonly rulesOptIn: RulesOptInStateData | null
-  readonly lastHarvestReport: SkillOptHarvestReport | null
-  readonly drifts: SkillOptDriftItem[]
 
   // Roster UI state
   readonly rosterQuery: string
@@ -196,11 +169,6 @@ export interface TarPanelState {
   readonly divisionDraftTrack: TrackKey
   readonly overrideDraft: RoutingOverrideDraft
   readonly routingBusy: boolean
-
-  // SkillOpt UI state
-  readonly skillOptBusy: boolean
-  readonly forceRollback: ForceRollbackPrompt | null
-  readonly unmanagedAdoptHintSkill: string | null
 
   // Skills UI state
   readonly skillsBusy: boolean
@@ -236,7 +204,6 @@ export function createInitialState(initialTheme: ThemeMode = 'light'): TarPanelS
   return {
     theme: initialTheme,
     activeView: 'roster',
-    skillOptFilter: 'all',
     loading: true,
     refreshing: false,
     bootstrapError: null,
@@ -248,16 +215,8 @@ export function createInitialState(initialTheme: ThemeMode = 'light'): TarPanelS
     divisions: [],
     members: [],
     totalCatalogMembers: 0,
-    proposals: [],
-    selectedProposalId: '',
-    activeProposalDetail: null,
-    proposalDetailLoading: false,
-    proposalDetailError: null,
-    attentionSnapshot: null,
     skillProjection: null,
     rulesOptIn: null,
-    lastHarvestReport: null,
-    drifts: [],
 
     rosterQuery: '',
     rosterLayerFilter: 'all',
@@ -290,10 +249,6 @@ export function createInitialState(initialTheme: ThemeMode = 'light'): TarPanelS
       worktreeMode: '',
     },
     routingBusy: false,
-
-    skillOptBusy: false,
-    forceRollback: null,
-    unmanagedAdoptHintSkill: null,
 
     skillsBusy: false,
     confirmOverwriteConflicts: false,
@@ -341,7 +296,7 @@ export interface TarPanelController {
   subscribe(listener: () => void): () => void
   setState(patch: Partial<TarPanelState> | ((prev: TarPanelState) => Partial<TarPanelState>)): void
   setTheme(mode: ThemeMode): void
-  setView(view: TarViewId, filter?: SkillOptFilterId): void
+  setView(view: TarViewId): void
   dismissNotice(): void
   copyText(text: string, label?: string): Promise<void>
 
@@ -377,15 +332,6 @@ export interface TarPanelController {
   saveRoleOverride(): Promise<void>
   removeRoleOverride(memberKey: string): Promise<void>
 
-  // SkillOpt actions
-  runSkillOptHarvest(): Promise<void>
-  selectProposal(proposalId: string, runId?: string): Promise<void>
-  adoptProposal(proposalId: string, runId?: string, scope?: string): Promise<void>
-  rejectProposal(proposalId: string, runId?: string): Promise<void>
-  rollbackProposal(proposalId: string, runId?: string, force?: boolean): Promise<void>
-  cancelForceRollback(): void
-  checkDrift(): Promise<void>
-  launchSkillOptReview(targetKey?: string): Promise<void>
   dismissMigrationNotice(): Promise<void>
 
   // Skills & AGENTS.md actions
@@ -436,11 +382,6 @@ export function createTarPanelController(
     }) || {}
     const config = (res.config as RouterConfigData) || null
     const agentCatalog = (res.agentCatalog as OrcaAgentCatalog) || status?.agentCatalog || null
-    const proposals = Array.isArray(res.proposals) ? (res.proposals as SkillOptProposalSummary[]) : []
-    const activeProposalDetail = (res.activeProposalDetail as SkillOptProposalDetail) || null
-    const attentionSnapshot = (res.attentionSnapshot as SkillOptAttentionSnapshot)
-      || status?.attentionSnapshot
-      || null
     const skillProjection = (res.skillProjection as SkillProjectionSnapshotData)
       || (status?.skillProjection as unknown as SkillProjectionSnapshotData)
       || null
@@ -449,43 +390,25 @@ export function createTarPanelController(
     const nextSelectedRole = state.selectedRoleKey && members.some((m) => m.key === state.selectedRoleKey)
       ? state.selectedRoleKey
       : (members[0]?.key || '')
-    const nextSelectedProposal = activeProposalDetail?.proposalId
-      || (state.selectedProposalId && proposals.some((p) => p.proposalId === state.selectedProposalId)
-        ? state.selectedProposalId
-        : (proposals[0]?.proposalId || ''))
 
     let nextView = state.activeView
-    let nextFilter = state.skillOptFilter
     if (consumeIntent && isValidNavigationIntent(res.pendingNavigationIntent)) {
       nextView = normalizeTarView(res.pendingNavigationIntent.view)
-      if (nextView === 'skillopt' && res.pendingNavigationIntent.filter) {
-        nextFilter = normalizeSkillOptFilter(res.pendingNavigationIntent.filter)
-      }
     }
-
-    const drifts = Array.isArray(status?.skilloptSummary?.drifts)
-      ? status!.skilloptSummary.drifts!
-      : state.drifts
 
     setState({
       loading: false,
       refreshing: false,
       bootstrapError: null,
       activeView: nextView,
-      skillOptFilter: nextFilter,
       status,
       config,
       agentCatalog,
       divisions: Array.isArray(catalog.divisions) ? catalog.divisions : [],
       members,
       totalCatalogMembers: Number(catalog.totalCatalogMembers ?? members.length),
-      proposals,
-      selectedProposalId: nextSelectedProposal,
-      activeProposalDetail,
-      attentionSnapshot,
       skillProjection,
       rulesOptIn,
-      drifts,
       selectedRoleKey: nextSelectedRole,
       routingTracksDraft: config?.routing?.tracks
         ? {
@@ -515,11 +438,8 @@ export function createTarPanelController(
       }
     },
 
-    setView(view, filter) {
-      setState({
-        activeView: view,
-        ...(filter ? { skillOptFilter: filter } : {}),
-      })
+    setView(view) {
+      setState({ activeView: view })
     },
 
     dismissNotice() {
@@ -549,7 +469,6 @@ export function createTarPanelController(
           limit: 50,
           forceReload: Boolean(opts.forceReload),
           forceProbe: Boolean(opts.forceProbe),
-          selectedProposalId: state.selectedProposalId || undefined,
         })
         if (res?.ok === false) {
           throw new Error(String(res.error || 'router.bootstrap 返回失败'))
@@ -572,11 +491,7 @@ export function createTarPanelController(
       if (!visible) return false
 
       const nextView = normalizeTarView(intent.view)
-      const nextFilter = intent.filter ? normalizeSkillOptFilter(intent.filter) : undefined
-      setState({
-        activeView: nextView,
-        ...(nextView === 'skillopt' && nextFilter ? { skillOptFilter: nextFilter } : {}),
-      })
+      setState({ activeView: nextView })
       // 300ms ACK liveness handshake with worker
       await rpc.call('router.intent.ack', { id: intent.id }).catch(() => {})
       return true
@@ -1141,258 +1056,6 @@ export function createTarPanelController(
       }
     },
 
-    // ── SkillOpt ───────────────────────────────────────────────────────────
-    async runSkillOptHarvest() {
-      setState({ skillOptBusy: true })
-      try {
-        const report = await rpc.call<SkillOptHarvestReport>('router.skilloptHarvest', {
-          windowDays: 7,
-          minTriggers: 3,
-          maxTargets: 3,
-        })
-        setState({
-          skillOptBusy: false,
-          lastHarvestReport: report,
-        })
-        const regCount = report?.diagnostics?.regressionAlerts?.length ?? 0
-        const p2Count = report?.diagnostics?.modelMismatchSuggestions?.length ?? 0
-        const p3Count = report?.diagnostics?.selectedTargets?.length ?? 0
-        setNotice({
-          level: regCount > 0 ? 'warning' : 'success',
-          text: `$0 诊断完成：有效会话 ${report?.validSessions ?? 0}，P1 回归 ${regCount}，P2 升轨 ${p2Count}，P3 缺陷 ${p3Count}`,
-        })
-        await controller.bootstrap()
-      } catch (err) {
-        setState({ skillOptBusy: false })
-        setNotice({ level: 'error', text: `$0 诊断失败：${errorMessageOf(err)}` })
-      }
-    },
-
-    async selectProposal(proposalId, runId) {
-      setState({
-        selectedProposalId: proposalId,
-        proposalDetailLoading: true,
-        proposalDetailError: null,
-        unmanagedAdoptHintSkill: null,
-      })
-      try {
-        const target = state.proposals.find((p) => p.proposalId === proposalId)
-        const res = await rpc.call<{ ok: boolean; proposal?: SkillOptProposalDetail; error?: string }>('router.skillopt', {
-          action: 'get_proposal',
-          proposalId,
-          runId: runId || target?.runId || '',
-        })
-        if (!res?.ok || !res.proposal) throw new Error(res?.error || `无法加载提案 ${proposalId}`)
-        setState({
-          proposalDetailLoading: false,
-          activeProposalDetail: res.proposal,
-        })
-      } catch (err) {
-        setState({
-          proposalDetailLoading: false,
-          proposalDetailError: errorMessageOf(err),
-        })
-      }
-    },
-
-    async adoptProposal(proposalId, runId, scope) {
-      setState({ skillOptBusy: true, unmanagedAdoptHintSkill: null })
-      try {
-        const res = await rpc.call<{
-          ok: boolean
-          code?: string
-          error?: string
-          targetPath?: string
-          mode?: string
-        }>('router.skilloptApply', {
-          action: 'adopt',
-          proposalId,
-          runId: runId || '',
-          ...(scope ? { scope } : {}),
-        })
-        setState({ skillOptBusy: false })
-        if (!res?.ok) {
-          if (res?.code === 'UNMANAGED_SKILL_GLOBAL_FORBIDDEN') {
-            const targetName = state.activeProposalDetail?.targetName || ''
-            setState({ unmanagedAdoptHintSkill: targetName || null })
-          }
-          setNotice({
-            level: 'error',
-            text: `采纳被护栏阻止（${res?.code || 'ADOPT_FAILED'}）：${res?.error || '未知错误'}`,
-          })
-          return
-        }
-        setNotice({
-          level: 'success',
-          text: `提案已采纳落盘（${res.mode || 'overlay'}）`,
-          detail: res.targetPath || undefined,
-        })
-        await controller.bootstrap()
-      } catch (err) {
-        setState({ skillOptBusy: false })
-        setNotice({ level: 'error', text: `采纳请求异常：${errorMessageOf(err)}` })
-      }
-    },
-
-    async rejectProposal(proposalId, runId) {
-      setState({ skillOptBusy: true })
-      try {
-        const res = await rpc.call<{ ok: boolean; error?: string }>('router.skilloptApply', {
-          action: 'reject',
-          proposalId,
-          runId: runId || '',
-        })
-        setState({ skillOptBusy: false })
-        if (!res?.ok) throw new Error(res?.error || '驳回提案失败')
-        setNotice({ level: 'info', text: `已驳回提案 ${proposalId}` })
-        await controller.bootstrap()
-      } catch (err) {
-        setState({ skillOptBusy: false })
-        setNotice({ level: 'error', text: `驳回失败：${errorMessageOf(err)}` })
-      }
-    },
-
-    async rollbackProposal(proposalId, runId, force = false) {
-      setState({ skillOptBusy: true })
-      try {
-        const res = await rpc.call<{
-          ok: boolean
-          rolledBack?: boolean
-          code?: string
-          error?: string
-          targetPath?: string
-          expectedSha256?: string
-          actualSha256?: string | null
-          diff?: string
-          runId?: string
-          proposalId?: string
-        }>('router.skilloptApply', {
-          action: 'rollback',
-          proposalId,
-          runId: runId || '',
-          force,
-        })
-        setState({ skillOptBusy: false })
-        if (!res?.ok) {
-          if (res?.code === 'TARGET_MODIFIED_SINCE_ADOPT' && !force) {
-            setState({
-              forceRollback: {
-                runId: res.runId || runId || '',
-                proposalId: res.proposalId || proposalId,
-                targetPath: res.targetPath || '',
-                expectedSha256: res.expectedSha256,
-                actualSha256: res.actualSha256,
-                diff: res.diff || '',
-                reason: res.error || '目标文件在采纳后被手工修改，需审阅 Diff 后二次确认强制回滚。',
-              },
-            })
-            setNotice({
-              level: 'warning',
-              text: '检测到目标文件在采纳后存在手工修改（TARGET_MODIFIED_SINCE_ADOPT），已阻断自动覆盖；请审阅下方 Diff 后决定是否强制回滚。',
-            })
-            return
-          }
-          setNotice({
-            level: 'error',
-            text: `回滚失败（${res?.code || 'ROLLBACK_FAILED'}）：${res?.error || '未知错误'}`,
-          })
-          return
-        }
-        setState({ forceRollback: null })
-        setNotice({
-          level: 'success',
-          text: force ? `已强制回滚并恢复基线：${proposalId}` : `已无损回滚并恢复基线：${proposalId}`,
-          detail: res.targetPath || undefined,
-        })
-        await controller.bootstrap()
-      } catch (err) {
-        setState({ skillOptBusy: false })
-        setNotice({ level: 'error', text: `回滚请求异常：${errorMessageOf(err)}` })
-      }
-    },
-
-    cancelForceRollback() {
-      setState({ forceRollback: null })
-    },
-
-    async checkDrift() {
-      setState({ skillOptBusy: true })
-      try {
-        const res = await rpc.call<{
-          ok: boolean
-          driftCount?: number
-          drifts?: SkillOptDriftItem[]
-          error?: string
-        }>('router.skilloptApply', { action: 'check_drift' })
-        setState({
-          skillOptBusy: false,
-          drifts: Array.isArray(res.drifts) ? res.drifts : [],
-        })
-        setNotice({
-          level: (res.driftCount ?? 0) > 0 ? 'warning' : 'success',
-          text: (res.driftCount ?? 0) > 0
-            ? `检测到 ${res.driftCount} 项上游或本地漂移`
-            : '所有活跃 SkillOpt 覆盖均与基线一致，无漂移。',
-        })
-      } catch (err) {
-        setState({ skillOptBusy: false })
-        setNotice({ level: 'error', text: `漂移检查失败：${errorMessageOf(err)}` })
-      }
-    },
-
-    async launchSkillOptReview(targetKey) {
-      const cmd = targetKey
-        ? `/skillopt-review 请优先分析目标 ${targetKey} 的失败证据并生成 Gate 1-3 提案`
-        : '/skillopt-review'
-
-      if (!isQuickDispatchAllowed(state.status)) {
-        await controller.copyText(cmd, '远端工作区不支持一键启动，已复制 /skillopt-review 命令，请在对话中粘贴执行。')
-        return
-      }
-
-      setState({ skillOptBusy: true })
-      try {
-        const defaultTrack = state.config?.routing?.tracks?.deep || state.config?.routing?.tracks?.balanced
-        const res = await rpc.call<{ ok: boolean; error?: string; code?: string; dispatch?: { focusHint?: string | null } }>(
-          'router.quickDispatch',
-          {
-            roleKey: 'builtin/reviewer',
-            agentKey: 'builtin/reviewer',
-            taskTitle: 'SkillOpt 进化审查',
-            taskDescription: cmd,
-            track: 'deep',
-            agent: defaultTrack?.agent || 'claude',
-            model: defaultTrack?.model || 'auto',
-            effort: defaultTrack?.effort || 'auto',
-            workspaceIsolation: 'current',
-          },
-        )
-        setState({ skillOptBusy: false })
-        if (!res?.ok) {
-          setNotice({
-            level: 'error',
-            text: `拉起 /skillopt-review 失败：${res?.error || res?.code || '未知错误'}`,
-            copyText: cmd,
-            copyLabel: '复制命令',
-          })
-          return
-        }
-        setNotice({
-          level: 'success',
-          text: '已在本机拉起 /skillopt-review 审查会话。',
-          detail: res.dispatch?.focusHint || undefined,
-        })
-      } catch (err) {
-        setState({ skillOptBusy: false })
-        setNotice({
-          level: 'error',
-          text: `拉起 /skillopt-review 异常：${errorMessageOf(err)}`,
-          copyText: cmd,
-          copyLabel: '复制命令',
-        })
-      }
-    },
-
     async dismissMigrationNotice() {
       try {
         const res = await rpc.call<{ ok: boolean; migrationState?: RouterStatusSnapshot['migrationState'] }>(
@@ -1404,7 +1067,7 @@ export function createTarPanelController(
             status: {
               ...state.status,
               migrationState: res?.migrationState || {
-                ...(state.status.migrationState || { schemaVersion: 4 }),
+                ...(state.status.migrationState || { schemaVersion: 5 }),
                 showLegacyWeeklyAutomationNotice: false,
               },
             },
@@ -1448,7 +1111,7 @@ export function createTarPanelController(
         setNotice({
           level: 'success',
           text: overwriteConflicts
-            ? '已完成冲突备份覆写并重新投影 3 个捆绑技能。'
+            ? '已完成冲突备份覆写并重新投影 2 个捆绑技能。'
             : '已完成技能同步检查与投影更新。',
         })
       } catch (err) {
@@ -1484,7 +1147,6 @@ export function createTarPanelController(
         }
         setState({
           adoptSkillInput: '',
-          unmanagedAdoptHintSkill: null,
           skillProjection: res.snapshot || state.skillProjection,
         })
         setNotice({
@@ -1541,8 +1203,6 @@ export function createTarPanelController(
         setState({
           statusBusy: false,
           status: snap,
-          attentionSnapshot: snap.attentionSnapshot || state.attentionSnapshot,
-          drifts: Array.isArray(snap.skilloptSummary?.drifts) ? snap.skilloptSummary.drifts : state.drifts,
         })
       } catch (err) {
         setState({ statusBusy: false })
