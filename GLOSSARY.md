@@ -272,6 +272,18 @@ _Avoid_: 原地覆盖升级, 自动卸载迁移, 强制迁仓
 The non-blocking detection and write-isolation safeguard active whenever a legacy plugin remains installed alongside Orca FlowDeck, surfacing an uninstall reminder to prevent duplicate MCP token overhead and guarding shared skill metadata against concurrent writes.
 _Avoid_: 激活硬阻断, 强杀旧插件, 静默覆盖清单
 
+**Orca Compatibility Layer (Orca 兼容层)**:
+The single `child_process` boundary in Orca FlowDeck that owns all `orca` CLI transport, host capability classification, runtime feature probing, Surface fidelity checks, and orchestration observation or command compilation.
+_Avoid_: CLI wrapper, 双 CLI 适配层, shell helper
+
+**Demand Auto-Dispatch (需求自动分配)**:
+The zero-LLM-token intake flow that deterministically classifies a submitted demand into a Routing Track and Role Persona, chooses between direct single-ticket execution and a Coordinator-driven Orchestration Run, and manages collision-safe Ticket Worktree escalation and failover disclosure.
+_Avoid_: 智能派单, LLM 自动路由, 盲派
+
+**Coordinator Execution Pack (编排执行包)**:
+The compact, Worker-precomputed markdown execution plan delivered to a Coordinator Chat containing topological waves, pre-compiled orchestration commands, primary retry recipes, and embedded failover rules so orchestration begins with zero routing MCP round-trips.
+_Avoid_: 编排大简报, tar_plan_team JSON, full plan dump
+
 ### Skill evolution (deferred standalone plugin)
 
 > _Status_: Extracted out of `team-agent-router` in v0.5 (`#93`) for a future standalone plugin; definitions are retained here so the eventual standalone plugin preserves consistent domain language.
