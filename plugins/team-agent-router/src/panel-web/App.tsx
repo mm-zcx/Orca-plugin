@@ -3,6 +3,12 @@
 import { h, type VNode } from './ui-runtime'
 import type { TarViewId } from './bridge'
 import {
+  evaluateHopHealth,
+  getActiveCooldownEntries,
+  getTotalActiveConcurrency,
+  TRACK_META,
+} from './failover-ui'
+import {
   isLocalWorkspace,
   type TarPanelController,
   type TarPanelState,
@@ -22,9 +28,18 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
   const focusedWs = status?.focusedWorkspace
   const isLocal = isLocalWorkspace(status)
   const skillIssues = Number(state.skillProjection?.issueCount ?? status?.skillProjection?.issueCount ?? 0)
-  const activeWorkers = (status?.liveAgents || []).filter(
-    (a) => a.state === 'working' || a.state === 'blocked',
-  ).length + (status?.orchestration?.workerCount ?? 0)
+  const activeCooldowns = getActiveCooldownEntries(status, state.nowMs)
+  const totalActive = getTotalActiveConcurrency(status, state.config, state.agentCatalog)
+
+  const tracks = state.config?.routing?.tracks || null
+  const impairedTrackCount = tracks
+    ? TRACK_META.filter((tm) => {
+        const tr = tracks[tm.key]
+        if (!tr) return false
+        const health = evaluateHopHealth(status, state.config, state.agentCatalog, tr, state.nowMs)
+        return health.status !== 'eligible'
+      }).length
+    : 0
 
   const tabs: Array<{
     id: TarViewId
@@ -33,7 +48,16 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
     badgeTone?: 'is-danger' | 'is-warning' | 'is-info'
   }> = [
     { id: 'roster', label: '角色' },
-    { id: 'routing', label: '路由' },
+    {
+      id: 'routing',
+      label: '路由',
+      ...(impairedTrackCount > 0
+        ? {
+            badge: impairedTrackCount,
+            badgeTone: activeCooldowns.length > 0 ? ('is-danger' as const) : ('is-warning' as const),
+          }
+        : {}),
+    },
     {
       id: 'skills',
       label: '技能',
@@ -42,19 +66,28 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
     {
       id: 'status',
       label: '态势',
-      ...(activeWorkers > 0 ? { badge: activeWorkers, badgeTone: 'is-info' as const } : {}),
+      ...(activeCooldowns.length > 0
+        ? { badge: activeCooldowns.length, badgeTone: 'is-danger' as const }
+        : totalActive > 0
+          ? { badge: totalActive, badgeTone: 'is-info' as const }
+          : {}),
     },
   ]
 
   return (
-    <div className="tar-shell" data-testid="tar-panel-shell" data-active-view={state.activeView}>
+    <div
+      className="tar-shell"
+      data-testid="tar-panel-shell"
+      data-active-view={state.activeView}
+      data-active-anchor={state.navigationAnchor?.target || ''}
+    >
       <header className="tar-header">
         <div className="tar-header-row">
           <div className="tar-brand">
             <h1 className="tar-brand-title">Team Agent Router</h1>
             <div className="tar-brand-meta">
-              <span>{focusedWs?.name || '全局工作区'}</span>
-              {focusedWs?.branch ? <span className="tar-mono">· {focusedWs.branch}</span> : null}
+              <span className="tar-truncate">{focusedWs?.name || '全局工作区'}</span>
+              {focusedWs?.branch ? <span className="tar-mono tar-truncate">· {focusedWs.branch}</span> : null}
               <span className={`tar-badge ${isLocal ? 'is-success' : 'is-warning'}`}>
                 {isLocal ? '本机' : (status?.environmentCapability?.hostKind || '远端降级')}
               </span>
@@ -62,7 +95,7 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
           </div>
           <button
             type="button"
-            className="tar-btn is-sm is-outline"
+            className="tar-btn is-xs is-outline"
             data-testid="tar-header-refresh-btn"
             disabled={state.loading || state.refreshing}
             onClick={() => void controller.bootstrap()}
@@ -71,7 +104,7 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
           </button>
         </div>
 
-        <nav className="tar-tabs" role="tablist" aria-label="Team Agent Router 视图导航">
+        <nav className="tar-tabs" role="tablist" aria-label="Team Agent Router 视图导航" data-testid="tar-tabs">
           {tabs.map((tab) => (
             <button
               key={tab.id}
@@ -84,14 +117,16 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
             >
               <span>{tab.label}</span>
               {tab.badge !== undefined ? (
-                <span className={`tar-tab-badge ${tab.badgeTone || ''}`}>{tab.badge}</span>
+                <span className={`tar-tab-badge ${tab.badgeTone || ''}`} data-testid={`tar-tab-badge-${tab.id}`}>
+                  {tab.badge}
+                </span>
               ) : null}
             </button>
           ))}
         </nav>
       </header>
 
-      <main className="tar-main">
+      <main className="tar-main" data-testid="tar-main">
         {state.notice ? (
           <div
             className={`tar-banner is-${state.notice.level}`}
@@ -102,7 +137,7 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
               <span>{state.notice.text}</span>
               <button
                 type="button"
-                className="tar-btn is-sm is-ghost"
+                className="tar-btn is-xs is-ghost"
                 data-testid="tar-notice-dismiss"
                 onClick={() => controller.dismissNotice()}
               >
@@ -114,7 +149,7 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
               <div>
                 <button
                   type="button"
-                  className="tar-btn is-sm is-outline"
+                  className="tar-btn is-xs is-outline"
                   onClick={() => void controller.copyText(state.notice!.copyText!, '已复制')}
                 >
                   {state.notice.copyLabel || '复制'}
@@ -136,7 +171,7 @@ export function TarPanelApp({ state, controller }: TarPanelAppProps): VNode {
             <div>
               <button
                 type="button"
-                className="tar-btn is-sm is-primary"
+                className="tar-btn is-xs is-primary"
                 data-testid="tar-panel-retry-btn"
                 onClick={() => void controller.bootstrap()}
               >

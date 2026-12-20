@@ -1,50 +1,97 @@
 /** @jsx h */
 /** @jsxFrag Fragment */
-import { h, Fragment, type VNode } from '../ui-runtime'
-import type { OrcaAgentCatalog, TrackKey, WorkspaceIsolation } from '../../protocol'
+import { h, type VNode } from '../ui-runtime'
+import type {
+  MemberSummary,
+  OrcaAgentCatalog,
+  RouterConfigData,
+  RouterStatusSnapshot,
+  TrackKey,
+  WorkspaceIsolation,
+} from '../../protocol'
+import {
+  COOLDOWN_PRESETS,
+  evaluateHopHealth,
+  findAgentInfo,
+  findModelInfo,
+  getInlineSurfaceHint,
+  getKnownAgents,
+  resolveEffectiveRoutePreview,
+} from '../failover-ui'
 import type { ConfirmDispatchDraft } from '../state'
 
 export interface ConfirmDispatchDrawerProps {
   draft: ConfirmDispatchDraft
+  member: MemberSummary | null
+  status: RouterStatusSnapshot | null
+  config: RouterConfigData | null
   agentCatalog: OrcaAgentCatalog | null
+  nowMs: number
   quickDispatchAllowed: boolean
   onUpdate: (patch: Partial<ConfirmDispatchDraft>) => void
+  onPickHop: (hopIndex: number) => void
+  onSubmitCooldown: () => void
   onClose: () => void
   onSubmit: () => void
 }
 
 export function ConfirmDispatchDrawer({
   draft,
+  member,
+  status,
+  config,
   agentCatalog,
+  nowMs,
   quickDispatchAllowed,
   onUpdate,
+  onPickHop,
+  onSubmitCooldown,
   onClose,
   onSubmit,
 }: ConfirmDispatchDrawerProps): VNode | null {
   if (!draft.open) return null
 
-  const agents = agentCatalog?.agents || []
-  const selectedAgent = agents.find((a) => a.id === draft.agent)
+  const agents = getKnownAgents(agentCatalog, config, status)
+  const selectedAgent = findAgentInfo(agentCatalog, draft.agent)
   const models = selectedAgent?.models || []
-  const selectedModel = models.find((m) => m.id === draft.model || m.resolvedModel === draft.model)
+  const selectedModel = findModelInfo(agentCatalog, draft.agent, draft.model)
   const regularEfforts = selectedModel?.efforts || []
   const chatEfforts = selectedModel?.chatEfforts || []
-  const isDsh = draft.agent === 'dsh'
-  const selectedIsChatEffort = chatEfforts.some((e) => e.value === draft.effort)
+
+  const preview = member
+    ? resolveEffectiveRoutePreview(status, config, agentCatalog, member, nowMs)
+    : null
+  const currentHealth = evaluateHopHealth(
+    status,
+    config,
+    agentCatalog,
+    { agent: draft.agent, model: draft.model, effort: draft.effort },
+    nowMs,
+  )
+  const surfaceHint = getInlineSurfaceHint(
+    { agent: draft.agent, model: draft.model, effort: draft.effort },
+    draft.workspaceIsolation,
+    agentCatalog,
+  )
+  const isCurrentCooled = currentHealth.status === 'cooled_agent' || currentHealth.status === 'cooled_model'
+  const isCurrentFull = currentHealth.status === 'cap_full'
+
+  const manualAgentInfo = findAgentInfo(agentCatalog, draft.manualCooldownAgent)
+  const manualModels = manualAgentInfo?.models || []
 
   return (
     <div className="tar-drawer-backdrop" data-testid="confirm-dispatch-drawer" role="dialog" aria-modal="true">
       <div className="tar-drawer">
         <div className="tar-drawer-header">
-          <div className="tar-col" style={{ gap: '2px' }}>
-            <strong className="tar-section-title">Confirm Dispatch · 独立专业会话</strong>
-            <span className="tar-muted tar-small">
-              角色：{draft.roleName}（<span className="tar-mono">{draft.roleKey}</span>）
+          <div className="tar-col" style={{ gap: '1px', minWidth: 0, flex: '1 1 auto' }}>
+            <strong className="tar-section-title tar-truncate">Confirm Dispatch · 选路确认</strong>
+            <span className="tar-muted tar-xs tar-truncate">
+              {draft.roleName}（<span className="tar-mono">{draft.roleKey}</span>）
             </span>
           </div>
           <button
             type="button"
-            className="tar-btn is-sm is-ghost"
+            className="tar-btn is-xs is-ghost"
             data-testid="confirm-drawer-close"
             onClick={onClose}
           >
@@ -52,18 +99,61 @@ export function ConfirmDispatchDrawer({
           </button>
         </div>
 
-        <div className="tar-drawer-body">
-          <div className="tar-banner is-info">
-            <span className="tar-banner-title">非编排独立会话提示</span>
-            <span>
-              本机 Confirm Dispatch 通过本机 Orca CLI 直接拉起并聚焦独立会话（不会冒充 Coordinator 发起受监管 Orchestration Run）。
-            </span>
-          </div>
-
+        <div className="tar-drawer-body" data-testid="confirm-drawer-body">
           {!quickDispatchAllowed ? (
             <div className="tar-banner is-degraded" data-testid="confirm-drawer-remote-blocked">
               <span className="tar-banner-title">非本机工作区已硬禁（Q4=B）</span>
-              <span>请在本机 Coordinator 对话中运行 /team-router 或 tar_plan_team 进行编排。</span>
+              <span className="tar-xs">请在本机 Coordinator 运行 /team-router 或 tar_plan_team 进行编排。</span>
+            </div>
+          ) : null}
+
+          {/* Top 4-Hop Compiled Candidate Quick-Select Capsules */}
+          {preview && preview.hops.length > 0 ? (
+            <div className="tar-col" style={{ gap: '4px' }} data-testid="drawer-candidate-list">
+              <div className="tar-row-between">
+                <span className="tar-label">4 跳候选实时状态快选（点选填充参数）</span>
+                <span className="tar-xs tar-muted">{preview.hops.length} 跳</span>
+              </div>
+              {preview.hops.map((hop) => {
+                const isSelected = draft.selectedHopIndex === hop.hopIndex
+                  && draft.agent === hop.agent
+                  && draft.model === hop.model
+                const isBlocked = hop.health.status !== 'eligible'
+                const badgeTone = hop.health.status === 'eligible'
+                  ? 'is-success'
+                  : hop.health.status === 'cap_full'
+                    ? 'is-warning'
+                    : 'is-danger'
+                return (
+                  <button
+                    key={`hop-${hop.hopIndex}`}
+                    type="button"
+                    className={`tar-candidate-btn${isSelected ? ' is-selected' : ''}${isBlocked ? ' is-blocked' : ''}`}
+                    data-testid={`drawer-hop-${hop.hopIndex}`}
+                    onClick={() => onPickHop(hop.hopIndex)}
+                  >
+                    <div className="tar-row-between" style={{ flexWrap: 'nowrap' }}>
+                      <div className="tar-row-nowrap" style={{ minWidth: 0, flex: '1 1 auto' }}>
+                        <span className={`tar-hop-rank${hop.hopIndex === 0 ? ' is-primary' : ''}`}>
+                          {hop.hopIndex === 0 ? '主' : `备${hop.hopIndex}`}
+                        </span>
+                        <strong className="tar-mono tar-truncate">
+                          {hop.agent} · {hop.model}
+                        </strong>
+                      </div>
+                      <span className={`tar-badge ${badgeTone}`}>{hop.health.label}</span>
+                    </div>
+                    <div className="tar-row-between tar-xs tar-muted">
+                      <span>
+                        effort: {hop.effort} · 来源: {hop.sourceLayer}
+                      </span>
+                      {hop.hopIndex === preview.selected.hopIndex && !isBlocked ? (
+                        <span style={{ color: 'var(--tar-success-text)', fontWeight: '600' }}>推荐</span>
+                      ) : null}
+                    </div>
+                  </button>
+                )
+              })}
             </div>
           ) : null}
 
@@ -106,19 +196,20 @@ export function ConfirmDispatchDrawer({
             </div>
 
             <div className="tar-field">
-              <label className="tar-label">Agent</label>
+              <label className="tar-label">Agent（自由覆盖）</label>
               <select
                 className="tar-select"
                 data-testid="confirm-agent"
                 value={draft.agent}
                 onChange={(e: Event) => {
                   const nextAgent = (e.target as HTMLSelectElement).value
-                  const nextInfo = agents.find((a) => a.id === nextAgent)
+                  const nextInfo = findAgentInfo(agentCatalog, nextAgent)
                   const defModel = nextInfo?.models?.find((m) => m.isDefault) || nextInfo?.models?.[0]
                   onUpdate({
+                    selectedHopIndex: null,
                     agent: nextAgent,
                     model: defModel?.id || 'auto',
-                    effort: defModel?.defaultEffort || 'auto',
+                    effort: defModel?.effortsKnown === false ? 'auto' : (defModel?.defaultEffort || 'auto'),
                     surface: nextAgent === 'dsh' ? 'chat' : draft.surface,
                   })
                 }}
@@ -128,7 +219,7 @@ export function ConfirmDispatchDrawer({
                 ) : (
                   agents.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.name} ({a.id}){a.available ? '' : ` [不可用: ${a.unavailableReason || 'unavailable'}]`}
+                      {a.name} ({a.id}){a.available ? '' : ` [不可用]`}
                     </option>
                   ))
                 )}
@@ -143,7 +234,9 @@ export function ConfirmDispatchDrawer({
                 className="tar-select"
                 data-testid="confirm-model"
                 value={draft.model}
-                onChange={(e: Event) => onUpdate({ model: (e.target as HTMLSelectElement).value })}
+                onChange={(e: Event) =>
+                  onUpdate({ selectedHopIndex: null, model: (e.target as HTMLSelectElement).value })
+                }
               >
                 <option value="auto">auto（默认）</option>
                 {models.map((m) => (
@@ -204,9 +297,9 @@ export function ConfirmDispatchDrawer({
                   onUpdate({ surface: (e.target as HTMLSelectElement).value as 'auto' | 'chat' | 'terminal' })
                 }
               >
-                <option value="auto">auto（按保真规则自动）</option>
-                <option value="chat">chat（全保真 Chat 面）</option>
-                <option value="terminal">terminal（终端面）</option>
+                <option value="auto">auto（自动保真）</option>
+                <option value="chat">chat（全保真）</option>
+                <option value="terminal">terminal</option>
               </select>
             </div>
 
@@ -226,20 +319,49 @@ export function ConfirmDispatchDrawer({
             </div>
           </div>
 
-          {isDsh || selectedIsChatEffort ? (
-            <div className="tar-banner is-info" data-testid="confirm-surface-hint">
-              <span>
-                {isDsh
-                  ? '提示：dsh 仅在 Chat 面支持 --model / --effort，本机派发将自动补齐 --surface chat 保真执行。'
-                  : '提示：所选 Effort 属于 chatEfforts（仅 Chat 面有效），本机派发将自动补齐 --surface chat。'}
-              </span>
+          {isCurrentCooled ? (
+            <label className="tar-check-row" data-testid="drawer-clear-cooldown-opt">
+              <input
+                type="checkbox"
+                checked={draft.clearCooldownBeforeLaunch}
+                onChange={(e: Event) =>
+                  onUpdate({ clearCooldownBeforeLaunch: (e.target as HTMLInputElement).checked })
+                }
+              />
+              <span>启动前自动解除当前候选冷却（{currentHealth.label}）</span>
+            </label>
+          ) : null}
+
+          {isCurrentFull ? (
+            <label className="tar-check-row" data-testid="drawer-force-cap-opt">
+              <input
+                type="checkbox"
+                checked={draft.forceBypassConcurrency}
+                onChange={(e: Event) =>
+                  onUpdate({ forceBypassConcurrency: (e.target as HTMLInputElement).checked })
+                }
+              />
+              <span>无视当前并发上限强行启动（{currentHealth.label}）</span>
+            </label>
+          ) : null}
+
+          {surfaceHint ? (
+            <div
+              className={`tar-inline-note${surfaceHint.tone === 'warning' ? ' is-warning' : ''}`}
+              data-testid="confirm-surface-hint"
+            >
+              {surfaceHint.text}
             </div>
           ) : null}
+
+          <span className="tar-xs tar-muted">
+            人工选路固定以 <code className="tar-mono">bypassAutoFailover: true</code> 提交，绝不静默改道。
+          </span>
 
           {draft.error ? (
             <div className="tar-banner is-error" role="alert" data-testid="confirm-drawer-error">
               <span className="tar-banner-title">派发未完成</span>
-              <span>{draft.error}</span>
+              <span className="tar-xs">{draft.error}</span>
             </div>
           ) : null}
 
@@ -247,26 +369,150 @@ export function ConfirmDispatchDrawer({
             <div className="tar-banner is-warning">
               <span className="tar-banner-title">保真调整记录</span>
               {draft.fidelityAdjustments.map((adj, idx) => (
-                <span key={idx} className="tar-small">
+                <span key={idx} className="tar-xs">
                   {adj.field}: {adj.requested} → {adj.effective}（{adj.actionHint || adj.reason}）
                 </span>
               ))}
             </div>
           ) : null}
+
+          {/* Bottom Collapsible Inline Cooldown Report Form */}
+          <div className="tar-card tar-card-tight" data-testid="drawer-manual-cooldown">
+            <button
+              type="button"
+              className="tar-disclosure-btn is-plain"
+              data-testid="drawer-toggle-cooldown-btn"
+              onClick={() => onUpdate({ manualCooldownOpen: !draft.manualCooldownOpen })}
+            >
+              <span className="tar-xs" style={{ fontWeight: '600', color: 'var(--tar-danger-text)' }}>
+                主 Agent 异常？顺手上报冷却
+              </span>
+              <span className="tar-muted">{draft.manualCooldownOpen ? '▾' : '▸'}</span>
+            </button>
+
+            {draft.manualCooldownFeedback ? (
+              <span className="tar-xs" style={{ color: 'var(--tar-success-text)' }} data-testid="drawer-cooldown-feedback">
+                {draft.manualCooldownFeedback}
+              </span>
+            ) : null}
+
+            {draft.manualCooldownOpen ? (
+              <div className="tar-col" style={{ gap: '5px', paddingTop: '4px' }} data-testid="drawer-cooldown-form">
+                <div className="tar-grid-2">
+                  <div className="tar-field">
+                    <label className="tar-label">故障 Agent</label>
+                    <select
+                      className="tar-select"
+                      data-testid="drawer-cd-agent"
+                      value={draft.manualCooldownAgent}
+                      onChange={(e: Event) => {
+                        const nextAgent = (e.target as HTMLSelectElement).value
+                        const nextInfo = findAgentInfo(agentCatalog, nextAgent)
+                        onUpdate({
+                          manualCooldownAgent: nextAgent,
+                          manualCooldownModel: nextInfo?.models?.[0]?.id || 'auto',
+                        })
+                      }}
+                    >
+                      {agents.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.id}
+                        </option>
+                      ))}
+                      {!agents.some((a) => a.id === draft.manualCooldownAgent) ? (
+                        <option value={draft.manualCooldownAgent}>{draft.manualCooldownAgent}</option>
+                      ) : null}
+                    </select>
+                  </div>
+                  <div className="tar-field">
+                    <label className="tar-label">粒度</label>
+                    <select
+                      className="tar-select"
+                      data-testid="drawer-cd-scope"
+                      value={draft.manualCooldownScope}
+                      onChange={(e: Event) =>
+                        onUpdate({
+                          manualCooldownScope: (e.target as HTMLSelectElement).value as 'agent' | 'model',
+                        })
+                      }
+                    >
+                      <option value="agent">整 Agent</option>
+                      <option value="model">仅单模型</option>
+                    </select>
+                  </div>
+                </div>
+
+                {draft.manualCooldownScope === 'model' ? (
+                  manualModels.length > 0 ? (
+                    <select
+                      className="tar-select"
+                      data-testid="drawer-cd-model"
+                      value={draft.manualCooldownModel}
+                      onChange={(e: Event) =>
+                        onUpdate({ manualCooldownModel: (e.target as HTMLSelectElement).value })
+                      }
+                    >
+                      {manualModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      className="tar-input"
+                      data-testid="drawer-cd-model"
+                      placeholder="输入具体模型 ID"
+                      value={draft.manualCooldownModel === 'auto' ? '' : draft.manualCooldownModel}
+                      onInput={(e: Event) =>
+                        onUpdate({ manualCooldownModel: (e.target as HTMLInputElement).value })
+                      }
+                    />
+                  )
+                ) : null}
+
+                <div className="tar-row-between">
+                  <div className="tar-cap-pills">
+                    {COOLDOWN_PRESETS.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`tar-cap-pill${draft.manualCooldownPreset === p.id ? ' is-active' : ''}`}
+                        data-testid={`drawer-cd-preset-${p.id}`}
+                        onClick={() => onUpdate({ manualCooldownPreset: p.id })}
+                      >
+                        {p.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="tar-btn is-xs is-danger"
+                    data-testid="drawer-submit-cooldown-btn"
+                    disabled={draft.manualCooldownBusy}
+                    onClick={onSubmitCooldown}
+                  >
+                    {draft.manualCooldownBusy ? '上报中…' : '上报冷却'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
         </div>
 
         <div className="tar-drawer-footer">
-          <button type="button" className="tar-btn is-outline" onClick={onClose}>
+          <button type="button" className="tar-btn is-xs is-outline" onClick={onClose}>
             取消
           </button>
           <button
             type="button"
-            className="tar-btn is-primary is-lg"
+            className="tar-btn is-xs is-primary"
             data-testid="confirm-dispatch-submit"
             disabled={!quickDispatchAllowed || draft.submitting}
             onClick={onSubmit}
           >
-            {draft.submitting ? '正在启动…' : '确认启动会话'}
+            {draft.submitting ? '正在启动…' : `确认启动（${draft.agent}）`}
           </button>
         </div>
       </div>

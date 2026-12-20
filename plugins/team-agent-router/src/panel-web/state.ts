@@ -2,36 +2,53 @@
  * Reactive panel state store & Worker RPC controller for Team Agent Router v0.5.0.
  *
  * Aligns 1:1 with the Worker internal RPC contract in `src/worker.ts` & `src/protocol.ts`:
- * - `router.bootstrap` (with one-shot 15s `pendingNavigationIntent` consumption)
+ * - `router.bootstrap` (with one-shot 15s `pendingNavigationIntent` + anchor consumption)
  * - `router.intent.ack` (300ms liveness ACK on live `router.navigate`)
  * - `router.roster.*` (`search`, `detail`, `manage`, `reload`)
  * - `router.routing.*` (`get`, `set`, `probe`, `autoRecommend`)
- * - `router.quickDispatch`, `router.focusSession`
- * - `router.skillsSync`, `router.rulesOptIn`
- * - `router.statusRefresh`, `router.dismissMigrationNotice`
+ * - `router.cooldown.set`, `router.cooldown.clear`
+ * - `router.quickDispatch` (Quick Dispatch failover/confirmation/uncertain + Confirm Dispatch `bypassAutoFailover: true`)
+ * - `router.focusSession`, `router.skillsSync`, `router.rulesOptIn`, `router.statusRefresh`, `router.dismissMigrationNotice`
  */
 
 import type {
+  AgentPolicyConfig,
+  CandidateHopStatus,
+  ConcurrencyConfig,
   DivisionSummary,
+  FailoverDisclosure,
+  FallbackHop,
   FidelityAdjustment,
+  HopSkipReason,
   MemberRouteOverride,
   MemberSummary,
   NavigationIntent,
   OrcaAgentCatalog,
+  OverflowPolicy,
   RouterConfigData,
   RouterStatusSnapshot,
+  RoutingDecision,
+  TrackConfig,
   TrackKey,
   WorkspaceIsolation,
 } from '../protocol'
 import {
   isPanelVisibleForNavigation,
   isValidNavigationIntent,
-  normalizeTarView,
+  parseNavigationTarget,
   type Disposable,
   type TarRpcClient,
   type TarViewId,
   type ThemeMode,
 } from './bridge'
+import {
+  defaultHopForAgent,
+  findAgentInfo,
+  getKnownAgents,
+  hopKey,
+  isChatOnlySelection,
+  resolveEffectiveRoutePreview,
+} from './failover-ui'
 
 export interface PanelNotice {
   readonly level: 'info' | 'success' | 'warning' | 'error'
@@ -41,6 +58,64 @@ export interface PanelNotice {
   readonly copyLabel?: string
 }
 
+export type CooldownPresetId = '15m' | '30m' | '60m' | 'manual'
+
+export type DispatchFeedbackState =
+  | {
+      readonly kind: 'failover'
+      readonly roleName: string
+      readonly memberKey: string
+      readonly disclosure: FailoverDisclosure
+      readonly fidelityAdjustments: FidelityAdjustment[]
+      readonly focusHint?: string | null
+    }
+  | {
+      readonly kind: 'all_full'
+      readonly roleName: string
+      readonly member: MemberSummary
+      readonly taskDescription: string
+      readonly routingDecision: RoutingDecision
+      readonly error: string
+      readonly skipReasons: HopSkipReason[]
+      readonly candidatesStatus: CandidateHopStatus[]
+    }
+  | {
+      readonly kind: 'all_cooled'
+      readonly roleName: string
+      readonly member: MemberSummary
+      readonly taskDescription: string
+      readonly earliestExpiresAt: number | null
+      readonly remainingMs: number | null
+      readonly error: string
+      readonly skipReasons: HopSkipReason[]
+      readonly candidatesStatus: CandidateHopStatus[]
+    }
+  | {
+      readonly kind: 'uncertain'
+      readonly roleName: string
+      readonly member: MemberSummary | null
+      readonly agent: string
+      readonly model: string
+      readonly code: string
+      readonly error: string
+    }
+  | {
+      readonly kind: 'unavailable'
+      readonly roleName: string
+      readonly error: string
+      readonly skipReasons: HopSkipReason[]
+    }
+  | {
+      readonly kind: 'success'
+      readonly roleName: string
+      readonly agent: string
+      readonly model: string
+      readonly effort: string
+      readonly forced: boolean
+      readonly focusHint?: string | null
+      readonly fidelityAdjustments: FidelityAdjustment[]
+    }
+
 export interface ConfirmDispatchDraft {
   readonly open: boolean
   readonly roleKey: string
@@ -48,14 +123,24 @@ export interface ConfirmDispatchDraft {
   readonly taskTitle: string
   readonly taskDescription: string
   readonly track: TrackKey
+  readonly selectedHopIndex: number | null
   readonly agent: string
   readonly model: string
   readonly effort: string
   readonly surface: 'auto' | 'chat' | 'terminal'
   readonly workspaceIsolation: WorkspaceIsolation
+  readonly forceBypassConcurrency: boolean
+  readonly clearCooldownBeforeLaunch: boolean
   readonly submitting: boolean
   readonly error: string | null
   readonly fidelityAdjustments: FidelityAdjustment[]
+  readonly manualCooldownOpen: boolean
+  readonly manualCooldownAgent: string
+  readonly manualCooldownScope: 'agent' | 'model'
+  readonly manualCooldownModel: string
+  readonly manualCooldownPreset: CooldownPresetId
+  readonly manualCooldownBusy: boolean
+  readonly manualCooldownFeedback: string | null
 }
 
 export interface RoutingOverrideDraft {
@@ -128,6 +213,8 @@ export interface RulesOptInStateData {
 export interface TarPanelState {
   readonly theme: ThemeMode
   readonly activeView: TarViewId
+  readonly navigationAnchor: { readonly target: string; readonly seq: number } | null
+  readonly nowMs: number
   readonly loading: boolean
   readonly refreshing: boolean
   readonly bootstrapError: string | null
@@ -155,6 +242,7 @@ export interface TarPanelState {
   readonly personaError: string | null
   readonly quickTaskInput: string
   readonly quickDispatching: boolean
+  readonly dispatchFeedback: DispatchFeedbackState | null
   readonly confirmDrawer: ConfirmDispatchDraft
   readonly sourceImportOpen: boolean
   readonly sourceImportPath: string
@@ -165,8 +253,19 @@ export interface TarPanelState {
 
   // Routing UI state
   readonly routingTracksDraft: RouterConfigData['routing']['tracks'] | null
+  readonly surfaceDisclosureOpen: boolean
+  readonly editingPrimaryTrack: TrackKey | null
+  readonly editingHop: { readonly trackKey: TrackKey; readonly hopIndex: number } | null
+  readonly addingHopTrack: TrackKey | null
+  readonly hopDraft: FallbackHop
+  readonly policiesOpen: boolean
+  readonly expandedPolicyAgent: string | null
+  readonly addingPolicyHopAgent: string | null
+  readonly policyHopDraft: FallbackHop
+  readonly divisionsOpen: boolean
   readonly divisionDraftName: string
   readonly divisionDraftTrack: TrackKey
+  readonly roleOverridesOpen: boolean
   readonly overrideDraft: RoutingOverrideDraft
   readonly routingBusy: boolean
 
@@ -176,8 +275,16 @@ export interface TarPanelState {
   readonly adoptSkillInput: string
   readonly rulesBusy: boolean
 
-  // Status UI state
+  // Status & Cooldown UI state
   readonly statusBusy: boolean
+  readonly cooldownBusy: boolean
+  readonly manualBreakOpen: boolean
+  readonly manualBreakAgent: string
+  readonly manualBreakScope: 'agent' | 'model'
+  readonly manualBreakModel: string
+  readonly manualBreakPreset: CooldownPresetId
+  readonly manualBreakMessage: string
+  readonly confirmClearAllCooldowns: boolean
   readonly lastFocusHint: string | null
 }
 
@@ -189,14 +296,24 @@ function defaultConfirmDrawer(): ConfirmDispatchDraft {
     taskTitle: '',
     taskDescription: '',
     track: 'balanced',
+    selectedHopIndex: 0,
     agent: 'claude',
     model: 'auto',
     effort: 'auto',
     surface: 'auto',
     workspaceIsolation: 'current',
+    forceBypassConcurrency: false,
+    clearCooldownBeforeLaunch: false,
     submitting: false,
     error: null,
     fidelityAdjustments: [],
+    manualCooldownOpen: false,
+    manualCooldownAgent: 'claude',
+    manualCooldownScope: 'agent',
+    manualCooldownModel: 'auto',
+    manualCooldownPreset: '30m',
+    manualCooldownBusy: false,
+    manualCooldownFeedback: null,
   }
 }
 
@@ -204,6 +321,8 @@ export function createInitialState(initialTheme: ThemeMode = 'light'): TarPanelS
   return {
     theme: initialTheme,
     activeView: 'roster',
+    navigationAnchor: null,
+    nowMs: Date.now(),
     loading: true,
     refreshing: false,
     bootstrapError: null,
@@ -229,6 +348,7 @@ export function createInitialState(initialTheme: ThemeMode = 'light'): TarPanelS
     personaError: null,
     quickTaskInput: '',
     quickDispatching: false,
+    dispatchFeedback: null,
     confirmDrawer: defaultConfirmDrawer(),
     sourceImportOpen: false,
     sourceImportPath: '',
@@ -238,8 +358,19 @@ export function createInitialState(initialTheme: ThemeMode = 'light'): TarPanelS
     sourceBusy: false,
 
     routingTracksDraft: null,
+    surfaceDisclosureOpen: false,
+    editingPrimaryTrack: null,
+    editingHop: null,
+    addingHopTrack: null,
+    hopDraft: { agent: 'codex', model: 'auto', effort: 'auto' },
+    policiesOpen: false,
+    expandedPolicyAgent: null,
+    addingPolicyHopAgent: null,
+    policyHopDraft: { agent: 'codex', model: 'auto', effort: 'auto' },
+    divisionsOpen: false,
     divisionDraftName: '',
     divisionDraftTrack: 'balanced',
+    roleOverridesOpen: false,
     overrideDraft: {
       memberKey: '',
       track: '',
@@ -256,6 +387,14 @@ export function createInitialState(initialTheme: ThemeMode = 'light'): TarPanelS
     rulesBusy: false,
 
     statusBusy: false,
+    cooldownBusy: false,
+    manualBreakOpen: false,
+    manualBreakAgent: 'claude',
+    manualBreakScope: 'agent',
+    manualBreakModel: 'auto',
+    manualBreakPreset: '30m',
+    manualBreakMessage: '',
+    confirmClearAllCooldowns: false,
     lastFocusHint: null,
   }
 }
@@ -291,13 +430,23 @@ function errorMessageOf(err: unknown): string {
   return String(err || '未知错误')
 }
 
+function cloneTracks(tracks: RouterConfigData['routing']['tracks']): RouterConfigData['routing']['tracks'] {
+  return {
+    deep: { ...tracks.deep, fallbacks: (tracks.deep.fallbacks || []).map((h) => ({ ...h })) },
+    balanced: { ...tracks.balanced, fallbacks: (tracks.balanced.fallbacks || []).map((h) => ({ ...h })) },
+    execution: { ...tracks.execution, fallbacks: (tracks.execution.fallbacks || []).map((h) => ({ ...h })) },
+  }
+}
+
 export interface TarPanelController {
   getState(): TarPanelState
   subscribe(listener: () => void): () => void
   setState(patch: Partial<TarPanelState> | ((prev: TarPanelState) => Partial<TarPanelState>)): void
   setTheme(mode: ThemeMode): void
-  setView(view: TarViewId): void
+  setView(view: TarViewId, anchor?: string | null): void
+  tickNow(nowMs?: number): void
   dismissNotice(): void
+  dismissDispatchFeedback(): void
   copyText(text: string, label?: string): Promise<void>
 
   // Lifecycle & Navigation
@@ -308,30 +457,51 @@ export interface TarPanelController {
   }): Disposable
   handleNavigationIntent(intent: NavigationIntent, options?: { isVisible?: () => boolean }): Promise<boolean>
 
-  // Roster actions
+  // Roster & Confirm Drawer actions
   searchRoster(query?: string, division?: string, forceReload?: boolean): Promise<void>
   selectRole(agentKey: string): Promise<void>
   openConfirmDrawer(member?: MemberSummary | null): void
   closeConfirmDrawer(): void
   updateConfirmDrawer(patch: Partial<ConfirmDispatchDraft>): void
-  runQuickDispatch(member: MemberSummary, taskDescription?: string): Promise<void>
+  pickConfirmDrawerHop(hopIndex: number): void
+  runQuickDispatch(
+    member: MemberSummary,
+    taskDescription?: string,
+    opts?: { forceBypassConcurrency?: boolean },
+  ): Promise<void>
+  forceQuickDispatchFromFeedback(): Promise<void>
   submitConfirmDispatch(): Promise<void>
+  submitDrawerCooldown(): Promise<void>
   importPromptSource(): Promise<void>
   togglePromptSource(sourceId: string, enabled: boolean): Promise<void>
   removePromptSource(sourceId: string): Promise<void>
   reloadRoster(): Promise<void>
 
-  // Routing actions
+  // Routing v5 actions
   probeAgents(): Promise<void>
   autoRecommendTracks(): Promise<void>
-  updateTrackDraft(track: TrackKey, patch: Partial<RouterConfigData['routing']['tracks'][TrackKey]>): void
+  updateTrackDraft(track: TrackKey, patch: Partial<TrackConfig>): void
   saveTracks(): Promise<void>
+  startAddTrackFallback(track: TrackKey): void
+  startEditTrackFallback(track: TrackKey, hopIndex: number): void
+  addTrackFallback(track: TrackKey, hop?: FallbackHop): Promise<boolean>
+  updateTrackFallback(track: TrackKey, hopIndex: number, hop?: FallbackHop): Promise<boolean>
+  removeTrackFallback(track: TrackKey, hopIndex: number): Promise<void>
+  moveTrackFallback(track: TrackKey, hopIndex: number, delta: -1 | 1): Promise<void>
+  setGlobalConcurrency(patch: Partial<ConcurrencyConfig>): Promise<void>
+  setAgentPolicy(
+    agentId: string,
+    patch: { maxConcurrent?: number | null; overflowPolicy?: OverflowPolicy | null; fallbacks?: FallbackHop[] },
+  ): Promise<void>
+  startAddPolicyFallback(agentId: string): void
+  addAgentPolicyFallback(agentId: string, hop?: FallbackHop): Promise<boolean>
+  removeAgentPolicyFallback(agentId: string, hopIndex: number): Promise<void>
+  jumpToAgentPolicy(agentId: string): void
   saveDivisionOverride(): Promise<void>
   removeDivisionOverride(division: string): Promise<void>
   prefillRoleOverride(memberKey: string, suggestion?: { track?: TrackKey; agent?: string | null; model?: string | null }): void
   saveRoleOverride(): Promise<void>
   removeRoleOverride(memberKey: string): Promise<void>
-
   dismissMigrationNotice(): Promise<void>
 
   // Skills & AGENTS.md actions
@@ -341,9 +511,24 @@ export interface TarPanelController {
   writeAgentsRules(): Promise<void>
   removeAgentsRules(): Promise<void>
 
-  // Status actions
+  // Status & Cooldown actions
   refreshStatus(): Promise<void>
   focusSession(target: { terminalId?: string | null; workspaceId?: string | null }): Promise<void>
+  openManualBreakForAgent(agentId: string): void
+  setCooldown(input: {
+    agent: string
+    scope: 'agent' | 'model'
+    model?: string
+    preset: CooldownPresetId
+    message?: string
+  }): Promise<boolean>
+  clearCooldown(input: {
+    key?: string
+    agent?: string
+    model?: string
+    includeModels?: boolean
+    all?: boolean
+  }): Promise<boolean>
 }
 
 export function createTarPanelController(
@@ -351,6 +536,7 @@ export function createTarPanelController(
   options: { initialTheme?: ThemeMode } = {},
 ): TarPanelController {
   let state = createInitialState(options.initialTheme ?? 'light')
+  let anchorSeq = 0
   const listeners = new Set<() => void>()
 
   const notify = (): void => {
@@ -373,6 +559,13 @@ export function createTarPanelController(
     setState({ notice })
   }
 
+  const makeAnchor = (target: string | null | undefined): { target: string; seq: number } | null => {
+    const clean = typeof target === 'string' ? target.trim() : ''
+    if (!clean) return null
+    anchorSeq += 1
+    return { target: clean, seq: anchorSeq }
+  }
+
   const applyBootstrapPayload = (res: Record<string, unknown>, consumeIntent: boolean): void => {
     const status = (res.status as RouterStatusSnapshot) || null
     const catalog = (res.catalog as {
@@ -392,15 +585,29 @@ export function createTarPanelController(
       : (members[0]?.key || '')
 
     let nextView = state.activeView
+    let nextAnchor = state.navigationAnchor
     if (consumeIntent && isValidNavigationIntent(res.pendingNavigationIntent)) {
-      nextView = normalizeTarView(res.pendingNavigationIntent.view)
+      const parsed = parseNavigationTarget(
+        res.pendingNavigationIntent.view,
+        res.pendingNavigationIntent.filter,
+      )
+      nextView = parsed.view
+      if (parsed.anchor) {
+        nextAnchor = makeAnchor(parsed.anchor)
+      }
     }
+
+    const knownAgents = getKnownAgents(agentCatalog, config, status)
+    const defaultAgent = knownAgents[0]?.id || 'claude'
+    const defaultModel = knownAgents[0]?.models?.[0]?.id || 'auto'
 
     setState({
       loading: false,
       refreshing: false,
       bootstrapError: null,
+      nowMs: Date.now(),
       activeView: nextView,
+      navigationAnchor: nextAnchor,
       status,
       config,
       agentCatalog,
@@ -411,13 +618,51 @@ export function createTarPanelController(
       rulesOptIn,
       selectedRoleKey: nextSelectedRole,
       routingTracksDraft: config?.routing?.tracks
-        ? {
-            deep: { ...config.routing.tracks.deep },
-            balanced: { ...config.routing.tracks.balanced },
-            execution: { ...config.routing.tracks.execution },
-          }
+        ? cloneTracks(config.routing.tracks)
         : state.routingTracksDraft,
+      manualBreakAgent: knownAgents.some((a) => a.id === state.manualBreakAgent)
+        ? state.manualBreakAgent
+        : defaultAgent,
+      manualBreakModel: state.manualBreakModel !== 'auto' ? state.manualBreakModel : defaultModel,
     })
+  }
+
+  const persistRoutingPatch = async (
+    patch: Record<string, unknown>,
+    successNotice?: string,
+  ): Promise<boolean> => {
+    setState({ routingBusy: true })
+    try {
+      const res = await rpc.call<{ ok: boolean; config?: RouterConfigData; error?: string }>('router.routing.set', {
+        patch,
+      })
+      if (!res?.ok) throw new Error(res?.error || '保存路由配置失败')
+      const nextConfig = res.config || state.config
+      setState({
+        routingBusy: false,
+        config: nextConfig,
+        routingTracksDraft: nextConfig?.routing?.tracks
+          ? cloneTracks(nextConfig.routing.tracks)
+          : state.routingTracksDraft,
+        ...(successNotice ? { notice: { level: 'success', text: successNotice } } : {}),
+      })
+      return true
+    } catch (err) {
+      setState({ routingBusy: false })
+      setNotice({ level: 'error', text: `保存失败：${errorMessageOf(err)}` })
+      return false
+    }
+  }
+
+  const refreshStatusQuietly = async (): Promise<void> => {
+    try {
+      const snap = await rpc.call<RouterStatusSnapshot>('router.statusRefresh', {})
+      if (snap && typeof snap === 'object') {
+        setState({ status: snap, nowMs: Date.now() })
+      }
+    } catch {
+      // Ignore silent refresh failures
+    }
   }
 
   const controller: TarPanelController = {
@@ -438,12 +683,23 @@ export function createTarPanelController(
       }
     },
 
-    setView(view) {
-      setState({ activeView: view })
+    setView(view, anchor) {
+      setState({
+        activeView: view,
+        ...(anchor ? { navigationAnchor: makeAnchor(anchor) } : {}),
+      })
+    },
+
+    tickNow(nowMs = Date.now()) {
+      setState({ nowMs })
     },
 
     dismissNotice() {
       setNotice(null)
+    },
+
+    dismissDispatchFeedback() {
+      setState({ dispatchFeedback: null })
     },
 
     async copyText(text, label = '已复制到剪贴板') {
@@ -490,8 +746,11 @@ export function createTarPanelController(
       const visible = opts.isVisible ? opts.isVisible() : isPanelVisibleForNavigation()
       if (!visible) return false
 
-      const nextView = normalizeTarView(intent.view)
-      setState({ activeView: nextView })
+      const parsed = parseNavigationTarget(intent.view, intent.filter)
+      setState({
+        activeView: parsed.view,
+        ...(parsed.anchor ? { navigationAnchor: makeAnchor(parsed.anchor) } : {}),
+      })
       // 300ms ACK liveness handshake with worker
       await rpc.call('router.intent.ack', { id: intent.id }).catch(() => {})
       return true
@@ -543,7 +802,7 @@ export function createTarPanelController(
       }
     },
 
-    // ── Roster ─────────────────────────────────────────────────────────────
+    // ── Roster & Confirm Dispatch Drawer ───────────────────────────────────
     async searchRoster(query, division, forceReload = false) {
       const nextQuery = query !== undefined ? query : state.rosterQuery
       const nextDivision = division !== undefined ? division : state.rosterDivisionFilter
@@ -615,10 +874,25 @@ export function createTarPanelController(
     openConfirmDrawer(member) {
       const target = member || state.members.find((m) => m.key === state.selectedRoleKey) || state.members[0]
       if (!target) return
-      const isDsh = target.recommendedAgent === 'dsh'
-      const agentInfo = state.agentCatalog?.agents?.find((a) => a.id === target.recommendedAgent)
-      const modelInfo = agentInfo?.models?.find((m) => m.id === target.recommendedModel || m.resolvedModel === target.recommendedModel)
-      const isChatEffort = Boolean(modelInfo?.chatEfforts?.some((e) => e.value === target.recommendedEffort))
+      const preview = resolveEffectiveRoutePreview(
+        state.status,
+        state.config,
+        state.agentCatalog,
+        target,
+        Date.now(),
+      )
+      const preselected = preview.selected || preview.hops[0]
+      const primary = preview.hops[0]
+      const needsChat = isChatOnlySelection(
+        state.agentCatalog,
+        preselected.agent,
+        preselected.model,
+        preselected.effort,
+      )
+      const primaryAgInfo = findAgentInfo(state.agentCatalog, primary.agent)
+      const primaryDefaultModel = primary.model !== 'auto'
+        ? primary.model
+        : (primaryAgInfo?.models?.[0]?.id || 'auto')
 
       setState({
         confirmDrawer: {
@@ -627,15 +901,25 @@ export function createTarPanelController(
           roleName: target.name,
           taskTitle: '',
           taskDescription: state.quickTaskInput,
-          track: target.recommendedTrack || 'balanced',
-          agent: target.recommendedAgent || 'claude',
-          model: target.recommendedModel || 'auto',
-          effort: target.recommendedEffort || 'auto',
-          surface: (isDsh || isChatEffort) ? 'chat' : 'auto',
-          workspaceIsolation: target.workspaceIsolation || target.worktreeMode || 'current',
+          track: preview.trackKey || target.recommendedTrack || 'balanced',
+          selectedHopIndex: preselected.hopIndex,
+          agent: preselected.agent,
+          model: preselected.model,
+          effort: preselected.effort,
+          surface: needsChat ? 'chat' : 'auto',
+          workspaceIsolation: preview.worktreeMode || target.workspaceIsolation || target.worktreeMode || 'current',
+          forceBypassConcurrency: preselected.health.status === 'cap_full',
+          clearCooldownBeforeLaunch: false,
           submitting: false,
           error: null,
           fidelityAdjustments: [],
+          manualCooldownOpen: false,
+          manualCooldownAgent: primary.agent,
+          manualCooldownScope: 'agent',
+          manualCooldownModel: primaryDefaultModel,
+          manualCooldownPreset: '30m',
+          manualCooldownBusy: false,
+          manualCooldownFeedback: null,
         },
       })
     },
@@ -652,7 +936,36 @@ export function createTarPanelController(
       })
     },
 
-    async runQuickDispatch(member, taskDescriptionOverride) {
+    pickConfirmDrawerHop(hopIndex) {
+      const draft = state.confirmDrawer
+      const member = state.members.find((m) => m.key === draft.roleKey)
+      if (!member) return
+      const preview = resolveEffectiveRoutePreview(
+        state.status,
+        state.config,
+        state.agentCatalog,
+        member,
+        Date.now(),
+      )
+      const hop = preview.hops.find((h) => h.hopIndex === hopIndex)
+      if (!hop) return
+      const needsChat = isChatOnlySelection(state.agentCatalog, hop.agent, hop.model, hop.effort)
+      setState({
+        confirmDrawer: {
+          ...draft,
+          selectedHopIndex: hop.hopIndex,
+          agent: hop.agent,
+          model: hop.model,
+          effort: hop.effort,
+          surface: needsChat ? 'chat' : 'auto',
+          forceBypassConcurrency: hop.health.status === 'cap_full',
+          clearCooldownBeforeLaunch: false,
+          error: null,
+        },
+      })
+    },
+
+    async runQuickDispatch(member, taskDescriptionOverride, opts = {}) {
       if (!isQuickDispatchAllowed(state.status)) {
         setNotice({
           level: 'warning',
@@ -665,6 +978,7 @@ export function createTarPanelController(
         setNotice({ level: 'warning', text: '请先输入任务描述后再执行 Quick Dispatch。' })
         return
       }
+      const forceBypass = Boolean(opts.forceBypassConcurrency)
       setState({ quickDispatching: true })
       try {
         const res = await rpc.call<{
@@ -672,6 +986,13 @@ export function createTarPanelController(
           error?: string
           code?: string
           uncertain?: boolean
+          requiresConfirmation?: boolean
+          routingDecision?: RoutingDecision
+          earliestExpiresAt?: number | null
+          remainingMs?: number | null
+          candidatesStatus?: CandidateHopStatus[]
+          skipReasons?: HopSkipReason[]
+          failoverDisclosure?: FailoverDisclosure | null
           fidelityAdjustments?: FidelityAdjustment[]
           dispatch?: { focusHint?: string | null; surface?: string | null; agent?: string; model?: string; effort?: string }
         }>('router.quickDispatch', {
@@ -683,30 +1004,131 @@ export function createTarPanelController(
           model: member.recommendedModel,
           effort: member.recommendedEffort,
           workspaceIsolation: member.workspaceIsolation || member.worktreeMode,
+          ...(forceBypass ? { bypassAutoFailover: true, forceBypassConcurrency: true } : { bypassAutoFailover: false }),
         })
-        setState({ quickDispatching: false })
+        setState({ quickDispatching: false, nowMs: Date.now() })
+
         if (!res?.ok) {
-          const uncertainHint = res?.uncertain ? '派发结果不确定，请先核对态势页，勿盲目重复派发。' : ''
+          if (res?.uncertain) {
+            setState({
+              dispatchFeedback: {
+                kind: 'uncertain',
+                roleName: member.name,
+                member,
+                agent: member.recommendedAgent,
+                model: member.recommendedModel,
+                code: res.code || 'DISPATCH_UNCERTAIN',
+                error: res.error || '会话创建状态未知（可能已启动或产生副作用），严禁自动切备用与写入冷却。',
+              },
+              notice: {
+                level: 'warning',
+                text: '派发结果不确定，请先核对态势页，勿盲目重复派发。',
+                detail: res.error || res.code,
+              },
+            })
+            return
+          }
+
+          if (res?.code === 'ALL_CANDIDATES_AT_CONCURRENCY_CAP') {
+            setState({
+              dispatchFeedback: {
+                kind: 'all_full',
+                roleName: member.name,
+                member,
+                taskDescription: desc,
+                routingDecision: res.routingDecision || 'serialized_all_full',
+                error: res.error || '全部可用候选 Agent 并发已满。',
+                skipReasons: res.skipReasons || [],
+                candidatesStatus: res.candidatesStatus || [],
+              },
+            })
+            return
+          }
+
+          if (res?.code === 'ALL_CANDIDATES_COOLED') {
+            setState({
+              dispatchFeedback: {
+                kind: 'all_cooled',
+                roleName: member.name,
+                member,
+                taskDescription: desc,
+                earliestExpiresAt: res.earliestExpiresAt ?? null,
+                remainingMs: res.remainingMs ?? null,
+                error: res.error || '全部候选 Agent 处于冷却中，严禁自动盲派。',
+                skipReasons: res.skipReasons || [],
+                candidatesStatus: res.candidatesStatus || [],
+              },
+            })
+            return
+          }
+
+          if (res?.code === 'ALL_CANDIDATES_UNAVAILABLE') {
+            setState({
+              dispatchFeedback: {
+                kind: 'unavailable',
+                roleName: member.name,
+                error: res.error || '全部候选 Agent 均不可用。',
+                skipReasons: res.skipReasons || [],
+              },
+            })
+            return
+          }
+
           setNotice({
-            level: res?.uncertain ? 'warning' : 'error',
-            text: uncertainHint || `Quick Dispatch 失败：${res?.error || res?.code || '未知错误'}`,
-            detail: uncertainHint ? (res?.error || res?.code) : undefined,
+            level: 'error',
+            text: `Quick Dispatch 失败：${res?.error || res?.code || '未知错误'}`,
           })
           return
         }
-        const adjNote = Array.isArray(res.fidelityAdjustments) && res.fidelityAdjustments.length > 0
-          ? res.fidelityAdjustments.map((a) => `${a.field}: ${a.requested}→${a.effective}`).join('；')
+
+        const fidelityAdjustments = Array.isArray(res.fidelityAdjustments) ? res.fidelityAdjustments : []
+        const adjNote = fidelityAdjustments.length > 0
+          ? fidelityAdjustments.map((a) => `${a.field}: ${a.requested}→${a.effective}`).join('；')
           : ''
-        setState({ quickTaskInput: '' })
-        setNotice({
-          level: 'success',
-          text: `已启动独立专业会话：${member.name}（${res.dispatch?.agent || member.recommendedAgent}）`,
-          detail: [res.dispatch?.focusHint, adjNote].filter(Boolean).join(' · ') || undefined,
-        })
+
+        if (res.failoverDisclosure?.switched === true) {
+          setState({
+            quickTaskInput: '',
+            dispatchFeedback: {
+              kind: 'failover',
+              roleName: member.name,
+              memberKey: member.key,
+              disclosure: res.failoverDisclosure,
+              fidelityAdjustments,
+              focusHint: res.dispatch?.focusHint || null,
+            },
+          })
+        } else {
+          setState({
+            quickTaskInput: '',
+            dispatchFeedback: {
+              kind: 'success',
+              roleName: member.name,
+              agent: res.dispatch?.agent || member.recommendedAgent,
+              model: res.dispatch?.model || member.recommendedModel,
+              effort: res.dispatch?.effort || member.recommendedEffort,
+              forced: forceBypass,
+              focusHint: res.dispatch?.focusHint || null,
+              fidelityAdjustments,
+            },
+            notice: {
+              level: 'success',
+              text: `已启动独立专业会话：${member.name}（${res.dispatch?.agent || member.recommendedAgent}）`,
+              detail: [res.dispatch?.focusHint, adjNote].filter(Boolean).join(' · ') || undefined,
+            },
+          })
+        }
+        void refreshStatusQuietly()
       } catch (err) {
         setState({ quickDispatching: false })
         setNotice({ level: 'error', text: `Quick Dispatch 请求异常：${errorMessageOf(err)}` })
       }
+    },
+
+    async forceQuickDispatchFromFeedback() {
+      const fb = state.dispatchFeedback
+      if (!fb || fb.kind !== 'all_full') return
+      await controller.runQuickDispatch(fb.member, fb.taskDescription, { forceBypassConcurrency: true })
     },
 
     async submitConfirmDispatch() {
@@ -737,7 +1159,7 @@ export function createTarPanelController(
           code?: string
           uncertain?: boolean
           fidelityAdjustments?: FidelityAdjustment[]
-          dispatch?: { focusHint?: string | null; agent?: string }
+          dispatch?: { focusHint?: string | null; agent?: string; model?: string; effort?: string }
         }>('router.quickDispatch', {
           roleKey: draft.roleKey,
           agentKey: draft.roleKey,
@@ -749,10 +1171,13 @@ export function createTarPanelController(
           effort: draft.effort || 'auto',
           ...(draft.surface !== 'auto' ? { surface: draft.surface } : {}),
           workspaceIsolation: draft.workspaceIsolation,
+          bypassAutoFailover: true,
+          ...(draft.forceBypassConcurrency ? { forceBypassConcurrency: true } : {}),
+          ...(draft.clearCooldownBeforeLaunch ? { clearCooldownBeforeLaunch: true } : {}),
         })
         if (!res?.ok) {
           const msg = res?.uncertain
-            ? `派发结果不确定，请先核对状态，勿盲目重复派发：${res.error || res.code || ''}`
+            ? `派发结果不确定（uncertain），严禁自动重派或写入冷却，请先核对态势页：${res.error || res.code || ''}`
             : (res?.error || res?.code || '派发失败')
           setState({
             confirmDrawer: {
@@ -767,12 +1192,23 @@ export function createTarPanelController(
         setState({
           quickTaskInput: '',
           confirmDrawer: { ...defaultConfirmDrawer(), open: false },
+          dispatchFeedback: {
+            kind: 'success',
+            roleName: draft.roleName,
+            agent: res.dispatch?.agent || draft.agent,
+            model: res.dispatch?.model || draft.model,
+            effort: res.dispatch?.effort || draft.effort,
+            forced: draft.forceBypassConcurrency,
+            focusHint: res.dispatch?.focusHint || null,
+            fidelityAdjustments: res.fidelityAdjustments || [],
+          },
           notice: {
             level: 'success',
             text: `Confirm Dispatch 已启动：${draft.roleName}（${res.dispatch?.agent || draft.agent}）`,
             detail: res.dispatch?.focusHint || undefined,
           },
         })
+        void refreshStatusQuietly()
       } catch (err) {
         setState({
           confirmDrawer: {
@@ -782,6 +1218,39 @@ export function createTarPanelController(
           },
         })
       }
+    },
+
+    async submitDrawerCooldown() {
+      const draft = state.confirmDrawer
+      if (!draft.manualCooldownAgent) return
+      if (draft.manualCooldownScope === 'model' && (!draft.manualCooldownModel || draft.manualCooldownModel === 'auto')) {
+        setState({
+          confirmDrawer: {
+            ...draft,
+            manualCooldownFeedback: '单模型熔断请选择具体模型（不可为 auto）。',
+          },
+        })
+        return
+      }
+      setState({
+        confirmDrawer: { ...draft, manualCooldownBusy: true, manualCooldownFeedback: null },
+      })
+      const ok = await controller.setCooldown({
+        agent: draft.manualCooldownAgent,
+        scope: draft.manualCooldownScope,
+        ...(draft.manualCooldownScope === 'model' ? { model: draft.manualCooldownModel } : {}),
+        preset: draft.manualCooldownPreset,
+      })
+      setState((prev) => ({
+        confirmDrawer: {
+          ...prev.confirmDrawer,
+          manualCooldownBusy: false,
+          manualCooldownOpen: ok ? false : prev.confirmDrawer.manualCooldownOpen,
+          manualCooldownFeedback: ok
+            ? `已上报冷却：${draft.manualCooldownScope === 'model' ? `${draft.manualCooldownAgent}/${draft.manualCooldownModel}` : `${draft.manualCooldownAgent}（整 Agent）`}`
+            : '上报冷却失败，请重试。',
+        },
+      }))
     },
 
     async importPromptSource() {
@@ -864,7 +1333,7 @@ export function createTarPanelController(
       }
     },
 
-    // ── Routing ────────────────────────────────────────────────────────────
+    // ── Routing v5 ─────────────────────────────────────────────────────────
     async probeAgents() {
       setState({ routingBusy: true })
       try {
@@ -902,14 +1371,13 @@ export function createTarPanelController(
           config: res.config || state.config,
           agentCatalog: res.agentCatalog || state.agentCatalog,
           routingTracksDraft: res.config?.routing?.tracks
-            ? {
-                deep: { ...res.config.routing.tracks.deep },
-                balanced: { ...res.config.routing.tracks.balanced },
-                execution: { ...res.config.routing.tracks.execution },
-              }
+            ? cloneTracks(res.config.routing.tracks)
             : state.routingTracksDraft,
+          editingPrimaryTrack: null,
+          editingHop: null,
+          addingHopTrack: null,
         })
-        setNotice({ level: 'success', text: '已按本机探测结果自动推荐并保存三轨路由配置。' })
+        setNotice({ level: 'success', text: '已智能推荐三轨主路由与跨 Agent 备用链（保留已有策略与覆写）。' })
       } catch (err) {
         setState({ routingBusy: false })
         setNotice({ level: 'error', text: `智能推荐失败：${errorMessageOf(err)}` })
@@ -929,25 +1397,256 @@ export function createTarPanelController(
 
     async saveTracks() {
       if (!state.routingTracksDraft) return
-      setState({ routingBusy: true })
-      try {
-        const res = await rpc.call<{ ok: boolean; config?: RouterConfigData; error?: string }>('router.routing.set', {
-          patch: {
-            routing: {
-              tracks: state.routingTracksDraft,
+      const ok = await persistRoutingPatch(
+        { routing: { tracks: state.routingTracksDraft } },
+        '三轨路由配置已保存。',
+      )
+      if (ok) {
+        setState({ editingPrimaryTrack: null })
+      }
+    },
+
+    startAddTrackFallback(track) {
+      const tracks = state.routingTracksDraft || state.config?.routing?.tracks
+      const currentTrack = tracks?.[track]
+      const known = getKnownAgents(state.agentCatalog, state.config, state.status)
+      const existingAgents = new Set([
+        currentTrack?.agent,
+        ...(currentTrack?.fallbacks || []).map((f) => f.agent),
+      ])
+      const candidate = known.find((a) => a.available && !existingAgents.has(a.id))
+        || known.find((a) => a.id !== currentTrack?.agent)
+        || known[0]
+      const draft = defaultHopForAgent(state.agentCatalog, candidate?.id || 'codex')
+      setState({
+        addingHopTrack: track,
+        editingHop: null,
+        addingPolicyHopAgent: null,
+        hopDraft: draft,
+      })
+    },
+
+    startEditTrackFallback(track, hopIndex) {
+      const tracks = state.routingTracksDraft || state.config?.routing?.tracks
+      const hop = tracks?.[track]?.fallbacks?.[hopIndex]
+      if (!hop) return
+      setState({
+        editingHop: { trackKey: track, hopIndex },
+        addingHopTrack: null,
+        addingPolicyHopAgent: null,
+        hopDraft: { ...hop },
+      })
+    },
+
+    async addTrackFallback(track, hopOverride) {
+      const tracks = state.routingTracksDraft || state.config?.routing?.tracks
+      if (!tracks) return false
+      const current = tracks[track]
+      const existing = [...(current.fallbacks || [])]
+      if (existing.length >= 3) {
+        setNotice({ level: 'warning', text: '每条轨道最多配置 3 项备用路由。' })
+        return false
+      }
+      const nextHop: FallbackHop = {
+        agent: (hopOverride || state.hopDraft).agent,
+        model: (hopOverride || state.hopDraft).model || 'auto',
+        effort: (hopOverride || state.hopDraft).effort || 'auto',
+      }
+      const k = hopKey(nextHop)
+      if (k === hopKey(current)) {
+        setNotice({ level: 'warning', text: '备用路由不可与该轨道主路由三元组重复。' })
+        return false
+      }
+      if (existing.some((h) => hopKey(h) === k)) {
+        setNotice({ level: 'warning', text: '该轨道已存在相同的备用路由三元组。' })
+        return false
+      }
+      const nextFallbacks = [...existing, nextHop]
+      const ok = await persistRoutingPatch(
+        { routing: { tracks: { [track]: { fallbacks: nextFallbacks } } } },
+        `已为 ${track} 轨道添加备用：${nextHop.agent}/${nextHop.model}`,
+      )
+      if (ok) {
+        setState({ addingHopTrack: null })
+      }
+      return ok
+    },
+
+    async updateTrackFallback(track, hopIndex, hopOverride) {
+      const tracks = state.routingTracksDraft || state.config?.routing?.tracks
+      if (!tracks) return false
+      const current = tracks[track]
+      const existing = [...(current.fallbacks || [])]
+      if (hopIndex < 0 || hopIndex >= existing.length) return false
+      const nextHop: FallbackHop = {
+        agent: (hopOverride || state.hopDraft).agent,
+        model: (hopOverride || state.hopDraft).model || 'auto',
+        effort: (hopOverride || state.hopDraft).effort || 'auto',
+      }
+      const k = hopKey(nextHop)
+      if (k === hopKey(current)) {
+        setNotice({ level: 'warning', text: '备用路由不可与该轨道主路由三元组重复。' })
+        return false
+      }
+      if (existing.some((h, i) => i !== hopIndex && hopKey(h) === k)) {
+        setNotice({ level: 'warning', text: '该轨道已存在相同的备用路由三元组。' })
+        return false
+      }
+      existing[hopIndex] = nextHop
+      const ok = await persistRoutingPatch(
+        { routing: { tracks: { [track]: { fallbacks: existing } } } },
+        `已更新 ${track} 轨道 备${hopIndex + 1}：${nextHop.agent}/${nextHop.model}`,
+      )
+      if (ok) {
+        setState({ editingHop: null })
+      }
+      return ok
+    },
+
+    async removeTrackFallback(track, hopIndex) {
+      const tracks = state.routingTracksDraft || state.config?.routing?.tracks
+      if (!tracks) return
+      const existing = [...(tracks[track]?.fallbacks || [])]
+      if (hopIndex < 0 || hopIndex >= existing.length) return
+      const [removed] = existing.splice(hopIndex, 1)
+      const ok = await persistRoutingPatch(
+        { routing: { tracks: { [track]: { fallbacks: existing } } } },
+        `已移除 ${track} 轨道备用：${removed.agent}/${removed.model}`,
+      )
+      if (ok) {
+        setState({ editingHop: null })
+      }
+    },
+
+    async moveTrackFallback(track, hopIndex, delta) {
+      const tracks = state.routingTracksDraft || state.config?.routing?.tracks
+      if (!tracks) return
+      const existing = [...(tracks[track]?.fallbacks || [])]
+      const targetIdx = hopIndex + delta
+      if (hopIndex < 0 || hopIndex >= existing.length || targetIdx < 0 || targetIdx >= existing.length) return
+      const tmp = existing[hopIndex]
+      existing[hopIndex] = existing[targetIdx]
+      existing[targetIdx] = tmp
+      await persistRoutingPatch(
+        { routing: { tracks: { [track]: { fallbacks: existing } } } },
+      )
+    },
+
+    async setGlobalConcurrency(patch) {
+      await persistRoutingPatch(
+        { routing: { concurrency: patch } },
+        patch.overflowPolicy
+          ? `全局满并发策略已切换为「${patch.overflowPolicy === 'serial' ? '保守串行' : '同波溢出'}」`
+          : (typeof patch.countWaitingAsActive === 'boolean'
+            ? `waiting/blocked 计入并发已${patch.countWaitingAsActive ? '开启' : '关闭'}`
+            : undefined),
+      )
+    },
+
+    async setAgentPolicy(agentId, patch) {
+      const current: AgentPolicyConfig = state.config?.routing?.agentPolicies?.[agentId] || {
+        fallbacks: [],
+        maxConcurrent: null,
+      }
+      const nextPatch: Record<string, unknown> = {
+        fallbacks: patch.fallbacks !== undefined ? patch.fallbacks : (current.fallbacks || []),
+        maxConcurrent: patch.maxConcurrent !== undefined ? patch.maxConcurrent : (current.maxConcurrent ?? null),
+      }
+      if (patch.overflowPolicy !== undefined) {
+        nextPatch.overflowPolicy = patch.overflowPolicy
+      } else if (current.overflowPolicy) {
+        nextPatch.overflowPolicy = current.overflowPolicy
+      }
+      await persistRoutingPatch({
+        routing: {
+          agentPolicies: {
+            [agentId]: nextPatch,
+          },
+        },
+      })
+    },
+
+    startAddPolicyFallback(agentId) {
+      const known = getKnownAgents(state.agentCatalog, state.config, state.status)
+      const other = known.find((a) => a.available && a.id !== agentId)
+        || known.find((a) => a.id !== agentId)
+        || known[0]
+      setState({
+        addingPolicyHopAgent: agentId,
+        addingHopTrack: null,
+        editingHop: null,
+        policyHopDraft: defaultHopForAgent(state.agentCatalog, other?.id || 'codex'),
+      })
+    },
+
+    async addAgentPolicyFallback(agentId, hopOverride) {
+      const current = state.config?.routing?.agentPolicies?.[agentId] || {
+        fallbacks: [],
+        maxConcurrent: null,
+      }
+      const existing = [...(current.fallbacks || [])]
+      if (existing.length >= 3) {
+        setNotice({ level: 'warning', text: '每个 Agent 最多配置 3 项全局兜底。' })
+        return false
+      }
+      const nextHop: FallbackHop = {
+        agent: (hopOverride || state.policyHopDraft).agent,
+        model: (hopOverride || state.policyHopDraft).model || 'auto',
+        effort: (hopOverride || state.policyHopDraft).effort || 'auto',
+      }
+      if (nextHop.agent === agentId && nextHop.model === 'auto') {
+        setNotice({ level: 'warning', text: '禁止同 Agent 且 model="auto" 的自环兜底，请选择具体模型或其他 Agent。' })
+        return false
+      }
+      if (existing.some((h) => hopKey(h) === hopKey(nextHop))) {
+        setNotice({ level: 'warning', text: `${agentId} 已存在相同的全局兜底项。` })
+        return false
+      }
+      const ok = await persistRoutingPatch(
+        {
+          routing: {
+            agentPolicies: {
+              [agentId]: {
+                fallbacks: [...existing, nextHop],
+                maxConcurrent: current.maxConcurrent ?? null,
+                ...(current.overflowPolicy ? { overflowPolicy: current.overflowPolicy } : {}),
+              },
             },
           },
-        })
-        if (!res?.ok) throw new Error(res?.error || '保存三轨配置失败')
-        setState({
-          routingBusy: false,
-          config: res.config || state.config,
-        })
-        setNotice({ level: 'success', text: '三轨路由配置已保存。' })
-      } catch (err) {
-        setState({ routingBusy: false })
-        setNotice({ level: 'error', text: `保存失败：${errorMessageOf(err)}` })
+        },
+        `已为 ${agentId} 添加全局兜底：${nextHop.agent}/${nextHop.model}`,
+      )
+      if (ok) {
+        setState({ addingPolicyHopAgent: null })
       }
+      return ok
+    },
+
+    async removeAgentPolicyFallback(agentId, hopIndex) {
+      const current = state.config?.routing?.agentPolicies?.[agentId]
+      if (!current) return
+      const existing = [...(current.fallbacks || [])]
+      if (hopIndex < 0 || hopIndex >= existing.length) return
+      existing.splice(hopIndex, 1)
+      await persistRoutingPatch({
+        routing: {
+          agentPolicies: {
+            [agentId]: {
+              fallbacks: existing,
+              maxConcurrent: current.maxConcurrent ?? null,
+              ...(current.overflowPolicy ? { overflowPolicy: current.overflowPolicy } : {}),
+            },
+          },
+        },
+      })
+    },
+
+    jumpToAgentPolicy(agentId) {
+      setState({
+        policiesOpen: true,
+        expandedPolicyAgent: agentId,
+        navigationAnchor: makeAnchor(`policy-${agentId}`),
+      })
     },
 
     async saveDivisionOverride() {
@@ -956,41 +1655,24 @@ export function createTarPanelController(
         setNotice({ level: 'warning', text: '请选择或输入分工名称。' })
         return
       }
-      setState({ routingBusy: true })
-      try {
-        const nextDivisions = {
-          ...(state.config?.routing?.divisions || {}),
-          [division]: state.divisionDraftTrack,
-        }
-        const res = await rpc.call<{ ok: boolean; config?: RouterConfigData; error?: string }>('router.routing.set', {
-          patch: { routing: { divisions: nextDivisions } },
-        })
-        if (!res?.ok) throw new Error(res?.error || '保存分工覆写失败')
-        setState({
-          routingBusy: false,
-          config: res.config || state.config,
-          divisionDraftName: '',
-        })
-        setNotice({ level: 'success', text: `已设置分工 ${division} → ${state.divisionDraftTrack}` })
-      } catch (err) {
-        setState({ routingBusy: false })
-        setNotice({ level: 'error', text: `保存失败：${errorMessageOf(err)}` })
+      const nextDivisions = {
+        ...(state.config?.routing?.divisions || {}),
+        [division]: state.divisionDraftTrack,
+      }
+      const ok = await persistRoutingPatch(
+        { routing: { divisions: nextDivisions } },
+        `已设置分工 ${division} → ${state.divisionDraftTrack}`,
+      )
+      if (ok) {
+        setState({ divisionDraftName: '' })
       }
     },
 
     async removeDivisionOverride(division) {
-      setState({ routingBusy: true })
-      try {
-        const res = await rpc.call<{ ok: boolean; config?: RouterConfigData; error?: string }>('router.routing.set', {
-          patch: { routing: { divisions: { [division]: null } } },
-        })
-        if (!res?.ok) throw new Error(res?.error || '删除分工覆写失败')
-        setState({ routingBusy: false, config: res.config || state.config })
-        setNotice({ level: 'success', text: `已移除分工 ${division} 的轨道覆写。` })
-      } catch (err) {
-        setState({ routingBusy: false })
-        setNotice({ level: 'error', text: `删除失败：${errorMessageOf(err)}` })
-      }
+      await persistRoutingPatch(
+        { routing: { divisions: { [division]: null } } },
+        `已移除分工 ${division} 的轨道覆写。`,
+      )
     },
 
     prefillRoleOverride(memberKey, suggestion) {
@@ -998,6 +1680,7 @@ export function createTarPanelController(
       const existing = state.config?.routing?.agents?.[cleanKey]
       setState({
         activeView: 'routing',
+        roleOverridesOpen: true,
         overrideDraft: {
           memberKey: cleanKey,
           track: suggestion?.track || existing?.track || 'balanced',
@@ -1027,33 +1710,17 @@ export function createTarPanelController(
       if (d.effort.trim()) override.effort = d.effort.trim()
       if (d.worktreeMode) override.worktreeMode = d.worktreeMode
 
-      setState({ routingBusy: true })
-      try {
-        const res = await rpc.call<{ ok: boolean; config?: RouterConfigData; error?: string }>('router.routing.set', {
-          patch: { routing: { agents: { [key]: override } } },
-        })
-        if (!res?.ok) throw new Error(res?.error || '保存角色覆写失败')
-        setState({ routingBusy: false, config: res.config || state.config })
-        setNotice({ level: 'success', text: `已保存角色覆写：${key}` })
-      } catch (err) {
-        setState({ routingBusy: false })
-        setNotice({ level: 'error', text: `保存角色覆写失败：${errorMessageOf(err)}` })
-      }
+      await persistRoutingPatch(
+        { routing: { agents: { [key]: override } } },
+        `已保存角色覆写：${key}`,
+      )
     },
 
     async removeRoleOverride(memberKey) {
-      setState({ routingBusy: true })
-      try {
-        const res = await rpc.call<{ ok: boolean; config?: RouterConfigData; error?: string }>('router.routing.set', {
-          patch: { routing: { agents: { [memberKey]: null } } },
-        })
-        if (!res?.ok) throw new Error(res?.error || '移除角色覆写失败')
-        setState({ routingBusy: false, config: res.config || state.config })
-        setNotice({ level: 'success', text: `已移除角色覆写：${memberKey}` })
-      } catch (err) {
-        setState({ routingBusy: false })
-        setNotice({ level: 'error', text: `移除失败：${errorMessageOf(err)}` })
-      }
+      await persistRoutingPatch(
+        { routing: { agents: { [memberKey]: null } } },
+        `已移除角色覆写：${memberKey}`,
+      )
     },
 
     async dismissMigrationNotice() {
@@ -1195,14 +1862,15 @@ export function createTarPanelController(
       }
     },
 
-    // ── Status ─────────────────────────────────────────────────────────────
+    // ── Status & Cooldowns ─────────────────────────────────────────────────
     async refreshStatus() {
       setState({ statusBusy: true })
       try {
-        const snap = await rpc.call<RouterStatusSnapshot>('router.statusRefresh', {})
+        const snap = await rpc.call<RouterStatusSnapshot>('router.statusRefresh', { forceRefresh: true })
         setState({
           statusBusy: false,
           status: snap,
+          nowMs: Date.now(),
         })
       } catch (err) {
         setState({ statusBusy: false })
@@ -1234,6 +1902,94 @@ export function createTarPanelController(
         }
       } catch (err) {
         setNotice({ level: 'error', text: `切焦失败：${errorMessageOf(err)}` })
+      }
+    },
+
+    openManualBreakForAgent(agentId) {
+      const ag = findAgentInfo(state.agentCatalog, agentId)
+      const firstModel = ag?.models?.[0]?.id || 'auto'
+      setState({
+        activeView: 'status',
+        navigationAnchor: makeAnchor('cooldowns'),
+        manualBreakOpen: true,
+        manualBreakAgent: agentId,
+        manualBreakScope: 'agent',
+        manualBreakModel: firstModel,
+      })
+    },
+
+    async setCooldown(input) {
+      if (input.scope === 'model' && (!input.model || input.model === 'auto')) {
+        setNotice({ level: 'warning', text: '单模型冷却必须指定具体的非 auto 模型。' })
+        return false
+      }
+      setState({ cooldownBusy: true })
+      try {
+        const res = await rpc.call<{
+          ok: boolean
+          applied: boolean
+          skippedReason?: string | null
+          error?: string
+        }>('router.cooldown.set', {
+          agent: input.agent,
+          scope: input.scope,
+          ...(input.scope === 'model' && input.model ? { model: input.model } : {}),
+          reasonKind: 'manual',
+          preset: input.preset,
+          ...(input.message?.trim() ? { message: input.message.trim() } : {}),
+        })
+        if (!res?.ok || res?.applied === false) {
+          throw new Error(res?.error || res?.skippedReason || '写入冷却失败')
+        }
+        setState({
+          cooldownBusy: false,
+          manualBreakOpen: false,
+          manualBreakMessage: '',
+          nowMs: Date.now(),
+        })
+        setNotice({
+          level: 'warning',
+          text: input.scope === 'model'
+            ? `已手动熔断单模型：${input.agent} / ${input.model}`
+            : `已手动熔断整 Agent：${input.agent}`,
+        })
+        await refreshStatusQuietly()
+        return true
+      } catch (err) {
+        setState({ cooldownBusy: false })
+        setNotice({ level: 'error', text: `熔断失败：${errorMessageOf(err)}` })
+        return false
+      }
+    },
+
+    async clearCooldown(input) {
+      setState({ cooldownBusy: true, confirmClearAllCooldowns: false })
+      try {
+        const res = await rpc.call<{
+          ok: boolean
+          clearedKeys?: string[]
+          remainingCount?: number
+          error?: string
+        }>('router.cooldown.clear', input as Record<string, unknown>)
+        if (!res?.ok) throw new Error(res?.error || '恢复冷却失败')
+        setState({
+          cooldownBusy: false,
+          nowMs: Date.now(),
+          ...(state.dispatchFeedback?.kind === 'all_cooled' ? { dispatchFeedback: null } : {}),
+        })
+        const clearedCount = res.clearedKeys?.length ?? 0
+        setNotice({
+          level: 'success',
+          text: input.all
+            ? `已全部恢复 ${clearedCount} 项冷却熔断。`
+            : `已立即恢复路由冷却${input.key ? `（${input.key}）` : ''}。`,
+        })
+        await refreshStatusQuietly()
+        return true
+      } catch (err) {
+        setState({ cooldownBusy: false })
+        setNotice({ level: 'error', text: `恢复冷却失败：${errorMessageOf(err)}` })
+        return false
       }
     },
   }

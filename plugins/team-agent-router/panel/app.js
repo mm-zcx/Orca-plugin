@@ -295,7 +295,8 @@
     };
   }
   function normalizeTarView(raw) {
-    switch (String(raw || "").trim().toLowerCase()) {
+    const base = String(raw || "").split("#")[0].trim().toLowerCase();
+    switch (base) {
       case "routing":
         return "routing";
       case "skills":
@@ -306,6 +307,22 @@
       default:
         return "roster";
     }
+  }
+  function normalizeNavigationAnchor(raw) {
+    const clean = String(raw || "").trim().toLowerCase();
+    if (!clean) return null;
+    if (clean === "cooldowns" || clean === "cooldown" || clean === "cooldown-section") return "cooldowns";
+    if (clean === "concurrency" || clean === "concurrency-section") return "concurrency";
+    return clean;
+  }
+  function parseNavigationTarget(rawView, rawFilter) {
+    const rawStr = String(rawView || "").trim();
+    const hashIdx = rawStr.indexOf("#");
+    const viewPart = hashIdx >= 0 ? rawStr.slice(0, hashIdx) : rawStr;
+    const hashPart = hashIdx >= 0 ? rawStr.slice(hashIdx + 1) : "";
+    const view = normalizeTarView(viewPart);
+    const anchor = normalizeNavigationAnchor(hashPart || rawFilter || "");
+    return { view, anchor };
   }
   function isValidNavigationIntent(value, nowMs = Date.now()) {
     if (!value || typeof value !== "object") return false;
@@ -318,6 +335,400 @@
     return true;
   }
 
+  // plugins/team-agent-router/src/panel-web/failover-ui.ts
+  var COOLDOWN_REASON_LABELS = {
+    usage_limit: "额度耗尽 (usage_limit)",
+    rate_limit_429: "限流 429 (rate_limit_429)",
+    model_unavailable: "模型不可用 (model_unavailable)",
+    auth_or_billing: "鉴权/余额异常 (auth_or_billing)",
+    cli_missing: "CLI 缺失 (cli_missing)",
+    manual: "手动熔断 (manual)"
+  };
+  var TRACK_META = [
+    { key: "deep", title: "Deep 深度轨", subtitle: "架构设计、疑难诊断与高风险审查" },
+    { key: "balanced", title: "Balanced 均衡轨", subtitle: "常规评审、规格拆解与中等复杂度任务" },
+    { key: "execution", title: "Execution 执行轨", subtitle: "高频实现、测试补齐与并行写任务" }
+  ];
+  var CAP_PRESETS = [
+    { val: null, label: "不限" },
+    { val: 1, label: "1" },
+    { val: 2, label: "2" },
+    { val: 3, label: "3" },
+    { val: 5, label: "5" }
+  ];
+  var COOLDOWN_PRESETS = [
+    { id: "15m", label: "15m", shortLabel: "15m" },
+    { id: "30m", label: "30m 默认", shortLabel: "30m" },
+    { id: "60m", label: "1h", shortLabel: "1h" },
+    { id: "manual", label: "直至手动恢复", shortLabel: "手动" }
+  ];
+  function hopKey(hop) {
+    return `${hop.agent}::${hop.model || "auto"}::${hop.effort || "auto"}`;
+  }
+  function formatDurationMs(ms) {
+    if (ms === null || ms === void 0 || !Number.isFinite(ms)) return "直至手动恢复";
+    const sec = Math.max(0, Math.ceil(ms / 1e3));
+    const h2 = Math.floor(sec / 3600);
+    const m = Math.floor(sec % 3600 / 60);
+    const s = sec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    if (h2 > 0) return `${h2}h ${pad(m)}m`;
+    return `${pad(m)}m ${pad(s)}s`;
+  }
+  function formatShortCountdown(ms) {
+    if (ms === null || ms === void 0 || !Number.isFinite(ms)) return "手动";
+    const sec = Math.max(0, Math.ceil(ms / 1e3));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m >= 60) return `${Math.floor(m / 60)}h${m % 60}m`;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+  function findAgentInfo(agentCatalog, agentId) {
+    return (agentCatalog?.agents || []).find((a) => a.id === agentId);
+  }
+  function findModelInfo(agentCatalog, agentId, modelId) {
+    const ag = findAgentInfo(agentCatalog, agentId);
+    if (!ag) return void 0;
+    return (ag.models || []).find((m) => m.id === modelId || m.resolvedModel === modelId);
+  }
+  function getKnownAgents(agentCatalog, config, status) {
+    const map = /* @__PURE__ */ new Map();
+    for (const ag of agentCatalog?.agents || []) {
+      map.set(ag.id, ag);
+    }
+    const extraIds = /* @__PURE__ */ new Set();
+    if (config?.routing?.tracks) {
+      for (const t of Object.values(config.routing.tracks)) {
+        if (t?.agent) extraIds.add(t.agent);
+        for (const fb of t?.fallbacks || []) {
+          if (fb?.agent) extraIds.add(fb.agent);
+        }
+      }
+    }
+    if (config?.routing?.agentPolicies) {
+      for (const id of Object.keys(config.routing.agentPolicies)) extraIds.add(id);
+    }
+    if (status?.concurrency?.byAgent) {
+      for (const id of Object.keys(status.concurrency.byAgent)) extraIds.add(id);
+    }
+    if (status?.cooldowns?.entries) {
+      for (const entry of status.cooldowns.entries) {
+        if (entry?.agent) extraIds.add(entry.agent);
+      }
+    }
+    for (const id of extraIds) {
+      if (!map.has(id)) {
+        map.set(id, {
+          id,
+          name: id,
+          isDefault: false,
+          available: true,
+          unavailableReason: null,
+          supportsModel: true,
+          models: []
+        });
+      }
+    }
+    return Array.from(map.values());
+  }
+  function computeRemainingMs(entry, nowMs) {
+    if (entry.expiresAt === null || entry.expiresAt === void 0) return null;
+    if (!Number.isFinite(entry.expiresAt)) return null;
+    return Math.max(0, entry.expiresAt - nowMs);
+  }
+  function getActiveCooldownEntries(status, nowMs) {
+    const raw = status?.cooldowns?.entries || [];
+    return raw.filter((e) => e && (e.expiresAt === null || e.expiresAt === void 0 || e.expiresAt > nowMs)).slice().sort((a, b) => {
+      if (a.scope !== b.scope) return a.scope === "agent" ? -1 : 1;
+      const ea = a.expiresAt === null || a.expiresAt === void 0 ? Infinity : a.expiresAt;
+      const eb = b.expiresAt === null || b.expiresAt === void 0 ? Infinity : b.expiresAt;
+      return ea - eb || a.key.localeCompare(b.key);
+    });
+  }
+  function getActiveCooldownForHop(status, agent, model, nowMs) {
+    const entries = getActiveCooldownEntries(status, nowMs);
+    const agentEntry = entries.find((e) => e.scope === "agent" && e.agent === agent);
+    if (agentEntry) return { kind: "cooled_agent", entry: agentEntry };
+    if (model && model !== "auto") {
+      const modelEntry = entries.find((e) => e.scope === "model" && e.agent === agent && e.model === model);
+      if (modelEntry) return { kind: "cooled_model", entry: modelEntry };
+    }
+    return null;
+  }
+  function getAgentConcurrencyStats(status, config, agentId) {
+    const live = status?.concurrency?.byAgent?.[agentId];
+    const countWaiting = Boolean(
+      config?.routing?.concurrency?.countWaitingAsActive ?? status?.concurrency?.countWaitingAsActive ?? false
+    );
+    const working = Number(live?.working ?? 0);
+    const starting = Number(live?.starting ?? 0);
+    const waiting = Number(live?.waiting ?? 0);
+    const active = working + starting + (countWaiting ? waiting : 0);
+    const policy = config?.routing?.agentPolicies?.[agentId];
+    const rawCap = policy && typeof policy.maxConcurrent === "number" ? policy.maxConcurrent : typeof live?.cap === "number" ? live.cap : null;
+    const cap = rawCap !== null && rawCap >= 1 ? rawCap : null;
+    const isFull = cap !== null && active >= cap;
+    const remaining = cap === null ? null : Math.max(0, cap - active);
+    const pct = cap === null ? Math.min(100, active * 20) : Math.min(100, Math.round(active / cap * 100));
+    return { working, starting, waiting, active, cap, remaining, isFull, pct };
+  }
+  function getTotalActiveConcurrency(status, config, agentCatalog) {
+    const agents = getKnownAgents(agentCatalog, config, status);
+    if (agents.length === 0) {
+      return (status?.liveAgents || []).filter(
+        (a) => a.state === "working" || a.state === "blocked"
+      ).length + (status?.orchestration?.workerCount ?? 0);
+    }
+    let sum = 0;
+    for (const ag of agents) {
+      sum += getAgentConcurrencyStats(status, config, ag.id).active;
+    }
+    if (sum > 0) return sum;
+    return (status?.liveAgents || []).filter(
+      (a) => a.state === "working" || a.state === "blocked"
+    ).length + (status?.orchestration?.workerCount ?? 0);
+  }
+  function getInlineSurfaceHint(hop, worktreeMode, agentCatalog) {
+    if (!hop || !hop.agent) return null;
+    const model = hop.model || "auto";
+    const effort = hop.effort || "auto";
+    const mod = findModelInfo(agentCatalog, hop.agent, model);
+    if (hop.agent === "dsh") {
+      return {
+        tone: "info",
+        text: "Q3=B · dsh：Terminal/worker-start 不可设模型（自动剥离）；面板 Quick Dispatch 自动补 --surface chat 保真"
+      };
+    }
+    if (hop.agent === "opencode" && worktreeMode === "new-child" && model !== "auto") {
+      return {
+        tone: "warning",
+        text: "Q3=B · opencode：新建 new-child 剥离 model/effort；--retry-of 复用 worktree 时保留"
+      };
+    }
+    if (hop.agent === "opencode" && model.includes("#") && effort !== "auto") {
+      return {
+        tone: "warning",
+        text: "Q3=B · opencode：模型含 #variant 时自动剥离 --effort"
+      };
+    }
+    if (mod && (mod.chatEfforts || []).some((ce) => ce.value === effort)) {
+      return {
+        tone: "info",
+        text: `Q3=B · ${effort} 仅 Chat 面生效；worker-start 自动降档，面板派发自动 --surface chat`
+      };
+    }
+    if (hop.agent === "antigravity" && (mod?.effortsKnown === false || !mod)) {
+      return {
+        tone: "info",
+        text: "Q3=B · antigravity 模型 effortsKnown=false，派发时自动省略 --effort"
+      };
+    }
+    if (mod && mod.effortsKnown === false) {
+      return {
+        tone: "info",
+        text: `Q3=B · ${hop.agent} 模型 effortsKnown=false，派发时自动省略 --effort`
+      };
+    }
+    return null;
+  }
+  function compileCandidateHops(config, memberOrTrack) {
+    const isMember = typeof memberOrTrack === "object" && memberOrTrack !== null;
+    const roleOverride = isMember ? config?.routing?.agents?.[memberOrTrack.key] || null : null;
+    const trackKey = isMember ? roleOverride?.track || memberOrTrack.recommendedTrack || "balanced" : memberOrTrack;
+    const trackCfg = config?.routing?.tracks?.[trackKey];
+    const primaryAgent = roleOverride?.agent || (isMember ? memberOrTrack.recommendedAgent : "") || trackCfg?.agent || "claude";
+    const primaryModel = roleOverride?.model || (roleOverride?.agent && trackCfg && roleOverride.agent !== trackCfg.agent ? "auto" : (isMember ? memberOrTrack.recommendedModel : trackCfg?.model) || "auto");
+    const primaryEffort = roleOverride?.effort || (roleOverride?.agent && trackCfg && roleOverride.agent !== trackCfg.agent ? "auto" : (isMember ? memberOrTrack.recommendedEffort : trackCfg?.effort) || "auto");
+    const worktreeMode = roleOverride?.worktreeMode || (isMember ? memberOrTrack.workspaceIsolation || memberOrTrack.worktreeMode : trackCfg?.worktreeMode) || "current";
+    const compiled = [];
+    const seen = /* @__PURE__ */ new Set();
+    const pushHop = (hop, sourceLayer) => {
+      if (compiled.length >= 4 || !hop || !hop.agent) return;
+      const norm = {
+        agent: hop.agent,
+        model: hop.model || "auto",
+        effort: hop.effort || "auto"
+      };
+      const k = hopKey(norm);
+      if (seen.has(k)) return;
+      seen.add(k);
+      compiled.push({
+        hopIndex: compiled.length,
+        sourceLayer,
+        agent: norm.agent,
+        model: norm.model,
+        effort: norm.effort,
+        worktreeMode
+      });
+    };
+    pushHop({ agent: primaryAgent, model: primaryModel, effort: primaryEffort }, "primary");
+    if (Array.isArray(roleOverride?.fallbacks)) {
+      for (const fb of roleOverride.fallbacks.slice(0, 3)) {
+        pushHop(fb, "role-override");
+      }
+    }
+    if (Array.isArray(trackCfg?.fallbacks)) {
+      for (const fb of trackCfg.fallbacks.slice(0, 3)) {
+        pushHop(fb, "track");
+      }
+    }
+    const agentPolicies = config?.routing?.agentPolicies || {};
+    const queue = [];
+    const visitedAgents = /* @__PURE__ */ new Set();
+    for (const h2 of compiled) {
+      if (!visitedAgents.has(h2.agent)) {
+        visitedAgents.add(h2.agent);
+        queue.push({ agent: h2.agent, depth: 0 });
+      }
+    }
+    while (queue.length > 0 && compiled.length < 4) {
+      const cur = queue.shift();
+      if (cur.depth >= 3) continue;
+      const policy = agentPolicies[cur.agent];
+      if (!policy || !Array.isArray(policy.fallbacks)) continue;
+      for (const fb of policy.fallbacks.slice(0, 3)) {
+        if (compiled.length >= 4) break;
+        pushHop(fb, "agent-policy");
+        if (fb?.agent && !visitedAgents.has(fb.agent)) {
+          visitedAgents.add(fb.agent);
+          queue.push({ agent: fb.agent, depth: cur.depth + 1 });
+        }
+      }
+    }
+    return { trackKey, worktreeMode, hops: compiled };
+  }
+  function evaluateHopHealth(status, config, agentCatalog, hop, nowMs) {
+    const ag = findAgentInfo(agentCatalog, hop.agent);
+    if (ag && !ag.available) {
+      return {
+        status: "unavailable",
+        label: "不可用",
+        detail: ag.unavailableReason || "未安装或未登录"
+      };
+    }
+    const cd = getActiveCooldownForHop(status, hop.agent, hop.model || "auto", nowMs);
+    if (cd) {
+      const rem = computeRemainingMs(cd.entry, nowMs);
+      return {
+        status: cd.kind,
+        label: cd.kind === "cooled_agent" ? `整 Agent 冷却 ${formatShortCountdown(rem)}` : `单模型冷却 ${formatShortCountdown(rem)}`,
+        detail: cd.entry.message || COOLDOWN_REASON_LABELS[cd.entry.reasonKind] || cd.entry.reasonKind,
+        entry: cd.entry
+      };
+    }
+    const stats = getAgentConcurrencyStats(status, config, hop.agent);
+    if (stats.isFull) {
+      return {
+        status: "cap_full",
+        label: `满载 ${stats.active}/${stats.cap}`,
+        detail: `${hop.agent} 已达并发上限`,
+        stats
+      };
+    }
+    return {
+      status: "eligible",
+      label: stats.cap === null ? `空闲 ${stats.active}/∞` : `空闲 ${stats.active}/${stats.cap}`,
+      detail: "健康可用",
+      stats
+    };
+  }
+  function resolveEffectiveRoutePreview(status, config, agentCatalog, memberOrTrack, nowMs) {
+    const compiled = compileCandidateHops(config, memberOrTrack);
+    const evaluated = compiled.hops.map((hop) => ({
+      ...hop,
+      health: evaluateHopHealth(status, config, agentCatalog, hop, nowMs),
+      surfaceHint: getInlineSurfaceHint(hop, compiled.worktreeMode, agentCatalog)
+    }));
+    const primary = evaluated[0];
+    const primaryPolicy = config?.routing?.agentPolicies?.[primary.agent]?.overflowPolicy || config?.routing?.concurrency?.overflowPolicy || "spillover";
+    if (primary.health.status === "eligible") {
+      return {
+        decision: "primary",
+        selected: primary,
+        hops: evaluated,
+        skipReasons: [],
+        trackKey: compiled.trackKey,
+        worktreeMode: compiled.worktreeMode
+      };
+    }
+    if (primary.health.status === "cap_full" && primaryPolicy === "serial") {
+      return {
+        decision: "serialized_policy",
+        selected: primary,
+        hops: evaluated,
+        skipReasons: [`${primary.agent} 已满载（${primary.health.label}），当前策略为「保守串行」不切备用`],
+        trackKey: compiled.trackKey,
+        worktreeMode: compiled.worktreeMode
+      };
+    }
+    const skipReasons = [];
+    for (let i = 0; i < evaluated.length; i += 1) {
+      const h2 = evaluated[i];
+      if (h2.health.status === "eligible") {
+        return {
+          decision: primary.health.status === "cap_full" ? "spilled_over" : "failover_prelaunch",
+          selected: h2,
+          hops: evaluated,
+          skipReasons,
+          trackKey: compiled.trackKey,
+          worktreeMode: compiled.worktreeMode
+        };
+      }
+      skipReasons.push(`#${i === 0 ? "主" : "备" + i} ${h2.agent}(${h2.model}): ${h2.health.label}`);
+    }
+    const firstFull = evaluated.find((h2) => h2.health.status === "cap_full");
+    if (firstFull) {
+      return {
+        decision: "serialized_all_full",
+        selected: firstFull,
+        hops: evaluated,
+        skipReasons,
+        trackKey: compiled.trackKey,
+        worktreeMode: compiled.worktreeMode
+      };
+    }
+    const cooledHops = evaluated.filter(
+      (h2) => h2.health.status === "cooled_agent" || h2.health.status === "cooled_model"
+    );
+    if (cooledHops.length > 0) {
+      cooledHops.sort((a, b) => {
+        const ea = a.health.entry?.expiresAt ?? Infinity;
+        const eb = b.health.entry?.expiresAt ?? Infinity;
+        return ea - eb || a.hopIndex - b.hopIndex;
+      });
+      return {
+        decision: "degraded_all_cooled",
+        selected: cooledHops[0],
+        hops: evaluated,
+        skipReasons,
+        trackKey: compiled.trackKey,
+        worktreeMode: compiled.worktreeMode
+      };
+    }
+    return {
+      decision: "unavailable_all",
+      selected: primary,
+      hops: evaluated,
+      skipReasons,
+      trackKey: compiled.trackKey,
+      worktreeMode: compiled.worktreeMode
+    };
+  }
+  function defaultHopForAgent(agentCatalog, agentId) {
+    const ag = findAgentInfo(agentCatalog, agentId);
+    const defModel = ag?.models?.find((m) => m.isDefault) || ag?.models?.[0];
+    return {
+      agent: agentId,
+      model: defModel?.id || "auto",
+      effort: defModel?.effortsKnown === false ? "auto" : defModel?.defaultEffort || "auto"
+    };
+  }
+  function isChatOnlySelection(agentCatalog, agentId, modelId, effort) {
+    if (agentId === "dsh") return true;
+    const mod = findModelInfo(agentCatalog, agentId, modelId);
+    return Boolean(mod?.chatEfforts?.some((ce) => ce.value === effort));
+  }
+
   // plugins/team-agent-router/src/panel-web/state.ts
   function defaultConfirmDrawer() {
     return {
@@ -327,20 +738,32 @@
       taskTitle: "",
       taskDescription: "",
       track: "balanced",
+      selectedHopIndex: 0,
       agent: "claude",
       model: "auto",
       effort: "auto",
       surface: "auto",
       workspaceIsolation: "current",
+      forceBypassConcurrency: false,
+      clearCooldownBeforeLaunch: false,
       submitting: false,
       error: null,
-      fidelityAdjustments: []
+      fidelityAdjustments: [],
+      manualCooldownOpen: false,
+      manualCooldownAgent: "claude",
+      manualCooldownScope: "agent",
+      manualCooldownModel: "auto",
+      manualCooldownPreset: "30m",
+      manualCooldownBusy: false,
+      manualCooldownFeedback: null
     };
   }
   function createInitialState(initialTheme = "light") {
     return {
       theme: initialTheme,
       activeView: "roster",
+      navigationAnchor: null,
+      nowMs: Date.now(),
       loading: true,
       refreshing: false,
       bootstrapError: null,
@@ -364,6 +787,7 @@
       personaError: null,
       quickTaskInput: "",
       quickDispatching: false,
+      dispatchFeedback: null,
       confirmDrawer: defaultConfirmDrawer(),
       sourceImportOpen: false,
       sourceImportPath: "",
@@ -372,8 +796,19 @@
       sourceImportLabel: "",
       sourceBusy: false,
       routingTracksDraft: null,
+      surfaceDisclosureOpen: false,
+      editingPrimaryTrack: null,
+      editingHop: null,
+      addingHopTrack: null,
+      hopDraft: { agent: "codex", model: "auto", effort: "auto" },
+      policiesOpen: false,
+      expandedPolicyAgent: null,
+      addingPolicyHopAgent: null,
+      policyHopDraft: { agent: "codex", model: "auto", effort: "auto" },
+      divisionsOpen: false,
       divisionDraftName: "",
       divisionDraftTrack: "balanced",
+      roleOverridesOpen: false,
       overrideDraft: {
         memberKey: "",
         track: "",
@@ -388,6 +823,14 @@
       adoptSkillInput: "",
       rulesBusy: false,
       statusBusy: false,
+      cooldownBusy: false,
+      manualBreakOpen: false,
+      manualBreakAgent: "claude",
+      manualBreakScope: "agent",
+      manualBreakModel: "auto",
+      manualBreakPreset: "30m",
+      manualBreakMessage: "",
+      confirmClearAllCooldowns: false,
       lastFocusHint: null
     };
   }
@@ -418,8 +861,16 @@
     }
     return String(err || "未知错误");
   }
+  function cloneTracks(tracks) {
+    return {
+      deep: { ...tracks.deep, fallbacks: (tracks.deep.fallbacks || []).map((h2) => ({ ...h2 })) },
+      balanced: { ...tracks.balanced, fallbacks: (tracks.balanced.fallbacks || []).map((h2) => ({ ...h2 })) },
+      execution: { ...tracks.execution, fallbacks: (tracks.execution.fallbacks || []).map((h2) => ({ ...h2 })) }
+    };
+  }
   function createTarPanelController(rpc, options = {}) {
     let state = createInitialState(options.initialTheme ?? "light");
+    let anchorSeq = 0;
     const listeners = /* @__PURE__ */ new Set();
     const notify = () => {
       for (const fn of Array.from(listeners)) {
@@ -437,6 +888,12 @@
     const setNotice = (notice) => {
       setState({ notice });
     };
+    const makeAnchor = (target) => {
+      const clean = typeof target === "string" ? target.trim() : "";
+      if (!clean) return null;
+      anchorSeq += 1;
+      return { target: clean, seq: anchorSeq };
+    };
     const applyBootstrapPayload = (res, consumeIntent) => {
       const status = res.status || null;
       const catalog = res.catalog || {};
@@ -447,14 +904,27 @@
       const members = Array.isArray(catalog.members) ? catalog.members : [];
       const nextSelectedRole = state.selectedRoleKey && members.some((m) => m.key === state.selectedRoleKey) ? state.selectedRoleKey : members[0]?.key || "";
       let nextView = state.activeView;
+      let nextAnchor = state.navigationAnchor;
       if (consumeIntent && isValidNavigationIntent(res.pendingNavigationIntent)) {
-        nextView = normalizeTarView(res.pendingNavigationIntent.view);
+        const parsed = parseNavigationTarget(
+          res.pendingNavigationIntent.view,
+          res.pendingNavigationIntent.filter
+        );
+        nextView = parsed.view;
+        if (parsed.anchor) {
+          nextAnchor = makeAnchor(parsed.anchor);
+        }
       }
+      const knownAgents = getKnownAgents(agentCatalog, config, status);
+      const defaultAgent = knownAgents[0]?.id || "claude";
+      const defaultModel = knownAgents[0]?.models?.[0]?.id || "auto";
       setState({
         loading: false,
         refreshing: false,
         bootstrapError: null,
+        nowMs: Date.now(),
         activeView: nextView,
+        navigationAnchor: nextAnchor,
         status,
         config,
         agentCatalog,
@@ -464,12 +934,40 @@
         skillProjection,
         rulesOptIn,
         selectedRoleKey: nextSelectedRole,
-        routingTracksDraft: config?.routing?.tracks ? {
-          deep: { ...config.routing.tracks.deep },
-          balanced: { ...config.routing.tracks.balanced },
-          execution: { ...config.routing.tracks.execution }
-        } : state.routingTracksDraft
+        routingTracksDraft: config?.routing?.tracks ? cloneTracks(config.routing.tracks) : state.routingTracksDraft,
+        manualBreakAgent: knownAgents.some((a) => a.id === state.manualBreakAgent) ? state.manualBreakAgent : defaultAgent,
+        manualBreakModel: state.manualBreakModel !== "auto" ? state.manualBreakModel : defaultModel
       });
+    };
+    const persistRoutingPatch = async (patch, successNotice) => {
+      setState({ routingBusy: true });
+      try {
+        const res = await rpc.call("router.routing.set", {
+          patch
+        });
+        if (!res?.ok) throw new Error(res?.error || "保存路由配置失败");
+        const nextConfig = res.config || state.config;
+        setState({
+          routingBusy: false,
+          config: nextConfig,
+          routingTracksDraft: nextConfig?.routing?.tracks ? cloneTracks(nextConfig.routing.tracks) : state.routingTracksDraft,
+          ...successNotice ? { notice: { level: "success", text: successNotice } } : {}
+        });
+        return true;
+      } catch (err) {
+        setState({ routingBusy: false });
+        setNotice({ level: "error", text: `保存失败：${errorMessageOf(err)}` });
+        return false;
+      }
+    };
+    const refreshStatusQuietly = async () => {
+      try {
+        const snap = await rpc.call("router.statusRefresh", {});
+        if (snap && typeof snap === "object") {
+          setState({ status: snap, nowMs: Date.now() });
+        }
+      } catch {
+      }
     };
     const controller = {
       getState: () => state,
@@ -485,11 +983,20 @@
           setState({ theme: mode });
         }
       },
-      setView(view) {
-        setState({ activeView: view });
+      setView(view, anchor) {
+        setState({
+          activeView: view,
+          ...anchor ? { navigationAnchor: makeAnchor(anchor) } : {}
+        });
+      },
+      tickNow(nowMs = Date.now()) {
+        setState({ nowMs });
       },
       dismissNotice() {
         setNotice(null);
+      },
+      dismissDispatchFeedback() {
+        setState({ dispatchFeedback: null });
       },
       async copyText(text, label = "已复制到剪贴板") {
         const ok = await rpc.copyText(text);
@@ -532,8 +1039,11 @@
         if (!isValidNavigationIntent(intent)) return false;
         const visible = opts.isVisible ? opts.isVisible() : isPanelVisibleForNavigation();
         if (!visible) return false;
-        const nextView = normalizeTarView(intent.view);
-        setState({ activeView: nextView });
+        const parsed = parseNavigationTarget(intent.view, intent.filter);
+        setState({
+          activeView: parsed.view,
+          ...parsed.anchor ? { navigationAnchor: makeAnchor(parsed.anchor) } : {}
+        });
         await rpc.call("router.intent.ack", { id: intent.id }).catch(() => {
         });
         return true;
@@ -578,7 +1088,7 @@
           }
         };
       },
-      // ── Roster ─────────────────────────────────────────────────────────────
+      // ── Roster & Confirm Dispatch Drawer ───────────────────────────────────
       async searchRoster(query, division, forceReload = false) {
         const nextQuery = query !== void 0 ? query : state.rosterQuery;
         const nextDivision = division !== void 0 ? division : state.rosterDivisionFilter;
@@ -636,10 +1146,23 @@
       openConfirmDrawer(member) {
         const target = member || state.members.find((m) => m.key === state.selectedRoleKey) || state.members[0];
         if (!target) return;
-        const isDsh = target.recommendedAgent === "dsh";
-        const agentInfo = state.agentCatalog?.agents?.find((a) => a.id === target.recommendedAgent);
-        const modelInfo = agentInfo?.models?.find((m) => m.id === target.recommendedModel || m.resolvedModel === target.recommendedModel);
-        const isChatEffort = Boolean(modelInfo?.chatEfforts?.some((e) => e.value === target.recommendedEffort));
+        const preview = resolveEffectiveRoutePreview(
+          state.status,
+          state.config,
+          state.agentCatalog,
+          target,
+          Date.now()
+        );
+        const preselected = preview.selected || preview.hops[0];
+        const primary = preview.hops[0];
+        const needsChat = isChatOnlySelection(
+          state.agentCatalog,
+          preselected.agent,
+          preselected.model,
+          preselected.effort
+        );
+        const primaryAgInfo = findAgentInfo(state.agentCatalog, primary.agent);
+        const primaryDefaultModel = primary.model !== "auto" ? primary.model : primaryAgInfo?.models?.[0]?.id || "auto";
         setState({
           confirmDrawer: {
             open: true,
@@ -647,15 +1170,25 @@
             roleName: target.name,
             taskTitle: "",
             taskDescription: state.quickTaskInput,
-            track: target.recommendedTrack || "balanced",
-            agent: target.recommendedAgent || "claude",
-            model: target.recommendedModel || "auto",
-            effort: target.recommendedEffort || "auto",
-            surface: isDsh || isChatEffort ? "chat" : "auto",
-            workspaceIsolation: target.workspaceIsolation || target.worktreeMode || "current",
+            track: preview.trackKey || target.recommendedTrack || "balanced",
+            selectedHopIndex: preselected.hopIndex,
+            agent: preselected.agent,
+            model: preselected.model,
+            effort: preselected.effort,
+            surface: needsChat ? "chat" : "auto",
+            workspaceIsolation: preview.worktreeMode || target.workspaceIsolation || target.worktreeMode || "current",
+            forceBypassConcurrency: preselected.health.status === "cap_full",
+            clearCooldownBeforeLaunch: false,
             submitting: false,
             error: null,
-            fidelityAdjustments: []
+            fidelityAdjustments: [],
+            manualCooldownOpen: false,
+            manualCooldownAgent: primary.agent,
+            manualCooldownScope: "agent",
+            manualCooldownModel: primaryDefaultModel,
+            manualCooldownPreset: "30m",
+            manualCooldownBusy: false,
+            manualCooldownFeedback: null
           }
         });
       },
@@ -669,7 +1202,35 @@
           confirmDrawer: { ...state.confirmDrawer, ...patch }
         });
       },
-      async runQuickDispatch(member, taskDescriptionOverride) {
+      pickConfirmDrawerHop(hopIndex) {
+        const draft = state.confirmDrawer;
+        const member = state.members.find((m) => m.key === draft.roleKey);
+        if (!member) return;
+        const preview = resolveEffectiveRoutePreview(
+          state.status,
+          state.config,
+          state.agentCatalog,
+          member,
+          Date.now()
+        );
+        const hop = preview.hops.find((h2) => h2.hopIndex === hopIndex);
+        if (!hop) return;
+        const needsChat = isChatOnlySelection(state.agentCatalog, hop.agent, hop.model, hop.effort);
+        setState({
+          confirmDrawer: {
+            ...draft,
+            selectedHopIndex: hop.hopIndex,
+            agent: hop.agent,
+            model: hop.model,
+            effort: hop.effort,
+            surface: needsChat ? "chat" : "auto",
+            forceBypassConcurrency: hop.health.status === "cap_full",
+            clearCooldownBeforeLaunch: false,
+            error: null
+          }
+        });
+      },
+      async runQuickDispatch(member, taskDescriptionOverride, opts = {}) {
         if (!isQuickDispatchAllowed(state.status)) {
           setNotice({
             level: "warning",
@@ -682,6 +1243,7 @@
           setNotice({ level: "warning", text: "请先输入任务描述后再执行 Quick Dispatch。" });
           return;
         }
+        const forceBypass = Boolean(opts.forceBypassConcurrency);
         setState({ quickDispatching: true });
         try {
           const res = await rpc.call("router.quickDispatch", {
@@ -692,29 +1254,122 @@
             agent: member.recommendedAgent,
             model: member.recommendedModel,
             effort: member.recommendedEffort,
-            workspaceIsolation: member.workspaceIsolation || member.worktreeMode
+            workspaceIsolation: member.workspaceIsolation || member.worktreeMode,
+            ...forceBypass ? { bypassAutoFailover: true, forceBypassConcurrency: true } : { bypassAutoFailover: false }
           });
-          setState({ quickDispatching: false });
+          setState({ quickDispatching: false, nowMs: Date.now() });
           if (!res?.ok) {
-            const uncertainHint = res?.uncertain ? "派发结果不确定，请先核对态势页，勿盲目重复派发。" : "";
+            if (res?.uncertain) {
+              setState({
+                dispatchFeedback: {
+                  kind: "uncertain",
+                  roleName: member.name,
+                  member,
+                  agent: member.recommendedAgent,
+                  model: member.recommendedModel,
+                  code: res.code || "DISPATCH_UNCERTAIN",
+                  error: res.error || "会话创建状态未知（可能已启动或产生副作用），严禁自动切备用与写入冷却。"
+                },
+                notice: {
+                  level: "warning",
+                  text: "派发结果不确定，请先核对态势页，勿盲目重复派发。",
+                  detail: res.error || res.code
+                }
+              });
+              return;
+            }
+            if (res?.code === "ALL_CANDIDATES_AT_CONCURRENCY_CAP") {
+              setState({
+                dispatchFeedback: {
+                  kind: "all_full",
+                  roleName: member.name,
+                  member,
+                  taskDescription: desc,
+                  routingDecision: res.routingDecision || "serialized_all_full",
+                  error: res.error || "全部可用候选 Agent 并发已满。",
+                  skipReasons: res.skipReasons || [],
+                  candidatesStatus: res.candidatesStatus || []
+                }
+              });
+              return;
+            }
+            if (res?.code === "ALL_CANDIDATES_COOLED") {
+              setState({
+                dispatchFeedback: {
+                  kind: "all_cooled",
+                  roleName: member.name,
+                  member,
+                  taskDescription: desc,
+                  earliestExpiresAt: res.earliestExpiresAt ?? null,
+                  remainingMs: res.remainingMs ?? null,
+                  error: res.error || "全部候选 Agent 处于冷却中，严禁自动盲派。",
+                  skipReasons: res.skipReasons || [],
+                  candidatesStatus: res.candidatesStatus || []
+                }
+              });
+              return;
+            }
+            if (res?.code === "ALL_CANDIDATES_UNAVAILABLE") {
+              setState({
+                dispatchFeedback: {
+                  kind: "unavailable",
+                  roleName: member.name,
+                  error: res.error || "全部候选 Agent 均不可用。",
+                  skipReasons: res.skipReasons || []
+                }
+              });
+              return;
+            }
             setNotice({
-              level: res?.uncertain ? "warning" : "error",
-              text: uncertainHint || `Quick Dispatch 失败：${res?.error || res?.code || "未知错误"}`,
-              detail: uncertainHint ? res?.error || res?.code : void 0
+              level: "error",
+              text: `Quick Dispatch 失败：${res?.error || res?.code || "未知错误"}`
             });
             return;
           }
-          const adjNote = Array.isArray(res.fidelityAdjustments) && res.fidelityAdjustments.length > 0 ? res.fidelityAdjustments.map((a) => `${a.field}: ${a.requested}→${a.effective}`).join("；") : "";
-          setState({ quickTaskInput: "" });
-          setNotice({
-            level: "success",
-            text: `已启动独立专业会话：${member.name}（${res.dispatch?.agent || member.recommendedAgent}）`,
-            detail: [res.dispatch?.focusHint, adjNote].filter(Boolean).join(" · ") || void 0
-          });
+          const fidelityAdjustments = Array.isArray(res.fidelityAdjustments) ? res.fidelityAdjustments : [];
+          const adjNote = fidelityAdjustments.length > 0 ? fidelityAdjustments.map((a) => `${a.field}: ${a.requested}→${a.effective}`).join("；") : "";
+          if (res.failoverDisclosure?.switched === true) {
+            setState({
+              quickTaskInput: "",
+              dispatchFeedback: {
+                kind: "failover",
+                roleName: member.name,
+                memberKey: member.key,
+                disclosure: res.failoverDisclosure,
+                fidelityAdjustments,
+                focusHint: res.dispatch?.focusHint || null
+              }
+            });
+          } else {
+            setState({
+              quickTaskInput: "",
+              dispatchFeedback: {
+                kind: "success",
+                roleName: member.name,
+                agent: res.dispatch?.agent || member.recommendedAgent,
+                model: res.dispatch?.model || member.recommendedModel,
+                effort: res.dispatch?.effort || member.recommendedEffort,
+                forced: forceBypass,
+                focusHint: res.dispatch?.focusHint || null,
+                fidelityAdjustments
+              },
+              notice: {
+                level: "success",
+                text: `已启动独立专业会话：${member.name}（${res.dispatch?.agent || member.recommendedAgent}）`,
+                detail: [res.dispatch?.focusHint, adjNote].filter(Boolean).join(" · ") || void 0
+              }
+            });
+          }
+          void refreshStatusQuietly();
         } catch (err) {
           setState({ quickDispatching: false });
           setNotice({ level: "error", text: `Quick Dispatch 请求异常：${errorMessageOf(err)}` });
         }
+      },
+      async forceQuickDispatchFromFeedback() {
+        const fb = state.dispatchFeedback;
+        if (!fb || fb.kind !== "all_full") return;
+        await controller.runQuickDispatch(fb.member, fb.taskDescription, { forceBypassConcurrency: true });
       },
       async submitConfirmDispatch() {
         const draft = state.confirmDrawer;
@@ -747,10 +1402,13 @@
             model: draft.model || "auto",
             effort: draft.effort || "auto",
             ...draft.surface !== "auto" ? { surface: draft.surface } : {},
-            workspaceIsolation: draft.workspaceIsolation
+            workspaceIsolation: draft.workspaceIsolation,
+            bypassAutoFailover: true,
+            ...draft.forceBypassConcurrency ? { forceBypassConcurrency: true } : {},
+            ...draft.clearCooldownBeforeLaunch ? { clearCooldownBeforeLaunch: true } : {}
           });
           if (!res?.ok) {
-            const msg = res?.uncertain ? `派发结果不确定，请先核对状态，勿盲目重复派发：${res.error || res.code || ""}` : res?.error || res?.code || "派发失败";
+            const msg = res?.uncertain ? `派发结果不确定（uncertain），严禁自动重派或写入冷却，请先核对态势页：${res.error || res.code || ""}` : res?.error || res?.code || "派发失败";
             setState({
               confirmDrawer: {
                 ...draft,
@@ -764,12 +1422,23 @@
           setState({
             quickTaskInput: "",
             confirmDrawer: { ...defaultConfirmDrawer(), open: false },
+            dispatchFeedback: {
+              kind: "success",
+              roleName: draft.roleName,
+              agent: res.dispatch?.agent || draft.agent,
+              model: res.dispatch?.model || draft.model,
+              effort: res.dispatch?.effort || draft.effort,
+              forced: draft.forceBypassConcurrency,
+              focusHint: res.dispatch?.focusHint || null,
+              fidelityAdjustments: res.fidelityAdjustments || []
+            },
             notice: {
               level: "success",
               text: `Confirm Dispatch 已启动：${draft.roleName}（${res.dispatch?.agent || draft.agent}）`,
               detail: res.dispatch?.focusHint || void 0
             }
           });
+          void refreshStatusQuietly();
         } catch (err) {
           setState({
             confirmDrawer: {
@@ -779,6 +1448,36 @@
             }
           });
         }
+      },
+      async submitDrawerCooldown() {
+        const draft = state.confirmDrawer;
+        if (!draft.manualCooldownAgent) return;
+        if (draft.manualCooldownScope === "model" && (!draft.manualCooldownModel || draft.manualCooldownModel === "auto")) {
+          setState({
+            confirmDrawer: {
+              ...draft,
+              manualCooldownFeedback: "单模型熔断请选择具体模型（不可为 auto）。"
+            }
+          });
+          return;
+        }
+        setState({
+          confirmDrawer: { ...draft, manualCooldownBusy: true, manualCooldownFeedback: null }
+        });
+        const ok = await controller.setCooldown({
+          agent: draft.manualCooldownAgent,
+          scope: draft.manualCooldownScope,
+          ...draft.manualCooldownScope === "model" ? { model: draft.manualCooldownModel } : {},
+          preset: draft.manualCooldownPreset
+        });
+        setState((prev) => ({
+          confirmDrawer: {
+            ...prev.confirmDrawer,
+            manualCooldownBusy: false,
+            manualCooldownOpen: ok ? false : prev.confirmDrawer.manualCooldownOpen,
+            manualCooldownFeedback: ok ? `已上报冷却：${draft.manualCooldownScope === "model" ? `${draft.manualCooldownAgent}/${draft.manualCooldownModel}` : `${draft.manualCooldownAgent}（整 Agent）`}` : "上报冷却失败，请重试。"
+          }
+        }));
       },
       async importPromptSource() {
         const p = state.sourceImportPath.trim();
@@ -856,7 +1555,7 @@
           setNotice({ level: "error", text: `重载失败：${errorMessageOf(err)}` });
         }
       },
-      // ── Routing ────────────────────────────────────────────────────────────
+      // ── Routing v5 ─────────────────────────────────────────────────────────
       async probeAgents() {
         setState({ routingBusy: true });
         try {
@@ -887,13 +1586,12 @@
             routingBusy: false,
             config: res.config || state.config,
             agentCatalog: res.agentCatalog || state.agentCatalog,
-            routingTracksDraft: res.config?.routing?.tracks ? {
-              deep: { ...res.config.routing.tracks.deep },
-              balanced: { ...res.config.routing.tracks.balanced },
-              execution: { ...res.config.routing.tracks.execution }
-            } : state.routingTracksDraft
+            routingTracksDraft: res.config?.routing?.tracks ? cloneTracks(res.config.routing.tracks) : state.routingTracksDraft,
+            editingPrimaryTrack: null,
+            editingHop: null,
+            addingHopTrack: null
           });
-          setNotice({ level: "success", text: "已按本机探测结果自动推荐并保存三轨路由配置。" });
+          setNotice({ level: "success", text: "已智能推荐三轨主路由与跨 Agent 备用链（保留已有策略与覆写）。" });
         } catch (err) {
           setState({ routingBusy: false });
           setNotice({ level: "error", text: `智能推荐失败：${errorMessageOf(err)}` });
@@ -911,25 +1609,236 @@
       },
       async saveTracks() {
         if (!state.routingTracksDraft) return;
-        setState({ routingBusy: true });
-        try {
-          const res = await rpc.call("router.routing.set", {
-            patch: {
-              routing: {
-                tracks: state.routingTracksDraft
+        const ok = await persistRoutingPatch(
+          { routing: { tracks: state.routingTracksDraft } },
+          "三轨路由配置已保存。"
+        );
+        if (ok) {
+          setState({ editingPrimaryTrack: null });
+        }
+      },
+      startAddTrackFallback(track) {
+        const tracks = state.routingTracksDraft || state.config?.routing?.tracks;
+        const currentTrack = tracks?.[track];
+        const known = getKnownAgents(state.agentCatalog, state.config, state.status);
+        const existingAgents = /* @__PURE__ */ new Set([
+          currentTrack?.agent,
+          ...(currentTrack?.fallbacks || []).map((f) => f.agent)
+        ]);
+        const candidate = known.find((a) => a.available && !existingAgents.has(a.id)) || known.find((a) => a.id !== currentTrack?.agent) || known[0];
+        const draft = defaultHopForAgent(state.agentCatalog, candidate?.id || "codex");
+        setState({
+          addingHopTrack: track,
+          editingHop: null,
+          addingPolicyHopAgent: null,
+          hopDraft: draft
+        });
+      },
+      startEditTrackFallback(track, hopIndex) {
+        const tracks = state.routingTracksDraft || state.config?.routing?.tracks;
+        const hop = tracks?.[track]?.fallbacks?.[hopIndex];
+        if (!hop) return;
+        setState({
+          editingHop: { trackKey: track, hopIndex },
+          addingHopTrack: null,
+          addingPolicyHopAgent: null,
+          hopDraft: { ...hop }
+        });
+      },
+      async addTrackFallback(track, hopOverride) {
+        const tracks = state.routingTracksDraft || state.config?.routing?.tracks;
+        if (!tracks) return false;
+        const current = tracks[track];
+        const existing = [...current.fallbacks || []];
+        if (existing.length >= 3) {
+          setNotice({ level: "warning", text: "每条轨道最多配置 3 项备用路由。" });
+          return false;
+        }
+        const nextHop = {
+          agent: (hopOverride || state.hopDraft).agent,
+          model: (hopOverride || state.hopDraft).model || "auto",
+          effort: (hopOverride || state.hopDraft).effort || "auto"
+        };
+        const k = hopKey(nextHop);
+        if (k === hopKey(current)) {
+          setNotice({ level: "warning", text: "备用路由不可与该轨道主路由三元组重复。" });
+          return false;
+        }
+        if (existing.some((h2) => hopKey(h2) === k)) {
+          setNotice({ level: "warning", text: "该轨道已存在相同的备用路由三元组。" });
+          return false;
+        }
+        const nextFallbacks = [...existing, nextHop];
+        const ok = await persistRoutingPatch(
+          { routing: { tracks: { [track]: { fallbacks: nextFallbacks } } } },
+          `已为 ${track} 轨道添加备用：${nextHop.agent}/${nextHop.model}`
+        );
+        if (ok) {
+          setState({ addingHopTrack: null });
+        }
+        return ok;
+      },
+      async updateTrackFallback(track, hopIndex, hopOverride) {
+        const tracks = state.routingTracksDraft || state.config?.routing?.tracks;
+        if (!tracks) return false;
+        const current = tracks[track];
+        const existing = [...current.fallbacks || []];
+        if (hopIndex < 0 || hopIndex >= existing.length) return false;
+        const nextHop = {
+          agent: (hopOverride || state.hopDraft).agent,
+          model: (hopOverride || state.hopDraft).model || "auto",
+          effort: (hopOverride || state.hopDraft).effort || "auto"
+        };
+        const k = hopKey(nextHop);
+        if (k === hopKey(current)) {
+          setNotice({ level: "warning", text: "备用路由不可与该轨道主路由三元组重复。" });
+          return false;
+        }
+        if (existing.some((h2, i) => i !== hopIndex && hopKey(h2) === k)) {
+          setNotice({ level: "warning", text: "该轨道已存在相同的备用路由三元组。" });
+          return false;
+        }
+        existing[hopIndex] = nextHop;
+        const ok = await persistRoutingPatch(
+          { routing: { tracks: { [track]: { fallbacks: existing } } } },
+          `已更新 ${track} 轨道 备${hopIndex + 1}：${nextHop.agent}/${nextHop.model}`
+        );
+        if (ok) {
+          setState({ editingHop: null });
+        }
+        return ok;
+      },
+      async removeTrackFallback(track, hopIndex) {
+        const tracks = state.routingTracksDraft || state.config?.routing?.tracks;
+        if (!tracks) return;
+        const existing = [...tracks[track]?.fallbacks || []];
+        if (hopIndex < 0 || hopIndex >= existing.length) return;
+        const [removed] = existing.splice(hopIndex, 1);
+        const ok = await persistRoutingPatch(
+          { routing: { tracks: { [track]: { fallbacks: existing } } } },
+          `已移除 ${track} 轨道备用：${removed.agent}/${removed.model}`
+        );
+        if (ok) {
+          setState({ editingHop: null });
+        }
+      },
+      async moveTrackFallback(track, hopIndex, delta) {
+        const tracks = state.routingTracksDraft || state.config?.routing?.tracks;
+        if (!tracks) return;
+        const existing = [...tracks[track]?.fallbacks || []];
+        const targetIdx = hopIndex + delta;
+        if (hopIndex < 0 || hopIndex >= existing.length || targetIdx < 0 || targetIdx >= existing.length) return;
+        const tmp = existing[hopIndex];
+        existing[hopIndex] = existing[targetIdx];
+        existing[targetIdx] = tmp;
+        await persistRoutingPatch(
+          { routing: { tracks: { [track]: { fallbacks: existing } } } }
+        );
+      },
+      async setGlobalConcurrency(patch) {
+        await persistRoutingPatch(
+          { routing: { concurrency: patch } },
+          patch.overflowPolicy ? `全局满并发策略已切换为「${patch.overflowPolicy === "serial" ? "保守串行" : "同波溢出"}」` : typeof patch.countWaitingAsActive === "boolean" ? `waiting/blocked 计入并发已${patch.countWaitingAsActive ? "开启" : "关闭"}` : void 0
+        );
+      },
+      async setAgentPolicy(agentId, patch) {
+        const current = state.config?.routing?.agentPolicies?.[agentId] || {
+          fallbacks: [],
+          maxConcurrent: null
+        };
+        const nextPatch = {
+          fallbacks: patch.fallbacks !== void 0 ? patch.fallbacks : current.fallbacks || [],
+          maxConcurrent: patch.maxConcurrent !== void 0 ? patch.maxConcurrent : current.maxConcurrent ?? null
+        };
+        if (patch.overflowPolicy !== void 0) {
+          nextPatch.overflowPolicy = patch.overflowPolicy;
+        } else if (current.overflowPolicy) {
+          nextPatch.overflowPolicy = current.overflowPolicy;
+        }
+        await persistRoutingPatch({
+          routing: {
+            agentPolicies: {
+              [agentId]: nextPatch
+            }
+          }
+        });
+      },
+      startAddPolicyFallback(agentId) {
+        const known = getKnownAgents(state.agentCatalog, state.config, state.status);
+        const other = known.find((a) => a.available && a.id !== agentId) || known.find((a) => a.id !== agentId) || known[0];
+        setState({
+          addingPolicyHopAgent: agentId,
+          addingHopTrack: null,
+          editingHop: null,
+          policyHopDraft: defaultHopForAgent(state.agentCatalog, other?.id || "codex")
+        });
+      },
+      async addAgentPolicyFallback(agentId, hopOverride) {
+        const current = state.config?.routing?.agentPolicies?.[agentId] || {
+          fallbacks: [],
+          maxConcurrent: null
+        };
+        const existing = [...current.fallbacks || []];
+        if (existing.length >= 3) {
+          setNotice({ level: "warning", text: "每个 Agent 最多配置 3 项全局兜底。" });
+          return false;
+        }
+        const nextHop = {
+          agent: (hopOverride || state.policyHopDraft).agent,
+          model: (hopOverride || state.policyHopDraft).model || "auto",
+          effort: (hopOverride || state.policyHopDraft).effort || "auto"
+        };
+        if (nextHop.agent === agentId && nextHop.model === "auto") {
+          setNotice({ level: "warning", text: '禁止同 Agent 且 model="auto" 的自环兜底，请选择具体模型或其他 Agent。' });
+          return false;
+        }
+        if (existing.some((h2) => hopKey(h2) === hopKey(nextHop))) {
+          setNotice({ level: "warning", text: `${agentId} 已存在相同的全局兜底项。` });
+          return false;
+        }
+        const ok = await persistRoutingPatch(
+          {
+            routing: {
+              agentPolicies: {
+                [agentId]: {
+                  fallbacks: [...existing, nextHop],
+                  maxConcurrent: current.maxConcurrent ?? null,
+                  ...current.overflowPolicy ? { overflowPolicy: current.overflowPolicy } : {}
+                }
               }
             }
-          });
-          if (!res?.ok) throw new Error(res?.error || "保存三轨配置失败");
-          setState({
-            routingBusy: false,
-            config: res.config || state.config
-          });
-          setNotice({ level: "success", text: "三轨路由配置已保存。" });
-        } catch (err) {
-          setState({ routingBusy: false });
-          setNotice({ level: "error", text: `保存失败：${errorMessageOf(err)}` });
+          },
+          `已为 ${agentId} 添加全局兜底：${nextHop.agent}/${nextHop.model}`
+        );
+        if (ok) {
+          setState({ addingPolicyHopAgent: null });
         }
+        return ok;
+      },
+      async removeAgentPolicyFallback(agentId, hopIndex) {
+        const current = state.config?.routing?.agentPolicies?.[agentId];
+        if (!current) return;
+        const existing = [...current.fallbacks || []];
+        if (hopIndex < 0 || hopIndex >= existing.length) return;
+        existing.splice(hopIndex, 1);
+        await persistRoutingPatch({
+          routing: {
+            agentPolicies: {
+              [agentId]: {
+                fallbacks: existing,
+                maxConcurrent: current.maxConcurrent ?? null,
+                ...current.overflowPolicy ? { overflowPolicy: current.overflowPolicy } : {}
+              }
+            }
+          }
+        });
+      },
+      jumpToAgentPolicy(agentId) {
+        setState({
+          policiesOpen: true,
+          expandedPolicyAgent: agentId,
+          navigationAnchor: makeAnchor(`policy-${agentId}`)
+        });
       },
       async saveDivisionOverride() {
         const division = state.divisionDraftName.trim();
@@ -937,46 +1846,30 @@
           setNotice({ level: "warning", text: "请选择或输入分工名称。" });
           return;
         }
-        setState({ routingBusy: true });
-        try {
-          const nextDivisions = {
-            ...state.config?.routing?.divisions || {},
-            [division]: state.divisionDraftTrack
-          };
-          const res = await rpc.call("router.routing.set", {
-            patch: { routing: { divisions: nextDivisions } }
-          });
-          if (!res?.ok) throw new Error(res?.error || "保存分工覆写失败");
-          setState({
-            routingBusy: false,
-            config: res.config || state.config,
-            divisionDraftName: ""
-          });
-          setNotice({ level: "success", text: `已设置分工 ${division} → ${state.divisionDraftTrack}` });
-        } catch (err) {
-          setState({ routingBusy: false });
-          setNotice({ level: "error", text: `保存失败：${errorMessageOf(err)}` });
+        const nextDivisions = {
+          ...state.config?.routing?.divisions || {},
+          [division]: state.divisionDraftTrack
+        };
+        const ok = await persistRoutingPatch(
+          { routing: { divisions: nextDivisions } },
+          `已设置分工 ${division} → ${state.divisionDraftTrack}`
+        );
+        if (ok) {
+          setState({ divisionDraftName: "" });
         }
       },
       async removeDivisionOverride(division) {
-        setState({ routingBusy: true });
-        try {
-          const res = await rpc.call("router.routing.set", {
-            patch: { routing: { divisions: { [division]: null } } }
-          });
-          if (!res?.ok) throw new Error(res?.error || "删除分工覆写失败");
-          setState({ routingBusy: false, config: res.config || state.config });
-          setNotice({ level: "success", text: `已移除分工 ${division} 的轨道覆写。` });
-        } catch (err) {
-          setState({ routingBusy: false });
-          setNotice({ level: "error", text: `删除失败：${errorMessageOf(err)}` });
-        }
+        await persistRoutingPatch(
+          { routing: { divisions: { [division]: null } } },
+          `已移除分工 ${division} 的轨道覆写。`
+        );
       },
       prefillRoleOverride(memberKey, suggestion) {
         const cleanKey = memberKey.replace(/^prompt:/, "");
         const existing = state.config?.routing?.agents?.[cleanKey];
         setState({
           activeView: "routing",
+          roleOverridesOpen: true,
           overrideDraft: {
             memberKey: cleanKey,
             track: suggestion?.track || existing?.track || "balanced",
@@ -1004,32 +1897,16 @@
         if (d.model.trim()) override.model = d.model.trim();
         if (d.effort.trim()) override.effort = d.effort.trim();
         if (d.worktreeMode) override.worktreeMode = d.worktreeMode;
-        setState({ routingBusy: true });
-        try {
-          const res = await rpc.call("router.routing.set", {
-            patch: { routing: { agents: { [key]: override } } }
-          });
-          if (!res?.ok) throw new Error(res?.error || "保存角色覆写失败");
-          setState({ routingBusy: false, config: res.config || state.config });
-          setNotice({ level: "success", text: `已保存角色覆写：${key}` });
-        } catch (err) {
-          setState({ routingBusy: false });
-          setNotice({ level: "error", text: `保存角色覆写失败：${errorMessageOf(err)}` });
-        }
+        await persistRoutingPatch(
+          { routing: { agents: { [key]: override } } },
+          `已保存角色覆写：${key}`
+        );
       },
       async removeRoleOverride(memberKey) {
-        setState({ routingBusy: true });
-        try {
-          const res = await rpc.call("router.routing.set", {
-            patch: { routing: { agents: { [memberKey]: null } } }
-          });
-          if (!res?.ok) throw new Error(res?.error || "移除角色覆写失败");
-          setState({ routingBusy: false, config: res.config || state.config });
-          setNotice({ level: "success", text: `已移除角色覆写：${memberKey}` });
-        } catch (err) {
-          setState({ routingBusy: false });
-          setNotice({ level: "error", text: `移除失败：${errorMessageOf(err)}` });
-        }
+        await persistRoutingPatch(
+          { routing: { agents: { [memberKey]: null } } },
+          `已移除角色覆写：${memberKey}`
+        );
       },
       async dismissMigrationNotice() {
         try {
@@ -1157,14 +2034,15 @@
           setNotice({ level: "error", text: `移除 AGENTS.md 规则异常：${errorMessageOf(err)}` });
         }
       },
-      // ── Status ─────────────────────────────────────────────────────────────
+      // ── Status & Cooldowns ─────────────────────────────────────────────────
       async refreshStatus() {
         setState({ statusBusy: true });
         try {
-          const snap = await rpc.call("router.statusRefresh", {});
+          const snap = await rpc.call("router.statusRefresh", { forceRefresh: true });
           setState({
             statusBusy: false,
-            status: snap
+            status: snap,
+            nowMs: Date.now()
           });
         } catch (err) {
           setState({ statusBusy: false });
@@ -1190,6 +2068,77 @@
         } catch (err) {
           setNotice({ level: "error", text: `切焦失败：${errorMessageOf(err)}` });
         }
+      },
+      openManualBreakForAgent(agentId) {
+        const ag = findAgentInfo(state.agentCatalog, agentId);
+        const firstModel = ag?.models?.[0]?.id || "auto";
+        setState({
+          activeView: "status",
+          navigationAnchor: makeAnchor("cooldowns"),
+          manualBreakOpen: true,
+          manualBreakAgent: agentId,
+          manualBreakScope: "agent",
+          manualBreakModel: firstModel
+        });
+      },
+      async setCooldown(input) {
+        if (input.scope === "model" && (!input.model || input.model === "auto")) {
+          setNotice({ level: "warning", text: "单模型冷却必须指定具体的非 auto 模型。" });
+          return false;
+        }
+        setState({ cooldownBusy: true });
+        try {
+          const res = await rpc.call("router.cooldown.set", {
+            agent: input.agent,
+            scope: input.scope,
+            ...input.scope === "model" && input.model ? { model: input.model } : {},
+            reasonKind: "manual",
+            preset: input.preset,
+            ...input.message?.trim() ? { message: input.message.trim() } : {}
+          });
+          if (!res?.ok || res?.applied === false) {
+            throw new Error(res?.error || res?.skippedReason || "写入冷却失败");
+          }
+          setState({
+            cooldownBusy: false,
+            manualBreakOpen: false,
+            manualBreakMessage: "",
+            nowMs: Date.now()
+          });
+          setNotice({
+            level: "warning",
+            text: input.scope === "model" ? `已手动熔断单模型：${input.agent} / ${input.model}` : `已手动熔断整 Agent：${input.agent}`
+          });
+          await refreshStatusQuietly();
+          return true;
+        } catch (err) {
+          setState({ cooldownBusy: false });
+          setNotice({ level: "error", text: `熔断失败：${errorMessageOf(err)}` });
+          return false;
+        }
+      },
+      async clearCooldown(input) {
+        setState({ cooldownBusy: true, confirmClearAllCooldowns: false });
+        try {
+          const res = await rpc.call("router.cooldown.clear", input);
+          if (!res?.ok) throw new Error(res?.error || "恢复冷却失败");
+          setState({
+            cooldownBusy: false,
+            nowMs: Date.now(),
+            ...state.dispatchFeedback?.kind === "all_cooled" ? { dispatchFeedback: null } : {}
+          });
+          const clearedCount = res.clearedKeys?.length ?? 0;
+          setNotice({
+            level: "success",
+            text: input.all ? `已全部恢复 ${clearedCount} 项冷却熔断。` : `已立即恢复路由冷却${input.key ? `（${input.key}）` : ""}。`
+          });
+          await refreshStatusQuietly();
+          return true;
+        } catch (err) {
+          setState({ cooldownBusy: false });
+          setNotice({ level: "error", text: `恢复冷却失败：${errorMessageOf(err)}` });
+          return false;
+        }
       }
     };
     return controller;
@@ -1198,31 +2147,68 @@
   // plugins/team-agent-router/src/panel-web/components/ConfirmDispatchDrawer.tsx
   function ConfirmDispatchDrawer({
     draft,
+    member,
+    status,
+    config,
     agentCatalog,
+    nowMs,
     quickDispatchAllowed,
     onUpdate,
+    onPickHop,
+    onSubmitCooldown,
     onClose,
     onSubmit
   }) {
     if (!draft.open) return null;
-    const agents = agentCatalog?.agents || [];
-    const selectedAgent = agents.find((a) => a.id === draft.agent);
+    const agents = getKnownAgents(agentCatalog, config, status);
+    const selectedAgent = findAgentInfo(agentCatalog, draft.agent);
     const models = selectedAgent?.models || [];
-    const selectedModel = models.find((m) => m.id === draft.model || m.resolvedModel === draft.model);
+    const selectedModel = findModelInfo(agentCatalog, draft.agent, draft.model);
     const regularEfforts = selectedModel?.efforts || [];
     const chatEfforts = selectedModel?.chatEfforts || [];
-    const isDsh = draft.agent === "dsh";
-    const selectedIsChatEffort = chatEfforts.some((e) => e.value === draft.effort);
-    return /* @__PURE__ */ h("div", { className: "tar-drawer-backdrop", "data-testid": "confirm-dispatch-drawer", role: "dialog", "aria-modal": "true" }, /* @__PURE__ */ h("div", { className: "tar-drawer" }, /* @__PURE__ */ h("div", { className: "tar-drawer-header" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "2px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "Confirm Dispatch · 独立专业会话"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "角色：", draft.roleName, "（", /* @__PURE__ */ h("span", { className: "tar-mono" }, draft.roleKey), "）")), /* @__PURE__ */ h(
+    const preview = member ? resolveEffectiveRoutePreview(status, config, agentCatalog, member, nowMs) : null;
+    const currentHealth = evaluateHopHealth(
+      status,
+      config,
+      agentCatalog,
+      { agent: draft.agent, model: draft.model, effort: draft.effort },
+      nowMs
+    );
+    const surfaceHint = getInlineSurfaceHint(
+      { agent: draft.agent, model: draft.model, effort: draft.effort },
+      draft.workspaceIsolation,
+      agentCatalog
+    );
+    const isCurrentCooled = currentHealth.status === "cooled_agent" || currentHealth.status === "cooled_model";
+    const isCurrentFull = currentHealth.status === "cap_full";
+    const manualAgentInfo = findAgentInfo(agentCatalog, draft.manualCooldownAgent);
+    const manualModels = manualAgentInfo?.models || [];
+    return /* @__PURE__ */ h("div", { className: "tar-drawer-backdrop", "data-testid": "confirm-dispatch-drawer", role: "dialog", "aria-modal": "true" }, /* @__PURE__ */ h("div", { className: "tar-drawer" }, /* @__PURE__ */ h("div", { className: "tar-drawer-header" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "1px", minWidth: 0, flex: "1 1 auto" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title tar-truncate" }, "Confirm Dispatch · 选路确认"), /* @__PURE__ */ h("span", { className: "tar-muted tar-xs tar-truncate" }, draft.roleName, "（", /* @__PURE__ */ h("span", { className: "tar-mono" }, draft.roleKey), "）")), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-ghost",
+        className: "tar-btn is-xs is-ghost",
         "data-testid": "confirm-drawer-close",
         onClick: onClose
       },
       "关闭"
-    )), /* @__PURE__ */ h("div", { className: "tar-drawer-body" }, /* @__PURE__ */ h("div", { className: "tar-banner is-info" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "非编排独立会话提示"), /* @__PURE__ */ h("span", null, "本机 Confirm Dispatch 通过本机 Orca CLI 直接拉起并聚焦独立会话（不会冒充 Coordinator 发起受监管 Orchestration Run）。")), !quickDispatchAllowed ? /* @__PURE__ */ h("div", { className: "tar-banner is-degraded", "data-testid": "confirm-drawer-remote-blocked" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "非本机工作区已硬禁（Q4=B）"), /* @__PURE__ */ h("span", null, "请在本机 Coordinator 对话中运行 /team-router 或 tar_plan_team 进行编排。")) : null, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "任务标题（可选）"), /* @__PURE__ */ h(
+    )), /* @__PURE__ */ h("div", { className: "tar-drawer-body", "data-testid": "confirm-drawer-body" }, !quickDispatchAllowed ? /* @__PURE__ */ h("div", { className: "tar-banner is-degraded", "data-testid": "confirm-drawer-remote-blocked" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "非本机工作区已硬禁（Q4=B）"), /* @__PURE__ */ h("span", { className: "tar-xs" }, "请在本机 Coordinator 运行 /team-router 或 tar_plan_team 进行编排。")) : null, preview && preview.hops.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "4px" }, "data-testid": "drawer-candidate-list" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-label" }, "4 跳候选实时状态快选（点选填充参数）"), /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, preview.hops.length, " 跳")), preview.hops.map((hop) => {
+      const isSelected = draft.selectedHopIndex === hop.hopIndex && draft.agent === hop.agent && draft.model === hop.model;
+      const isBlocked = hop.health.status !== "eligible";
+      const badgeTone = hop.health.status === "eligible" ? "is-success" : hop.health.status === "cap_full" ? "is-warning" : "is-danger";
+      return /* @__PURE__ */ h(
+        "button",
+        {
+          key: `hop-${hop.hopIndex}`,
+          type: "button",
+          className: `tar-candidate-btn${isSelected ? " is-selected" : ""}${isBlocked ? " is-blocked" : ""}`,
+          "data-testid": `drawer-hop-${hop.hopIndex}`,
+          onClick: () => onPickHop(hop.hopIndex)
+        },
+        /* @__PURE__ */ h("div", { className: "tar-row-between", style: { flexWrap: "nowrap" } }, /* @__PURE__ */ h("div", { className: "tar-row-nowrap", style: { minWidth: 0, flex: "1 1 auto" } }, /* @__PURE__ */ h("span", { className: `tar-hop-rank${hop.hopIndex === 0 ? " is-primary" : ""}` }, hop.hopIndex === 0 ? "主" : `备${hop.hopIndex}`), /* @__PURE__ */ h("strong", { className: "tar-mono tar-truncate" }, hop.agent, " · ", hop.model)), /* @__PURE__ */ h("span", { className: `tar-badge ${badgeTone}` }, hop.health.label)),
+        /* @__PURE__ */ h("div", { className: "tar-row-between tar-xs tar-muted" }, /* @__PURE__ */ h("span", null, "effort: ", hop.effort, " · 来源: ", hop.sourceLayer), hop.hopIndex === preview.selected.hopIndex && !isBlocked ? /* @__PURE__ */ h("span", { style: { color: "var(--tar-success-text)", fontWeight: "600" } }, "推荐") : null)
+      );
+    })) : null, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "任务标题（可选）"), /* @__PURE__ */ h(
       "input",
       {
         type: "text",
@@ -1252,7 +2238,7 @@
       /* @__PURE__ */ h("option", { value: "deep" }, "deep（深度推理）"),
       /* @__PURE__ */ h("option", { value: "balanced" }, "balanced（均衡）"),
       /* @__PURE__ */ h("option", { value: "execution" }, "execution（高频执行）")
-    )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Agent"), /* @__PURE__ */ h(
+    )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Agent（自由覆盖）"), /* @__PURE__ */ h(
       "select",
       {
         className: "tar-select",
@@ -1260,24 +2246,25 @@
         value: draft.agent,
         onChange: (e) => {
           const nextAgent = e.target.value;
-          const nextInfo = agents.find((a) => a.id === nextAgent);
+          const nextInfo = findAgentInfo(agentCatalog, nextAgent);
           const defModel = nextInfo?.models?.find((m) => m.isDefault) || nextInfo?.models?.[0];
           onUpdate({
+            selectedHopIndex: null,
             agent: nextAgent,
             model: defModel?.id || "auto",
-            effort: defModel?.defaultEffort || "auto",
+            effort: defModel?.effortsKnown === false ? "auto" : defModel?.defaultEffort || "auto",
             surface: nextAgent === "dsh" ? "chat" : draft.surface
           });
         }
       },
-      agents.length === 0 ? /* @__PURE__ */ h("option", { value: draft.agent }, draft.agent) : agents.map((a) => /* @__PURE__ */ h("option", { key: a.id, value: a.id }, a.name, " (", a.id, ")", a.available ? "" : ` [不可用: ${a.unavailableReason || "unavailable"}]`))
+      agents.length === 0 ? /* @__PURE__ */ h("option", { value: draft.agent }, draft.agent) : agents.map((a) => /* @__PURE__ */ h("option", { key: a.id, value: a.id }, a.name, " (", a.id, ")", a.available ? "" : ` [不可用]`))
     ))), /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Model"), /* @__PURE__ */ h(
       "select",
       {
         className: "tar-select",
         "data-testid": "confirm-model",
         value: draft.model,
-        onChange: (e) => onUpdate({ model: e.target.value })
+        onChange: (e) => onUpdate({ selectedHopIndex: null, model: e.target.value })
       },
       /* @__PURE__ */ h("option", { value: "auto" }, "auto（默认）"),
       models.map((m) => /* @__PURE__ */ h("option", { key: m.id, value: m.id }, m.label, m.isDefault ? " ★" : "")),
@@ -1309,9 +2296,9 @@
         value: draft.surface,
         onChange: (e) => onUpdate({ surface: e.target.value })
       },
-      /* @__PURE__ */ h("option", { value: "auto" }, "auto（按保真规则自动）"),
-      /* @__PURE__ */ h("option", { value: "chat" }, "chat（全保真 Chat 面）"),
-      /* @__PURE__ */ h("option", { value: "terminal" }, "terminal（终端面）")
+      /* @__PURE__ */ h("option", { value: "auto" }, "auto（自动保真）"),
+      /* @__PURE__ */ h("option", { value: "chat" }, "chat（全保真）"),
+      /* @__PURE__ */ h("option", { value: "terminal" }, "terminal")
     )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "工作区隔离 Isolation"), /* @__PURE__ */ h(
       "select",
       {
@@ -1322,27 +2309,302 @@
       },
       /* @__PURE__ */ h("option", { value: "current" }, "current（当前工作区）"),
       /* @__PURE__ */ h("option", { value: "new-child" }, "new-child（独立子 Worktree）")
-    ))), isDsh || selectedIsChatEffort ? /* @__PURE__ */ h("div", { className: "tar-banner is-info", "data-testid": "confirm-surface-hint" }, /* @__PURE__ */ h("span", null, isDsh ? "提示：dsh 仅在 Chat 面支持 --model / --effort，本机派发将自动补齐 --surface chat 保真执行。" : "提示：所选 Effort 属于 chatEfforts（仅 Chat 面有效），本机派发将自动补齐 --surface chat。")) : null, draft.error ? /* @__PURE__ */ h("div", { className: "tar-banner is-error", role: "alert", "data-testid": "confirm-drawer-error" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "派发未完成"), /* @__PURE__ */ h("span", null, draft.error)) : null, draft.fidelityAdjustments.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-banner is-warning" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "保真调整记录"), draft.fidelityAdjustments.map((adj, idx) => /* @__PURE__ */ h("span", { key: idx, className: "tar-small" }, adj.field, ": ", adj.requested, " → ", adj.effective, "（", adj.actionHint || adj.reason, "）"))) : null), /* @__PURE__ */ h("div", { className: "tar-drawer-footer" }, /* @__PURE__ */ h("button", { type: "button", className: "tar-btn is-outline", onClick: onClose }, "取消"), /* @__PURE__ */ h(
+    ))), isCurrentCooled ? /* @__PURE__ */ h("label", { className: "tar-check-row", "data-testid": "drawer-clear-cooldown-opt" }, /* @__PURE__ */ h(
+      "input",
+      {
+        type: "checkbox",
+        checked: draft.clearCooldownBeforeLaunch,
+        onChange: (e) => onUpdate({ clearCooldownBeforeLaunch: e.target.checked })
+      }
+    ), /* @__PURE__ */ h("span", null, "启动前自动解除当前候选冷却（", currentHealth.label, "）")) : null, isCurrentFull ? /* @__PURE__ */ h("label", { className: "tar-check-row", "data-testid": "drawer-force-cap-opt" }, /* @__PURE__ */ h(
+      "input",
+      {
+        type: "checkbox",
+        checked: draft.forceBypassConcurrency,
+        onChange: (e) => onUpdate({ forceBypassConcurrency: e.target.checked })
+      }
+    ), /* @__PURE__ */ h("span", null, "无视当前并发上限强行启动（", currentHealth.label, "）")) : null, surfaceHint ? /* @__PURE__ */ h(
+      "div",
+      {
+        className: `tar-inline-note${surfaceHint.tone === "warning" ? " is-warning" : ""}`,
+        "data-testid": "confirm-surface-hint"
+      },
+      surfaceHint.text
+    ) : null, /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "人工选路固定以 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "bypassAutoFailover: true"), " 提交，绝不静默改道。"), draft.error ? /* @__PURE__ */ h("div", { className: "tar-banner is-error", role: "alert", "data-testid": "confirm-drawer-error" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "派发未完成"), /* @__PURE__ */ h("span", { className: "tar-xs" }, draft.error)) : null, draft.fidelityAdjustments.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-banner is-warning" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "保真调整记录"), draft.fidelityAdjustments.map((adj, idx) => /* @__PURE__ */ h("span", { key: idx, className: "tar-xs" }, adj.field, ": ", adj.requested, " → ", adj.effective, "（", adj.actionHint || adj.reason, "）"))) : null, /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "drawer-manual-cooldown" }, /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-primary is-lg",
+        className: "tar-disclosure-btn is-plain",
+        "data-testid": "drawer-toggle-cooldown-btn",
+        onClick: () => onUpdate({ manualCooldownOpen: !draft.manualCooldownOpen })
+      },
+      /* @__PURE__ */ h("span", { className: "tar-xs", style: { fontWeight: "600", color: "var(--tar-danger-text)" } }, "主 Agent 异常？顺手上报冷却"),
+      /* @__PURE__ */ h("span", { className: "tar-muted" }, draft.manualCooldownOpen ? "▾" : "▸")
+    ), draft.manualCooldownFeedback ? /* @__PURE__ */ h("span", { className: "tar-xs", style: { color: "var(--tar-success-text)" }, "data-testid": "drawer-cooldown-feedback" }, draft.manualCooldownFeedback) : null, draft.manualCooldownOpen ? /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "5px", paddingTop: "4px" }, "data-testid": "drawer-cooldown-form" }, /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "故障 Agent"), /* @__PURE__ */ h(
+      "select",
+      {
+        className: "tar-select",
+        "data-testid": "drawer-cd-agent",
+        value: draft.manualCooldownAgent,
+        onChange: (e) => {
+          const nextAgent = e.target.value;
+          const nextInfo = findAgentInfo(agentCatalog, nextAgent);
+          onUpdate({
+            manualCooldownAgent: nextAgent,
+            manualCooldownModel: nextInfo?.models?.[0]?.id || "auto"
+          });
+        }
+      },
+      agents.map((a) => /* @__PURE__ */ h("option", { key: a.id, value: a.id }, a.id)),
+      !agents.some((a) => a.id === draft.manualCooldownAgent) ? /* @__PURE__ */ h("option", { value: draft.manualCooldownAgent }, draft.manualCooldownAgent) : null
+    )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "粒度"), /* @__PURE__ */ h(
+      "select",
+      {
+        className: "tar-select",
+        "data-testid": "drawer-cd-scope",
+        value: draft.manualCooldownScope,
+        onChange: (e) => onUpdate({
+          manualCooldownScope: e.target.value
+        })
+      },
+      /* @__PURE__ */ h("option", { value: "agent" }, "整 Agent"),
+      /* @__PURE__ */ h("option", { value: "model" }, "仅单模型")
+    ))), draft.manualCooldownScope === "model" ? manualModels.length > 0 ? /* @__PURE__ */ h(
+      "select",
+      {
+        className: "tar-select",
+        "data-testid": "drawer-cd-model",
+        value: draft.manualCooldownModel,
+        onChange: (e) => onUpdate({ manualCooldownModel: e.target.value })
+      },
+      manualModels.map((m) => /* @__PURE__ */ h("option", { key: m.id, value: m.id }, m.label))
+    ) : /* @__PURE__ */ h(
+      "input",
+      {
+        type: "text",
+        className: "tar-input",
+        "data-testid": "drawer-cd-model",
+        placeholder: "输入具体模型 ID",
+        value: draft.manualCooldownModel === "auto" ? "" : draft.manualCooldownModel,
+        onInput: (e) => onUpdate({ manualCooldownModel: e.target.value })
+      }
+    ) : null, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-cap-pills" }, COOLDOWN_PRESETS.map((p) => /* @__PURE__ */ h(
+      "button",
+      {
+        key: p.id,
+        type: "button",
+        className: `tar-cap-pill${draft.manualCooldownPreset === p.id ? " is-active" : ""}`,
+        "data-testid": `drawer-cd-preset-${p.id}`,
+        onClick: () => onUpdate({ manualCooldownPreset: p.id })
+      },
+      p.shortLabel
+    ))), /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: "tar-btn is-xs is-danger",
+        "data-testid": "drawer-submit-cooldown-btn",
+        disabled: draft.manualCooldownBusy,
+        onClick: onSubmitCooldown
+      },
+      draft.manualCooldownBusy ? "上报中…" : "上报冷却"
+    ))) : null)), /* @__PURE__ */ h("div", { className: "tar-drawer-footer" }, /* @__PURE__ */ h("button", { type: "button", className: "tar-btn is-xs is-outline", onClick: onClose }, "取消"), /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: "tar-btn is-xs is-primary",
         "data-testid": "confirm-dispatch-submit",
         disabled: !quickDispatchAllowed || draft.submitting,
         onClick: onSubmit
       },
-      draft.submitting ? "正在启动…" : "确认启动会话"
+      draft.submitting ? "正在启动…" : `确认启动（${draft.agent}）`
     ))));
   }
 
   // plugins/team-agent-router/src/panel-web/views/RosterView.tsx
   var LAYER_FILTERS = [
-    { id: "all", label: "全部分层" },
+    { id: "all", label: "全部" },
     { id: "L0", label: "L0 内置" },
     { id: "L1", label: "L1 导入" },
-    { id: "L2", label: "L2 全局覆写" },
+    { id: "L2", label: "L2 覆写" },
     { id: "L3", label: "L3 工作区" }
   ];
+  function renderDispatchFeedback(fb, state, controller) {
+    if (!fb) return null;
+    if (fb.kind === "uncertain") {
+      return /* @__PURE__ */ h("div", { className: "tar-banner is-danger", role: "alert", "data-testid": "dispatch-uncertain-banner" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "派发结果未知（uncertain）— 已停止自动重派"), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-ghost",
+          "data-testid": "dispatch-feedback-dismiss",
+          onClick: () => controller.dismissDispatchFeedback()
+        },
+        "关闭"
+      )), /* @__PURE__ */ h("span", { className: "tar-xs" }, "错误码：", /* @__PURE__ */ h("code", { className: "tar-mono" }, fb.code), "（目标 ", fb.agent, "/", fb.model, "）"), /* @__PURE__ */ h("span", { className: "tar-xs" }, fb.error), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, /* @__PURE__ */ h("span", { className: "tar-badge is-danger" }, "禁止自动切备用"), /* @__PURE__ */ h("span", { className: "tar-badge is-danger" }, "禁止写入冷却")), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px", marginTop: "2px" } }, /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          "data-testid": "uncertain-check-status-btn",
+          onClick: () => controller.setView("status", "concurrency")
+        },
+        "检查活跃会话"
+      ), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-primary",
+          "data-testid": "uncertain-open-drawer-btn",
+          onClick: () => controller.openConfirmDrawer(fb.member)
+        },
+        "手动确认后重试"
+      )));
+    }
+    if (fb.kind === "failover") {
+      const fd = fb.disclosure;
+      const isCooldownReason = fd.reasonCode === "cooled_agent" || fd.reasonCode === "cooled_model";
+      const cooldownKeyToClear = fd.cooldownKey || (fd.reasonCode === "cooled_agent" ? `agent:${fd.from.agent}` : fd.reasonCode === "cooled_model" && fd.from.model && fd.from.model !== "auto" ? `model:${fd.from.agent}:${fd.from.model}` : null);
+      return /* @__PURE__ */ h("div", { className: "tar-banner is-warning", role: "status", "data-testid": "dispatch-failover-banner" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "已从 ", fd.from.agent, " 切至 ", fd.to.agent, "（", fd.reasonSummary, "）"), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-ghost",
+          "data-testid": "dispatch-feedback-dismiss",
+          onClick: () => controller.dismissDispatchFeedback()
+        },
+        "关闭"
+      )), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, "阶段：", fd.stage === "prelaunch" ? "pre-launch 失败" : "预检切换"), /* @__PURE__ */ h("span", { className: "tar-badge is-info" }, "备", fd.to.hopIndex, " · ", fd.to.model, " · ", fd.to.effort)), fb.focusHint ? /* @__PURE__ */ h("span", { className: "tar-xs" }, fb.focusHint) : null, fb.fidelityAdjustments.length > 0 ? /* @__PURE__ */ h("span", { className: "tar-xs" }, "Surface 保真：", fb.fidelityAdjustments.map((a) => a.actionHint || `${a.field}:${a.requested}→${a.effective}`).join("；")) : null, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          "data-testid": "failover-goto-status-btn",
+          onClick: () => controller.setView("status", isCooldownReason ? "cooldowns" : "concurrency")
+        },
+        "查看态势"
+      ), cooldownKeyToClear ? /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-success-soft",
+          "data-testid": "failover-clear-cooldown-btn",
+          disabled: state.cooldownBusy,
+          onClick: () => void controller.clearCooldown({ key: cooldownKeyToClear })
+        },
+        "解除冷却"
+      ) : null));
+    }
+    if (fb.kind === "all_full") {
+      const isSerialPolicy = fb.routingDecision === "serialized_policy";
+      return /* @__PURE__ */ h("div", { className: "tar-banner is-warning", role: "status", "data-testid": "dispatch-all-full-banner" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, isSerialPolicy ? "主路由满载（保守串行）" : "全部候选并发已满"), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-ghost",
+          "data-testid": "dispatch-feedback-dismiss",
+          onClick: () => controller.dismissDispatchFeedback()
+        },
+        "关闭"
+      )), /* @__PURE__ */ h("span", { className: "tar-xs" }, fb.error), fb.skipReasons.length > 0 ? /* @__PURE__ */ h("span", { className: "tar-xs" }, "明细：", fb.skipReasons.map((s) => `${s.agent}(${s.model}): ${s.detail || s.reason}`).join("；")) : null, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-primary",
+          "data-testid": "all-full-wait-btn",
+          onClick: () => controller.dismissDispatchFeedback()
+        },
+        "等待空闲（推荐）"
+      ), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          "data-testid": "all-full-force-btn",
+          disabled: state.quickDispatching,
+          onClick: () => void controller.forceQuickDispatchFromFeedback()
+        },
+        "强行派发（无视上限）"
+      )));
+    }
+    if (fb.kind === "all_cooled") {
+      const remMs = fb.earliestExpiresAt !== null ? Math.max(0, fb.earliestExpiresAt - state.nowMs) : fb.remainingMs;
+      const cooledCandidates = fb.candidatesStatus.filter((c) => c.cooldownKey).slice().sort((a, b) => (a.cooldownExpiresAt ?? Infinity) - (b.cooldownExpiresAt ?? Infinity));
+      const earliestCandidate = cooledCandidates[0] || null;
+      const fallbackActiveCooldown = getActiveCooldownEntries(state.status, state.nowMs)[0] || null;
+      const recoverKey = earliestCandidate?.cooldownKey || fallbackActiveCooldown?.key || null;
+      const recoverLabel = earliestCandidate?.agent || fallbackActiveCooldown?.agent || "";
+      return /* @__PURE__ */ h("div", { className: "tar-banner is-danger", role: "alert", "data-testid": "dispatch-all-cooled-banner" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "全部候选冷却中 — 严禁自动盲派"), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-ghost",
+          "data-testid": "dispatch-feedback-dismiss",
+          onClick: () => controller.dismissDispatchFeedback()
+        },
+        "关闭"
+      )), /* @__PURE__ */ h("span", { className: "tar-xs" }, "最早解锁倒计时：", /* @__PURE__ */ h(
+        "strong",
+        {
+          className: "tar-countdown",
+          "data-testid": "all-cooled-countdown",
+          "data-countdown-expires": fb.earliestExpiresAt !== null ? String(fb.earliestExpiresAt) : ""
+        },
+        formatDurationMs(remMs)
+      ), recoverLabel ? `（${recoverLabel}）` : ""), fb.skipReasons.length > 0 ? /* @__PURE__ */ h("span", { className: "tar-xs" }, "跳过明细：", fb.skipReasons.map((s) => `${s.agent}(${s.model}): ${s.detail || s.reason}`).join("；")) : /* @__PURE__ */ h("span", { className: "tar-xs" }, fb.error), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, recoverKey ? /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-success-soft",
+          "data-testid": "all-cooled-recover-btn",
+          disabled: state.cooldownBusy,
+          onClick: () => void controller.clearCooldown({ key: recoverKey })
+        },
+        "恢复冷却",
+        recoverLabel ? ` (${recoverLabel})` : ""
+      ) : /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-success-soft",
+          "data-testid": "all-cooled-recover-btn",
+          onClick: () => controller.setView("status", "cooldowns")
+        },
+        "前往恢复冷却"
+      ), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          "data-testid": "all-cooled-open-drawer-btn",
+          onClick: () => controller.openConfirmDrawer(fb.member)
+        },
+        "打开抽屉手动选路"
+      )));
+    }
+    if (fb.kind === "unavailable") {
+      return /* @__PURE__ */ h("div", { className: "tar-banner is-danger", role: "alert", "data-testid": "dispatch-unavailable-banner" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "全部候选 Agent 不可用"), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-ghost",
+          "data-testid": "dispatch-feedback-dismiss",
+          onClick: () => controller.dismissDispatchFeedback()
+        },
+        "关闭"
+      )), /* @__PURE__ */ h("span", { className: "tar-xs" }, fb.error));
+    }
+    return /* @__PURE__ */ h("div", { className: "tar-banner is-success", role: "status", "data-testid": "dispatch-success-banner" }, /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "已启动独立会话：", fb.agent, " · ", fb.model), /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: "tar-btn is-xs is-ghost",
+        "data-testid": "dispatch-feedback-dismiss",
+        onClick: () => controller.dismissDispatchFeedback()
+      },
+      "关闭"
+    )), /* @__PURE__ */ h("span", { className: "tar-xs" }, "角色：", fb.roleName, fb.forced ? "（用户确认无视并发上限强行派发）" : "（主路由健康命中）", fb.focusHint ? ` · ${fb.focusHint}` : ""));
+  }
   function RosterView({ state, controller }) {
     const quickAllowed = isQuickDispatchAllowed(state.status);
     const envCap = state.status?.environmentCapability;
@@ -1354,14 +2616,16 @@
       return true;
     });
     const selectedMember = filteredMembers.find((m) => m.key === state.selectedRoleKey) || state.members.find((m) => m.key === state.selectedRoleKey) || filteredMembers[0] || null;
-    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-roster" }, !quickAllowed && state.status ? /* @__PURE__ */ h("div", { className: "tar-banner is-degraded", role: "status", "data-testid": "remote-degraded-banner" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "非本机工作区降级（Q4=B · ", envCap?.hostKind || state.status.focusedWorkspace?.hostId || "remote", "）"), /* @__PURE__ */ h("span", null, "面板 Quick Dispatch 与 Confirm Dispatch 在非本机工作区已硬禁。请在本机 Coordinator 对话中运行", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "/team-router"), " 或调用 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "tar_plan_team"), "，再配合 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "orca orchestration --on …"), " 执行受监管编排。"), envCap?.degradedCapabilities && envCap.degradedCapabilities.length > 0 ? /* @__PURE__ */ h("span", { className: "tar-small" }, "受限能力：", envCap.degradedCapabilities.join(" · ")) : null) : null, /* @__PURE__ */ h("div", { className: "tar-card tar-card-compact" }, /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
+    const selectedPreview = selectedMember ? resolveEffectiveRoutePreview(state.status, state.config, state.agentCatalog, selectedMember, state.nowMs) : null;
+    const drawerMember = state.confirmDrawer.open ? state.members.find((m) => m.key === state.confirmDrawer.roleKey) || selectedMember : null;
+    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-roster" }, !quickAllowed && state.status ? /* @__PURE__ */ h("div", { className: "tar-banner is-degraded", role: "status", "data-testid": "remote-degraded-banner" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "非本机工作区降级（Q4=B · ", envCap?.hostKind || state.status.focusedWorkspace?.hostId || "remote", "）"), /* @__PURE__ */ h("span", { className: "tar-xs" }, "面板 Quick Dispatch 与 Confirm Dispatch 在非本机工作区已硬禁。请在本机 Coordinator 运行", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "/team-router"), " 或 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "tar_plan_team"), "，再配合 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "orca orchestration --on …"), " 执行编排。"), envCap?.degradedCapabilities && envCap.degradedCapabilities.length > 0 ? /* @__PURE__ */ h("span", { className: "tar-xs" }, "受限能力：", envCap.degradedCapabilities.join(" · ")) : null) : null, renderDispatchFeedback(state.dispatchFeedback, state, controller), /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, /* @__PURE__ */ h(
       "input",
       {
         type: "text",
         className: "tar-input",
-        style: { flex: "1 1 160px" },
+        style: { flex: "1 1 110px" },
         "data-testid": "roster-search-input",
-        placeholder: "搜索角色（支持中文 / 拼音关键字 / 英文 slug）",
+        placeholder: "搜索角色（中文/拼音/slug）",
         value: state.rosterQuery,
         onInput: (e) => controller.setState({ rosterQuery: e.target.value }),
         onKeyDown: (e) => {
@@ -1372,17 +2636,17 @@
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-primary",
+        className: "tar-btn is-xs is-primary",
         "data-testid": "roster-search-btn",
         disabled: state.rosterSearching,
         onClick: () => void controller.searchRoster()
       },
-      state.rosterSearching ? "搜索中…" : "搜索"
+      state.rosterSearching ? "搜索…" : "搜索"
     ), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-outline",
+        className: "tar-btn is-xs is-outline",
         "data-testid": "roster-reload-btn",
         disabled: state.sourceBusy,
         onClick: () => void controller.reloadRoster()
@@ -1398,11 +2662,11 @@
         onClick: () => controller.setState({ rosterLayerFilter: lf.id })
       },
       lf.label
-    ))), state.divisions.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "命名空间 / 分工"), /* @__PURE__ */ h(
+    ))), state.divisions.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h("label", { className: "tar-label", style: { flexShrink: 0 } }, "分工"), /* @__PURE__ */ h(
       "select",
       {
         className: "tar-select",
-        style: { flex: "1 1 140px" },
+        style: { flex: "1 1 120px" },
         "data-testid": "roster-division-select",
         value: state.rosterDivisionFilter,
         onChange: (e) => {
@@ -1410,11 +2674,20 @@
           void controller.searchRoster(state.rosterQuery, nextDiv);
         }
       },
-      /* @__PURE__ */ h("option", { value: "all" }, "全部分工（共 ", state.totalCatalogMembers, " 角色）"),
+      /* @__PURE__ */ h("option", { value: "all" }, "全部分工（", state.totalCatalogMembers, " 角色）"),
       state.divisions.map((div) => /* @__PURE__ */ h("option", { key: div.name, value: div.name }, div.label, " (", div.name, ") · ", div.count))
-    )) : null), state.rosterError ? /* @__PURE__ */ h("div", { className: "tar-state-box is-error", role: "alert", "data-testid": "roster-error-state" }, /* @__PURE__ */ h("strong", null, "角色检索失败"), /* @__PURE__ */ h("span", null, state.rosterError), /* @__PURE__ */ h("div", null, /* @__PURE__ */ h("button", { type: "button", className: "tar-btn is-sm is-outline", onClick: () => void controller.searchRoster() }, "重试检索"))) : filteredMembers.length === 0 ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "roster-empty-state" }, /* @__PURE__ */ h("span", null, "未找到匹配的角色，请尝试调整搜索词或分层筛选。")) : /* @__PURE__ */ h("div", { className: "tar-list", "data-testid": "roster-list" }, filteredMembers.map((member) => {
+    )) : null), state.rosterError ? /* @__PURE__ */ h("div", { className: "tar-state-box is-error", role: "alert", "data-testid": "roster-error-state" }, /* @__PURE__ */ h("strong", null, "角色检索失败"), /* @__PURE__ */ h("span", null, state.rosterError), /* @__PURE__ */ h("div", null, /* @__PURE__ */ h("button", { type: "button", className: "tar-btn is-xs is-outline", onClick: () => void controller.searchRoster() }, "重试检索"))) : filteredMembers.length === 0 ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "roster-empty-state" }, /* @__PURE__ */ h("span", null, "未找到匹配的角色，请尝试调整搜索词或分层筛选。")) : /* @__PURE__ */ h("div", { className: "tar-list", "data-testid": "roster-list" }, filteredMembers.map((member) => {
       const layer = inferMemberLayer(member);
       const isSelected = selectedMember?.key === member.key;
+      const preview = resolveEffectiveRoutePreview(
+        state.status,
+        state.config,
+        state.agentCatalog,
+        member,
+        state.nowMs
+      );
+      const badgeTone = preview.decision === "primary" ? "is-success" : preview.decision === "degraded_all_cooled" || preview.decision === "unavailable_all" ? "is-danger" : "is-warning";
+      const routeShort = preview.decision === "primary" ? preview.selected.agent : preview.decision === "degraded_all_cooled" ? "全冷却" : preview.decision === "unavailable_all" ? "不可用" : `→ ${preview.selected.agent}`;
       return /* @__PURE__ */ h(
         "div",
         {
@@ -1423,20 +2696,27 @@
           "data-testid": `roster-item-${member.key}`,
           onClick: () => void controller.selectRole(member.key)
         },
-        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h("strong", null, member.name), /* @__PURE__ */ h("span", { className: "tar-badge is-info" }, layer), /* @__PURE__ */ h("span", { className: "tar-badge" }, member.division)), /* @__PURE__ */ h("span", { className: "tar-badge" }, member.recommendedTrack, " · ", member.recommendedAgent)),
-        /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, member.description || member.key),
-        /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h("span", { className: "tar-mono tar-muted" }, member.key), /* @__PURE__ */ h("span", { className: "tar-badge" }, member.recommendedModel || "auto", " / ", member.recommendedEffort || "auto"), /* @__PURE__ */ h("span", { className: "tar-badge" }, member.writeTools ? "写任务" : "只读顾问", " · ", member.workspaceIsolation || member.worktreeMode), member.availabilityWarning ? /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, member.availabilityWarning) : null)
+        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px", minWidth: 0 } }, /* @__PURE__ */ h("strong", { className: "tar-truncate" }, member.name), /* @__PURE__ */ h("span", { className: "tar-badge is-info" }, layer)), /* @__PURE__ */ h("span", { className: `tar-badge ${badgeTone}` }, preview.trackKey, " · ", routeShort)),
+        /* @__PURE__ */ h("span", { className: "tar-muted tar-xs" }, member.description || member.key),
+        /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, /* @__PURE__ */ h("span", { className: "tar-mono tar-xs tar-muted tar-truncate" }, member.key), /* @__PURE__ */ h("span", { className: "tar-badge" }, member.writeTools ? "写任务" : "只读", " · ", member.workspaceIsolation || member.worktreeMode), member.availabilityWarning ? /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, member.availabilityWarning) : null)
       );
-    })), selectedMember ? /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "roster-detail-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "2px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, selectedMember.name, "（", /* @__PURE__ */ h("span", { className: "tar-mono" }, selectedMember.key), "）"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "独立单会话入口 · 推荐：", selectedMember.recommendedTrack, " → ", selectedMember.recommendedAgent, " /", " ", selectedMember.recommendedModel || "auto", " (", selectedMember.recommendedEffort || "auto", ")")), /* @__PURE__ */ h(
+    })), selectedMember && selectedPreview ? /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "roster-detail-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "1px", minWidth: 0, flex: "1 1 auto" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title tar-truncate" }, selectedMember.name, " · 本机独立派发"), /* @__PURE__ */ h("span", { className: "tar-mono tar-xs tar-muted tar-truncate" }, selectedMember.key)), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, /* @__PURE__ */ h("span", { className: "tar-badge" }, selectedPreview.hops.length, " 候选跳"), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-outline",
+        className: "tar-btn is-xs is-outline",
         "data-testid": "roster-preview-btn",
         onClick: () => void controller.selectRole(selectedMember.key)
       },
-      "预览提示词"
-    )), state.personaLoading ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "persona-loading" }, /* @__PURE__ */ h("span", null, "正在读取角色提示词…")) : state.personaError ? /* @__PURE__ */ h("div", { className: "tar-banner is-error", "data-testid": "persona-error" }, /* @__PURE__ */ h("span", null, "读取角色提示词失败：", state.personaError)) : state.personaMarkdown ? /* @__PURE__ */ h("pre", { className: "tar-code-block", "data-testid": "persona-preview" }, state.personaMarkdown) : null, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "本机快速启动任务描述（独立非编排专业会话）"), /* @__PURE__ */ h(
+      "提示词"
+    ))), /* @__PURE__ */ h(
+      "div",
+      {
+        className: `tar-inline-note${selectedPreview.decision === "degraded_all_cooled" || selectedPreview.decision === "unavailable_all" ? " is-danger" : selectedPreview.decision !== "primary" ? " is-warning" : ""}`,
+        "data-testid": "roster-route-preview"
+      },
+      selectedPreview.decision === "primary" ? `主路由就绪：${selectedPreview.hops[0].agent} · ${selectedPreview.hops[0].model} (${selectedPreview.hops[0].effort})` : selectedPreview.decision === "spilled_over" || selectedPreview.decision === "failover_prelaunch" ? `主路由 ${selectedPreview.hops[0].agent}（${selectedPreview.hops[0].health.label}）→ 将自动切至 备${selectedPreview.selected.hopIndex} ${selectedPreview.selected.agent} · ${selectedPreview.selected.model}` : selectedPreview.decision === "serialized_all_full" ? "全部候选并发已满，派发将提示「等待空闲」或「强行派发」" : selectedPreview.decision === "degraded_all_cooled" ? "全部候选冷却中（严禁自动盲派），请恢复冷却或打开抽屉选路" : selectedPreview.decision === "serialized_policy" ? `主路由 ${selectedPreview.hops[0].agent} 满载且策略为保守串行` : "全部候选当前不可用，请检查本机 Agent 安装与登录状态"
+    ), state.personaLoading ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "persona-loading" }, /* @__PURE__ */ h("span", null, "正在读取角色提示词…")) : state.personaError ? /* @__PURE__ */ h("div", { className: "tar-banner is-error", "data-testid": "persona-error" }, /* @__PURE__ */ h("span", null, "读取角色提示词失败：", state.personaError)) : state.personaMarkdown ? /* @__PURE__ */ h("pre", { className: "tar-code-block", "data-testid": "persona-preview" }, state.personaMarkdown) : null, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "任务描述（本机独立专业会话）"), /* @__PURE__ */ h(
       "textarea",
       {
         className: "tar-textarea",
@@ -1446,37 +2726,39 @@
         value: state.quickTaskInput,
         onInput: (e) => controller.setState({ quickTaskInput: e.target.value })
       }
-    )), /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
+    )), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h(
       "button",
       {
         type: "button",
         className: "tar-btn is-primary",
+        style: { flex: "1 1 110px" },
         "data-testid": "quick-dispatch-btn",
         disabled: !quickAllowed || state.quickDispatching,
-        title: quickAllowed ? "使用推荐四元组直接在本机启动独立会话" : "非本机工作区禁用（Q4=B）",
+        title: quickAllowed ? "按主备链在本机启动独立会话" : "非本机工作区禁用（Q4=B）",
         onClick: () => void controller.runQuickDispatch(selectedMember)
       },
-      state.quickDispatching ? "启动中…" : "1-Click Quick Dispatch"
+      state.quickDispatching ? "启动中…" : "Quick Dispatch"
     ), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
         className: "tar-btn is-outline",
+        style: { flex: "1 1 110px" },
         "data-testid": "confirm-dispatch-open-btn",
         disabled: !quickAllowed,
-        title: quickAllowed ? "打开抽屉自定义提示词/Agent/Model/Effort/Surface/Isolation" : "非本机工作区禁用（Q4=B）",
+        title: quickAllowed ? "打开抽屉选择 4 跳候选或自定义参数（bypassAutoFailover: true）" : "非本机工作区禁用（Q4=B）",
         onClick: () => controller.openConfirmDrawer(selectedMember)
       },
       "Confirm Dispatch…"
-    ))) : null, /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "prompt-sources-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "L1 外部提示词源（", sources.length, "）"), /* @__PURE__ */ h(
+    ))) : null, /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "prompt-sources-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "L1 外部提示词源（", sources.length, "）"), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-outline",
+        className: "tar-btn is-xs is-outline",
         "data-testid": "source-import-toggle-btn",
         onClick: () => controller.setState({ sourceImportOpen: !state.sourceImportOpen })
       },
-      state.sourceImportOpen ? "收起导入" : "+ 导入提示词源"
+      state.sourceImportOpen ? "收起" : "+ 导入源"
     )), state.sourceImportOpen ? /* @__PURE__ */ h("div", { className: "tar-col", "data-testid": "source-import-form" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "本地目录或 Markdown 路径"), /* @__PURE__ */ h(
       "input",
       {
@@ -1495,8 +2777,8 @@
         value: state.sourceImportMode,
         onChange: (e) => controller.setState({ sourceImportMode: e.target.value })
       },
-      /* @__PURE__ */ h("option", { value: "link" }, "link（实时软引用，不改源目录）"),
-      /* @__PURE__ */ h("option", { value: "snapshot" }, "snapshot（快照复制到 dataDir）")
+      /* @__PURE__ */ h("option", { value: "link" }, "link（软引用）"),
+      /* @__PURE__ */ h("option", { value: "snapshot" }, "snapshot（快照复制）")
     )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "命名空间（可选）"), /* @__PURE__ */ h(
       "input",
       {
@@ -1511,17 +2793,17 @@
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-primary",
+        className: "tar-btn is-xs is-primary",
         "data-testid": "source-import-submit",
         disabled: state.sourceBusy,
         onClick: () => void controller.importPromptSource()
       },
       state.sourceBusy ? "导入中…" : "确认导入"
-    ))) : null, sources.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "当前仅启用 L0 内置角色；可导入外部提示词包作为 L1 层。") : /* @__PURE__ */ h("div", { className: "tar-list" }, sources.map((src) => /* @__PURE__ */ h("div", { key: src.id, className: "tar-card tar-card-compact", "data-testid": `prompt-source-${src.id}` }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h("strong", null, src.label || src.namespace || src.id), /* @__PURE__ */ h("span", { className: `tar-badge ${src.enabled ? "is-success" : "is-warning"}` }, src.enabled ? "已启用" : "已停用"), /* @__PURE__ */ h("span", { className: "tar-badge" }, src.mode)), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, /* @__PURE__ */ h(
+    ))) : null, sources.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-xs" }, "当前仅启用 L0 内置角色；可导入外部提示词包作为 L1 层。") : /* @__PURE__ */ h("div", { className: "tar-list" }, sources.map((src) => /* @__PURE__ */ h("div", { key: src.id, className: "tar-track-primary", "data-testid": `prompt-source-${src.id}` }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px", minWidth: 0 } }, /* @__PURE__ */ h("strong", { className: "tar-truncate" }, src.label || src.namespace || src.id), /* @__PURE__ */ h("span", { className: `tar-badge ${src.enabled ? "is-success" : "is-warning"}` }, src.enabled ? "启用" : "停用"), /* @__PURE__ */ h("span", { className: "tar-badge" }, src.mode)), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "3px" } }, /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-outline",
+        className: "tar-btn is-xs is-outline",
         "data-testid": `source-toggle-${src.id}`,
         disabled: state.sourceBusy,
         onClick: () => void controller.togglePromptSource(src.id, !src.enabled)
@@ -1531,19 +2813,25 @@
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-ghost",
+        className: "tar-btn is-xs is-ghost",
         "data-testid": `source-remove-${src.id}`,
         disabled: state.sourceBusy,
         onClick: () => void controller.removePromptSource(src.id)
       },
       "删除"
-    ))), src.path ? /* @__PURE__ */ h("span", { className: "tar-mono tar-muted" }, src.path) : null)))), /* @__PURE__ */ h(
+    ))), src.path ? /* @__PURE__ */ h("span", { className: "tar-mono tar-xs tar-muted tar-truncate" }, src.path) : null)))), /* @__PURE__ */ h(
       ConfirmDispatchDrawer,
       {
         draft: state.confirmDrawer,
+        member: drawerMember,
+        status: state.status,
+        config: state.config,
         agentCatalog: state.agentCatalog,
+        nowMs: state.nowMs,
         quickDispatchAllowed: quickAllowed,
         onUpdate: (patch) => controller.updateConfirmDrawer(patch),
+        onPickHop: (hopIndex) => controller.pickConfirmDrawerHop(hopIndex),
+        onSubmitCooldown: () => void controller.submitDrawerCooldown(),
         onClose: () => controller.closeConfirmDrawer(),
         onSubmit: () => void controller.submitConfirmDispatch()
       }
@@ -1551,168 +2839,641 @@
   }
 
   // plugins/team-agent-router/src/panel-web/views/RoutingView.tsx
-  var TRACK_DESCRIPTIONS = [
-    { key: "deep", title: "Deep 深度轨", subtitle: "架构设计、疑难诊断与高风险审查" },
-    { key: "balanced", title: "Balanced 均衡轨", subtitle: "常规评审、规格拆解与中等复杂度任务" },
-    { key: "execution", title: "Execution 执行轨", subtitle: "高频实现、测试补齐与并行写任务" }
-  ];
-  function findAgentInfo(agents, agentId) {
-    return agents.find((a) => a.id === agentId);
+  function renderHopEditorFields(draft, agents, agentCatalog, worktreeMode, testIdPrefix, onChange) {
+    const ag = findAgentInfo(agentCatalog, draft.agent) || agents.find((a) => a.id === draft.agent);
+    const models = ag?.models || [];
+    const mod = findModelInfo(agentCatalog, draft.agent, draft.model);
+    const efforts = mod?.efforts || [];
+    const chatEfforts = mod?.chatEfforts || [];
+    const hint = getInlineSurfaceHint(draft, worktreeMode, agentCatalog);
+    return /* @__PURE__ */ h("div", { className: "tar-col" }, /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Agent"), /* @__PURE__ */ h(
+      "select",
+      {
+        className: "tar-select",
+        "data-testid": `${testIdPrefix}-agent`,
+        value: draft.agent,
+        onChange: (e) => {
+          const nextAgent = e.target.value;
+          onChange(defaultHopForAgent(agentCatalog, nextAgent));
+        }
+      },
+      agents.map((a) => /* @__PURE__ */ h("option", { key: a.id, value: a.id }, a.name, " (", a.id, ")", a.available ? "" : " [不可用]")),
+      !agents.some((a) => a.id === draft.agent) ? /* @__PURE__ */ h("option", { value: draft.agent }, draft.agent) : null
+    )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Model"), /* @__PURE__ */ h(
+      "select",
+      {
+        className: "tar-select",
+        "data-testid": `${testIdPrefix}-model`,
+        value: draft.model,
+        onChange: (e) => {
+          const nextModel = e.target.value;
+          const nextMod = findModelInfo(agentCatalog, draft.agent, nextModel);
+          const nextEffort = nextMod?.effortsKnown === false ? "auto" : nextMod?.defaultEffort || "auto";
+          onChange({ ...draft, model: nextModel, effort: nextEffort });
+        }
+      },
+      /* @__PURE__ */ h("option", { value: "auto" }, "auto"),
+      models.map((m) => /* @__PURE__ */ h("option", { key: m.id, value: m.id }, m.label)),
+      draft.model && draft.model !== "auto" && !models.some((m) => m.id === draft.model) ? /* @__PURE__ */ h("option", { value: draft.model }, draft.model) : null
+    ))), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Effort"), /* @__PURE__ */ h(
+      "select",
+      {
+        className: "tar-select",
+        "data-testid": `${testIdPrefix}-effort`,
+        value: draft.effort,
+        onChange: (e) => onChange({ ...draft, effort: e.target.value })
+      },
+      /* @__PURE__ */ h("option", { value: "auto" }, "auto", mod?.effortsKnown === false ? "（自动省略）" : ""),
+      efforts.map((ef) => /* @__PURE__ */ h("option", { key: ef.value, value: ef.value }, ef.label, " (", ef.value, ")")),
+      chatEfforts.map((ce) => /* @__PURE__ */ h("option", { key: `chat:${ce.value}`, value: ce.value }, ce.label, " (", ce.value, " · Chat-only)")),
+      draft.effort && draft.effort !== "auto" && !efforts.some((ef) => ef.value === draft.effort) && !chatEfforts.some((ce) => ce.value === draft.effort) ? /* @__PURE__ */ h("option", { value: draft.effort }, draft.effort) : null
+    )), hint ? /* @__PURE__ */ h(
+      "div",
+      {
+        className: `tar-inline-note${hint.tone === "warning" ? " is-warning" : ""}`,
+        "data-testid": `${testIdPrefix}-surface-hint`
+      },
+      hint.text
+    ) : null);
   }
   function RoutingView({ state, controller }) {
-    const agents = state.agentCatalog?.agents || [];
+    const agents = getKnownAgents(state.agentCatalog, state.config, state.status);
     const tracks = state.routingTracksDraft || state.config?.routing?.tracks || null;
+    const concurrencyCfg = state.config?.routing?.concurrency || {
+      overflowPolicy: "spillover",
+      countWaitingAsActive: false
+    };
+    const agentPolicies = state.config?.routing?.agentPolicies || {};
     const divisionOverrides = Object.entries(state.config?.routing?.divisions || {});
     const roleOverrides = Object.entries(state.config?.routing?.agents || {});
-    const hasDsh = agents.some((a) => a.id === "dsh");
-    const chatEffortAgents = agents.filter((a) => a.models.some((m) => (m.chatEfforts?.length || 0) > 0));
-    const antigravityInfo = agents.find((a) => a.id === "antigravity");
-    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-routing" }, /* @__PURE__ */ h("div", { className: "tar-card tar-card-compact" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "2px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "本机 Orca 模型目录探针"), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "来源：", state.agentCatalog?.source || "未探测", " · 发现 ", agents.length, " 个 Agent", state.agentCatalog?.probedAt ? ` · ${new Date(state.agentCatalog.probedAt).toLocaleTimeString()}` : "")), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "6px" } }, /* @__PURE__ */ h(
+    const activeCooldowns = getActiveCooldownEntries(state.status, state.nowMs);
+    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-routing" }, /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "1px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "本机 Agent 健康与并发"), /* @__PURE__ */ h("span", { className: "tar-muted tar-xs" }, "已探测 ", agents.length, " 个 · 点击芯片跳策略")), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-outline",
+        className: "tar-btn is-xs is-outline",
         "data-testid": "routing-probe-btn",
         disabled: state.routingBusy,
         onClick: () => void controller.probeAgents()
       },
-      state.routingBusy ? "探测中…" : "实时探针"
+      state.routingBusy ? "探测中…" : "探针"
     ), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-primary",
+        className: "tar-btn is-xs is-primary",
         "data-testid": "routing-auto-recommend-btn",
         disabled: state.routingBusy,
         onClick: () => void controller.autoRecommendTracks()
       },
       "智能推荐三轨"
-    ))), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, agents.map((a) => /* @__PURE__ */ h(
-      "span",
-      {
-        key: a.id,
-        className: `tar-badge ${a.available ? "is-success" : "is-warning"}`,
-        title: a.unavailableReason || `${a.models.length} models`
-      },
-      a.name,
-      " (",
-      a.id,
-      ") ",
-      a.available ? `· ${a.models.length} 模型` : `· 不可用(${a.unavailableReason || "off"})`
-    ))), /* @__PURE__ */ h("div", { className: "tar-banner is-info", "data-testid": "routing-surface-constraints" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "Surface 保真约束（Q3=B）"), /* @__PURE__ */ h("span", { className: "tar-small" }, "• ", /* @__PURE__ */ h("strong", null, "chatEfforts"), "（如 Claude ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "ultracode"), chatEffortAgents.length > 0 ? `，已探测：${chatEffortAgents.map((a) => a.id).join(", ")}` : "", "）：仅 Chat 面支持；受监管 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "worker-start"), " 自动降档至跨面最高档并写入", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "fidelityAdjustments[]"), "，本机 Quick Dispatch 自动补", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--surface chat"), "。"), /* @__PURE__ */ h("span", { className: "tar-small" }, "• ", /* @__PURE__ */ h("strong", null, "dsh"), hasDsh ? "（本机已探测）" : "", "：", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--model"), " /", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--effort"), " 仅 Chat 面生效；", /* @__PURE__ */ h("code", { className: "tar-mono" }, "worker-start"), " ", "主动剥离并提示，本机 Quick Dispatch 全保真启动。"), antigravityInfo ? /* @__PURE__ */ h("span", { className: "tar-small" }, "• ", /* @__PURE__ */ h("strong", null, "antigravity"), "：若模型 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "effortsKnown=false"), " 将自动省略", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--effort"), "。") : null)), tracks ? /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "routing-tracks-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "三轨默认路由（deep / balanced / execution）"), /* @__PURE__ */ h(
+    ))), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" }, "data-testid": "routing-agent-health-strip" }, agents.map((ag) => {
+      const stats = getAgentConcurrencyStats(state.status, state.config, ag.id);
+      const agentCd = activeCooldowns.find((c) => c.scope === "agent" && c.agent === ag.id);
+      const modelCdCount = activeCooldowns.filter((c) => c.scope === "model" && c.agent === ag.id).length;
+      let tone = "is-success";
+      let label = `${ag.id} ${stats.active}/${stats.cap === null ? "∞" : stats.cap}`;
+      if (!ag.available) {
+        tone = "is-warning";
+        label = `${ag.id} 不可用`;
+      } else if (agentCd) {
+        tone = "is-danger";
+        const rem = computeRemainingMs(agentCd, state.nowMs);
+        label = `${ag.id} 冷却 ${formatShortCountdown(rem)}`;
+      } else if (modelCdCount > 0) {
+        tone = "is-warning";
+        label = `${ag.id} ${stats.active}/${stats.cap === null ? "∞" : stats.cap} · 模型冷却`;
+      } else if (stats.isFull) {
+        tone = "is-warning";
+        label = `${ag.id} ${stats.active}/${stats.cap} 满载`;
+      }
+      return /* @__PURE__ */ h(
+        "button",
+        {
+          key: ag.id,
+          type: "button",
+          className: `tar-badge is-clickable ${tone}`,
+          "data-testid": `agent-chip-${ag.id}`,
+          title: `点击展开并滚动至 ${ag.id} 并发与兜底策略`,
+          onClick: () => controller.jumpToAgentPolicy(ag.id)
+        },
+        label
+      );
+    })), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-primary",
-        "data-testid": "routing-save-tracks-btn",
-        disabled: state.routingBusy,
-        onClick: () => void controller.saveTracks()
+        className: "tar-disclosure-btn",
+        "data-testid": "routing-surface-disclosure-btn",
+        "aria-expanded": state.surfaceDisclosureOpen ? "true" : "false",
+        onClick: () => controller.setState({ surfaceDisclosureOpen: !state.surfaceDisclosureOpen })
       },
-      "保存三轨配置"
-    )), /* @__PURE__ */ h("div", { className: "tar-col" }, TRACK_DESCRIPTIONS.map(({ key, title, subtitle }) => {
+      /* @__PURE__ */ h("span", null, "Surface 保真规则（Q3=B）"),
+      /* @__PURE__ */ h("span", { className: "tar-muted" }, state.surfaceDisclosureOpen ? "▾" : "▸")
+    ), state.surfaceDisclosureOpen ? /* @__PURE__ */ h("div", { className: "tar-banner is-info tar-xs", "data-testid": "routing-surface-constraints" }, /* @__PURE__ */ h("span", null, "• ", /* @__PURE__ */ h("strong", null, "dsh"), "：Terminal / ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "worker-start"), " 主动剥离", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--model"), "/", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--effort"), "；面板 Quick Dispatch 自动补", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--surface chat"), " 保真。"), /* @__PURE__ */ h("span", null, "• ", /* @__PURE__ */ h("strong", null, "opencode"), "：新建 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "new-child"), " 剥离 model/effort；", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--retry-of"), " 复用 worktree 时保留（含 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "#variant"), " 剥离 effort）。"), /* @__PURE__ */ h("span", null, "• ", /* @__PURE__ */ h("strong", null, "chatEfforts"), "（如 Claude ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "ultracode"), "）：仅 Chat 面生效；", /* @__PURE__ */ h("code", { className: "tar-mono" }, "worker-start"), " 降档并写 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "fidelityAdjustments[]"), "。"), /* @__PURE__ */ h("span", null, "• ", /* @__PURE__ */ h("strong", null, "antigravity"), "：", /* @__PURE__ */ h("code", { className: "tar-mono" }, "effortsKnown=false"), " 自动省略", " ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "--effort"), "。")) : null), tracks ? /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "8px" }, "data-testid": "routing-tracks-card" }, TRACK_META.map(({ key, title }) => {
       const cfg = tracks[key];
-      const agentInfo = findAgentInfo(agents, cfg.agent);
-      const models = agentInfo?.models || [];
-      const modelInfo = models.find((m) => m.id === cfg.model || m.resolvedModel === cfg.model);
-      const efforts = modelInfo?.efforts || [];
-      const chatEfforts = modelInfo?.chatEfforts || [];
-      return /* @__PURE__ */ h("div", { key, className: "tar-card tar-card-compact", "data-testid": `track-card-${key}` }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", null, title), /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, subtitle)), /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Agent"), /* @__PURE__ */ h(
-        "select",
+      const fallbacks = cfg.fallbacks || [];
+      const resolved = resolveEffectiveRoutePreview(
+        state.status,
+        state.config,
+        state.agentCatalog,
+        key,
+        state.nowMs
+      );
+      const primaryHealth = resolved.hops[0].health;
+      const primaryHint = getInlineSurfaceHint(cfg, cfg.worktreeMode, state.agentCatalog);
+      const isEditingPrimary = state.editingPrimaryTrack === key;
+      const isAddingHop = state.addingHopTrack === key;
+      const agInfo = findAgentInfo(state.agentCatalog, cfg.agent);
+      const primaryModels = agInfo?.models || [];
+      const primaryMod = findModelInfo(state.agentCatalog, cfg.agent, cfg.model);
+      const inheritedGlobal = resolved.hops.filter((h2) => h2.sourceLayer === "agent-policy");
+      let statusTone = "is-success";
+      let statusText = "主路由就绪";
+      if (resolved.decision === "spilled_over" || resolved.decision === "failover_prelaunch") {
+        statusTone = "is-warning";
+        statusText = `将切 备${resolved.selected.hopIndex}: ${resolved.selected.agent}`;
+      } else if (resolved.decision === "degraded_all_cooled") {
+        statusTone = "is-danger";
+        statusText = "全冷却降级";
+      } else if (resolved.decision === "serialized_all_full" || resolved.decision === "serialized_policy") {
+        statusTone = "is-warning";
+        statusText = "满载串行";
+      } else if (resolved.decision === "unavailable_all") {
+        statusTone = "is-danger";
+        statusText = "全部不可用";
+      }
+      return /* @__PURE__ */ h("div", { key, className: "tar-track-card", "data-testid": `track-card-${key}` }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, title), /* @__PURE__ */ h("span", { className: "tar-badge" }, cfg.worktreeMode)), /* @__PURE__ */ h("span", { className: `tar-badge ${statusTone}` }, statusText)), /* @__PURE__ */ h("div", { className: "tar-track-primary" }, /* @__PURE__ */ h("div", { className: "tar-row-between", style: { flexWrap: "nowrap" } }, /* @__PURE__ */ h("div", { className: "tar-row-nowrap", style: { minWidth: 0, flex: "1 1 auto" } }, /* @__PURE__ */ h("span", { className: "tar-hop-rank is-primary" }, "主"), /* @__PURE__ */ h(
+        "span",
         {
-          className: "tar-select",
-          "data-testid": `track-${key}-agent`,
-          value: cfg.agent,
-          onChange: (e) => {
-            const nextAgent = e.target.value;
-            const nextInfo = findAgentInfo(agents, nextAgent);
-            const defModel = nextInfo?.models?.find((m) => m.isDefault) || nextInfo?.models?.[0];
-            controller.updateTrackDraft(key, {
-              agent: nextAgent,
-              model: defModel?.id || "auto",
-              effort: defModel?.defaultEffort || "auto"
-            });
-          }
+          className: "tar-mono tar-truncate",
+          title: `${cfg.agent} · ${cfg.model} · ${cfg.effort}`
         },
-        agents.map((a) => /* @__PURE__ */ h("option", { key: a.id, value: a.id }, a.name, " (", a.id, ")", a.available ? "" : " [不可用]")),
-        !agents.some((a) => a.id === cfg.agent) ? /* @__PURE__ */ h("option", { value: cfg.agent }, cfg.agent) : null
-      )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Model"), /* @__PURE__ */ h(
-        "select",
+        /* @__PURE__ */ h("strong", null, cfg.agent),
+        " · ",
+        cfg.model,
+        " · ",
+        cfg.effort
+      )), /* @__PURE__ */ h(
+        "button",
         {
-          className: "tar-select",
-          "data-testid": `track-${key}-model`,
-          value: cfg.model,
-          onChange: (e) => controller.updateTrackDraft(key, { model: e.target.value })
-        },
-        /* @__PURE__ */ h("option", { value: "auto" }, "auto"),
-        models.map((m) => /* @__PURE__ */ h("option", { key: m.id, value: m.id }, m.label)),
-        cfg.model && cfg.model !== "auto" && !models.some((m) => m.id === cfg.model) ? /* @__PURE__ */ h("option", { value: cfg.model }, cfg.model) : null
-      ))), /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Effort"), /* @__PURE__ */ h(
-        "select",
-        {
-          className: "tar-select",
-          "data-testid": `track-${key}-effort`,
-          value: cfg.effort,
-          onChange: (e) => controller.updateTrackDraft(key, { effort: e.target.value })
-        },
-        /* @__PURE__ */ h("option", { value: "auto" }, "auto"),
-        efforts.map((ef) => /* @__PURE__ */ h("option", { key: ef.value, value: ef.value }, ef.label, " (", ef.value, ")")),
-        chatEfforts.map((ce) => /* @__PURE__ */ h("option", { key: `chat:${ce.value}`, value: ce.value }, ce.label, " (", ce.value, " · Chat-only)")),
-        cfg.effort && cfg.effort !== "auto" && !efforts.some((ef) => ef.value === cfg.effort) && !chatEfforts.some((ce) => ce.value === cfg.effort) ? /* @__PURE__ */ h("option", { value: cfg.effort }, cfg.effort) : null
-      )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Workspace Isolation"), /* @__PURE__ */ h(
-        "select",
-        {
-          className: "tar-select",
-          "data-testid": `track-${key}-isolation`,
-          value: cfg.worktreeMode,
-          onChange: (e) => controller.updateTrackDraft(key, {
-            worktreeMode: e.target.value
+          type: "button",
+          className: "tar-btn is-xs is-ghost",
+          "data-testid": `edit-primary-${key}`,
+          onClick: () => controller.setState({
+            editingPrimaryTrack: isEditingPrimary ? null : key
           })
         },
-        /* @__PURE__ */ h("option", { value: "current" }, "current（当前工作区）"),
-        /* @__PURE__ */ h("option", { value: "new-child" }, "new-child（独立子 Worktree）")
-      ))), cfg.agent === "dsh" ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "注：dsh 仅 Chat 面生效 model/effort；worker-start 将自动剥离（Q3=B）。") : null);
-    }))) : /* @__PURE__ */ h("div", { className: "tar-state-box" }, "暂无三轨路由配置数据。"), /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "routing-divisions-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "分工级轨道覆写（", divisionOverrides.length, "）"), /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
+        isEditingPrimary ? "收起" : "编辑"
+      )), primaryHealth.status !== "eligible" ? /* @__PURE__ */ h(
+        "span",
+        {
+          className: `tar-inline-note ${primaryHealth.status === "cap_full" ? "is-warning" : "is-danger"}`
+        },
+        "主路由状态：",
+        primaryHealth.label
+      ) : null, primaryHint && !isEditingPrimary ? /* @__PURE__ */ h(
+        "span",
+        {
+          className: `tar-inline-note${primaryHint.tone === "warning" ? " is-warning" : ""}`,
+          "data-testid": `track-${key}-primary-hint`
+        },
+        primaryHint.text
+      ) : null, isEditingPrimary ? /* @__PURE__ */ h(
+        "div",
+        {
+          className: "tar-col",
+          style: { gap: "6px", marginTop: "4px", paddingTop: "6px", borderTop: "1px dashed var(--tar-border)" }
+        },
+        /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "主 Agent"), /* @__PURE__ */ h(
+          "select",
+          {
+            className: "tar-select",
+            "data-testid": `track-${key}-agent`,
+            value: cfg.agent,
+            onChange: (e) => {
+              const nextAgent = e.target.value;
+              const nextHop = defaultHopForAgent(state.agentCatalog, nextAgent);
+              controller.updateTrackDraft(key, {
+                agent: nextHop.agent,
+                model: nextHop.model,
+                effort: nextHop.effort
+              });
+            }
+          },
+          agents.map((a) => /* @__PURE__ */ h("option", { key: a.id, value: a.id }, a.name, " (", a.id, ")", a.available ? "" : " [不可用]")),
+          !agents.some((a) => a.id === cfg.agent) ? /* @__PURE__ */ h("option", { value: cfg.agent }, cfg.agent) : null
+        )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Model"), /* @__PURE__ */ h(
+          "select",
+          {
+            className: "tar-select",
+            "data-testid": `track-${key}-model`,
+            value: cfg.model,
+            onChange: (e) => controller.updateTrackDraft(key, { model: e.target.value })
+          },
+          /* @__PURE__ */ h("option", { value: "auto" }, "auto"),
+          primaryModels.map((m) => /* @__PURE__ */ h("option", { key: m.id, value: m.id }, m.label)),
+          cfg.model && cfg.model !== "auto" && !primaryModels.some((m) => m.id === cfg.model) ? /* @__PURE__ */ h("option", { value: cfg.model }, cfg.model) : null
+        ))),
+        /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Effort"), /* @__PURE__ */ h(
+          "select",
+          {
+            className: "tar-select",
+            "data-testid": `track-${key}-effort`,
+            value: cfg.effort,
+            onChange: (e) => controller.updateTrackDraft(key, { effort: e.target.value })
+          },
+          /* @__PURE__ */ h("option", { value: "auto" }, "auto"),
+          (primaryMod?.efforts || []).map((ef) => /* @__PURE__ */ h("option", { key: ef.value, value: ef.value }, ef.label, " (", ef.value, ")")),
+          (primaryMod?.chatEfforts || []).map((ce) => /* @__PURE__ */ h("option", { key: `chat:${ce.value}`, value: ce.value }, ce.label, " (", ce.value, " · Chat-only)")),
+          cfg.effort && cfg.effort !== "auto" && !(primaryMod?.efforts || []).some((ef) => ef.value === cfg.effort) && !(primaryMod?.chatEfforts || []).some((ce) => ce.value === cfg.effort) ? /* @__PURE__ */ h("option", { value: cfg.effort }, cfg.effort) : null
+        )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "Isolation"), /* @__PURE__ */ h(
+          "select",
+          {
+            className: "tar-select",
+            "data-testid": `track-${key}-isolation`,
+            value: cfg.worktreeMode,
+            onChange: (e) => controller.updateTrackDraft(key, {
+              worktreeMode: e.target.value
+            })
+          },
+          /* @__PURE__ */ h("option", { value: "current" }, "current（当前工作区）"),
+          /* @__PURE__ */ h("option", { value: "new-child" }, "new-child（独立子 Worktree）")
+        ))),
+        primaryHint ? /* @__PURE__ */ h("span", { className: `tar-inline-note${primaryHint.tone === "warning" ? " is-warning" : ""}` }, primaryHint.text) : null,
+        /* @__PURE__ */ h("div", { className: "tar-row", style: { justifyContent: "flex-end" } }, /* @__PURE__ */ h(
+          "button",
+          {
+            type: "button",
+            className: "tar-btn is-xs is-outline",
+            onClick: () => controller.setState({ editingPrimaryTrack: null })
+          },
+          "取消"
+        ), /* @__PURE__ */ h(
+          "button",
+          {
+            type: "button",
+            className: "tar-btn is-xs is-primary",
+            "data-testid": `save-primary-${key}`,
+            disabled: state.routingBusy,
+            onClick: () => void controller.saveTracks()
+          },
+          "保存主路由"
+        ))
+      ) : null), /* @__PURE__ */ h("div", { className: "tar-hop-list", "data-testid": `track-fallbacks-${key}` }, fallbacks.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "未配置轨道备用项（仍会继承 Agent 全局兜底）") : fallbacks.map((hop, idx) => {
+        const hHealth = evaluateHopHealth(
+          state.status,
+          state.config,
+          state.agentCatalog,
+          hop,
+          state.nowMs
+        );
+        const hHint = getInlineSurfaceHint(hop, cfg.worktreeMode, state.agentCatalog);
+        const isEditing = state.editingHop?.trackKey === key && state.editingHop?.hopIndex === idx;
+        const rowCls = isEditing ? "is-editing" : hHealth.status === "cooled_agent" || hHealth.status === "cooled_model" ? "is-cooled" : hHealth.status === "cap_full" ? "is-full" : "";
+        return /* @__PURE__ */ h("div", { key: `${key}-hop-${idx}`, className: `tar-hop-row ${rowCls}`, "data-testid": `hop-${key}-${idx}` }, /* @__PURE__ */ h("div", { className: "tar-row-between", style: { flexWrap: "nowrap" } }, /* @__PURE__ */ h("div", { className: "tar-row-nowrap", style: { minWidth: 0, flex: "1 1 auto" } }, /* @__PURE__ */ h("span", { className: "tar-hop-rank" }, "备", idx + 1), /* @__PURE__ */ h("strong", { className: "tar-mono tar-truncate" }, hop.agent)), /* @__PURE__ */ h("div", { className: "tar-hop-actions" }, /* @__PURE__ */ h(
+          "button",
+          {
+            type: "button",
+            className: "tar-btn is-icon is-ghost",
+            title: "上移",
+            "data-testid": `hop-${key}-${idx}-up`,
+            disabled: idx === 0 || state.routingBusy,
+            onClick: () => void controller.moveTrackFallback(key, idx, -1)
+          },
+          "↑"
+        ), /* @__PURE__ */ h(
+          "button",
+          {
+            type: "button",
+            className: "tar-btn is-icon is-ghost",
+            title: "下移",
+            "data-testid": `hop-${key}-${idx}-down`,
+            disabled: idx === fallbacks.length - 1 || state.routingBusy,
+            onClick: () => void controller.moveTrackFallback(key, idx, 1)
+          },
+          "↓"
+        ), /* @__PURE__ */ h(
+          "button",
+          {
+            type: "button",
+            className: "tar-btn is-icon is-ghost",
+            title: "编辑",
+            "data-testid": `hop-${key}-${idx}-edit`,
+            disabled: state.routingBusy,
+            onClick: () => controller.startEditTrackFallback(key, idx)
+          },
+          "✎"
+        ), /* @__PURE__ */ h(
+          "button",
+          {
+            type: "button",
+            className: "tar-btn is-icon is-ghost",
+            title: "删除",
+            "data-testid": `hop-${key}-${idx}-remove`,
+            disabled: state.routingBusy,
+            onClick: () => void controller.removeTrackFallback(key, idx)
+          },
+          "×"
+        ))), /* @__PURE__ */ h("div", { className: "tar-row-between", style: { gap: "4px", flexWrap: "nowrap" } }, /* @__PURE__ */ h("span", { className: "tar-mono tar-xs tar-muted tar-truncate" }, hop.model, " · ", hop.effort), /* @__PURE__ */ h(
+          "span",
+          {
+            className: `tar-badge ${hHealth.status === "eligible" ? "is-success" : hHealth.status === "cap_full" ? "is-warning" : "is-danger"}`
+          },
+          hHealth.label
+        )), hHint && !isEditing ? /* @__PURE__ */ h(
+          "div",
+          {
+            className: `tar-inline-note${hHint.tone === "warning" ? " is-warning" : ""}`,
+            "data-testid": `hop-${key}-${idx}-surface-hint`
+          },
+          hHint.text
+        ) : null, isEditing ? /* @__PURE__ */ h(
+          "div",
+          {
+            className: "tar-col",
+            style: { marginTop: "4px", paddingTop: "5px", borderTop: "1px dashed var(--tar-border)" },
+            "data-testid": `edit-hop-form-${key}-${idx}`
+          },
+          renderHopEditorFields(
+            state.hopDraft,
+            agents,
+            state.agentCatalog,
+            cfg.worktreeMode,
+            `edit-hop-${key}-${idx}`,
+            (next) => controller.setState({ hopDraft: next })
+          ),
+          /* @__PURE__ */ h("div", { className: "tar-row", style: { justifyContent: "flex-end" } }, /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-outline",
+              onClick: () => controller.setState({ editingHop: null })
+            },
+            "取消"
+          ), /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-primary",
+              "data-testid": `save-hop-edit-${key}-${idx}`,
+              disabled: state.routingBusy,
+              onClick: () => void controller.updateTrackFallback(key, idx)
+            },
+            "保存"
+          ))
+        ) : null);
+      }), inheritedGlobal.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-xs tar-muted", style: { padding: "2px 4px" } }, "+ 继承全局兜底：", inheritedGlobal.map((g, i) => /* @__PURE__ */ h("span", { key: `${g.agent}-${g.model}-${i}`, className: "tar-mono" }, i > 0 ? " → " : "", g.agent, "/", g.model)), "（合成上限 4 跳）") : null, isAddingHop ? /* @__PURE__ */ h("div", { className: "tar-hop-row is-editing", "data-testid": `add-hop-form-${key}` }, /* @__PURE__ */ h("span", { className: "tar-xs", style: { fontWeight: "600" } }, "新增轨道备用项（最多 3 项）"), renderHopEditorFields(
+        state.hopDraft,
+        agents,
+        state.agentCatalog,
+        cfg.worktreeMode,
+        `add-hop-${key}`,
+        (next) => controller.setState({ hopDraft: next })
+      ), /* @__PURE__ */ h("div", { className: "tar-row", style: { justifyContent: "flex-end" } }, /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          onClick: () => controller.setState({ addingHopTrack: null })
+        },
+        "取消"
+      ), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-primary",
+          "data-testid": `confirm-add-hop-${key}`,
+          disabled: state.routingBusy,
+          onClick: () => void controller.addTrackFallback(key)
+        },
+        "添加"
+      ))) : /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          "data-testid": `add-hop-btn-${key}`,
+          disabled: fallbacks.length >= 3 || state.routingBusy,
+          onClick: () => controller.startAddTrackFallback(key)
+        },
+        "+ 添加备用（",
+        fallbacks.length,
+        "/3）"
+      ))));
+    })) : /* @__PURE__ */ h("div", { className: "tar-state-box" }, "暂无三轨路由配置数据。"), /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", id: "tar-anchor-policies", "data-testid": "agent-policies-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "并发上限、溢出策略与全局兜底"), /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: "tar-btn is-xs is-ghost",
+        "data-testid": "toggle-policies-btn",
+        onClick: () => controller.setState({ policiesOpen: !state.policiesOpen })
+      },
+      state.policiesOpen ? "收起 ▾" : "展开 ▸"
+    )), /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "4px" } }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-label" }, "满并发默认策略"), /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "可按 Agent 单独覆写")), /* @__PURE__ */ h("div", { className: "tar-segmented", role: "group", "aria-label": "全局溢出策略", "data-testid": "global-overflow-toggle" }, /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: `tar-seg-btn${concurrencyCfg.overflowPolicy === "spillover" ? " is-active" : ""}`,
+        "data-testid": "global-overflow-spillover",
+        disabled: state.routingBusy,
+        onClick: () => void controller.setGlobalConcurrency({ overflowPolicy: "spillover" })
+      },
+      "同波溢出（默认）"
+    ), /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: `tar-seg-btn${concurrencyCfg.overflowPolicy === "serial" ? " is-active" : ""}`,
+        "data-testid": "global-overflow-serial",
+        disabled: state.routingBusy,
+        onClick: () => void controller.setGlobalConcurrency({ overflowPolicy: "serial" })
+      },
+      "保守串行"
+    ))), state.policiesOpen ? /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "6px" }, "data-testid": "agent-policies-body" }, /* @__PURE__ */ h("label", { className: "tar-check-row" }, /* @__PURE__ */ h(
       "input",
       {
-        type: "text",
-        className: "tar-input",
-        style: { flex: "1 1 120px" },
-        "data-testid": "division-override-name",
-        placeholder: "分工名，如 engineering / testing",
-        value: state.divisionDraftName,
-        onInput: (e) => controller.setState({ divisionDraftName: e.target.value })
-      }
-    ), /* @__PURE__ */ h(
-      "select",
-      {
-        className: "tar-select",
-        style: { width: "110px" },
-        "data-testid": "division-override-track",
-        value: state.divisionDraftTrack,
-        onChange: (e) => controller.setState({ divisionDraftTrack: e.target.value })
-      },
-      /* @__PURE__ */ h("option", { value: "deep" }, "deep"),
-      /* @__PURE__ */ h("option", { value: "balanced" }, "balanced"),
-      /* @__PURE__ */ h("option", { value: "execution" }, "execution")
-    ), /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-outline",
-        "data-testid": "division-override-save",
+        type: "checkbox",
+        "data-testid": "toggle-count-waiting",
+        checked: concurrencyCfg.countWaitingAsActive,
         disabled: state.routingBusy,
-        onClick: () => void controller.saveDivisionOverride()
-      },
-      "保存"
-    )), divisionOverrides.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-list" }, divisionOverrides.map(([divName, track]) => /* @__PURE__ */ h("div", { key: divName, className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono" }, divName, " → ", /* @__PURE__ */ h("strong", null, track)), /* @__PURE__ */ h(
+        onChange: (e) => void controller.setGlobalConcurrency({
+          countWaitingAsActive: e.target.checked
+        })
+      }
+    ), /* @__PURE__ */ h("span", null, "将 ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "waiting"), " / ", /* @__PURE__ */ h("code", { className: "tar-mono" }, "blocked"), " 计入并发（默认关闭）")), /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "5px" } }, agents.map((ag) => {
+      const policy = agentPolicies[ag.id] || { maxConcurrent: null, fallbacks: [] };
+      const stats = getAgentConcurrencyStats(state.status, state.config, ag.id);
+      const agentCd = activeCooldowns.find((c) => c.scope === "agent" && c.agent === ag.id);
+      const expanded = state.expandedPolicyAgent === ag.id;
+      const effPolicy = policy.overflowPolicy || "inherit";
+      return /* @__PURE__ */ h(
+        "div",
+        {
+          key: ag.id,
+          id: `tar-anchor-policy-${ag.id}`,
+          "data-anchor": `policy-${ag.id}`,
+          className: `tar-agent-health-row${agentCd ? " is-cooled" : stats.isFull ? " is-full" : ""}`,
+          "data-testid": `policy-agent-${ag.id}`
+        },
+        /* @__PURE__ */ h(
+          "div",
+          {
+            className: "tar-row-between",
+            style: { cursor: "pointer" },
+            "data-testid": `policy-agent-toggle-${ag.id}`,
+            onClick: () => controller.setState({
+              expandedPolicyAgent: expanded ? null : ag.id
+            })
+          },
+          /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h("strong", { className: "tar-mono" }, ag.id), /* @__PURE__ */ h("span", { className: `tar-badge ${agentCd ? "is-danger" : stats.isFull ? "is-warning" : "is-info"}` }, stats.active, "/", stats.cap === null ? "∞" : stats.cap, stats.isFull ? " 满载" : ""), policy.overflowPolicy ? /* @__PURE__ */ h("span", { className: "tar-badge" }, policy.overflowPolicy === "serial" ? "串行" : "溢出") : null),
+          /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "兜底 ", (policy.fallbacks || []).length, " · ", expanded ? "▾" : "▸")
+        ),
+        /* @__PURE__ */ h("div", { className: "tar-meter-track" }, /* @__PURE__ */ h(
+          "div",
+          {
+            className: `tar-meter-fill${agentCd ? " is-cooled" : stats.isFull ? " is-full" : ""}`,
+            style: { width: `${stats.pct}%` }
+          }
+        )),
+        expanded ? /* @__PURE__ */ h(
+          "div",
+          {
+            className: "tar-col",
+            style: { gap: "6px", paddingTop: "4px", borderTop: "1px dashed var(--tar-border)" }
+          },
+          /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "3px" } }, /* @__PURE__ */ h("span", { className: "tar-label" }, "Concurrency Cap（本机跨工作区并发上限）"), /* @__PURE__ */ h("div", { className: "tar-cap-pills" }, CAP_PRESETS.map((p) => /* @__PURE__ */ h(
+            "button",
+            {
+              key: String(p.val),
+              type: "button",
+              className: `tar-cap-pill${policy.maxConcurrent === p.val ? " is-active" : ""}`,
+              "data-testid": `cap-${ag.id}-${p.val === null ? "null" : p.val}`,
+              disabled: state.routingBusy,
+              onClick: () => void controller.setAgentPolicy(ag.id, { maxConcurrent: p.val })
+            },
+            p.label
+          )))),
+          /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "3px" } }, /* @__PURE__ */ h("span", { className: "tar-label" }, "单 Agent 满并发覆写"), /* @__PURE__ */ h("div", { className: "tar-segmented is-3" }, /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: `tar-seg-btn${effPolicy === "inherit" ? " is-active" : ""}`,
+              "data-testid": `agent-overflow-${ag.id}-inherit`,
+              disabled: state.routingBusy,
+              onClick: () => void controller.setAgentPolicy(ag.id, { overflowPolicy: null })
+            },
+            "继承全局"
+          ), /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: `tar-seg-btn${effPolicy === "spillover" ? " is-active" : ""}`,
+              "data-testid": `agent-overflow-${ag.id}-spillover`,
+              disabled: state.routingBusy,
+              onClick: () => void controller.setAgentPolicy(ag.id, { overflowPolicy: "spillover" })
+            },
+            "溢出分流"
+          ), /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: `tar-seg-btn${effPolicy === "serial" ? " is-active" : ""}`,
+              "data-testid": `agent-overflow-${ag.id}-serial`,
+              disabled: state.routingBusy,
+              onClick: () => void controller.setAgentPolicy(ag.id, { overflowPolicy: "serial" })
+            },
+            "保守串行"
+          ))),
+          /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "4px" } }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-label" }, "全局兜底映射（当该 Agent 故障时）"), (policy.fallbacks || []).length < 3 ? /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-outline",
+              "data-testid": `add-policy-hop-btn-${ag.id}`,
+              disabled: state.routingBusy,
+              onClick: () => controller.startAddPolicyFallback(ag.id)
+            },
+            "+ 兜底"
+          ) : null), (policy.fallbacks || []).length === 0 ? /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "未设置全局兜底") : (policy.fallbacks || []).map((fb, idx) => /* @__PURE__ */ h(
+            "div",
+            {
+              key: `${ag.id}-fb-${idx}`,
+              className: "tar-row-between tar-xs",
+              style: { padding: "3px 6px", border: "1px solid var(--tar-border)", borderRadius: "4px" },
+              "data-testid": `policy-hop-${ag.id}-${idx}`
+            },
+            /* @__PURE__ */ h("span", { className: "tar-mono tar-truncate" }, idx + 1, ". ", fb.agent, " · ", fb.model, " (", fb.effort, ")"),
+            /* @__PURE__ */ h(
+              "button",
+              {
+                type: "button",
+                className: "tar-btn is-icon is-ghost",
+                title: "删除全局兜底",
+                "data-testid": `remove-policy-hop-${ag.id}-${idx}`,
+                disabled: state.routingBusy,
+                onClick: () => void controller.removeAgentPolicyFallback(ag.id, idx)
+              },
+              "×"
+            )
+          )), state.addingPolicyHopAgent === ag.id ? /* @__PURE__ */ h("div", { className: "tar-hop-row is-editing", "data-testid": `add-policy-hop-form-${ag.id}` }, renderHopEditorFields(
+            state.policyHopDraft,
+            agents,
+            state.agentCatalog,
+            "current",
+            `policy-hop-draft-${ag.id}`,
+            (next) => controller.setState({ policyHopDraft: next })
+          ), /* @__PURE__ */ h("div", { className: "tar-row", style: { justifyContent: "flex-end" } }, /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-outline",
+              onClick: () => controller.setState({ addingPolicyHopAgent: null })
+            },
+            "取消"
+          ), /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-primary",
+              "data-testid": `confirm-add-policy-hop-${ag.id}`,
+              disabled: state.routingBusy,
+              onClick: () => void controller.addAgentPolicyFallback(ag.id)
+            },
+            "保存"
+          ))) : null),
+          /* @__PURE__ */ h("div", { className: "tar-row-between", style: { paddingTop: "2px" } }, /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "冷却操作同步至态势页"), agentCd ? /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-success-soft",
+              disabled: state.cooldownBusy,
+              onClick: () => void controller.clearCooldown({ key: agentCd.key })
+            },
+            "立即恢复 ",
+            ag.id
+          ) : /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-danger-soft",
+              onClick: () => controller.openManualBreakForAgent(ag.id)
+            },
+            "手动熔断…"
+          ))
+        ) : null
+      );
+    }))) : /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "已配置 ", Object.keys(agentPolicies).length, " 项 Agent 策略（点击展开或点顶部健康芯片直达）")), /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "routing-role-overrides-card" }, /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-ghost",
-        onClick: () => void controller.removeDivisionOverride(divName)
+        className: "tar-disclosure-btn is-plain",
+        "data-testid": "toggle-role-overrides-btn",
+        onClick: () => controller.setState({ roleOverridesOpen: !state.roleOverridesOpen })
       },
-      "移除"
-    )))) : /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "未配置分工覆写，按角色属性自动映射轨道。")), /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "routing-role-overrides-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "角色级覆写（", roleOverrides.length, "）"), /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "角色 Key"), /* @__PURE__ */ h(
+      /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "角色级覆写（", roleOverrides.length, "）"),
+      /* @__PURE__ */ h("span", { className: "tar-muted" }, state.roleOverridesOpen ? "▾" : "▸")
+    ), state.roleOverridesOpen ? /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "6px" } }, /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "角色 Key"), /* @__PURE__ */ h(
       "input",
       {
         type: "text",
@@ -1766,21 +3527,72 @@
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-primary",
+        className: "tar-btn is-xs is-primary",
         "data-testid": "role-override-save-btn",
         disabled: state.routingBusy,
         onClick: () => void controller.saveRoleOverride()
       },
       "保存角色覆写"
-    )), roleOverrides.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-list" }, roleOverrides.map(([key, ov]) => /* @__PURE__ */ h("div", { key, className: "tar-row-between", "data-testid": `role-override-row-${key}` }, /* @__PURE__ */ h("span", { className: "tar-mono tar-small" }, key, " → ", [ov.track, ov.agent, ov.model, ov.effort, ov.worktreeMode].filter(Boolean).join(" / ")), /* @__PURE__ */ h(
+    )), roleOverrides.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-list" }, roleOverrides.map(([key, ov]) => /* @__PURE__ */ h("div", { key, className: "tar-row-between", "data-testid": `role-override-row-${key}` }, /* @__PURE__ */ h("span", { className: "tar-mono tar-xs tar-truncate" }, key, " → ", [ov.track, ov.agent, ov.model, ov.effort, ov.worktreeMode].filter(Boolean).join(" / ")), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-ghost",
+        className: "tar-btn is-xs is-ghost",
         onClick: () => void controller.removeRoleOverride(key)
       },
       "移除"
-    )))) : null));
+    )))) : null) : /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "合并优先级：主 → 角色备用 → 轨道备用 → 全局兜底（合成上限 4 跳）")), /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "routing-divisions-card" }, /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: "tar-disclosure-btn is-plain",
+        "data-testid": "toggle-divisions-btn",
+        onClick: () => controller.setState({ divisionsOpen: !state.divisionsOpen })
+      },
+      /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "分工级轨道覆写（", divisionOverrides.length, "）"),
+      /* @__PURE__ */ h("span", { className: "tar-muted" }, state.divisionsOpen ? "▾" : "▸")
+    ), state.divisionsOpen ? /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "6px" } }, /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
+      "input",
+      {
+        type: "text",
+        className: "tar-input",
+        style: { flex: "1 1 110px" },
+        "data-testid": "division-override-name",
+        placeholder: "分工名，如 engineering / testing",
+        value: state.divisionDraftName,
+        onInput: (e) => controller.setState({ divisionDraftName: e.target.value })
+      }
+    ), /* @__PURE__ */ h(
+      "select",
+      {
+        className: "tar-select",
+        style: { width: "96px", flex: "0 0 auto" },
+        "data-testid": "division-override-track",
+        value: state.divisionDraftTrack,
+        onChange: (e) => controller.setState({ divisionDraftTrack: e.target.value })
+      },
+      /* @__PURE__ */ h("option", { value: "deep" }, "deep"),
+      /* @__PURE__ */ h("option", { value: "balanced" }, "balanced"),
+      /* @__PURE__ */ h("option", { value: "execution" }, "execution")
+    ), /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: "tar-btn is-xs is-outline",
+        "data-testid": "division-override-save",
+        disabled: state.routingBusy,
+        onClick: () => void controller.saveDivisionOverride()
+      },
+      "保存"
+    )), divisionOverrides.length > 0 ? /* @__PURE__ */ h("div", { className: "tar-list" }, divisionOverrides.map(([divName, track]) => /* @__PURE__ */ h("div", { key: divName, className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono tar-xs" }, divName, " → ", /* @__PURE__ */ h("strong", null, track)), /* @__PURE__ */ h(
+      "button",
+      {
+        type: "button",
+        className: "tar-btn is-xs is-ghost",
+        onClick: () => void controller.removeDivisionOverride(divName)
+      },
+      "移除"
+    )))) : /* @__PURE__ */ h("span", { className: "tar-muted tar-xs" }, "未配置分工覆写，按角色属性自动映射轨道。")) : null));
   }
 
   // plugins/team-agent-router/src/panel-web/views/SkillsView.tsx
@@ -1932,9 +3744,9 @@
     if (agentState === "done") return "is-success";
     return "";
   }
-  function formatAge(startedAt) {
+  function formatAge(startedAt, nowMs) {
     if (!startedAt || !Number.isFinite(startedAt)) return "";
-    const secs = Math.max(0, Math.floor((Date.now() - startedAt) / 1e3));
+    const secs = Math.max(0, Math.floor((nowMs - startedAt) / 1e3));
     if (secs < 60) return `${secs}s`;
     const mins = Math.floor(secs / 60);
     if (mins < 60) return `${mins}m`;
@@ -1948,23 +3760,257 @@
     const focusedWs = snap?.focusedWorkspace;
     const envCap = snap?.environmentCapability;
     const migration = snap?.migrationState;
-    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-status" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "Orca 原生编排态势（只读）"), /* @__PURE__ */ h(
+    const agents = getKnownAgents(state.agentCatalog, state.config, snap);
+    const activeCooldowns = getActiveCooldownEntries(snap, state.nowMs);
+    const countWaiting = Boolean(
+      state.config?.routing?.concurrency?.countWaitingAsActive ?? snap?.concurrency?.countWaitingAsActive ?? false
+    );
+    const omittedHostIds = snap?.concurrency?.omittedHostIds || [];
+    const sourceErrors = snap?.concurrency?.sourceErrors || [];
+    const breakAgentInfo = findAgentInfo(state.agentCatalog, state.manualBreakAgent);
+    const breakModels = breakAgentInfo?.models || [];
+    return /* @__PURE__ */ h("div", { className: "tar-section", "data-testid": "view-status" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "容灾冷却与并发态势"), /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-outline",
+        className: "tar-btn is-xs is-outline",
         "data-testid": "status-refresh-btn",
         disabled: state.statusBusy,
         onClick: () => void controller.refreshStatus()
       },
       state.statusBusy ? "刷新中…" : "刷新态势"
-    )), state.lastFocusHint ? /* @__PURE__ */ h("div", { className: "tar-banner is-info", "data-testid": "status-focus-hint" }, /* @__PURE__ */ h("span", null, state.lastFocusHint)) : null, /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "status-runs-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "活跃 Orchestration Run（", runs.length, "）"), snap?.orchestration && !snap.orchestration.runsOk ? /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, "查询受限") : null), runs.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "当前工作区无活跃受监管 Orchestration Run。") : /* @__PURE__ */ h("div", { className: "tar-list" }, runs.map((raw, idx) => {
+    )), state.lastFocusHint ? /* @__PURE__ */ h("div", { className: "tar-banner is-info", "data-testid": "status-focus-hint" }, /* @__PURE__ */ h("span", null, state.lastFocusHint)) : null, /* @__PURE__ */ h(
+      "div",
+      {
+        className: "tar-card tar-card-tight",
+        id: "tar-anchor-cooldowns",
+        "data-anchor": "cooldowns",
+        "data-testid": "status-cooldown-card"
+      },
+      /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "冷却熔断（Agent Cooldown）"), /* @__PURE__ */ h("span", { className: `tar-badge ${activeCooldowns.length > 0 ? "is-danger" : "is-success"}` }, activeCooldowns.length, " 活跃")), /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px" } }, activeCooldowns.length >= 2 && !state.confirmClearAllCooldowns ? /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          "data-testid": "ask-clear-all-cooldowns-btn",
+          disabled: state.cooldownBusy,
+          onClick: () => controller.setState({ confirmClearAllCooldowns: true })
+        },
+        "全部恢复"
+      ) : null, /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-danger-soft",
+          "data-testid": "open-manual-break-btn",
+          disabled: state.cooldownBusy,
+          onClick: () => controller.setState({ manualBreakOpen: !state.manualBreakOpen })
+        },
+        state.manualBreakOpen ? "收起" : "+ 手动熔断"
+      ))),
+      state.confirmClearAllCooldowns ? /* @__PURE__ */ h("div", { className: "tar-banner is-warning", "data-testid": "confirm-clear-all-banner" }, /* @__PURE__ */ h("span", { className: "tar-banner-title" }, "确认全部恢复（", activeCooldowns.length, " 项）？"), /* @__PURE__ */ h("span", { className: "tar-xs" }, "将清空所有冷却熔断并归零连续退避计数，路由即刻恢复。"), /* @__PURE__ */ h("div", { className: "tar-row" }, /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-primary",
+          "data-testid": "confirm-clear-all-btn",
+          disabled: state.cooldownBusy,
+          onClick: () => void controller.clearCooldown({ all: true })
+        },
+        "确认全部恢复"
+      ), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          onClick: () => controller.setState({ confirmClearAllCooldowns: false })
+        },
+        "取消"
+      ))) : null,
+      state.manualBreakOpen ? /* @__PURE__ */ h("div", { className: "tar-break-sheet", "data-testid": "manual-break-sheet" }, /* @__PURE__ */ h("strong", { className: "tar-xs", style: { color: "var(--tar-danger-text)" } }, "手动熔断确认（防误触两步操作）"), /* @__PURE__ */ h("div", { className: "tar-grid-2" }, /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "目标 Agent"), /* @__PURE__ */ h(
+        "select",
+        {
+          className: "tar-select",
+          "data-testid": "break-agent-select",
+          value: state.manualBreakAgent,
+          onChange: (e) => {
+            const nextAgent = e.target.value;
+            const nextInfo = findAgentInfo(state.agentCatalog, nextAgent);
+            controller.setState({
+              manualBreakAgent: nextAgent,
+              manualBreakModel: nextInfo?.models?.[0]?.id || "auto"
+            });
+          }
+        },
+        agents.map((a) => /* @__PURE__ */ h("option", { key: a.id, value: a.id }, a.name, " (", a.id, ")")),
+        !agents.some((a) => a.id === state.manualBreakAgent) ? /* @__PURE__ */ h("option", { value: state.manualBreakAgent }, state.manualBreakAgent) : null
+      )), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "熔断粒度"), /* @__PURE__ */ h(
+        "select",
+        {
+          className: "tar-select",
+          "data-testid": "break-scope-select",
+          value: state.manualBreakScope,
+          onChange: (e) => controller.setState({
+            manualBreakScope: e.target.value
+          })
+        },
+        /* @__PURE__ */ h("option", { value: "agent" }, "整 Agent（覆盖全部模型）"),
+        /* @__PURE__ */ h("option", { value: "model" }, "仅单个模型")
+      ))), state.manualBreakScope === "model" ? /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "目标模型（仅隔离该模型，其他模型仍可用）"), breakModels.length > 0 ? /* @__PURE__ */ h(
+        "select",
+        {
+          className: "tar-select",
+          "data-testid": "break-model-select",
+          value: state.manualBreakModel,
+          onChange: (e) => controller.setState({ manualBreakModel: e.target.value })
+        },
+        breakModels.map((m) => /* @__PURE__ */ h("option", { key: m.id, value: m.id }, m.label)),
+        state.manualBreakModel && state.manualBreakModel !== "auto" && !breakModels.some((m) => m.id === state.manualBreakModel) ? /* @__PURE__ */ h("option", { value: state.manualBreakModel }, state.manualBreakModel) : null
+      ) : /* @__PURE__ */ h(
+        "input",
+        {
+          type: "text",
+          className: "tar-input",
+          "data-testid": "break-model-select",
+          placeholder: "输入具体模型 ID（不可为 auto）",
+          value: state.manualBreakModel === "auto" ? "" : state.manualBreakModel,
+          onInput: (e) => controller.setState({ manualBreakModel: e.target.value })
+        }
+      )) : null, /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "3px" } }, /* @__PURE__ */ h("span", { className: "tar-label" }, "冷却时长预设"), /* @__PURE__ */ h("div", { className: "tar-cap-pills" }, COOLDOWN_PRESETS.map((p) => /* @__PURE__ */ h(
+        "button",
+        {
+          key: p.id,
+          type: "button",
+          className: `tar-cap-pill${state.manualBreakPreset === p.id ? " is-active" : ""}`,
+          "data-testid": `break-preset-${p.id}`,
+          onClick: () => controller.setState({ manualBreakPreset: p.id })
+        },
+        p.label
+      )))), /* @__PURE__ */ h("div", { className: "tar-field" }, /* @__PURE__ */ h("label", { className: "tar-label" }, "备注原因（可选）"), /* @__PURE__ */ h(
+        "input",
+        {
+          type: "text",
+          className: "tar-input",
+          "data-testid": "break-message-input",
+          placeholder: "例如：账号额度耗尽 / 单模型限流",
+          value: state.manualBreakMessage,
+          onInput: (e) => controller.setState({ manualBreakMessage: e.target.value })
+        }
+      )), /* @__PURE__ */ h("div", { className: "tar-row", style: { justifyContent: "flex-end" } }, /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-outline",
+          onClick: () => controller.setState({ manualBreakOpen: false })
+        },
+        "取消"
+      ), /* @__PURE__ */ h(
+        "button",
+        {
+          type: "button",
+          className: "tar-btn is-xs is-danger",
+          "data-testid": "confirm-manual-break-btn",
+          disabled: state.cooldownBusy,
+          onClick: () => void controller.setCooldown({
+            agent: state.manualBreakAgent,
+            scope: state.manualBreakScope,
+            model: state.manualBreakScope === "model" ? state.manualBreakModel : void 0,
+            preset: state.manualBreakPreset,
+            message: state.manualBreakMessage
+          })
+        },
+        state.cooldownBusy ? "提交中…" : "确认熔断"
+      ))) : null,
+      activeCooldowns.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-xs tar-muted", "data-testid": "cooldown-empty-state" }, "当前无活跃冷却熔断。所有已安装 Agent 与模型均正常参与选路。") : /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "6px" } }, activeCooldowns.map((cd) => {
+        const isAgentScope = cd.scope === "agent";
+        const rem = computeRemainingMs(cd, state.nowMs);
+        return /* @__PURE__ */ h(
+          "div",
+          {
+            key: cd.key,
+            className: `tar-cooldown-card ${isAgentScope ? "is-agent-scope" : "is-model-scope"}`,
+            "data-testid": `cooldown-item-${cd.key}`
+          },
+          /* @__PURE__ */ h("div", { className: "tar-row-between", style: { flexWrap: "nowrap" } }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "4px", minWidth: 0 } }, /* @__PURE__ */ h("span", { className: `tar-badge ${isAgentScope ? "is-danger" : "is-warning"}` }, isAgentScope ? "整 Agent 冷却" : "单模型冷却"), /* @__PURE__ */ h("strong", { className: "tar-mono tar-truncate" }, isAgentScope ? cd.agent : `${cd.agent} / ${cd.model}`)), /* @__PURE__ */ h(
+            "span",
+            {
+              className: "tar-countdown",
+              "data-testid": `cooldown-countdown-${cd.key}`,
+              "data-countdown-expires": cd.expiresAt !== null && cd.expiresAt !== void 0 ? String(cd.expiresAt) : ""
+            },
+            formatDurationMs(rem)
+          )),
+          cd.message ? /* @__PURE__ */ h("span", { className: "tar-xs" }, cd.message) : null,
+          /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, COOLDOWN_REASON_LABELS[cd.reasonKind] || cd.reasonKind, " ·", " ", isAgentScope ? "覆盖全部模型" : "其他模型仍可用"), /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-success-soft",
+              "data-testid": `recover-btn-${cd.key}`,
+              disabled: state.cooldownBusy,
+              onClick: () => void controller.clearCooldown({ key: cd.key })
+            },
+            "立即恢复"
+          ))
+        );
+      }))
+    ), /* @__PURE__ */ h(
+      "div",
+      {
+        className: "tar-card tar-card-tight",
+        id: "tar-anchor-concurrency",
+        "data-anchor": "concurrency",
+        "data-testid": "status-concurrency-card"
+      },
+      /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "本机跨工作区实时并发水位"), /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "零 WSL 唤醒")),
+      agents.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "暂无本机 Agent 并发水位数据。") : /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "5px" } }, agents.map((ag) => {
+        const stats = getAgentConcurrencyStats(snap, state.config, ag.id);
+        const agentCd = activeCooldowns.find((c) => c.scope === "agent" && c.agent === ag.id);
+        return /* @__PURE__ */ h(
+          "div",
+          {
+            key: ag.id,
+            className: `tar-agent-health-row${agentCd ? " is-cooled" : stats.isFull ? " is-full" : ""}`,
+            "data-testid": `watermark-${ag.id}`
+          },
+          /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("div", { className: "tar-row", style: { gap: "5px" } }, /* @__PURE__ */ h("strong", { className: "tar-mono" }, ag.id), /* @__PURE__ */ h("span", { className: `tar-badge ${agentCd ? "is-danger" : stats.isFull ? "is-warning" : "is-info"}` }, stats.active, "/", stats.cap === null ? "不限" : stats.cap, stats.isFull ? " 满载" : "")), agentCd ? /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-success-soft",
+              disabled: state.cooldownBusy,
+              onClick: () => void controller.clearCooldown({ key: agentCd.key })
+            },
+            "恢复"
+          ) : /* @__PURE__ */ h(
+            "button",
+            {
+              type: "button",
+              className: "tar-btn is-xs is-danger-soft",
+              "data-testid": `watermark-break-${ag.id}`,
+              onClick: () => controller.openManualBreakForAgent(ag.id)
+            },
+            "熔断"
+          )),
+          /* @__PURE__ */ h("div", { className: "tar-meter-track" }, /* @__PURE__ */ h(
+            "div",
+            {
+              className: `tar-meter-fill${agentCd ? " is-cooled" : stats.isFull ? " is-full" : ""}`,
+              style: { width: `${stats.pct}%` }
+            }
+          )),
+          /* @__PURE__ */ h("span", { className: "tar-xs tar-muted" }, "working: ", stats.working, " · starting: ", stats.starting, " · waiting: ", stats.waiting, "（", countWaiting ? "已计入" : "不计入", "）")
+        );
+      })),
+      omittedHostIds.length > 0 ? /* @__PURE__ */ h("span", { className: "tar-xs tar-muted", "data-testid": "concurrency-omitted-hosts" }, "已透明排除远端主机：", /* @__PURE__ */ h("code", { className: "tar-mono" }, omittedHostIds.join(", ")), "（不混入本机并发上限）") : null,
+      sourceErrors.length > 0 ? /* @__PURE__ */ h("span", { className: "tar-inline-note is-warning", "data-testid": "concurrency-source-errors" }, "并发采集部分降级：", sourceErrors.map((e) => `${e.source}: ${e.error}`).join("；")) : null
+    ), /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "status-runs-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "活跃 Orchestration Run（", runs.length, "）"), snap?.orchestration && !snap.orchestration.runsOk ? /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, "查询受限") : null), runs.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-xs" }, "当前工作区无活跃受监管 Orchestration Run。") : /* @__PURE__ */ h("div", { className: "tar-list" }, runs.map((raw, idx) => {
       const r = raw && typeof raw === "object" ? raw : {};
       const runId = String(r.id || r.runId || `run-${idx + 1}`);
       const statusText = String(r.status || r.state || "active");
       const objective = String(r.objective || r.title || "");
-      return /* @__PURE__ */ h("div", { key: runId, className: "tar-card tar-card-compact", "data-testid": `run-row-${runId}` }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-mono" }, runId), /* @__PURE__ */ h("span", { className: "tar-badge is-info" }, statusText)), objective ? /* @__PURE__ */ h("span", { className: "tar-small" }, objective) : null);
-    }))), /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "status-workers-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "受监管 Workers（", workers.length, "）"), snap?.orchestration && !snap.orchestration.workersOk ? /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, "查询受限") : null), workers.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "当前无活跃 Orchestration Worker。") : /* @__PURE__ */ h("div", { className: "tar-list" }, workers.map((raw, idx) => {
+      return /* @__PURE__ */ h("div", { key: runId, className: "tar-track-primary", "data-testid": `run-row-${runId}` }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-mono tar-truncate" }, runId), /* @__PURE__ */ h("span", { className: "tar-badge is-info" }, statusText)), objective ? /* @__PURE__ */ h("span", { className: "tar-xs" }, objective) : null);
+    }))), /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "status-workers-card" }, /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "受监管 Workers（", workers.length, "）"), snap?.orchestration && !snap.orchestration.workersOk ? /* @__PURE__ */ h("span", { className: "tar-badge is-warning" }, "查询受限") : null), workers.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-xs" }, "当前无活跃 Orchestration Worker。") : /* @__PURE__ */ h("div", { className: "tar-list" }, workers.map((raw, idx) => {
       const w = raw && typeof raw === "object" ? raw : {};
       const id = String(w.dispatchId || w.id || `worker-${idx + 1}`);
       const agent = String(w.agent || "agent");
@@ -1980,10 +4026,10 @@
           "data-testid": `worker-row-${id}`,
           onClick: () => void controller.focusSession({ terminalId, workspaceId })
         },
-        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", null, label), /* @__PURE__ */ h("span", { className: `tar-badge ${agentStateTone(wState)}` }, wState)),
-        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono tar-muted" }, agent, " · ", id), /* @__PURE__ */ h("span", { className: "tar-badge" }, terminalId ? "点击聚焦 Terminal" : "纯 Chat · 打开工作区"))
+        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-truncate" }, label), /* @__PURE__ */ h("span", { className: `tar-badge ${agentStateTone(wState)}` }, wState)),
+        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono tar-xs tar-muted tar-truncate" }, agent, " · ", id), /* @__PURE__ */ h("span", { className: "tar-badge" }, terminalId ? "聚焦 Terminal" : "纯 Chat · 打开工作区"))
       );
-    }))), /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "status-live-agents-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "当前工作区活跃会话（", liveAgents.length, "）"), liveAgents.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "当前无正在运行的独立会话。") : /* @__PURE__ */ h("div", { className: "tar-list" }, liveAgents.map((ag, idx) => {
+    }))), /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "status-live-agents-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "当前工作区活跃会话（", liveAgents.length, "）"), liveAgents.length === 0 ? /* @__PURE__ */ h("span", { className: "tar-muted tar-xs" }, "当前无正在运行的独立会话。") : /* @__PURE__ */ h("div", { className: "tar-list" }, liveAgents.map((ag, idx) => {
       const isTerminal = Boolean(ag.terminalId);
       const targetWorkspaceId = focusedWs?.workspaceId || null;
       return /* @__PURE__ */ h(
@@ -1997,18 +4043,18 @@
             workspaceId: targetWorkspaceId
           })
         },
-        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", null, ag.task?.title || ag.title || ag.agent || "Agent 会话"), /* @__PURE__ */ h("span", { className: `tar-badge ${agentStateTone(ag.state)}` }, ag.state)),
-        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono tar-muted" }, ag.agent || "unknown", " · ", isTerminal ? `term:${ag.terminalId}` : "纯 Chat 会话", ag.stateStartedAt ? ` · ${formatAge(ag.stateStartedAt)}` : ""), /* @__PURE__ */ h("span", { className: "tar-badge" }, isTerminal ? "terminal.focus" : "workspace.open"))
+        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("strong", { className: "tar-truncate" }, ag.task?.title || ag.title || ag.agent || "Agent 会话"), /* @__PURE__ */ h("span", { className: `tar-badge ${agentStateTone(ag.state)}` }, ag.state)),
+        /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("span", { className: "tar-mono tar-xs tar-muted tar-truncate" }, ag.agent || "unknown", " · ", isTerminal ? `term:${ag.terminalId}` : "纯 Chat 会话", ag.stateStartedAt ? ` · ${formatAge(ag.stateStartedAt, state.nowMs)}` : ""), /* @__PURE__ */ h("span", { className: "tar-badge" }, isTerminal ? "terminal.focus" : "workspace.open"))
       );
-    }))), /* @__PURE__ */ h("div", { className: "tar-card", "data-testid": "status-diagnostics-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "插件健康诊断、dataDir 与迁移状态"), /* @__PURE__ */ h("div", { className: "tar-metrics-grid" }, /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "插件版本"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.pluginVersion || "0.5.0")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "运行环境"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, envCap?.hostKind || focusedWs?.hostId || "local")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "默认隔离策略"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.defaultWorkspaceIsolation || "current")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "MCP IPC 端口"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.ipcPort ? `127.0.0.1:${snap.ipcPort}` : "未启用/隔离")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "角色名录 / 清单缓存"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-num" }, snap?.catalogSummary?.totalMembers ?? 0, " 角色 · ", snap?.manifestCacheSize ?? 0, " 缓存")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "数据迁移状态"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, "v", migration?.schemaVersion ?? 5, " · ", migration?.status || "ok"))), /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "4px" } }, /* @__PURE__ */ h("span", { className: "tar-label" }, "dataDir（唯一真源根目录）"), /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("code", { className: "tar-mono tar-small" }, snap?.dataDir || "—"), snap?.dataDir ? /* @__PURE__ */ h(
+    }))), /* @__PURE__ */ h("div", { className: "tar-card tar-card-tight", "data-testid": "status-diagnostics-card" }, /* @__PURE__ */ h("strong", { className: "tar-section-title" }, "插件健康诊断、dataDir 与迁移状态"), /* @__PURE__ */ h("div", { className: "tar-metrics-grid" }, /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "插件版本"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.pluginVersion || "0.5.0")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "运行环境"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, envCap?.hostKind || focusedWs?.hostId || "local")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "默认隔离策略"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.defaultWorkspaceIsolation || "current")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "MCP IPC 端口"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, snap?.ipcPort ? `127.0.0.1:${snap.ipcPort}` : "未启用/隔离")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "角色名录 / 清单缓存"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-num" }, snap?.catalogSummary?.totalMembers ?? 0, " 角色 · ", snap?.manifestCacheSize ?? 0, " 缓存")), /* @__PURE__ */ h("div", { className: "tar-metric-tile" }, /* @__PURE__ */ h("span", { className: "tar-metric-label" }, "数据迁移状态"), /* @__PURE__ */ h("span", { className: "tar-metric-value tar-mono" }, "v", migration?.schemaVersion ?? 5, " · ", migration?.status || "ok"))), /* @__PURE__ */ h("div", { className: "tar-col", style: { gap: "4px" } }, /* @__PURE__ */ h("span", { className: "tar-label" }, "dataDir（唯一真源根目录）"), /* @__PURE__ */ h("div", { className: "tar-row-between" }, /* @__PURE__ */ h("code", { className: "tar-mono tar-xs tar-truncate" }, snap?.dataDir || "—"), snap?.dataDir ? /* @__PURE__ */ h(
       "button",
       {
         type: "button",
-        className: "tar-btn is-sm is-ghost",
+        className: "tar-btn is-xs is-ghost",
         onClick: () => void controller.copyText(snap.dataDir, "已复制 dataDir 路径")
       },
       "复制"
-    ) : null), focusedWs?.path ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "当前工作区：", focusedWs.name, " (", focusedWs.branch || "detached", ") · ", /* @__PURE__ */ h("code", { className: "tar-mono" }, focusedWs.path)) : null, migration?.completedAt ? /* @__PURE__ */ h("span", { className: "tar-muted tar-small" }, "最近迁移完成时间：", migration.completedAt, "（upgradedFromV03=", String(Boolean(migration.upgradedFromV03)), "）") : null)));
+    ) : null), focusedWs?.path ? /* @__PURE__ */ h("span", { className: "tar-muted tar-xs" }, "当前工作区：", focusedWs.name, " (", focusedWs.branch || "detached", ") · ", /* @__PURE__ */ h("code", { className: "tar-mono" }, focusedWs.path)) : null)));
   }
 
   // plugins/team-agent-router/src/panel-web/App.tsx
@@ -2017,12 +4063,25 @@
     const focusedWs = status?.focusedWorkspace;
     const isLocal = isLocalWorkspace(status);
     const skillIssues = Number(state.skillProjection?.issueCount ?? status?.skillProjection?.issueCount ?? 0);
-    const activeWorkers = (status?.liveAgents || []).filter(
-      (a) => a.state === "working" || a.state === "blocked"
-    ).length + (status?.orchestration?.workerCount ?? 0);
+    const activeCooldowns = getActiveCooldownEntries(status, state.nowMs);
+    const totalActive = getTotalActiveConcurrency(status, state.config, state.agentCatalog);
+    const tracks = state.config?.routing?.tracks || null;
+    const impairedTrackCount = tracks ? TRACK_META.filter((tm) => {
+      const tr = tracks[tm.key];
+      if (!tr) return false;
+      const health = evaluateHopHealth(status, state.config, state.agentCatalog, tr, state.nowMs);
+      return health.status !== "eligible";
+    }).length : 0;
     const tabs = [
       { id: "roster", label: "角色" },
-      { id: "routing", label: "路由" },
+      {
+        id: "routing",
+        label: "路由",
+        ...impairedTrackCount > 0 ? {
+          badge: impairedTrackCount,
+          badgeTone: activeCooldowns.length > 0 ? "is-danger" : "is-warning"
+        } : {}
+      },
       {
         id: "skills",
         label: "技能",
@@ -2031,89 +4090,157 @@
       {
         id: "status",
         label: "态势",
-        ...activeWorkers > 0 ? { badge: activeWorkers, badgeTone: "is-info" } : {}
+        ...activeCooldowns.length > 0 ? { badge: activeCooldowns.length, badgeTone: "is-danger" } : totalActive > 0 ? { badge: totalActive, badgeTone: "is-info" } : {}
       }
     ];
-    return /* @__PURE__ */ h("div", { className: "tar-shell", "data-testid": "tar-panel-shell", "data-active-view": state.activeView }, /* @__PURE__ */ h("header", { className: "tar-header" }, /* @__PURE__ */ h("div", { className: "tar-header-row" }, /* @__PURE__ */ h("div", { className: "tar-brand" }, /* @__PURE__ */ h("h1", { className: "tar-brand-title" }, "Team Agent Router"), /* @__PURE__ */ h("div", { className: "tar-brand-meta" }, /* @__PURE__ */ h("span", null, focusedWs?.name || "全局工作区"), focusedWs?.branch ? /* @__PURE__ */ h("span", { className: "tar-mono" }, "· ", focusedWs.branch) : null, /* @__PURE__ */ h("span", { className: `tar-badge ${isLocal ? "is-success" : "is-warning"}` }, isLocal ? "本机" : status?.environmentCapability?.hostKind || "远端降级"))), /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-outline",
-        "data-testid": "tar-header-refresh-btn",
-        disabled: state.loading || state.refreshing,
-        onClick: () => void controller.bootstrap()
-      },
-      state.refreshing ? "同步中…" : "刷新"
-    )), /* @__PURE__ */ h("nav", { className: "tar-tabs", role: "tablist", "aria-label": "Team Agent Router 视图导航" }, tabs.map((tab) => /* @__PURE__ */ h(
-      "button",
-      {
-        key: tab.id,
-        type: "button",
-        role: "tab",
-        "aria-selected": state.activeView === tab.id ? "true" : "false",
-        className: `tar-tab${state.activeView === tab.id ? " is-active" : ""}`,
-        "data-testid": `tar-tab-${tab.id}`,
-        onClick: () => controller.setView(tab.id)
-      },
-      /* @__PURE__ */ h("span", null, tab.label),
-      tab.badge !== void 0 ? /* @__PURE__ */ h("span", { className: `tar-tab-badge ${tab.badgeTone || ""}` }, tab.badge) : null
-    )))), /* @__PURE__ */ h("main", { className: "tar-main" }, state.notice ? /* @__PURE__ */ h(
+    return /* @__PURE__ */ h(
       "div",
       {
-        className: `tar-banner is-${state.notice.level}`,
-        role: state.notice.level === "error" ? "alert" : "status",
-        "data-testid": "tar-panel-notice"
+        className: "tar-shell",
+        "data-testid": "tar-panel-shell",
+        "data-active-view": state.activeView,
+        "data-active-anchor": state.navigationAnchor?.target || ""
       },
-      /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", null, state.notice.text), /* @__PURE__ */ h(
+      /* @__PURE__ */ h("header", { className: "tar-header" }, /* @__PURE__ */ h("div", { className: "tar-header-row" }, /* @__PURE__ */ h("div", { className: "tar-brand" }, /* @__PURE__ */ h("h1", { className: "tar-brand-title" }, "Team Agent Router"), /* @__PURE__ */ h("div", { className: "tar-brand-meta" }, /* @__PURE__ */ h("span", { className: "tar-truncate" }, focusedWs?.name || "全局工作区"), focusedWs?.branch ? /* @__PURE__ */ h("span", { className: "tar-mono tar-truncate" }, "· ", focusedWs.branch) : null, /* @__PURE__ */ h("span", { className: `tar-badge ${isLocal ? "is-success" : "is-warning"}` }, isLocal ? "本机" : status?.environmentCapability?.hostKind || "远端降级"))), /* @__PURE__ */ h(
         "button",
         {
           type: "button",
-          className: "tar-btn is-sm is-ghost",
-          "data-testid": "tar-notice-dismiss",
-          onClick: () => controller.dismissNotice()
+          className: "tar-btn is-xs is-outline",
+          "data-testid": "tar-header-refresh-btn",
+          disabled: state.loading || state.refreshing,
+          onClick: () => void controller.bootstrap()
         },
-        "关闭"
-      )),
-      state.notice.detail ? /* @__PURE__ */ h("span", { className: "tar-small" }, state.notice.detail) : null,
-      state.notice.copyText ? /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
+        state.refreshing ? "同步中…" : "刷新"
+      )), /* @__PURE__ */ h("nav", { className: "tar-tabs", role: "tablist", "aria-label": "Team Agent Router 视图导航", "data-testid": "tar-tabs" }, tabs.map((tab) => /* @__PURE__ */ h(
+        "button",
+        {
+          key: tab.id,
+          type: "button",
+          role: "tab",
+          "aria-selected": state.activeView === tab.id ? "true" : "false",
+          className: `tar-tab${state.activeView === tab.id ? " is-active" : ""}`,
+          "data-testid": `tar-tab-${tab.id}`,
+          onClick: () => controller.setView(tab.id)
+        },
+        /* @__PURE__ */ h("span", null, tab.label),
+        tab.badge !== void 0 ? /* @__PURE__ */ h("span", { className: `tar-tab-badge ${tab.badgeTone || ""}`, "data-testid": `tar-tab-badge-${tab.id}` }, tab.badge) : null
+      )))),
+      /* @__PURE__ */ h("main", { className: "tar-main", "data-testid": "tar-main" }, state.notice ? /* @__PURE__ */ h(
+        "div",
+        {
+          className: `tar-banner is-${state.notice.level}`,
+          role: state.notice.level === "error" ? "alert" : "status",
+          "data-testid": "tar-panel-notice"
+        },
+        /* @__PURE__ */ h("div", { className: "tar-banner-head" }, /* @__PURE__ */ h("span", null, state.notice.text), /* @__PURE__ */ h(
+          "button",
+          {
+            type: "button",
+            className: "tar-btn is-xs is-ghost",
+            "data-testid": "tar-notice-dismiss",
+            onClick: () => controller.dismissNotice()
+          },
+          "关闭"
+        )),
+        state.notice.detail ? /* @__PURE__ */ h("span", { className: "tar-small" }, state.notice.detail) : null,
+        state.notice.copyText ? /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
+          "button",
+          {
+            type: "button",
+            className: "tar-btn is-xs is-outline",
+            onClick: () => void controller.copyText(state.notice.copyText, "已复制")
+          },
+          state.notice.copyLabel || "复制"
+        )) : null
+      ) : null, state.loading ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "tar-panel-loading" }, /* @__PURE__ */ h("strong", null, "正在加载工作区快照…"), /* @__PURE__ */ h("span", null, "正在连接 Team Agent Router Worker 获取角色名录、路由与观测态势。")) : state.bootstrapError ? /* @__PURE__ */ h("div", { className: "tar-state-box is-error", role: "alert", "data-testid": "tar-panel-error" }, /* @__PURE__ */ h("strong", null, "面板初始化失败"), /* @__PURE__ */ h("span", null, state.bootstrapError), /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
         "button",
         {
           type: "button",
-          className: "tar-btn is-sm is-outline",
-          onClick: () => void controller.copyText(state.notice.copyText, "已复制")
+          className: "tar-btn is-xs is-primary",
+          "data-testid": "tar-panel-retry-btn",
+          onClick: () => void controller.bootstrap()
         },
-        state.notice.copyLabel || "复制"
-      )) : null
-    ) : null, state.loading ? /* @__PURE__ */ h("div", { className: "tar-state-box", "data-testid": "tar-panel-loading" }, /* @__PURE__ */ h("strong", null, "正在加载工作区快照…"), /* @__PURE__ */ h("span", null, "正在连接 Team Agent Router Worker 获取角色名录、路由与观测态势。")) : state.bootstrapError ? /* @__PURE__ */ h("div", { className: "tar-state-box is-error", role: "alert", "data-testid": "tar-panel-error" }, /* @__PURE__ */ h("strong", null, "面板初始化失败"), /* @__PURE__ */ h("span", null, state.bootstrapError), /* @__PURE__ */ h("div", null, /* @__PURE__ */ h(
-      "button",
-      {
-        type: "button",
-        className: "tar-btn is-sm is-primary",
-        "data-testid": "tar-panel-retry-btn",
-        onClick: () => void controller.bootstrap()
-      },
-      "重试加载"
-    ))) : state.activeView === "roster" ? /* @__PURE__ */ h(RosterView, { state, controller }) : state.activeView === "routing" ? /* @__PURE__ */ h(RoutingView, { state, controller }) : state.activeView === "skills" ? /* @__PURE__ */ h(SkillsView, { state, controller }) : /* @__PURE__ */ h(StatusView, { state, controller })));
+        "重试加载"
+      ))) : state.activeView === "roster" ? /* @__PURE__ */ h(RosterView, { state, controller }) : state.activeView === "routing" ? /* @__PURE__ */ h(RoutingView, { state, controller }) : state.activeView === "skills" ? /* @__PURE__ */ h(SkillsView, { state, controller }) : /* @__PURE__ */ h(StatusView, { state, controller }))
+    );
   }
 
   // plugins/team-agent-router/src/panel-web/index.tsx
+  function hasActiveTimedCountdown(state) {
+    const entries = state.status?.cooldowns?.entries || [];
+    if (entries.some((e) => typeof e?.expiresAt === "number" && Number.isFinite(e.expiresAt))) {
+      return true;
+    }
+    if (state.dispatchFeedback?.kind === "all_cooled" && typeof state.dispatchFeedback.earliestExpiresAt === "number" && Number.isFinite(state.dispatchFeedback.earliestExpiresAt)) {
+      return true;
+    }
+    return false;
+  }
+  function isFormControlFocused(container) {
+    if (typeof document === "undefined") return false;
+    const active = document.activeElement;
+    if (!active || !container.contains(active)) return false;
+    const tag = active.tagName;
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  }
+  function patchCountdownNodesInPlace(container, nowMs) {
+    const nodes = container.querySelectorAll("[data-countdown-expires]");
+    for (let i = 0; i < nodes.length; i += 1) {
+      const el = nodes[i];
+      const raw = el.getAttribute("data-countdown-expires");
+      if (!raw) continue;
+      const expiresAt = Number(raw);
+      if (!Number.isFinite(expiresAt)) continue;
+      const rem = Math.max(0, expiresAt - nowMs);
+      const fmt = el.getAttribute("data-countdown-format");
+      el.textContent = fmt === "short" ? formatShortCountdown(rem) : formatDurationMs(rem);
+    }
+  }
   function mountTarPanel(container, frame) {
     const initialTheme = readHostTheme();
     applyHostTheme(initialTheme);
     const rpc = createTarRpcClient(frame);
     const controller = createTarPanelController(rpc, { initialTheme });
+    let lastScrolledSeq = 0;
     const render = () => {
       const current = controller.getState();
       applyHostTheme(current.theme);
       renderToDom(/* @__PURE__ */ h(TarPanelApp, { state: current, controller }), container);
+      const anchor = current.navigationAnchor;
+      if (anchor && anchor.seq !== lastScrolledSeq) {
+        const targetEl = container.querySelector(
+          `#tar-anchor-${anchor.target}, [data-anchor="${anchor.target}"]`
+        );
+        if (targetEl) {
+          lastScrolledSeq = anchor.seq;
+          if (typeof targetEl.scrollIntoView === "function") {
+            targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+          }
+        }
+      }
     };
     const unsubscribeStore = controller.subscribe(render);
     const hostEvents = controller.attachHostEvents();
+    const tickTimer = setInterval(() => {
+      const current = controller.getState();
+      if (!hasActiveTimedCountdown(current)) return;
+      const now = Date.now();
+      const entries = current.status?.cooldowns?.entries || [];
+      const anyJustExpired = entries.some(
+        (e) => typeof e?.expiresAt === "number" && Number.isFinite(e.expiresAt) && e.expiresAt <= now
+      );
+      if (isFormControlFocused(container) && !anyJustExpired) {
+        patchCountdownNodesInPlace(container, now);
+        return;
+      }
+      controller.tickNow(now);
+    }, 1e3);
     render();
     void controller.bootstrap();
     return {
       controller,
       dispose() {
+        clearInterval(tickTimer);
         hostEvents.dispose();
         unsubscribeStore();
       }

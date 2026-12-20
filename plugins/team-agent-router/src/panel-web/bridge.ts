@@ -184,8 +184,14 @@ export function createTarRpcClient(
 
 export type TarViewId = 'roster' | 'routing' | 'skills' | 'status'
 
+export interface ParsedNavigationTarget {
+  readonly view: TarViewId
+  readonly anchor: string | null
+}
+
 export function normalizeTarView(raw: string | null | undefined): TarViewId {
-  switch (String(raw || '').trim().toLowerCase()) {
+  const base = String(raw || '').split('#')[0].trim().toLowerCase()
+  switch (base) {
     case 'routing':
       return 'routing'
     case 'skills':
@@ -196,6 +202,27 @@ export function normalizeTarView(raw: string | null | undefined): TarViewId {
     default:
       return 'roster'
   }
+}
+
+export function normalizeNavigationAnchor(raw: string | null | undefined): string | null {
+  const clean = String(raw || '').trim().toLowerCase()
+  if (!clean) return null
+  if (clean === 'cooldowns' || clean === 'cooldown' || clean === 'cooldown-section') return 'cooldowns'
+  if (clean === 'concurrency' || clean === 'concurrency-section') return 'concurrency'
+  return clean
+}
+
+export function parseNavigationTarget(
+  rawView: string | null | undefined,
+  rawFilter?: string | null,
+): ParsedNavigationTarget {
+  const rawStr = String(rawView || '').trim()
+  const hashIdx = rawStr.indexOf('#')
+  const viewPart = hashIdx >= 0 ? rawStr.slice(0, hashIdx) : rawStr
+  const hashPart = hashIdx >= 0 ? rawStr.slice(hashIdx + 1) : ''
+  const view = normalizeTarView(viewPart)
+  const anchor = normalizeNavigationAnchor(hashPart || rawFilter || '')
+  return { view, anchor }
 }
 
 export function isValidNavigationIntent(value: unknown, nowMs: number = Date.now()): value is NavigationIntent {
