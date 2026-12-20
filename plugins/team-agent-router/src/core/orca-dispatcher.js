@@ -33,14 +33,80 @@ const PRE_LAUNCH_ERROR_CODES = new Set([
   'unauthorized',
   'authentication_required',
   'authentication_unconfigured',
+  'notsignedin',
+  'antigravityauthunreachable',
+  'worker_agent_unavailable',
+  'not_installed',
+  'cli_missing',
+  'enoent',
   'selector_not_found',
   'selector_ambiguous',
   'not_found',
   'invalid_environment',
   'update_required',
+  'not_a_git_repo',
+  'lineage_parent_ambiguous',
+  'setup_decision_required',
+  'remote_host_dispatch_unsupported',
+  'supervised_dispatch_forbidden_in_plugin',
 ]);
-const PRE_LAUNCH_MESSAGE_RE = /Unknown command|Unknown (?:flag|option)|invalid_argument|capability_unsupported|unsupported_capability|no_active_sender_terminal|incompatible_runtime|runtime_unavailable/i;
+const PRE_LAUNCH_MESSAGE_RE = /Unknown command|Unknown (?:flag|option)|invalid_argument|capability_unsupported|unsupported_capability|no_active_sender_terminal|incompatible_runtime|runtime_unavailable|worker_agent_unavailable|not_installed|authentication_required|authentication_unconfigured|Setup decision required|LINEAGE_PARENT_AMBIGUOUS|NOT_A_GIT_REPO/i;
 const SPAWN_ERROR_CODES = new Set(['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR', 'EISDIR', 'ENOEXEC', 'EINVAL']);
+
+const UNCERTAIN_DISPATCH_ERROR_CODES = new Set([
+  'agent_session_operation_unknown',
+  'agent_session_operation_expired',
+  'worktree_create_outcome_unknown',
+  'runtime_timeout',
+  'etimedout',
+  'outcome_unknown',
+  'start_unknown',
+  'uncertain',
+]);
+
+const WORKSPACE_ABORT_ERROR_CODES = new Set([
+  'not_a_git_repo',
+  'remote_host_dispatch_unsupported',
+  'supervised_dispatch_forbidden_in_plugin',
+  'lineage_parent_ambiguous',
+  'setup_decision_required',
+  'selector_not_found',
+  'selector_ambiguous',
+  'not_found',
+  'invalid_environment',
+  'no_active_sender_terminal',
+  'unknown_command',
+  'unknown_flag',
+  'update_required',
+  'cli_dispatch_unavailable',
+  'host_dispatch_unavailable',
+  'role_not_found',
+]);
+const WORKSPACE_ABORT_MESSAGE_RE = /Setup decision required|LINEAGE_PARENT_AMBIGUOUS|NOT_A_GIT_REPO|not a git repository|selector_not_found|selector_ambiguous/i;
+
+const AGENT_PRELAUNCH_CLI_MISSING_CODES = new Set([
+  'worker_agent_unavailable',
+  'not_installed',
+  'cli_missing',
+  'enoent',
+]);
+const AGENT_PRELAUNCH_AUTH_CODES = new Set([
+  'authentication_required',
+  'authentication_unconfigured',
+  'unauthorized',
+  'notsignedin',
+  'antigravityauthunreachable',
+]);
+const AGENT_PRELAUNCH_PARAM_OR_CAP_CODES = new Set([
+  'capability_unsupported',
+  'unsupported_capability',
+  'incompatible_runtime',
+  'runtime_unsupported',
+  'unsupported_platform',
+  'invalid_argument',
+  'runtime_unavailable',
+  'runtime_access_denied',
+]);
 
 function safeJsonParse(raw) {
   if (typeof raw !== 'string') return null;
@@ -523,6 +589,15 @@ export function parseOrcaDispatchResult(parsed) {
 
   const terminalId = chatHandle || !handle ? null : handle;
   const sessionHandle = chatHandle ? handle : (!terminalId && dispatchId ? dispatchId : null);
+  const replayed = Boolean(receipt.replayed === true || envelope.replayed === true);
+  const worktreeCreateOutcome = firstNonEmpty(
+    receipt.worktreeCreateOutcome,
+    launch.worktreeCreateOutcome,
+    errorData?.worktreeCreateOutcome,
+  ) || null;
+  const effectsApplied = typeof receipt.effectsApplied === 'boolean'
+    ? receipt.effectsApplied
+    : (typeof errorData?.effectsApplied === 'boolean' ? errorData.effectsApplied : null);
 
   return {
     ok: parsed?.ok === true,
@@ -544,6 +619,9 @@ export function parseOrcaDispatchResult(parsed) {
     warning: firstNonEmpty(receipt.warning, receipt.lastError) || null,
     nextCommands: Array.isArray(receipt.nextCommands) ? receipt.nextCommands : [],
     recovery: firstNonEmpty(receipt.recovery) || null,
+    replayed,
+    worktreeCreateOutcome,
+    effectsApplied,
     hasResidualResources: Array.isArray(receipt.residualResources) && receipt.residualResources.length > 0,
     // Anything that names a created worker, terminal or workspace means something may have been left behind
     hasLaunchHandle: Boolean(handle || dispatchId || worktreeId || firstNonEmpty(receipt.taskId, receipt.task?.id) || firstNonEmpty(receipt.runId, receipt.run?.id)),
@@ -556,6 +634,7 @@ export function parseOrcaDispatchResult(parsed) {
  */
 export function classifyOrcaDispatchFailure({ err = null, parsed = null } = {}) {
   const errorCode = nonEmptyString(parsed?.error?.code);
+  const errorCodeLower = errorCode.toLowerCase();
   const message = nonEmptyString(parsed?.error?.message)
     || (err && typeof err.message === 'string' ? err.message.trim() : '')
     || String(err ?? '');
@@ -567,22 +646,32 @@ export function classifyOrcaDispatchFailure({ err = null, parsed = null } = {}) 
     || err?.signal === 'SIGTERM'
     || err?.signal === 'SIGKILL'
     || err?.code === 'ETIMEDOUT'
-    || errorCode === 'runtime_timeout'
+    || errorCodeLower === 'runtime_timeout'
     || /runtime_timeout|ETIMEDOUT|\btimed? ?out\b/i.test(message);
   const spawnError = typeof err?.code === 'string' && SPAWN_ERROR_CODES.has(err.code);
+  const uncertainCode = UNCERTAIN_DISPATCH_ERROR_CODES.has(errorCodeLower);
+  const stateLower = nonEmptyString(receipt.state).toLowerCase();
 
   let errorClass;
   if (timedOut) {
     errorClass = 'timeout';
-  } else if (receipt.state === 'starting' || receipt.state === 'outcome_unknown') {
+  } else if (
+    uncertainCode
+    || receipt.replayed === true
+    || receipt.worktreeCreateOutcome === 'unknown'
+    || receipt.effectsApplied === true
+    || stateLower === 'starting'
+    || stateLower === 'start_unknown'
+    || stateLower === 'outcome_unknown'
+  ) {
     errorClass = 'uncertain';
-  } else if (receipt.state === 'failed') {
+  } else if (stateLower === 'failed') {
     // The runtime reports a failed start; only pre-launch when it left no terminal or workspace behind
     errorClass = receipt.hasResidualResources || receipt.hasLaunchHandle || Boolean(dispatchId) ? 'uncertain' : 'pre-launch';
-  } else if (receipt.hasLaunchHandle || dispatchId) {
+  } else if (receipt.hasResidualResources || receipt.hasLaunchHandle || dispatchId) {
     errorClass = 'uncertain';
   } else if (spawnError
-    || PRE_LAUNCH_ERROR_CODES.has(errorCode)
+    || PRE_LAUNCH_ERROR_CODES.has(errorCodeLower)
     || PRE_LAUNCH_MESSAGE_RE.test(message)) {
     errorClass = 'pre-launch';
   } else {
@@ -597,6 +686,104 @@ export function classifyOrcaDispatchFailure({ err = null, parsed = null } = {}) 
     // v0.4 permanently removed Host API degraded fallback
     fallbackAllowed: false,
     dispatchId,
+  };
+}
+
+/**
+ * Fine-grained Path B failure splitter (ADR-0007 §4.2):
+ * - `halt_uncertain`: ANY uncertain/timeout/replayed/worktreeCreateOutcome=unknown/hasLaunchHandle -> HALT immediately, zero cooldown
+ * - `abort_workspace`: workspace/Git/selector/invocation errors -> ABORT immediately (switching Agents cannot fix), zero cooldown
+ * - `advance_next_hop`: deterministic Agent-level pre-launch refusals (`effectsApplied !== true`) -> auto-advance to next eligible hop;
+ *   writes `auto_prelaunch` cooldown ONLY for `cli_missing` / `auth_or_billing` (NOT for `invalid_argument` / `capability_unsupported`).
+ */
+export function classifyPathBPreLaunchFailure(failure = {}) {
+  const src = failure && typeof failure === 'object' ? failure : {};
+  const rawCode = nonEmptyString(src.errorCode ?? src.code);
+  const codeLower = rawCode.toLowerCase();
+  const message = nonEmptyString(src.error ?? src.message);
+  const errorClass = nonEmptyString(src.errorClass).toLowerCase();
+  const stateLower = nonEmptyString(src.state).toLowerCase();
+
+  // 1. Hard halt on ANY uncertain / timeout / partial side-effect signal
+  const isUncertain = src.uncertain === true
+    || errorClass === 'uncertain'
+    || errorClass === 'timeout'
+    || src.replayed === true
+    || src.worktreeCreateOutcome === 'unknown'
+    || src.effectsApplied === true
+    || src.hasLaunchHandle === true
+    || src.hasResidualResources === true
+    || Boolean(src.terminalId || src.dispatchId || src.sessionHandle)
+    || stateLower === 'starting'
+    || stateLower === 'start_unknown'
+    || stateLower === 'outcome_unknown'
+    || UNCERTAIN_DISPATCH_ERROR_CODES.has(codeLower);
+
+  if (isUncertain) {
+    return {
+      category: 'uncertain',
+      action: 'halt_uncertain',
+      shouldAdvance: false,
+      writeCooldown: false,
+      cooldownFailureKind: null,
+      reasonCode: rawCode || (errorClass === 'timeout' ? 'runtime_timeout' : 'uncertain'),
+    };
+  }
+
+  // 2. Abort immediately on workspace / Git / invocation errors
+  if (WORKSPACE_ABORT_ERROR_CODES.has(codeLower) || WORKSPACE_ABORT_MESSAGE_RE.test(message)) {
+    return {
+      category: 'workspace',
+      action: 'abort_workspace',
+      shouldAdvance: false,
+      writeCooldown: false,
+      cooldownFailureKind: null,
+      reasonCode: rawCode || 'workspace_error',
+    };
+  }
+
+  // 3. Deterministic Agent-level pre-launch refusal -> advance to next eligible hop
+  if (AGENT_PRELAUNCH_CLI_MISSING_CODES.has(codeLower)) {
+    return {
+      category: 'agent_prelaunch',
+      action: 'advance_next_hop',
+      shouldAdvance: true,
+      writeCooldown: true,
+      cooldownFailureKind: codeLower === 'cli_missing' ? 'cliMissing' : (rawCode || 'not_installed'),
+      reasonCode: rawCode || 'not_installed',
+    };
+  }
+
+  if (AGENT_PRELAUNCH_AUTH_CODES.has(codeLower)) {
+    return {
+      category: 'agent_prelaunch',
+      action: 'advance_next_hop',
+      shouldAdvance: true,
+      writeCooldown: true,
+      cooldownFailureKind: rawCode || 'authentication_required',
+      reasonCode: rawCode || 'authentication_required',
+    };
+  }
+
+  if (AGENT_PRELAUNCH_PARAM_OR_CAP_CODES.has(codeLower)) {
+    return {
+      category: 'agent_prelaunch',
+      action: 'advance_next_hop',
+      shouldAdvance: true,
+      writeCooldown: false,
+      cooldownFailureKind: null,
+      reasonCode: rawCode || 'prelaunch_refused',
+    };
+  }
+
+  // Fail-closed: unrecognized failure does NOT blindly advance
+  return {
+    category: 'uncertain',
+    action: 'halt_uncertain',
+    shouldAdvance: false,
+    writeCooldown: false,
+    cooldownFailureKind: null,
+    reasonCode: rawCode || 'uncertain',
   };
 }
 
@@ -723,14 +910,26 @@ export async function dispatchViaOrcaCli({
     });
     const parsed = parseCliOutput(stdout, stderr);
     const fields = parseOrcaDispatchResult(parsed);
-    // Exit 0 alone is not a success: the receipt must say ok:true, not report a failed start, and name
-    // at least one thing it created. Anything else is a failure, and whether a session started stays unknown.
-    if (!fields.ok || fields.state === 'failed' || !fields.hasLaunchHandle) {
+    // Exit 0 alone is not a success: the receipt must say ok:true, not report a failed/unknown start,
+    // not report worktreeCreateOutcome:"unknown" or replayed:true, and name at least one created handle.
+    if (
+      !fields.ok
+      || fields.state === 'failed'
+      || fields.state === 'outcome_unknown'
+      || fields.state === 'start_unknown'
+      || fields.worktreeCreateOutcome === 'unknown'
+      || fields.replayed === true
+      || !fields.hasLaunchHandle
+    ) {
       throw Object.assign(
         new Error(
           fields.warning
           || parsed?.error?.message
-          || (parsed ? 'Orca CLI returned no launch handle' : 'Orca CLI returned no JSON result'),
+          || (fields.worktreeCreateOutcome === 'unknown'
+            ? 'Orca CLI returned worktreeCreateOutcome=unknown'
+            : (fields.replayed === true
+                ? 'Orca CLI returned replayed=true (uncertain outcome)'
+                : (parsed ? 'Orca CLI returned no launch handle' : 'Orca CLI returned no JSON result'))),
         ),
         { stdout, stderr },
       );
@@ -869,6 +1068,8 @@ export async function listWorkers({
   runId = '',
   environment = '',
   workspacePath = '',
+  terminalState = '',
+  full = false,
   limit = null,
   cliCommand = resolveOrcaCliCommand(),
   execFileImpl = execFileAsync,
@@ -877,8 +1078,10 @@ export async function listWorkers({
   const args = ['orchestration', 'worker-list'];
   if (nonEmptyString(runId)) args.push('--run', runId.trim());
   if (nonEmptyString(environment)) args.push('--environment', environment.trim());
+  if (nonEmptyString(terminalState)) args.push('--terminal-state', terminalState.trim());
   if (Number.isInteger(limit) && limit > 0) args.push('--limit', String(limit));
   args.push('--json');
+  if (full === true) args.push('--full');
   const res = await runReadOnlyOrchestrationCli(args, { cliCommand, execFileImpl, timeoutMs, workspacePath });
   if (!res.ok) return { ok: false, workers: [], code: res.code, error: res.error };
   const workers = Array.isArray(res.data?.workers)

@@ -18,6 +18,7 @@ import { listDivisions } from './catalog.js';
 import {
   buildConcurrencyReport,
   createConcurrencyTracker,
+  selectHopForSingleTask,
 } from './concurrency-tracker.js';
 import {
   loadConfig,
@@ -43,6 +44,7 @@ import {
 } from './orca-catalog.js';
 import {
   classifyEnvironmentCapability,
+  classifyPathBPreLaunchFailure,
   listRuns as cliListRuns,
   listWorkers as cliListWorkers,
 } from './orca-dispatcher.js';
@@ -52,7 +54,6 @@ import {
   RESPONSIBILITY_TRACKS,
   TRACK_META,
   compileFallbackChain,
-  evaluateRouteFidelity,
   normalizeWorktreeMode,
   resolveOrcaRoute,
 } from './routing.js';
@@ -1239,22 +1240,143 @@ export function createRouterService({
       || (enableWriteTools ? configuredDefaultIsolation : null)
       || 'current';
 
-    // Re-evaluate fidelity with finalized isolation (e.g. opencode new-child)
-    const route = workspaceIsolation === baseRoute.workspaceIsolation
-      ? baseRoute
-      : {
-          ...baseRoute,
-          ...evaluateRouteFidelity({
-            agent: baseRoute.agent,
-            model: baseRoute.model,
-            effort: baseRoute.effort,
-            workspaceIsolation,
-            executionPath: 'quick-dispatch',
-            agentCatalog,
-          }),
-          workspaceIsolation,
-          worktreeMode: workspaceIsolation,
+    // Compile 3-layer Fallback Chain with independent per-hop Surface fidelity for Path B
+    const compiledChain = compileFallbackChain({
+      member,
+      track: args.track,
+      agentOverride: args.agent,
+      modelOverride: args.model,
+      effortOverride: args.effort,
+      workspaceIsolationOverride: workspaceIsolation,
+      executionPath: 'quick-dispatch',
+      createsWorktree: workspaceIsolation === 'new-child',
+      config,
+      agentCatalog,
+    });
+
+    const currentNow = nowFn();
+    const [concurrencySnapshot, initialCooldownSnapshot] = await Promise.all([
+      resolveConcurrencyReport({ config, hostKind: 'local' }),
+      cooldownStore.getSnapshot(),
+    ]);
+    let liveCooldownSnapshot = initialCooldownSnapshot;
+
+    const bypassAutoFailover = args.bypassAutoFailover === true;
+    const forceBypassConcurrency = args.forceBypassConcurrency === true;
+    const clearCooldownBeforeLaunch = args.clearCooldownBeforeLaunch === true;
+    const primaryHop = compiledChain.hops[0];
+
+    // Confirm Dispatch (`bypassAutoFailover: true`): optionally clear target hop's cooldown atomically before launch
+    if (bypassAutoFailover && clearCooldownBeforeLaunch && primaryHop) {
+      for (let clearPass = 0; clearPass < 2; clearPass += 1) {
+        const cdCheck = checkHopCooldownFromSnapshot(
+          liveCooldownSnapshot,
+          { agent: primaryHop.agent, model: primaryHop.model },
+          nowFn(),
+        );
+        if (!cdCheck.cooled || !cdCheck.entry?.key) break;
+        await configAction({
+          action: 'cooldown_clear',
+          key: cdCheck.entry.key,
+          trigger: 'manual_panel',
+        });
+        liveCooldownSnapshot = await cooldownStore.getSnapshot();
+      }
+    }
+
+    const preflightAllocation = selectHopForSingleTask({
+      task: {
+        id: 'quick_dispatch',
+        planTaskId: 'quick_dispatch',
+        inputIndex: 0,
+        member,
+        track: compiledChain.track,
+        hostKind: 'local',
+        compiledChain,
+      },
+      config,
+      agentCatalog,
+      concurrencySnapshot,
+      cooldownSnapshot: liveCooldownSnapshot,
+      now: currentNow,
+      executionPath: 'quick-dispatch',
+    });
+
+    const explicitSurface = args.surface === 'chat' || args.surface === 'terminal' ? args.surface : null;
+    const candidatesStatus = compiledChain.hops.map((hop, idx) => {
+      const hs = preflightAllocation?.hopStatuses?.[idx];
+      const cd = checkHopCooldownFromSnapshot(
+        liveCooldownSnapshot,
+        { agent: hop.agent, model: hop.model },
+        currentNow,
+      );
+      return {
+        hopIndex: hop.hopIndex,
+        sourceLayer: hop.sourceLayer,
+        agent: hop.agent,
+        model: hop.model,
+        effort: hop.effort,
+        effectiveCliModel: hop.effectiveCliModel,
+        effectiveCliEffort: hop.effectiveCliEffort,
+        surface: hop.recommendedSurface || explicitSurface || null,
+        status: hs?.status || (hop.available ? 'eligible' : 'unavailable'),
+        cap: hs?.cap ?? null,
+        usedAtCheck: hs?.usedAtCheck ?? 0,
+        cooldownRemainingMs: cd.cooled ? cd.remainingMs : null,
+        cooldownKey: cd.cooled ? (cd.entry?.key || null) : null,
+        cooldownExpiresAt: cd.cooled ? (cd.entry?.expiresAt ?? null) : null,
+        availabilityWarning: hop.availabilityWarning || null,
+        fidelityAdjustments: hop.fidelityAdjustments,
+      };
+    });
+
+    // Quick Dispatch (`bypassAutoFailover: false`) exhausted pre-flight gates (zero silent forced launch)
+    if (!bypassAutoFailover && preflightAllocation) {
+      if (
+        preflightAllocation.routingDecision === 'serialized_all_full'
+        || preflightAllocation.routingDecision === 'serialized_policy'
+      ) {
+        return {
+          ok: false,
+          code: 'ALL_CANDIDATES_AT_CONCURRENCY_CAP',
+          requiresConfirmation: true,
+          routingDecision: preflightAllocation.routingDecision,
+          error: preflightAllocation.warning || '全部可用候选 Agent 并发已满，请等待并发释放或通过 Confirm Dispatch 强制启动。',
+          uncertain: false,
+          candidatesStatus,
+          skipReasons: preflightAllocation.skipReasons,
+          failoverDisclosure: null,
         };
+      }
+      if (preflightAllocation.routingDecision === 'degraded_all_cooled') {
+        return {
+          ok: false,
+          code: 'ALL_CANDIDATES_COOLED',
+          requiresConfirmation: true,
+          routingDecision: 'degraded_all_cooled',
+          earliestExpiresAt: preflightAllocation.degradedAllCooled?.earliestExpiresAt ?? null,
+          remainingMs: preflightAllocation.degradedAllCooled?.remainingMs ?? null,
+          error: preflightAllocation.warning || '全部候选 Agent 均处于冷却熔断中，请等待恢复或通过 Confirm Dispatch 临时解除冷却后启动。',
+          uncertain: false,
+          candidatesStatus,
+          skipReasons: preflightAllocation.skipReasons,
+          failoverDisclosure: null,
+        };
+      }
+      if (preflightAllocation.routingDecision === 'unavailable_all') {
+        return {
+          ok: false,
+          code: 'ALL_CANDIDATES_UNAVAILABLE',
+          requiresConfirmation: false,
+          routingDecision: 'unavailable_all',
+          error: preflightAllocation.warning || '全部候选 Agent 均不可用，请在 Orca 中安装或登录可用 Agent 后重试。',
+          uncertain: false,
+          candidatesStatus,
+          skipReasons: preflightAllocation.skipReasons,
+          failoverDisclosure: null,
+        };
+      }
+    }
 
     const manifestMode = normalizeManifestMode(args.manifestMode || 'auto');
     let rawManifest = null;
@@ -1267,10 +1389,6 @@ export function createRouterService({
 
     const personaRes = await registry.resolvePersona(member.key, { workspace: wsCtx.workspacePath }).catch(() => null);
     const personaMarkdown = personaRes?.personaMarkdown || '';
-    const personaSha256 = crypto
-      .createHash('sha256')
-      .update(personaMarkdown || `You are acting as ${suggestRoleName(member)} (${member.key}).`, 'utf8')
-      .digest('hex');
 
     const briefPrompt = buildRoleBrief({
       member,
@@ -1286,46 +1404,22 @@ export function createRouterService({
     });
 
     const requestedWorkspaceId = typeof args.workspaceId === 'string' ? args.workspaceId.trim() : '';
-    const explicitSurface = args.surface === 'chat' || args.surface === 'terminal' ? args.surface : null;
-    const effectiveSurface = route.recommendedSurface || explicitSurface || null;
+    const quickDispatchId = `qd_${nowFn()}_${crypto.randomBytes(3).toString('hex')}`;
 
-    const dispatchRes = await hostBridge.dispatch({
-      mode: workspaceIsolation === 'new-child' ? 'worktree' : 'launch',
-      workspaceIsolation,
-      worktreeMode: workspaceIsolation,
-      supervised: false,
-      workspaceId: requestedWorkspaceId,
-      workspacePath: wsCtx.workspacePath,
-      hostId: wsCtx.hostId,
-      workspaceKind: wsCtx.kind,
-      agent: route.agent,
-      model: route.effectiveCliModel || 'auto',
-      effort: route.effectiveCliEffort || 'auto',
-      surface: effectiveSurface,
-      effortSurface: route.effortSurface,
-      focus: args.focus !== false,
-      prompt: briefPrompt,
-      branchName: makeSlugForBranch(member.key, args.taskDescription || ''),
-      roleKey: member.key,
-      memberKey: member.key,
-      role: suggestRoleName(member),
-      enableWriteTools,
-    });
-
-    const quickDispatchId = `qd_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    const record = {
+    const buildRecordForHop = (hop, dispatchRes, effectiveSurface, routingDecision) => ({
       id: quickDispatchId,
       quickDispatchId,
       origin: 'quick_dispatch',
-      dispatchedAt: Date.now(),
+      dispatchedAt: nowFn(),
       roleKey: member.key,
       memberKey: member.key,
       memberName: member.name,
-      personaSha256,
-      track: route.track,
-      agent: route.agent,
-      model: route.effectiveCliModel || 'auto',
-      effort: route.effectiveCliEffort || 'auto',
+      track: compiledChain.track,
+      agent: hop.agent,
+      model: hop.effectiveCliModel || 'auto',
+      effort: hop.effectiveCliEffort || 'auto',
+      hopIndex: hop.hopIndex,
+      routingDecision,
       surface: dispatchRes.surface || effectiveSurface || dispatchRes.surfaceKind || null,
       mode: dispatchRes.mode || (workspaceIsolation === 'new-child' ? 'worktree' : 'launch'),
       workspaceIsolation,
@@ -1342,47 +1436,381 @@ export function createRouterService({
       focusHint: dispatchRes.focusHint || null,
       readOnlyEnforced: enableWriteTools ? null : false,
       remoteHost: null,
+      ...(bypassAutoFailover ? { bypassAutoFailover: true } : {}),
+      ...(forceBypassConcurrency ? { forceBypassConcurrency: true } : {}),
       ...(dispatchRes.uncertain ? { uncertain: true } : {}),
-    };
+    });
 
-    const eventBase = {
+    const buildEventBaseForRecord = (record) => ({
       origin: 'quick_dispatch',
       quickDispatchId,
       dispatchId: quickDispatchId,
       roleKey: member.key,
       memberKey: member.key,
-      personaSha256,
-      track: route.track,
-      agent: route.agent,
+      track: record.track,
+      agent: record.agent,
       model: record.model,
       effort: record.effort,
+      hopIndex: record.hopIndex,
+      routingDecision: record.routingDecision,
       surface: record.surface,
       mode: record.mode,
       terminalId: record.terminalId,
       workspaceId: record.workspaceId,
       taskSummary: record.taskSummary,
       ...(record.sessionHandle ? { sessionHandle: record.sessionHandle, sessionId: record.sessionHandle } : {}),
+    });
+
+    const buildRouteViewForHop = (hop) => ({
+      track: compiledChain.track,
+      trackSource: compiledChain.trackSource,
+      trackLabel: compiledChain.trackLabel,
+      trackHint: compiledChain.trackHint,
+      agent: hop.agent,
+      model: hop.model,
+      effort: hop.effort,
+      effectiveCliModel: hop.effectiveCliModel,
+      effectiveCliEffort: hop.effectiveCliEffort,
+      effortSurface: hop.effortSurface,
+      recommendedSurface: hop.recommendedSurface,
+      effortAdjusted: hop.effortAdjusted,
+      available: hop.available,
+      eligibility: hop.eligibility,
+      createsWorktree: hop.createsWorktree,
+      fidelityAdjustments: hop.fidelityAdjustments,
+      workspaceIsolation,
+      worktreeMode: workspaceIsolation,
+      workspaceStrategy: workspaceIsolation === 'new-child' ? 'worktree' : 'inherit',
+      routeSource: compiledChain.routeSource,
+      availabilityWarning: hop.availabilityWarning,
+      worktreeReuseHint: hop.worktreeReuseHint,
+      hopIndex: hop.hopIndex,
+    });
+
+    const invokeHopDispatch = async (hop) => {
+      const effectiveSurface = hop.recommendedSurface || explicitSurface || null;
+      const res = await hostBridge.dispatch({
+        mode: workspaceIsolation === 'new-child' ? 'worktree' : 'launch',
+        workspaceIsolation,
+        worktreeMode: workspaceIsolation,
+        supervised: false,
+        workspaceId: requestedWorkspaceId,
+        workspacePath: wsCtx.workspacePath,
+        hostId: wsCtx.hostId,
+        workspaceKind: wsCtx.kind,
+        agent: hop.agent,
+        model: hop.effectiveCliModel || 'auto',
+        effort: hop.effectiveCliEffort || 'auto',
+        surface: effectiveSurface,
+        effortSurface: hop.effortSurface,
+        focus: args.focus !== false,
+        prompt: briefPrompt,
+        branchName: makeSlugForBranch(member.key, args.taskDescription || ''),
+        roleKey: member.key,
+        memberKey: member.key,
+        role: suggestRoleName(member),
+        enableWriteTools,
+      });
+      return { res, effectiveSurface };
     };
 
-    if (!dispatchRes.ok) {
-      await appendTarEvent(dataDir, {
-        event: 'quick_dispatch_failed',
-        ...eventBase,
-        code: dispatchRes.code || 'DISPATCH_FAILED',
-        reason: String(dispatchRes.error || 'Orca Quick Dispatch failed.'),
-        uncertain: Boolean(dispatchRes.uncertain),
-      }).catch(() => {});
-      return {
-        ok: false,
-        code: dispatchRes.code || 'DISPATCH_FAILED',
-        error: dispatchRes.error || 'Orca Quick Dispatch failed.',
-        uncertain: Boolean(dispatchRes.uncertain),
-        fidelityAdjustments: route.fidelityAdjustments,
-        dispatch: record,
+    const attemptedHops = [];
+    const skippedHops = bypassAutoFailover
+      ? []
+      : (Array.isArray(preflightAllocation?.skipReasons) ? [...preflightAllocation.skipReasons] : []);
+    let selectedHop = null;
+    let finalDispatchRes = null;
+    let finalEffectiveSurface = null;
+    let prelaunchRefusalHappened = false;
+    let lastWrittenCooldownKey = null;
+    let lastFailedHop = primaryHop;
+    let lastFailedRes = null;
+    let lastFailedSurface = null;
+
+    if (bypassAutoFailover) {
+      // Confirm Dispatch: strictly honor the explicit human-selected candidate; never silently divert
+      const { res, effectiveSurface } = await invokeHopDispatch(primaryHop);
+      attemptedHops.push({
+        hopIndex: primaryHop.hopIndex,
+        agent: primaryHop.agent,
+        model: primaryHop.effectiveCliModel || 'auto',
+        ok: Boolean(res.ok),
+        code: res.ok ? null : (res.code || 'DISPATCH_FAILED'),
+        errorClass: res.ok ? null : (res.errorClass || (res.uncertain ? 'uncertain' : 'pre-launch')),
+      });
+      if (res.ok) {
+        selectedHop = primaryHop;
+        finalDispatchRes = res;
+        finalEffectiveSurface = effectiveSurface;
+      } else {
+        const split = classifyPathBPreLaunchFailure(res);
+        const isUncertain = Boolean(res.uncertain) || split.action === 'halt_uncertain';
+        const errorClass = res.errorClass || (isUncertain ? 'uncertain' : 'pre-launch');
+        const record = buildRecordForHop(primaryHop, { ...res, uncertain: isUncertain }, effectiveSurface, 'primary');
+        await appendTarEvent(dataDir, {
+          event: 'quick_dispatch_failed',
+          ...buildEventBaseForRecord(record),
+          code: res.code || 'DISPATCH_FAILED',
+          errorClass,
+          reason: String(res.error || 'Orca Confirm Dispatch failed.'),
+          uncertain: isUncertain,
+          attemptedHops,
+        }).catch(() => {});
+        return {
+          ok: false,
+          code: res.code || 'DISPATCH_FAILED',
+          error: res.error || 'Orca Confirm Dispatch failed.',
+          uncertain: isUncertain,
+          errorClass,
+          attemptedHops,
+          candidatesStatus,
+          fidelityAdjustments: primaryHop.fidelityAdjustments,
+          failoverDisclosure: null,
+          dispatch: record,
+        };
+      }
+    } else {
+      // Quick Dispatch: walk eligible hops starting from preflightAllocation.selectedHopIndex
+      const startIndex = Number.isInteger(preflightAllocation?.selectedHopIndex)
+        ? preflightAllocation.selectedHopIndex
+        : 0;
+
+      for (let hopIdx = startIndex; hopIdx < compiledChain.hops.length; hopIdx += 1) {
+        const hop = compiledChain.hops[hopIdx];
+        const candStatus = candidatesStatus[hopIdx];
+
+        if (hopIdx > startIndex) {
+          if (candStatus && candStatus.status !== 'eligible') {
+            if (!skippedHops.some((s) => s.hopIndex === hop.hopIndex)) {
+              skippedHops.push({
+                hopIndex: hop.hopIndex,
+                agent: hop.agent,
+                model: hop.model,
+                effort: hop.effort,
+                reason: candStatus.status,
+                detail: candStatus.status === 'cap_full'
+                  ? `${hop.agent} 并发已满 (${candStatus.usedAtCheck}/${candStatus.cap})`
+                  : (candStatus.status === 'unavailable'
+                      ? (hop.availabilityWarning || `Agent "${hop.agent}" 当前不可用`)
+                      : `${candStatus.cooldownKey || hop.agent} 冷却中`),
+                ...(candStatus.cooldownRemainingMs !== null ? { cooldownRemainingMs: candStatus.cooldownRemainingMs } : {}),
+              });
+            }
+            continue;
+          }
+          // Re-check against cooldowns potentially written by an earlier hop's pre-launch refusal
+          const freshCd = checkHopCooldownFromSnapshot(
+            liveCooldownSnapshot,
+            { agent: hop.agent, model: hop.model },
+            nowFn(),
+          );
+          if (freshCd.cooled) {
+            skippedHops.push({
+              hopIndex: hop.hopIndex,
+              agent: hop.agent,
+              model: hop.model,
+              effort: hop.effort,
+              reason: freshCd.status,
+              detail: `${freshCd.entry?.key || hop.agent} 已进入冷却`,
+              cooldownRemainingMs: freshCd.remainingMs,
+            });
+            continue;
+          }
+        }
+
+        const { res, effectiveSurface } = await invokeHopDispatch(hop);
+        const split = res.ok ? null : classifyPathBPreLaunchFailure(res);
+        const attemptUncertain = !res.ok && (Boolean(res.uncertain) || split?.action === 'halt_uncertain');
+        const attemptErrorClass = res.ok ? null : (res.errorClass || (attemptUncertain ? 'uncertain' : 'pre-launch'));
+
+        attemptedHops.push({
+          hopIndex: hop.hopIndex,
+          agent: hop.agent,
+          model: hop.effectiveCliModel || 'auto',
+          ok: Boolean(res.ok),
+          code: res.ok ? null : (res.code || 'DISPATCH_FAILED'),
+          errorClass: attemptErrorClass,
+        });
+
+        if (res.ok) {
+          selectedHop = hop;
+          finalDispatchRes = res;
+          finalEffectiveSurface = effectiveSurface;
+          break;
+        }
+
+        lastFailedHop = hop;
+        lastFailedRes = res;
+        lastFailedSurface = effectiveSurface;
+
+        if (split.action === 'halt_uncertain') {
+          // Hard stop on any uncertain / timeout / replayed / worktreeCreateOutcome=unknown / hasLaunchHandle
+          const record = buildRecordForHop(hop, { ...res, uncertain: true }, effectiveSurface, 'failover_prelaunch');
+          await appendTarEvent(dataDir, {
+            event: 'quick_dispatch_failed',
+            ...buildEventBaseForRecord(record),
+            code: res.code || split.reasonCode || 'DISPATCH_UNCERTAIN',
+            errorClass: res.errorClass || 'uncertain',
+            reason: String(res.error || 'Orca Quick Dispatch ended with an uncertain outcome.'),
+            uncertain: true,
+            attemptedHops,
+          }).catch(() => {});
+          return {
+            ok: false,
+            code: res.code || split.reasonCode || 'DISPATCH_UNCERTAIN',
+            error: res.error || 'Orca Quick Dispatch ended with an uncertain outcome.',
+            uncertain: true,
+            errorClass: res.errorClass || 'uncertain',
+            attemptedHops,
+            skippedHops,
+            candidatesStatus,
+            fidelityAdjustments: hop.fidelityAdjustments,
+            failoverDisclosure: null,
+            dispatch: record,
+          };
+        }
+
+        if (split.action === 'abort_workspace') {
+          // Workspace-level error: switching Agents cannot fix it -> abort immediately, zero cooldown
+          const record = buildRecordForHop(hop, { ...res, uncertain: false }, effectiveSurface, 'primary');
+          await appendTarEvent(dataDir, {
+            event: 'quick_dispatch_failed',
+            ...buildEventBaseForRecord(record),
+            code: res.code || split.reasonCode || 'WORKSPACE_ERROR',
+            errorClass: 'pre-launch',
+            reason: String(res.error || 'Orca Quick Dispatch aborted due to workspace precondition.'),
+            uncertain: false,
+            attemptedHops,
+          }).catch(() => {});
+          return {
+            ok: false,
+            code: res.code || split.reasonCode || 'WORKSPACE_ERROR',
+            error: res.error || 'Orca Quick Dispatch aborted due to workspace precondition.',
+            uncertain: false,
+            errorClass: 'pre-launch',
+            attemptedHops,
+            skippedHops,
+            candidatesStatus,
+            fidelityAdjustments: hop.fidelityAdjustments,
+            failoverDisclosure: null,
+            dispatch: record,
+          };
+        }
+
+        // Deterministic Agent-level pre-launch refusal -> record auto_prelaunch cooldown (if cli_missing/auth) and advance
+        prelaunchRefusalHappened = true;
+        if (split.writeCooldown && split.cooldownFailureKind) {
+          const cdRes = await configAction({
+            action: 'cooldown_set',
+            agent: hop.agent,
+            model: hop.model,
+            failureKind: split.cooldownFailureKind,
+            detailText: String(res.error || split.reasonCode),
+            source: 'auto_prelaunch',
+          });
+          if (cdRes?.ok && cdRes.entry?.key) {
+            lastWrittenCooldownKey = cdRes.entry.key;
+            liveCooldownSnapshot = await cooldownStore.getSnapshot();
+          }
+        }
+        skippedHops.push({
+          hopIndex: hop.hopIndex,
+          agent: hop.agent,
+          model: hop.model,
+          effort: hop.effort,
+          reason: 'prelaunch_refused',
+          detail: `${hop.agent} 启动前拒单（${split.reasonCode}）`,
+        });
+      }
+
+      if (!selectedHop) {
+        const failRes = lastFailedRes || { ok: false, code: 'ALL_HOPS_FAILED', error: '全部候选跳启动均失败。', uncertain: false };
+        const record = buildRecordForHop(lastFailedHop, { ...failRes, uncertain: false }, lastFailedSurface, 'failover_prelaunch');
+        await appendTarEvent(dataDir, {
+          event: 'quick_dispatch_failed',
+          ...buildEventBaseForRecord(record),
+          code: failRes.code || 'ALL_HOPS_FAILED',
+          errorClass: failRes.errorClass || 'pre-launch',
+          reason: String(failRes.error || '全部候选跳启动均失败。'),
+          uncertain: false,
+          attemptedHops,
+        }).catch(() => {});
+        return {
+          ok: false,
+          code: failRes.code || 'ALL_HOPS_FAILED',
+          error: failRes.error || '全部候选跳启动均失败。',
+          uncertain: false,
+          errorClass: failRes.errorClass || 'pre-launch',
+          attemptedHops,
+          skippedHops,
+          candidatesStatus,
+          fidelityAdjustments: lastFailedHop.fidelityAdjustments,
+          failoverDisclosure: null,
+          dispatch: record,
+        };
+      }
+    }
+
+    const routingDecision = selectedHop.hopIndex === 0
+      ? 'primary'
+      : (prelaunchRefusalHappened
+          ? 'failover_prelaunch'
+          : (preflightAllocation?.routingDecision === 'spilled_over' ? 'spilled_over' : 'failover_prelaunch'));
+
+    const record = buildRecordForHop(selectedHop, finalDispatchRes, finalEffectiveSurface, routingDecision);
+    const eventBase = buildEventBaseForRecord(record);
+
+    let failoverDisclosure = null;
+    if (selectedHop.hopIndex > 0) {
+      const stage = prelaunchRefusalHappened ? 'prelaunch' : 'preflight';
+      const primarySkip = skippedHops.find((s) => s.hopIndex === 0) || skippedHops[0] || null;
+      const reasonCode = stage === 'prelaunch'
+        ? 'prelaunch_refused'
+        : (primarySkip?.reason || 'unavailable');
+      const reasonSummary = skippedHops
+        .map((s) => s.detail)
+        .filter(Boolean)
+        .join('；') || `${primaryHop.agent} 不可用，已切换备用路由`;
+      const primaryCooldownKey = candidatesStatus[0]?.cooldownKey || null;
+      failoverDisclosure = {
+        switched: true,
+        stage,
+        from: {
+          agent: primaryHop.agent,
+          model: primaryHop.model,
+          effort: primaryHop.effort,
+        },
+        to: {
+          agent: selectedHop.agent,
+          model: selectedHop.effectiveCliModel || 'auto',
+          effort: selectedHop.effectiveCliEffort || 'auto',
+          hopIndex: selectedHop.hopIndex,
+          surface: record.surface,
+        },
+        reasonCode,
+        reasonSummary,
+        skippedHops,
+        cooldownKey: stage === 'prelaunch'
+          ? (lastWrittenCooldownKey || primaryCooldownKey || null)
+          : primaryCooldownKey,
       };
+      await appendTarEvent(dataDir, {
+        event: 'failover_switched',
+        path: 'path_b_quick_dispatch',
+        refId: quickDispatchId,
+        stage: failoverDisclosure.stage,
+        fromAgent: failoverDisclosure.from.agent,
+        fromModel: failoverDisclosure.from.model,
+        toAgent: failoverDisclosure.to.agent,
+        toModel: failoverDisclosure.to.model,
+        toHopIndex: failoverDisclosure.to.hopIndex,
+        reasonCode: failoverDisclosure.reasonCode,
+      }).catch(() => {});
     }
 
     await appendTarEvent(dataDir, { event: 'quick_dispatch', ...eventBase }).catch(() => {});
+
+    // Bounded 64-entry in-memory LRU (zero disk I/O)
     const trackedEntry = {
       id: record.id,
       roleKey: record.memberKey,
@@ -1409,10 +1837,13 @@ export function createRouterService({
     return {
       ok: true,
       dispatch: record,
-      fidelityAdjustments: route.fidelityAdjustments,
+      failoverDisclosure,
+      fidelityAdjustments: selectedHop.fidelityAdjustments,
+      candidatesStatus,
+      attemptedHops,
       resolved: {
         member: compactMember(member, config, agentCatalog),
-        route,
+        route: buildRouteViewForHop(selectedHop),
         workspaceManifest: rawManifest
           ? {
               injected: Boolean(rawManifest.injected),
@@ -1903,5 +2334,6 @@ export function createRouterService({
     gcPlans: (opts) => gcPlansDir(dataDir, { now: nowFn(), ...(opts || {}) }),
     findTrackedDispatch,
     updateTrackedDispatch,
+    listTrackedDispatches: () => recentQuickDispatches.map((e) => ({ ...e })),
   };
 }

@@ -103,6 +103,9 @@ const ISOLATED_ENV_KEYS = [
   'ORCA_TAR_SKILLS_DIR',
   'ORCA_TAR_DISABLE_CLI_PROBE',
   'ORCA_TAR_DISABLE_CLI_DISPATCH',
+  'ORCA_TAR_DISABLE_PASSIVE_PROBE',
+  'ORCA_TAR_ENABLE_PASSIVE_PROBE',
+  'ORCA_TAR_PASSIVE_PROBE_DEBOUNCE_MS',
   'ORCA_CLI_COMMAND',
   'ORCA_DEV_REPO_ROOT',
   'FAKE_CLI_LOG',
@@ -136,6 +139,9 @@ async function withTempDir(fn: (dir: TestDir) => Promise<void>): Promise<void> {
     ORCA_TAR_DISABLE_IPC: '1',
     ORCA_TAR_DISABLE_CLI_PROBE: '1',
     ORCA_TAR_DISABLE_CLI_DISPATCH: '1',
+    ORCA_TAR_DISABLE_PASSIVE_PROBE: undefined,
+    ORCA_TAR_ENABLE_PASSIVE_PROBE: undefined,
+    ORCA_TAR_PASSIVE_PROBE_DEBOUNCE_MS: undefined,
     ORCA_CLI_COMMAND: undefined,
     ORCA_DEV_REPO_ROOT: undefined,
     FAKE_CLI_LOG: undefined,
@@ -1825,6 +1831,492 @@ describe('T1 · Manifest convergence, persistSourcesToConfig fix, unified dataDi
         const snapAfter = await worker.request('router.status', {})
         assert.equal(snapAfter.migrationState?.showLegacyWeeklyAutomationNotice, false)
         assert.deepEqual(worker.refusals, [])
+      })
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// T4: Panel cooldown RPCs, single failover desktop notification, 6-gate passive
+//     Structured Chat cooldown probe, and 4-level status bar + earliest-expiry timer
+// ---------------------------------------------------------------------------
+
+describe('T4 · Panel cooldown RPCs, failover notification, 6-gate passive probe & 4-level status bar', () => {
+  test('router.cooldown.set and router.cooldown.clear share CooldownStore with tar_status/bootstrap and toggle P0 status bar', async () => {
+    await withTempDir(async (ctx) => {
+      await withApp(ctx, {}, async (app) => {
+        const setRes = await app.worker.request('router.cooldown.set', {
+          agent: 'claude',
+          reasonKind: 'manual',
+          preset: '30m',
+          message: '手动测试熔断',
+        })
+        assert.equal(setRes.ok, true)
+        assert.equal(setRes.applied, true)
+        assert.equal(setRes.entry?.key, 'agent:claude')
+        assert.equal(setRes.activeCooldownCount, 1)
+
+        // Reflected in router.bootstrap and router.statusRefresh (`routing_health` & `full`)
+        const boot = await app.worker.request('router.bootstrap', {})
+        assert.equal(boot.ok, true)
+        assert.equal(boot.status.cooldowns?.activeCount, 1)
+        assert.equal(boot.status.cooldowns?.entries[0]?.key, 'agent:claude')
+        assert.ok(boot.status.concurrency)
+        assert.ok(Array.isArray(boot.status.availableAgents))
+
+        const health = await app.worker.request('router.statusRefresh', { view: 'routing_health' })
+        assert.equal(health.ok, true)
+        assert.equal(health.view, 'routing_health')
+        assert.equal(health.cooldowns?.activeCount, 1)
+        assert.equal(health.availableAgents?.find((a) => a.id === 'claude')?.health, 'cooled')
+
+        // Status bar escalated to P0 cooldown
+        const barUpdates = app.hostCalls('statusBar.update') as Array<{ text?: string; tone?: string }>
+        assert.ok(barUpdates.some((u) => u.text === 'TAR: 冷却(1)' && u.tone === 'warning'))
+
+        // Clear via Panel RPC restores P3 ready
+        const clearRes = await app.worker.request('router.cooldown.clear', { key: 'agent:claude' })
+        assert.equal(clearRes.ok, true)
+        assert.deepEqual(clearRes.clearedKeys, ['agent:claude'])
+        assert.equal(clearRes.remainingCount, 0)
+
+        const barAfterClear = app.hostCalls('statusBar.update') as Array<{ text?: string; tone?: string }>
+        assert.equal(barAfterClear[barAfterClear.length - 1]?.text, 'TAR: 就绪')
+        assert.equal(barAfterClear[barAfterClear.length - 1]?.tone, 'neutral')
+        assert.deepEqual(app.worker.refusals, [])
+      })
+    })
+  })
+
+  if (process.platform !== 'win32') {
+    test('Quick Dispatch sends ZERO desktop notifications on primary launch and EXACTLY ONE concise notification when failover switches', async () => {
+      await withTempDir(async (ctx) => {
+        const cliPath = path.join(ctx.root, 'fake-failover-orca.mjs')
+        const logPath = path.join(ctx.root, 'failover-cli.log')
+        const script = `#!${String(process.execPath).includes(' ') ? '/usr/bin/env node' : process.execPath}
+import fs from 'node:fs'
+const argv = process.argv.slice(2)
+fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(argv) + '\\n')
+const agentIdx = argv.indexOf('--agent')
+const agent = agentIdx >= 0 ? argv[agentIdx + 1] : ''
+if (process.env.FAKE_CLI_MODE === 'claude-not-installed' && agent === 'claude') {
+  process.stdout.write(JSON.stringify({ ok: false, error: { code: 'not_installed', message: 'claude binary not found' } }) + '\\n')
+  process.exit(1)
+}
+process.stdout.write(JSON.stringify({
+  ok: true,
+  result: {
+    outcome: { kind: agent === 'dsh' ? 'structured' : 'terminal', handle: agent === 'dsh' ? 'orca_session_id:chat-dsh-1' : 'term-' + agent },
+    workspaceId: 'ws-local',
+    prompt: { outcome: 'delivered' },
+  },
+}) + '\\n')
+`
+        await fs.writeFile(cliPath, script, { mode: 0o755 })
+        ctx.setEnv({
+          ORCA_TAR_DISABLE_CLI_DISPATCH: undefined,
+          ORCA_CLI_COMMAND: cliPath,
+          FAKE_CLI_MODE: 'ok',
+        })
+
+        await withApp(ctx, {}, async (app) => {
+          // Configure balanced track with dsh backup
+          await app.worker.request('router.routing.set', {
+            patch: {
+              routing: {
+                tracks: {
+                  balanced: {
+                    agent: 'claude',
+                    model: 'glm-5.4[1m]',
+                    effort: 'high',
+                    worktreeMode: 'current',
+                    fallbacks: [{ agent: 'dsh', model: '["deepseek-official","deepseek-v4-flash"]', effort: 'high' }],
+                  },
+                },
+              },
+            },
+          })
+
+          // 1. Primary launch -> ZERO desktop notifications
+          const primaryRes = await app.worker.request('router.quickDispatch', {
+            roleKey: 'builtin/reviewer',
+            track: 'balanced',
+            taskDescription: '主路由正常启动',
+          })
+          assert.equal(primaryRes.ok, true, JSON.stringify(primaryRes))
+          assert.equal(primaryRes.failoverDisclosure, null)
+          assert.equal(app.hostCalls('notifications.show').length, 0, 'primary launch must send ZERO desktop notifications')
+
+          // 2. Failover via pre-launch refusal (`not_installed`) -> auto-advances to dsh + EXACTLY 1 desktop notification
+          ctx.setEnv({ FAKE_CLI_MODE: 'claude-not-installed' })
+          const switchedRes = await app.worker.request('router.quickDispatch', {
+            roleKey: 'builtin/reviewer',
+            track: 'balanced',
+            taskDescription: '主路由拒单自动顺延',
+          })
+          assert.equal(switchedRes.ok, true, JSON.stringify(switchedRes))
+          assert.equal(switchedRes.dispatch?.agent, 'dsh')
+          assert.equal(switchedRes.failoverDisclosure?.switched, true)
+          assert.equal(switchedRes.failoverDisclosure?.stage, 'prelaunch')
+          assert.equal(switchedRes.failoverDisclosure?.from.agent, 'claude')
+          assert.equal(switchedRes.failoverDisclosure?.to.agent, 'dsh')
+          assert.equal(switchedRes.failoverDisclosure?.to.hopIndex, 1)
+
+          const notifications = app.hostCalls('notifications.show') as Array<{ title?: string; body?: string }>
+          assert.equal(notifications.length, 1, 'failover switch must emit exactly 1 desktop notification')
+          assert.equal(notifications[0]?.title, 'Team Agent Router · 已切换备用路由')
+          assert.match(String(notifications[0]?.body), /claude.*dsh/)
+        })
+      })
+    })
+  }
+
+  test('runPassiveStructuredChatProbe enforces all 6 safety gates (outcome, local-only, chat-only, worker-read vs agent-read, uncertain/business rejection, observe-only)', async () => {
+    await withTempDir(async (ctx) => {
+      const service = makeService(ctx)
+      let listAgentsCalls = 0
+      let readChatCalls = 0
+      let readWorkerCalls = 0
+
+      // Gate 1: outcome !== 'failure' -> skipped immediately
+      const g1 = await workerMod.runPassiveStructuredChatProbe({
+        payload: { paneKey: 'pane-1', mainAgent: { outcome: 'success' } },
+        listLocalAgents: async () => { listAgentsCalls += 1; return { ok: true, agents: [] } },
+        listActiveWorkers: async () => ({ ok: true, workers: [] }),
+        readWorkerTranscript: async () => ({ ok: true, entries: [] }),
+        readChatTranscript: async () => ({ ok: true, messages: [] }),
+        recordCooldown: (args) => service.configAction({ action: 'cooldown_set', ...args }) as Promise<{ applied?: boolean }>,
+      })
+      assert.equal(g1.probed, false)
+      assert.equal(g1.skippedReason, 'outcome_not_failure')
+      assert.equal(listAgentsCalls, 0)
+
+      // Gate 2: non-local host (ssh / wsl) -> skipped immediately (zero CLI calls, zero WSL wakeup)
+      const g2 = await workerMod.runPassiveStructuredChatProbe({
+        payload: { paneKey: 'pane-wsl', workspaceId: 'ws-wsl', mainAgent: { outcome: 'failure' } },
+        resolveHostId: async () => 'wsl:ubuntu',
+        listLocalAgents: async () => { listAgentsCalls += 1; return { ok: true, agents: [] } },
+        listActiveWorkers: async () => ({ ok: true, workers: [] }),
+        readWorkerTranscript: async () => ({ ok: true, entries: [] }),
+        readChatTranscript: async () => ({ ok: true, messages: [] }),
+        recordCooldown: (args) => service.configAction({ action: 'cooldown_set', ...args }) as Promise<{ applied?: boolean }>,
+      })
+      assert.equal(g2.probed, false)
+      assert.equal(g2.skippedReason, 'non_local_host')
+      assert.equal(listAgentsCalls, 0)
+
+      // Gate 3: Terminal pane (`kind === 'terminal'`) -> skipped, NEVER reads Terminal PTY text
+      const g3 = await workerMod.runPassiveStructuredChatProbe({
+        payload: { paneKey: 'pane-term-1', terminalId: 'term-1', mainAgent: { outcome: 'failure' } },
+        listLocalAgents: async () => ({
+          ok: true,
+          agents: [{ hostId: 'local', kind: 'terminal', paneKey: 'pane-term-1', terminalId: 'term-1', agent: 'claude' }],
+        }),
+        listActiveWorkers: async () => ({ ok: true, workers: [] }),
+        readWorkerTranscript: async () => { readWorkerCalls += 1; return { ok: true, entries: [] } },
+        readChatTranscript: async () => { readChatCalls += 1; return { ok: true, messages: [] } },
+        recordCooldown: (args) => service.configAction({ action: 'cooldown_set', ...args }) as Promise<{ applied?: boolean }>,
+      })
+      assert.equal(g3.probed, false)
+      assert.equal(g3.skippedReason, 'non_chat_surface')
+      assert.equal(readChatCalls, 0)
+      assert.equal(readWorkerCalls, 0)
+
+      // Gate 5a: uncertain (`providerRetrying`) in Structured Chat -> rejected by unified classifier (zero cooldown)
+      const g5Uncertain = await workerMod.runPassiveStructuredChatProbe({
+        payload: { paneKey: 'structured-agent-session-chat-unc:1', mainAgent: { outcome: 'failure' } },
+        listLocalAgents: async () => ({
+          ok: true,
+          agents: [{ hostId: 'local', kind: 'chat', paneKey: 'structured-agent-session-chat-unc:1', orcaSessionId: 'chat-unc', agent: 'claude' }],
+        }),
+        listActiveWorkers: async () => ({ ok: true, workers: [] }),
+        readWorkerTranscript: async () => ({ ok: true, entries: [] }),
+        readChatTranscript: async () => ({
+          ok: true,
+          messages: [{ role: 'system', blocks: [{ failure: { kind: 'providerRetrying', detail: { text: 'retrying 429' } } }] }],
+        }),
+        recordCooldown: (args) => service.configAction({ action: 'cooldown_set', ...args }) as Promise<{ applied?: boolean; skippedReason?: string | null }>,
+      })
+      assert.equal(g5Uncertain.probed, true)
+      assert.equal(g5Uncertain.applied, false)
+      assert.equal(g5Uncertain.skippedReason, 'uncertain_signal_rejected')
+      assert.equal((await service.cooldownStore.getSnapshot()).activeCount, 0)
+
+      // Gate 5b: stale system failure followed by a newer assistant message -> ignored
+      const g5Stale = await workerMod.runPassiveStructuredChatProbe({
+        payload: { paneKey: 'structured-agent-session-chat-stale:1', mainAgent: { outcome: 'failure' } },
+        listLocalAgents: async () => ({
+          ok: true,
+          agents: [{ hostId: 'local', kind: 'chat', paneKey: 'structured-agent-session-chat-stale:1', orcaSessionId: 'chat-stale', agent: 'claude' }],
+        }),
+        listActiveWorkers: async () => ({ ok: true, workers: [] }),
+        readWorkerTranscript: async () => ({ ok: true, entries: [] }),
+        readChatTranscript: async () => ({
+          ok: true,
+          messages: [
+            { role: 'system', blocks: [{ failure: { kind: 'usageLimitReached', detail: { text: 'old error' } } }] },
+            { role: 'assistant', blocks: [{ text: 'recovered and completed' }] },
+          ],
+        }),
+        recordCooldown: (args) => service.configAction({ action: 'cooldown_set', ...args }) as Promise<{ applied?: boolean }>,
+      })
+      assert.equal(g5Stale.probed, true)
+      assert.equal(g5Stale.applied, false)
+      assert.equal(g5Stale.skippedReason, 'no_structured_failure')
+
+      // Gate 4+6a: Active Orchestration Worker Structured Chat -> uses `worker-read --limit 5`, writes `auto_structured` cooldown deduplicated by dispatchId
+      const g6Worker = await workerMod.runPassiveStructuredChatProbe({
+        payload: { paneKey: 'structured-agent-session-w-sess-1:0', mainAgent: { outcome: 'failure' } },
+        listLocalAgents: async () => ({
+          ok: true,
+          agents: [{ hostId: 'local', kind: 'chat', paneKey: 'structured-agent-session-w-sess-1:0', orcaSessionId: 'w-sess-1', agent: 'claude' }],
+        }),
+        listActiveWorkers: async () => ({
+          ok: true,
+          workers: [{ dispatchId: 'disp-worker-42', hostId: 'local', resource: { endpointIncarnation: 'structured:w-sess-1' } }],
+        }),
+        readWorkerTranscript: async ({ dispatchId, limit }) => {
+          readWorkerCalls += 1
+          assert.equal(dispatchId, 'disp-worker-42')
+          assert.equal(limit, 5)
+          return {
+            ok: true,
+            entries: [
+              { role: 'assistant', blocks: [{ text: 'working' }] },
+              {
+                role: 'system',
+                blocks: [{
+                  failure: {
+                    kind: 'usageLimitReached',
+                    detail: { text: '5-hour usage limit reached' },
+                  },
+                }],
+              },
+            ],
+          }
+        },
+        readChatTranscript: async () => { readChatCalls += 1; return { ok: true, messages: [] } },
+        recordCooldown: (args) => service.configAction({ action: 'cooldown_set', ...args }) as Promise<{ applied?: boolean; deduplicated?: boolean; entry?: { key: string; source: string } }>,
+      })
+      assert.equal(g6Worker.probed, true)
+      assert.equal(g6Worker.applied, true)
+      assert.equal(g6Worker.source, 'worker-read')
+      assert.equal(readWorkerCalls, 1)
+      assert.equal(readChatCalls, 0)
+      assert.equal(g6Worker.entry?.key, 'agent:claude')
+      assert.equal(g6Worker.entry?.source, 'auto_structured')
+
+      // Idempotent duplicate probe for same dispatchId does not bump consecutiveHits
+      const g6Dup = await workerMod.runPassiveStructuredChatProbe({
+        payload: { paneKey: 'structured-agent-session-w-sess-1:0', mainAgent: { outcome: 'failure' } },
+        listLocalAgents: async () => ({
+          ok: true,
+          agents: [{ hostId: 'local', kind: 'chat', paneKey: 'structured-agent-session-w-sess-1:0', orcaSessionId: 'w-sess-1', agent: 'claude' }],
+        }),
+        listActiveWorkers: async () => ({
+          ok: true,
+          workers: [{ dispatchId: 'disp-worker-42', hostId: 'local', resource: { endpointIncarnation: 'structured:w-sess-1' } }],
+        }),
+        readWorkerTranscript: async () => ({
+          ok: true,
+          entries: [{ role: 'system', blocks: [{ failure: { kind: 'usageLimitReached', detail: { text: '5-hour usage limit reached' } } }] }],
+        }),
+        readChatTranscript: async () => ({ ok: true, messages: [] }),
+        recordCooldown: (args) => service.configAction({ action: 'cooldown_set', ...args }) as Promise<{ applied?: boolean; deduplicated?: boolean }>,
+      })
+      assert.equal(g6Dup.applied, false)
+      assert.equal(g6Dup.deduplicated, true)
+    })
+  })
+
+  if (process.platform !== 'win32') {
+    test('Worker passive probe debounces local Structured Chat failure via agent.status.changed, writes auto_structured cooldown, updates P0 status bar, and posts router.updated', async () => {
+      await withTempDir(async (ctx) => {
+        const cliPath = path.join(ctx.root, 'fake-passive-orca.mjs')
+        const logPath = path.join(ctx.root, 'passive-cli.log')
+        const script = `#!${String(process.execPath).includes(' ') ? '/usr/bin/env node' : process.execPath}
+import fs from 'node:fs'
+const argv = process.argv.slice(2)
+fs.appendFileSync(${JSON.stringify(logPath)}, JSON.stringify(argv) + '\\n')
+if (argv[0] === 'agent' && argv[1] === 'list') {
+  process.stdout.write(JSON.stringify({
+    ok: true,
+    result: {
+      agents: [
+        { hostId: 'local', kind: 'chat', paneKey: 'structured-agent-session-chat-99:0', orcaSessionId: 'chat-99', agent: 'claude', state: 'done' },
+        { hostId: 'local', kind: 'terminal', paneKey: 'term-pane-1', terminalId: 'term-1', agent: 'codex', state: 'done' },
+      ],
+    },
+  }) + '\\n')
+  process.exit(0)
+}
+if (argv[0] === 'orchestration' && argv[1] === 'worker-list') {
+  process.stdout.write(JSON.stringify({ ok: true, result: { workers: [] } }) + '\\n')
+  process.exit(0)
+}
+if (argv[0] === 'agent' && argv[1] === 'read' && argv[2] === 'chat-99') {
+  process.stdout.write(JSON.stringify({
+    ok: true,
+    result: {
+      messages: [
+        { role: 'user', blocks: [{ text: 'run' }] },
+        {
+          role: 'system',
+          blocks: [{
+            failure: {
+              kind: 'providerUnavailable',
+              retry: { status: 429 },
+              detail: { text: 'HTTP 429 rate_limit_error' },
+            },
+          }],
+        },
+      ],
+    },
+  }) + '\\n')
+  process.exit(0)
+}
+process.stdout.write(JSON.stringify({ ok: false, error: { code: 'unexpected', message: argv.join(' ') } }) + '\\n')
+process.exit(1)
+`
+        await fs.writeFile(cliPath, script, { mode: 0o755 })
+        ctx.setEnv({
+          ORCA_CLI_COMMAND: cliPath,
+          ORCA_TAR_PASSIVE_PROBE_DEBOUNCE_MS: '40',
+        })
+
+        await withApp(ctx, {}, async (app) => {
+          // Burst of 2 failure transitions on the same Structured Chat pane within 40ms debounce -> single-flight probe
+          const nowTs = Date.now()
+          await app.worker.emit('agent.status.changed', {
+            workspaceId: 'ws-1',
+            paneKey: 'structured-agent-session-chat-99:0',
+            state: 'waiting',
+            mainAgent: { state: 'waiting', outcome: 'failure', stateStartedAt: nowTs },
+            receivedAt: nowTs,
+          })
+          await app.worker.emit('agent.status.changed', {
+            workspaceId: 'ws-1',
+            paneKey: 'structured-agent-session-chat-99:0',
+            state: 'done',
+            mainAgent: { state: 'done', outcome: 'failure', stateStartedAt: nowTs + 5 },
+            receivedAt: nowTs + 5,
+          })
+          // Terminal pane failure -> must NOT invoke `agent read`
+          await app.worker.emit('agent.status.changed', {
+            workspaceId: 'ws-1',
+            paneKey: 'term-pane-1',
+            terminalId: 'term-1',
+            state: 'done',
+            mainAgent: { state: 'done', outcome: 'failure', stateStartedAt: nowTs + 10 },
+            receivedAt: nowTs + 10,
+          })
+
+          // Wait deterministically for debounced passive probe (up to 3 CLI spawns) to complete
+          let snap = await app.worker.request('router.statusRefresh', { view: 'routing_health' })
+          const deadline = Date.now() + 5_000
+          while ((snap.cooldowns?.activeCount ?? 0) < 1 && Date.now() < deadline) {
+            await settle(60)
+            snap = await app.worker.request('router.statusRefresh', { view: 'routing_health' })
+          }
+
+          const rawLog = await fs.readFile(logPath, 'utf8')
+          const invoked = rawLog.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[])
+          const readCalls = invoked.filter((a) => a[0] === 'agent' && a[1] === 'read')
+          assert.equal(readCalls.length, 1, `expected single debounced agent read call, got ${JSON.stringify(invoked)}`)
+          assert.deepEqual(readCalls[0], ['agent', 'read', 'chat-99', '--json', '--limit', '5'])
+          assert.equal(invoked.some((a) => a[1] === 'launch' || a[1] === 'worker-start'), false, 'passive probe MUST NEVER launch or retry')
+
+          // Cooldown persisted with source=auto_structured and P0 status bar activated
+          assert.equal(snap.cooldowns?.activeCount, 1)
+          assert.equal(snap.cooldowns?.entries[0]?.key, 'agent:claude')
+          assert.equal(snap.cooldowns?.entries[0]?.source, 'auto_structured')
+          assert.equal(snap.cooldowns?.entries[0]?.reasonKind, 'rate_limit_429')
+
+          const barUpdates = app.hostCalls('statusBar.update') as Array<{ text?: string; tone?: string }>
+          assert.ok(barUpdates.some((u) => u.text === 'TAR: 冷却(1)' && u.tone === 'warning'))
+          assert.ok(app.worker.posts.some((e) => e.event === 'router.updated' && (e.payload as { reason?: string })?.reason === 'passive-probe:cooldown'))
+        })
+      })
+    })
+  }
+
+  test('4-level tar-status routes P0->cooldowns / P1->skills / P2->concurrency / P3->roster and earliest-expiry timer auto-clears P0 without polling', async () => {
+    // 1. Verify all 4 target routes including P2 concurrency filter
+    const base = {
+      activeCooldownCount: 0,
+      skillIssueCount: 0,
+      activeWorkers: 0,
+      workspaceName: 'repo',
+      rosterCount: 7,
+      bundledReadyCount: 2,
+      bundledTotalCount: 2,
+    }
+    assert.deepEqual(workerMod.computeTarStatusBarState({ ...base, activeCooldownCount: 2, skillIssueCount: 1, activeWorkers: 3 }).target, {
+      view: 'status',
+      filter: 'cooldowns',
+    })
+    assert.deepEqual(workerMod.computeTarStatusBarState({ ...base, skillIssueCount: 1, activeWorkers: 3 }).target, {
+      view: 'skills',
+    })
+    assert.deepEqual(workerMod.computeTarStatusBarState({ ...base, activeWorkers: 3 }).target, {
+      view: 'status',
+      filter: 'concurrency',
+    })
+    assert.deepEqual(workerMod.computeTarStatusBarState(base).target, {
+      view: 'roster',
+    })
+
+    // 2. Earliest-expiry single setTimeout automatically prunes expired cooldown and extinguishes P0 badge
+    await withTempDir(async (ctx) => {
+      await fs.mkdir(ctx.dataDir, { recursive: true })
+      const nowMs = Date.now()
+      const expiresSoon = nowMs + 160
+      await fs.writeFile(
+        path.join(ctx.dataDir, 'cooldowns.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          updatedAt: nowMs,
+          entries: {
+            'agent:claude': {
+              key: 'agent:claude',
+              scope: 'agent',
+              agent: 'claude',
+              model: null,
+              reasonKind: 'rate_limit_429',
+              source: 'auto_structured',
+              message: 'short test cooldown',
+              createdAt: nowMs,
+              updatedAt: nowMs,
+              expiresAt: expiresSoon,
+              resetsAtSource: 'backoff',
+              consecutiveHits: 1,
+              lastTtlMs: 160,
+            },
+          },
+          backoffHistory: {},
+          recentDedup: {},
+        }, null, 2),
+        { mode: 0o600 },
+      )
+
+      await withApp(ctx, {}, async (app) => {
+        // Initially P0 active on startup
+        const initialUpdates = app.hostCalls('statusBar.update') as Array<{ text?: string; tone?: string }>
+        assert.ok(initialUpdates.some((u) => u.text === 'TAR: 冷却(1)' && u.tone === 'warning'))
+
+        // Wait past earliestExpiresAt -> single setTimeout fires without polling and clears P0
+        await settle(320)
+
+        const updatesAfterExpiry = app.hostCalls('statusBar.update') as Array<{ text?: string; tone?: string }>
+        assert.equal(updatesAfterExpiry[updatesAfterExpiry.length - 1]?.text, 'TAR: 就绪')
+        assert.equal(updatesAfterExpiry[updatesAfterExpiry.length - 1]?.tone, 'neutral')
+
+        const health = await app.worker.request('router.statusRefresh', { view: 'routing_health' })
+        assert.equal(health.cooldowns?.activeCount, 0)
+
+        const events = await app.tarEvents()
+        assert.ok(events.some((e) => e.event === 'cooldown_auto_healed' && e.key === 'agent:claude' && e.trigger === 'expired'))
+        assert.ok(app.worker.posts.some((e) => e.event === 'router.updated' && (e.payload as { reason?: string })?.reason === 'cooldown:expired'))
       })
     })
   })

@@ -34,11 +34,142 @@ export type EnvironmentCapability = {
 
 export type FidelityAdjustment = {
   taskId?: string
+  hopIndex?: number
+  agent?: string
   field: string
   requested: string
   effective: string
   reason: string
   actionHint: string
+}
+
+export type FallbackHop = {
+  agent: string
+  model: string
+  effort: string
+}
+
+export type OverflowPolicy = 'spillover' | 'serial'
+
+export type AgentPolicyConfig = {
+  fallbacks: FallbackHop[]
+  maxConcurrent: number | null
+  overflowPolicy?: OverflowPolicy
+}
+
+export type ConcurrencyConfig = {
+  overflowPolicy: OverflowPolicy
+  countWaitingAsActive: boolean
+}
+
+export type RoutingDecision =
+  | 'primary'
+  | 'spilled_over'
+  | 'failover_prelaunch'
+  | 'serialized_policy'
+  | 'serialized_all_full'
+  | 'degraded_all_cooled'
+  | 'unavailable_all'
+
+export type HopSkipReason = {
+  hopIndex: number
+  agent: string
+  model: string
+  effort: string
+  reason: 'unavailable' | 'cooled_agent' | 'cooled_model' | 'cap_full' | 'prelaunch_refused'
+  detail: string
+  cooldownRemainingMs?: number | null
+}
+
+export type CooldownReasonKind =
+  | 'usage_limit'
+  | 'rate_limit_429'
+  | 'model_unavailable'
+  | 'auth_or_billing'
+  | 'cli_missing'
+  | 'manual'
+
+export type CooldownEntry = {
+  key: string
+  scope: 'agent' | 'model'
+  agent: string
+  model: string | null
+  reasonKind: CooldownReasonKind
+  source: 'auto_structured' | 'auto_prelaunch' | 'manual'
+  expiresAt: number | null
+  remainingMs: number | null
+  consecutiveHits?: number
+  resetsAtSource?: 'provider' | 'backoff' | 'fixed' | 'manual' | null
+  message: string
+}
+
+export type CooldownsSummary = {
+  activeCount: number
+  earliestExpiresAt: number | null
+  entries: CooldownEntry[]
+}
+
+export type AgentConcurrencyStats = {
+  working: number
+  starting: number
+  waiting: number
+  active: number
+  cap: number | null
+  remaining: number | null
+}
+
+export type ConcurrencyReport = {
+  probedAt: number
+  countWaitingAsActive: boolean
+  byAgent: Record<string, AgentConcurrencyStats>
+  omittedHostIds: string[]
+  sourceErrors?: Array<{ source: string; error: string }>
+  remoteConcurrencyUncounted?: boolean
+}
+
+export type AvailableAgentHealth = {
+  id: string
+  available: boolean
+  health: 'ready' | 'cap_full' | 'cooled' | 'partially_cooled' | 'unavailable'
+}
+
+export type CandidateHopStatus = {
+  hopIndex: number
+  sourceLayer: 'primary' | 'role-override' | 'track' | 'agent-policy' | string
+  agent: string
+  model: string
+  effort: string
+  effectiveCliModel: string | null
+  effectiveCliEffort: string | null
+  surface: string | null
+  status: 'eligible' | 'unavailable' | 'cooled_agent' | 'cooled_model' | 'cap_full'
+  cap: number | null
+  usedAtCheck: number
+  cooldownRemainingMs: number | null
+  cooldownKey: string | null
+  cooldownExpiresAt: number | null
+  availabilityWarning?: string | null
+  fidelityAdjustments?: FidelityAdjustment[]
+}
+
+export type FailoverDisclosure = {
+  switched: true
+  stage: 'preflight' | 'prelaunch'
+  from: { agent: string; model: string; effort: string }
+  to: { agent: string; model: string; effort: string; hopIndex: number; surface: string | null }
+  reasonCode: 'cooled_agent' | 'cooled_model' | 'cap_full' | 'unavailable' | 'prelaunch_refused'
+  reasonSummary: string
+  skippedHops: HopSkipReason[]
+  cooldownKey?: string | null
+}
+
+export type QuickDispatchAttempt = {
+  hopIndex: number
+  agent: string
+  model: string
+  ok: boolean
+  code: string | null
+  errorClass: string | null
 }
 
 export type OrcaAgentInfo = {
@@ -91,6 +222,7 @@ export type TrackConfig = {
   model: string
   effort: string
   worktreeMode: WorktreeMode
+  fallbacks?: FallbackHop[]
 }
 
 export type MemberRouteOverride = {
@@ -99,6 +231,7 @@ export type MemberRouteOverride = {
   model?: string
   effort?: string
   worktreeMode?: WorktreeMode
+  fallbacks?: FallbackHop[]
 }
 
 export type RouterConfigData = {
@@ -122,6 +255,8 @@ export type RouterConfigData = {
     tracks: Record<TrackKey, TrackConfig>
     divisions: Record<string, string>
     agents: Record<string, MemberRouteOverride>
+    agentPolicies?: Record<string, AgentPolicyConfig>
+    concurrency?: ConcurrencyConfig
   }
 }
 
@@ -165,6 +300,8 @@ export type DispatchRecord = {
   agent: string
   model?: string
   effort?: string
+  hopIndex?: number
+  routingDecision?: RoutingDecision
   mode: string
   workspaceId: string | null
   terminalId: string | null
@@ -206,6 +343,9 @@ export type NavigationIntent = {
 
 export type RouterStatusSnapshot = {
   ok: boolean
+  view?: 'full' | 'routing_health'
+  probedAt?: number
+  hostKind?: HostKind
   pluginVersion: string
   dataDir: string
   ipcPort: number | null
@@ -236,6 +376,9 @@ export type RouterStatusSnapshot = {
     workers: unknown[]
   }
   routing: RouterConfigData['routing']
+  concurrency?: ConcurrencyReport
+  cooldowns?: CooldownsSummary
+  availableAgents?: AvailableAgentHealth[]
   agentCatalog?: OrcaAgentCatalog
   manifestCacheSize: number
   recentStats: Record<string, unknown>
@@ -354,6 +497,47 @@ declare module 'orca' {
       input: { forceRefresh?: boolean }
       output: { ok: boolean; config?: RouterConfigData; agentCatalog?: OrcaAgentCatalog; error?: string }
     }
+    'router.cooldown.set': {
+      input: {
+        agent: string
+        model?: string
+        failureKind?: string
+        detailText?: string
+        httpStatus?: number
+        resetsAt?: string | number
+        dispatchId?: string
+        planId?: string
+        reasonKind?: CooldownReasonKind
+        scope?: 'agent' | 'model'
+        preset?: '15m' | '30m' | '60m' | '1h' | 'manual'
+        ttlMs?: number
+        message?: string
+      }
+      output: {
+        ok: boolean
+        applied: boolean
+        deduplicated?: boolean
+        skippedReason?: string | null
+        entry: CooldownEntry | null
+        activeCooldownCount: number
+        error?: string
+      }
+    }
+    'router.cooldown.clear': {
+      input: {
+        key?: string
+        agent?: string
+        model?: string
+        includeModels?: boolean
+        all?: boolean
+      }
+      output: {
+        ok: boolean
+        clearedKeys: string[]
+        remainingCount: number
+        error?: string
+      }
+    }
     'router.quickDispatch': {
       input: {
         roleKey?: string
@@ -368,10 +552,22 @@ declare module 'orca' {
         workspaceIsolation?: WorkspaceIsolation
         worktreeMode?: WorktreeMode
         files?: string[]
+        bypassAutoFailover?: boolean
+        forceBypassConcurrency?: boolean
+        clearCooldownBeforeLaunch?: boolean
       }
       output: {
         ok: boolean
         dispatch?: DispatchRecord & { focusHint?: string | null; surface?: string | null }
+        failoverDisclosure?: FailoverDisclosure | null
+        requiresConfirmation?: boolean
+        routingDecision?: RoutingDecision
+        earliestExpiresAt?: number | null
+        remainingMs?: number | null
+        candidatesStatus?: CandidateHopStatus[]
+        skipReasons?: HopSkipReason[]
+        attemptedHops?: QuickDispatchAttempt[]
+        errorClass?: string | null
         fidelityAdjustments?: FidelityAdjustment[]
         resolved?: {
           member?: MemberSummary
@@ -385,6 +581,7 @@ declare module 'orca' {
             workspaceIsolation?: WorkspaceIsolation
             worktreeMode?: WorktreeMode
             availabilityWarning?: string | null
+            hopIndex?: number
           }
           workspaceManifest?: WorkspaceManifestSummary | null
         }
@@ -422,11 +619,11 @@ declare module 'orca' {
       output: Record<string, unknown>
     }
     'router.statusRefresh': {
-      input: { workspace?: string }
+      input: { workspace?: string; view?: 'full' | 'routing_health'; forceRefresh?: boolean }
       output: RouterStatusSnapshot
     }
     'router.status': {
-      input: { workspace?: string }
+      input: { workspace?: string; view?: 'full' | 'routing_health'; forceRefresh?: boolean }
       output: RouterStatusSnapshot
     }
     'router.catalogSearch': {
@@ -470,10 +667,22 @@ declare module 'orca' {
         workspaceIsolation?: WorkspaceIsolation
         supervised?: boolean
         files?: string[]
+        bypassAutoFailover?: boolean
+        forceBypassConcurrency?: boolean
+        clearCooldownBeforeLaunch?: boolean
       }
       output: {
         ok: boolean
         dispatch?: DispatchRecord
+        failoverDisclosure?: FailoverDisclosure | null
+        requiresConfirmation?: boolean
+        routingDecision?: RoutingDecision
+        earliestExpiresAt?: number | null
+        remainingMs?: number | null
+        candidatesStatus?: CandidateHopStatus[]
+        skipReasons?: HopSkipReason[]
+        attemptedHops?: QuickDispatchAttempt[]
+        errorClass?: string | null
         fidelityAdjustments?: FidelityAdjustment[]
         resolved?: {
           member?: MemberSummary
@@ -487,6 +696,7 @@ declare module 'orca' {
             workspaceIsolation?: WorkspaceIsolation
             worktreeMode?: WorktreeMode
             availabilityWarning?: string | null
+            hopIndex?: number
           }
           workspaceManifest?: WorkspaceManifestSummary | null
         }

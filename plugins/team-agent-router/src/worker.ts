@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { atomicWriteText } from './core/atomic-fs.js'
 import { loadConfig, normalizeWorkspaceIsolation } from './core/config.js'
+import { extractStructuredFailureFromTranscript } from './core/failover-classifier.js'
 import {
   createIpcServer,
   expandDataDirSetting,
@@ -18,7 +19,13 @@ import {
   runV05Migration,
 } from './core/migration.js'
 import { probeOrcaAgentCatalog } from './core/orca-catalog.js'
-import { dispatchViaOrcaCli } from './core/orca-dispatcher.js'
+import {
+  dispatchViaOrcaCli,
+  listLocalActiveAgents,
+  listWorkers,
+  readStructuredAgentSession,
+  readWorker,
+} from './core/orca-dispatcher.js'
 import { createRouterService } from './core/router-service.js'
 import * as rulesOptIn from './core/rules-opt-in.js'
 import {
@@ -26,7 +33,10 @@ import {
   inspectSkillProjections,
   syncBundledSkills,
 } from './core/skill-projection.js'
+import { appendTarEvent } from './core/tar-log.js'
 import type {
+  CooldownEntry,
+  FailoverDisclosure,
   FocusedWorkspaceInfo,
   NavigationIntent,
   StatusBarPriority,
@@ -37,6 +47,11 @@ const PLUGIN_VERSION = '0.5.0'
 const MAX_TRACKED_AGENT_PANES = 500
 const DEFAULT_NAVIGATION_INTENT_TTL_MS = 15_000
 const DEFAULT_NAVIGATION_ACK_TIMEOUT_MS = 300
+const DEFAULT_PASSIVE_PROBE_DEBOUNCE_MS = 500
+const DEFAULT_PASSIVE_PROBE_TIMEOUT_MS = 5_000
+const DEFAULT_PASSIVE_PROBE_LIMIT = 5
+const MAX_TIMEOUT_DELAY_MS = 2_147_483_647
+const STRUCTURED_PANE_KEY_RE = /^structured-agent-session-([^:]+):/
 
 const VIEW_LABELS: Record<string, string> = {
   roster: '角色名录',
@@ -105,7 +120,7 @@ export function computeTarStatusBarState(input: TarStatusBarInput): TarStatusBar
     text = `TAR: 运行中(${input.activeWorkers})`
     icon = 'bot'
     tone = 'accent'
-    target = { view: 'status' }
+    target = { view: 'status', filter: 'concurrency' }
     statusDetail = `${input.activeWorkers} 个活跃工作会话运行中`
   }
 
@@ -158,13 +173,308 @@ type CliDispatchFailure = {
   ok: false
   fallbackAllowed: boolean
   uncertain: boolean
+  errorClass?: string | null
   errorCode: string | null
   error: string
+  state?: string | null
+  replayed?: boolean
+  worktreeCreateOutcome?: string | null
+  effectsApplied?: boolean | null
+  hasLaunchHandle?: boolean
+  hasResidualResources?: boolean
   dispatchId: string | null
   terminalId: string | null
   workspaceId: string | null
   surfaceKind: string | null
   sessionHandle: string | null
+}
+
+export type PassiveProbeEventPayload = {
+  paneKey?: string | null
+  terminalId?: string | null
+  sessionId?: string | null
+  workspaceId?: string | null
+  hostId?: string | null
+  agent?: string | null
+  state?: string | null
+  mainAgent?: { outcome?: string | null } | null
+}
+
+export type PassiveProbeLocalAgentRow = {
+  hostId?: string | null
+  kind?: string | null
+  paneKey?: string | null
+  terminalId?: string | null
+  orcaSessionId?: string | null
+  sessionId?: string | null
+  handle?: string | null
+  agent?: string | null
+  agentId?: string | null
+  model?: string | null
+  provider?: { id?: string | null } | null
+}
+
+export type PassiveProbeWorkerRow = {
+  dispatchId?: string | null
+  id?: string | null
+  hostId?: string | null
+  paneKey?: string | null
+  orcaSessionId?: string | null
+  sessionId?: string | null
+  endpointIncarnation?: string | null
+  agent?: string | null
+  model?: string | null
+  environment?: { hostId?: string | null } | null
+  resource?: {
+    hostId?: string | null
+    paneKey?: string | null
+    orcaSessionId?: string | null
+    endpointIncarnation?: string | null
+  } | null
+  startOptions?: { agent?: string | null; model?: string | null } | null
+  projection?: { provider?: { id?: string | null } | null } | null
+}
+
+export type PassiveProbeResult = {
+  probed: boolean
+  applied: boolean
+  deduplicated?: boolean
+  skippedReason: string | null
+  source?: 'worker-read' | 'agent-read' | null
+  entry?: CooldownEntry | null
+}
+
+function trimNonEmpty(value: unknown): string {
+  return typeof value === 'string' && value.trim() ? value.trim() : ''
+}
+
+function extractSessionIdFromPaneKey(paneKey: string): string {
+  const match = STRUCTURED_PANE_KEY_RE.exec(paneKey)
+  return match ? match[1] : ''
+}
+
+function extractTrailingSystemMessages(messages: unknown[]): unknown[] {
+  if (!Array.isArray(messages) || messages.length === 0) return []
+  const trailing: unknown[] = []
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i] as { role?: unknown } | null
+    if (!msg || typeof msg !== 'object') continue
+    if (msg.role === 'system') {
+      trailing.unshift(msg)
+    } else {
+      break
+    }
+  }
+  return trailing
+}
+
+function matchActiveWorkerDispatchId(
+  workers: PassiveProbeWorkerRow[],
+  orcaSessionId: string,
+  paneKey: string,
+): { dispatchId: string; agent: string; model: string } | null {
+  const structuredTarget = orcaSessionId ? `structured:${orcaSessionId}` : ''
+  for (const w of workers) {
+    if (!w || typeof w !== 'object') continue
+    const hostId = trimNonEmpty(w.hostId ?? w.environment?.hostId ?? w.resource?.hostId)
+    if (hostId && hostId.toLowerCase() !== 'local') continue
+    const dispatchId = trimNonEmpty(w.dispatchId ?? w.id)
+    if (!dispatchId) continue
+
+    const inc = trimNonEmpty(w.resource?.endpointIncarnation ?? w.endpointIncarnation)
+    const workerSid = trimNonEmpty(w.resource?.orcaSessionId ?? w.orcaSessionId ?? w.sessionId)
+    const workerPane = trimNonEmpty(w.resource?.paneKey ?? w.paneKey)
+
+    const matched = (structuredTarget && inc === structuredTarget)
+      || (orcaSessionId && workerSid === orcaSessionId)
+      || (paneKey && workerPane === paneKey)
+    if (matched) {
+      return {
+        dispatchId,
+        agent: trimNonEmpty(w.projection?.provider?.id ?? w.startOptions?.agent ?? w.agent),
+        model: trimNonEmpty(w.startOptions?.model ?? w.model),
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 6-gate passive Structured Chat cooldown probe (ADR-0007 §2.3):
+ * 1. Only triggers on `mainAgent.outcome === "failure"`;
+ * 2. Local-only (`hostId === "local"`, zero WSL wakeup, never calls `agent.listSessions`);
+ * 3. Structured Chat only (`kind === "chat"`, never reads Terminal PTY text);
+ * 4. Read-only probe (`worker-read --limit 5` for active Workers, `orca agent read --limit 5` for Chat, 5s timeout);
+ * 5. Extracts latest terminal `role === "system"` `blocks[].failure` and passes to unified `classifyFailureForCooldown`;
+ * 6. Observe-and-cool only (`source: "auto_structured"`, idempotent by `dispatchId`/`orcaSessionId`, zero auto-retry).
+ */
+export async function runPassiveStructuredChatProbe(options: {
+  payload: PassiveProbeEventPayload
+  resolveHostId?: (workspaceId: string) => Promise<string | null>
+  listLocalAgents: (opts: { timeoutMs: number }) => Promise<{ ok: boolean; agents: PassiveProbeLocalAgentRow[] }>
+  listActiveWorkers: (opts: { terminalState: string; full: boolean; timeoutMs: number }) => Promise<{ ok: boolean; workers: PassiveProbeWorkerRow[] }>
+  readWorkerTranscript: (opts: { dispatchId: string; limit: number; timeoutMs: number }) => Promise<{ ok: boolean; entries?: unknown[]; messages?: unknown[] }>
+  readChatTranscript: (opts: { sessionId: string; limit: number; timeoutMs: number }) => Promise<{ ok: boolean; messages?: unknown[]; entries?: unknown[] }>
+  recordCooldown: (args: Record<string, unknown>) => Promise<{ ok?: boolean; applied?: boolean; deduplicated?: boolean; skippedReason?: string | null; entry?: CooldownEntry | null }>
+  fallbackAgent?: string
+  fallbackModel?: string
+  timeoutMs?: number
+}): Promise<PassiveProbeResult> {
+  const { payload } = options
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? Number(options.timeoutMs) : DEFAULT_PASSIVE_PROBE_TIMEOUT_MS
+
+  // Gate 1: Only trigger when mainAgent.outcome === 'failure'
+  if (payload?.mainAgent?.outcome !== 'failure') {
+    return { probed: false, applied: false, skippedReason: 'outcome_not_failure', source: null, entry: null }
+  }
+
+  // Gate 2: Local-only (zero WSL wakeup, zero remote probing)
+  const payloadHostId = trimNonEmpty(payload.hostId)
+  if (payloadHostId && payloadHostId.toLowerCase() !== 'local') {
+    return { probed: false, applied: false, skippedReason: 'non_local_host', source: null, entry: null }
+  }
+  const workspaceId = trimNonEmpty(payload.workspaceId)
+  if (workspaceId && typeof options.resolveHostId === 'function') {
+    const wsHostId = trimNonEmpty(await options.resolveHostId(workspaceId).catch(() => null))
+    if (wsHostId && wsHostId.toLowerCase() !== 'local') {
+      return { probed: false, applied: false, skippedReason: 'non_local_host', source: null, entry: null }
+    }
+  }
+
+  // Gate 3: Verify pane exists in local `orca agent list --json` and has `kind === "chat"`
+  const localSnap = await options.listLocalAgents({ timeoutMs }).catch(() => ({ ok: false, agents: [] }))
+  if (!localSnap.ok || !Array.isArray(localSnap.agents) || localSnap.agents.length === 0) {
+    return { probed: false, applied: false, skippedReason: 'local_agent_snapshot_unavailable', source: null, entry: null }
+  }
+
+  const paneKey = trimNonEmpty(payload.paneKey)
+  const payloadSessionId = trimNonEmpty(payload.sessionId)
+  const payloadTerminalId = trimNonEmpty(payload.terminalId)
+
+  const matchedRow = localSnap.agents.find((row) => {
+    if (!row || typeof row !== 'object') return false
+    const rowPane = trimNonEmpty(row.paneKey)
+    const rowSid = trimNonEmpty(row.orcaSessionId ?? row.sessionId ?? row.handle)
+    const rowTerm = trimNonEmpty(row.terminalId)
+    return Boolean(
+      (paneKey && rowPane === paneKey)
+      || (payloadSessionId && rowSid === payloadSessionId)
+      || (payloadTerminalId && rowTerm === payloadTerminalId),
+    )
+  })
+
+  if (!matchedRow) {
+    return { probed: false, applied: false, skippedReason: 'pane_not_found_local', source: null, entry: null }
+  }
+
+  const rowHostId = trimNonEmpty(matchedRow.hostId)
+  if (rowHostId && rowHostId.toLowerCase() !== 'local') {
+    return { probed: false, applied: false, skippedReason: 'non_local_host', source: null, entry: null }
+  }
+
+  const kind = trimNonEmpty(matchedRow.kind).toLowerCase()
+  if (kind !== 'chat') {
+    return { probed: false, applied: false, skippedReason: 'non_chat_surface', source: null, entry: null }
+  }
+
+  const resolvedPaneKey = trimNonEmpty(matchedRow.paneKey) || paneKey
+  const orcaSessionId = trimNonEmpty(matchedRow.orcaSessionId ?? matchedRow.sessionId ?? matchedRow.handle)
+    || payloadSessionId
+    || extractSessionIdFromPaneKey(resolvedPaneKey)
+  if (!orcaSessionId) {
+    return { probed: false, applied: false, skippedReason: 'missing_session_id', source: null, entry: null }
+  }
+
+  // Gate 4: Single read-only transcript probe (active Worker -> worker-read --limit 5; Chat -> orca agent read --limit 5)
+  const workersSnap = await options.listActiveWorkers({
+    terminalState: 'active',
+    full: true,
+    timeoutMs,
+  }).catch(() => ({ ok: false, workers: [] }))
+  const matchedWorker = workersSnap.ok && Array.isArray(workersSnap.workers)
+    ? matchActiveWorkerDispatchId(workersSnap.workers, orcaSessionId, resolvedPaneKey)
+    : null
+
+  let probeSource: 'worker-read' | 'agent-read' = 'agent-read'
+  let transcriptMessages: unknown[] = []
+
+  if (matchedWorker?.dispatchId) {
+    probeSource = 'worker-read'
+    const workerRes = await options.readWorkerTranscript({
+      dispatchId: matchedWorker.dispatchId,
+      limit: DEFAULT_PASSIVE_PROBE_LIMIT,
+      timeoutMs,
+    }).catch(() => ({ ok: false, entries: [] }))
+    if (!workerRes.ok) {
+      return { probed: true, applied: false, skippedReason: 'transcript_probe_failed', source: probeSource, entry: null }
+    }
+    transcriptMessages = Array.isArray(workerRes.entries)
+      ? workerRes.entries
+      : (Array.isArray(workerRes.messages) ? workerRes.messages : [])
+  } else {
+    probeSource = 'agent-read'
+    const chatRes = await options.readChatTranscript({
+      sessionId: orcaSessionId,
+      limit: DEFAULT_PASSIVE_PROBE_LIMIT,
+      timeoutMs,
+    }).catch(() => ({ ok: false, messages: [] }))
+    if (!chatRes.ok) {
+      return { probed: true, applied: false, skippedReason: 'transcript_probe_failed', source: probeSource, entry: null }
+    }
+    transcriptMessages = Array.isArray(chatRes.messages)
+      ? chatRes.messages
+      : (Array.isArray(chatRes.entries) ? chatRes.entries : [])
+  }
+
+  // Gate 5: Extract newest terminal `role === "system"` structured `blocks[].failure`
+  const trailingSystem = extractTrailingSystemMessages(transcriptMessages)
+  const extracted = extractStructuredFailureFromTranscript(trailingSystem)
+  if (!extracted) {
+    return { probed: true, applied: false, skippedReason: 'no_structured_failure', source: probeSource, entry: null }
+  }
+
+  // Gate 6: Observe-and-cool only via unified server-side classifier (idempotent by dispatchId / orcaSessionId)
+  const resolvedAgent = trimNonEmpty(
+    matchedRow.agent
+      ?? matchedRow.agentId
+      ?? matchedRow.provider?.id
+      ?? matchedWorker?.agent
+      ?? payload.agent
+      ?? options.fallbackAgent,
+  )
+  if (!resolvedAgent) {
+    return { probed: true, applied: false, skippedReason: 'missing_agent_id', source: probeSource, entry: null }
+  }
+
+  const resolvedModel = trimNonEmpty(
+    extracted.model
+      ?? matchedRow.model
+      ?? matchedWorker?.model
+      ?? options.fallbackModel,
+  )
+  const dedupId = matchedWorker?.dispatchId || orcaSessionId
+
+  const writeRes = await options.recordCooldown({
+    agent: resolvedAgent,
+    ...(resolvedModel ? { model: resolvedModel } : {}),
+    failureKind: extracted.failureKind,
+    detailText: extracted.detailText,
+    message: extracted.message,
+    ...(typeof extracted.httpStatus === 'number' ? { httpStatus: extracted.httpStatus } : {}),
+    ...(extracted.resetsAt !== null && extracted.resetsAt !== undefined ? { resetsAt: extracted.resetsAt } : {}),
+    ...(extracted.tone ? { tone: extracted.tone } : {}),
+    dispatchId: dedupId,
+    source: 'auto_structured',
+  })
+
+  return {
+    probed: true,
+    applied: Boolean(writeRes?.applied),
+    deduplicated: Boolean(writeRes?.deduplicated),
+    skippedReason: writeRes?.skippedReason ?? null,
+    source: probeSource,
+    entry: writeRes?.entry ?? null,
+  }
 }
 
 type CliDispatchOptions = {
@@ -256,10 +566,15 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let statusBarGuideOverride: { text: string; view: string; expiresAt: number } | null = null
   let navAckTimer: ReturnType<typeof setTimeout> | null = null
   let navExpiryTimer: ReturnType<typeof setTimeout> | null = null
+  let cooldownExpiryTimer: ReturnType<typeof setTimeout> | null = null
+  let scheduledCooldownExpiresAt: number | null = null
+  const passiveProbeTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const passiveProbeInFlight = new Set<string>()
   let activationSyncPromise: Promise<unknown> | null = null
 
   const navAckTimeoutMs = readEnvMs('ORCA_TAR_NAV_ACK_MS', DEFAULT_NAVIGATION_ACK_TIMEOUT_MS)
   const navIntentTtlMs = readEnvMs('ORCA_TAR_NAV_TTL_MS', DEFAULT_NAVIGATION_INTENT_TTL_MS)
+  const passiveProbeDebounceMs = readEnvMs('ORCA_TAR_PASSIVE_PROBE_DEBOUNCE_MS', DEFAULT_PASSIVE_PROBE_DEBOUNCE_MS)
 
   const clearNavTimers = (): void => {
     if (navAckTimer) {
@@ -272,9 +587,27 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     }
   }
 
+  const clearCooldownExpiryTimer = (): void => {
+    if (cooldownExpiryTimer) {
+      clearTimeout(cooldownExpiryTimer)
+      cooldownExpiryTimer = null
+    }
+    scheduledCooldownExpiresAt = null
+  }
+
+  const clearPassiveProbeTimers = (): void => {
+    for (const timer of passiveProbeTimers.values()) {
+      clearTimeout(timer)
+    }
+    passiveProbeTimers.clear()
+    passiveProbeInFlight.clear()
+  }
+
   activeCleanupCallbacks.push(async () => {
     deactivated = true
     clearNavTimers()
+    clearCooldownExpiryTimer()
+    clearPassiveProbeTimers()
     if (activationSyncPromise) {
       await activationSyncPromise.catch(() => {})
       activationSyncPromise = null
@@ -593,13 +926,25 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         return {
           ok: false,
           code: cliRes.errorCode || 'CLI_DISPATCH_FAILED',
+          errorClass: cliRes.errorClass || (cliRes.uncertain ? 'uncertain' : 'pre-launch'),
           uncertain: cliRes.uncertain,
+          state: cliRes.state || null,
+          replayed: Boolean(cliRes.replayed),
+          worktreeCreateOutcome: cliRes.worktreeCreateOutcome || null,
+          effectsApplied: typeof cliRes.effectsApplied === 'boolean' ? cliRes.effectsApplied : null,
+          hasLaunchHandle: Boolean(cliRes.hasLaunchHandle),
+          hasResidualResources: Boolean(cliRes.hasResidualResources),
           dispatchId: cliRes.dispatchId,
           error: cliRes.error,
           terminalId: cliRes.terminalId,
           workspaceId: cliRes.workspaceId || targetWorkspaceId || null,
           surfaceKind: cliRes.surfaceKind,
           sessionHandle: cliRes.sessionHandle,
+        }
+      },
+      onCooldownChanged: () => {
+        if (!deactivated) {
+          void syncStatusBar('cooldown:changed', { forcePost: false, postPanel: true }).catch(() => {})
         }
       },
     },
@@ -650,10 +995,65 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   let lastStatusBarKey = ''
   let lastPanelPostAt = 0
   let lastComputedStatusBarState: TarStatusBarState | null = null
+  let lastActiveTimedCooldowns: Array<{ key: string; agent: string; reasonKind: string; expiresAt: number }> = []
   const lastAgentStateByPane = new Map<string, string>()
 
+  function scheduleCooldownExpiryTimer(
+    earliestExpiresAt: number | null,
+    activeEntries: Array<{ key: string; agent: string; reasonKind: string; expiresAt: number | null }> = [],
+  ): void {
+    lastActiveTimedCooldowns = activeEntries
+      .filter((e): e is { key: string; agent: string; reasonKind: string; expiresAt: number } =>
+        e !== null && typeof e.expiresAt === 'number' && Number.isFinite(e.expiresAt),
+      )
+      .map((e) => ({ key: e.key, agent: e.agent, reasonKind: e.reasonKind, expiresAt: e.expiresAt }))
+
+    if (deactivated || earliestExpiresAt === null || !Number.isFinite(earliestExpiresAt)) {
+      clearCooldownExpiryTimer()
+      return
+    }
+    if (cooldownExpiryTimer && scheduledCooldownExpiresAt === earliestExpiresAt) {
+      return
+    }
+    clearCooldownExpiryTimer()
+    scheduledCooldownExpiresAt = earliestExpiresAt
+    const rawDelay = Math.ceil(earliestExpiresAt - Date.now()) + 15
+    const delayMs = Math.max(10, Math.min(rawDelay, MAX_TIMEOUT_DELAY_MS))
+    cooldownExpiryTimer = setTimeout(() => {
+      cooldownExpiryTimer = null
+      scheduledCooldownExpiresAt = null
+      if (deactivated) return
+      void (async () => {
+        const nowAtFire = Date.now()
+        const previouslyActive = [...lastActiveTimedCooldowns]
+        const nextSnap = await service.cooldownStore.getSnapshot().catch(() => null)
+        const stillActiveKeys = new Set((nextSnap?.entries || []).map((e: { key: string }) => e.key))
+        for (const prev of previouslyActive) {
+          if (prev.expiresAt <= nowAtFire && !stillActiveKeys.has(prev.key)) {
+            await appendTarEvent(dataDir, {
+              event: 'cooldown_auto_healed',
+              key: prev.key,
+              agent: prev.agent,
+              reasonKind: prev.reasonKind,
+              trigger: 'expired',
+            }).catch(() => {})
+          }
+        }
+        scheduleCooldownExpiryTimer(nextSnap?.earliestExpiresAt ?? null, nextSnap?.entries || [])
+        await syncStatusBar('cooldown:expired', { forcePost: true, postPanel: true })
+      })().catch(() => {})
+    }, delayMs)
+    if (typeof (cooldownExpiryTimer as { unref?: () => void }).unref === 'function') {
+      (cooldownExpiryTimer as { unref: () => void }).unref()
+    }
+  }
+
   async function computeCurrentStatusBarState(focused: FocusedWorkspaceInfo | null): Promise<TarStatusBarState> {
-    const liveAgents = await listWorkspaceAgents().catch(() => [])
+    const [liveAgents, cooldownSnap] = await Promise.all([
+      listWorkspaceAgents().catch(() => []),
+      service.cooldownStore.getSnapshot().catch(() => null),
+    ])
+    scheduleCooldownExpiryTimer(cooldownSnap?.earliestExpiresAt ?? null, cooldownSnap?.entries || [])
     const activeWorkers = (Array.isArray(liveAgents) ? liveAgents : []).filter(
       (a) => a && (a.state === 'working' || a.state === 'blocked'),
     ).length
@@ -663,7 +1063,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
       totalBundledCount?: number
     } | null
     const state = computeTarStatusBarState({
-      activeCooldownCount: 0,
+      activeCooldownCount: Number(cooldownSnap?.activeCount ?? 0),
       skillIssueCount: Number(proj?.issueCount ?? 0),
       activeWorkers,
       workspaceName: focused?.name || 'global',
@@ -875,13 +1275,39 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     return res
   })
 
+  // v0.5 Panel Cooldown RPCs (sharing CooldownStore with tar_config)
+  orca.panels.handle('router.cooldown.set', async (input) => {
+    const res = await service.configAction({ action: 'cooldown_set', ...(input || {}) })
+    await syncStatusBar('panel:cooldown.set')
+    return res
+  })
+  orca.panels.handle('router.cooldown.clear', async (input) => {
+    const res = await service.configAction({ action: 'cooldown_clear', ...(input || {}), trigger: 'manual_panel' })
+    await syncStatusBar('panel:cooldown.clear')
+    return res
+  })
+
   const handleQuickDispatch = async (input: Record<string, unknown>) => {
-    const res = await service.quickDispatch(input)
+    const res = await service.quickDispatch(input) as {
+      ok?: boolean
+      failoverDisclosure?: FailoverDisclosure | null
+    } & Record<string, unknown>
+
+    // ADR-0007 §4.4: emit exactly 1 concise desktop notification ONLY when failover switched (`hopIndex > 0`);
+    // primary launches keep zero desktop notifications.
+    if (res?.ok === true && res.failoverDisclosure?.switched === true && orca.host.has('notifications.show')) {
+      const fd = res.failoverDisclosure
+      await orca.host.call('notifications.show', {
+        title: 'Team Agent Router · 已切换备用路由',
+        body: `已从 ${fd.from.agent} 切至 ${fd.to.agent}（${fd.reasonSummary}）`,
+      }).catch(() => {})
+    }
+
     await syncStatusBar('panel:quickDispatch')
     return res
   }
 
-  // §6.2 router.quickDispatch (zero noisy success desktop notifications per ADR-0003 §3.3)
+  // §6.2 router.quickDispatch (zero desktop notification on primary; 1 concise notification on failover switch)
   orca.panels.handle('router.quickDispatch', async (input) => handleQuickDispatch(input))
 
   // §6.2 router.focusSession (Terminal -> terminal.focus; pure Chat -> workspace.open + honest hint)
@@ -993,9 +1419,12 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
 
   // §6.2 router.statusRefresh (and legacy router.status)
-  const handleStatusRequest = async (input: { workspace?: string } | undefined) => {
+  const handleStatusRequest = async (input: { workspace?: string; view?: 'full' | 'routing_health'; forceRefresh?: boolean } | undefined) => {
     await activeIpcServer?.ensureDiscoveryFile()
     const snap = await service.status(input || {})
+    if (snap.view === 'routing_health') {
+      return snap
+    }
     cachedRosterCount = Number(snap.catalogSummary?.totalMembers ?? cachedRosterCount)
     return {
       ...snap,
@@ -1162,7 +1591,71 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
     await syncStatusBar('event:workspace.changed')
   })
 
+  function schedulePassiveStructuredChatProbe(payload: PassiveProbeEventPayload, tracked: { agent?: string; model?: string } | null): void {
+    // Gate 1: Only trigger when mainAgent.outcome === 'failure'
+    if (payload?.mainAgent?.outcome !== 'failure') return
+    if (deactivated) return
+
+    // Skip spawning host CLI in isolated unit tests unless CLI command is explicitly wired or probe enabled
+    const cliProbeDisabled = process.env.ORCA_TAR_DISABLE_CLI_PROBE === '1'
+      && !process.env.ORCA_CLI_COMMAND
+      && process.env.ORCA_TAR_ENABLE_PASSIVE_PROBE !== '1'
+    if (process.env.ORCA_TAR_DISABLE_PASSIVE_PROBE === '1' || cliProbeDisabled) {
+      return
+    }
+
+    const paneKey = trimNonEmpty(payload.paneKey || payload.sessionId || payload.terminalId)
+    if (!paneKey) return
+    if (passiveProbeInFlight.has(paneKey)) return
+
+    const existingTimer = passiveProbeTimers.get(paneKey)
+    if (existingTimer) {
+      clearTimeout(existingTimer)
+    }
+
+    const timer = setTimeout(() => {
+      passiveProbeTimers.delete(paneKey)
+      if (deactivated || passiveProbeInFlight.has(paneKey)) return
+      passiveProbeInFlight.add(paneKey)
+      void (async () => {
+        try {
+          const probeRes = await runPassiveStructuredChatProbe({
+            payload,
+            resolveHostId: async (wsId) => {
+              const resolved = await resolveHostForWorkspace(wsId, '')
+              return resolved.hostId
+            },
+            listLocalAgents: ({ timeoutMs }) => listLocalActiveAgents({ timeoutMs }),
+            listActiveWorkers: ({ terminalState, full, timeoutMs }) =>
+              listWorkers({ terminalState, full, timeoutMs }),
+            readWorkerTranscript: ({ dispatchId, limit, timeoutMs }) =>
+              readWorker({ dispatchId, limit, timeoutMs }),
+            readChatTranscript: ({ sessionId, limit, timeoutMs }) =>
+              readStructuredAgentSession({ sessionId, limit, timeoutMs }),
+            recordCooldown: (args) => service.configAction({ action: 'cooldown_set', ...args }),
+            fallbackAgent: tracked?.agent || '',
+            fallbackModel: tracked?.model || '',
+            timeoutMs: DEFAULT_PASSIVE_PROBE_TIMEOUT_MS,
+          })
+          if (probeRes.applied && !deactivated) {
+            await syncStatusBar('passive-probe:cooldown', { forcePost: true, postPanel: true })
+          }
+        } catch (err) {
+          orca.log(`[passive-probe] skipped after error: ${err instanceof Error ? err.message : String(err)}`)
+        } finally {
+          passiveProbeInFlight.delete(paneKey)
+        }
+      })()
+    }, passiveProbeDebounceMs)
+
+    if (typeof (timer as { unref?: () => void }).unref === 'function') {
+      (timer as { unref: () => void }).unref()
+    }
+    passiveProbeTimers.set(paneKey, timer)
+  }
+
   orca.events.on('agent.status.changed', async (payload) => {
+    service.concurrencyTracker.invalidate()
     const paneId = payload.paneKey || payload.terminalId || 'default'
     const outcome = payload.mainAgent?.outcome || null
     const sig = `${payload.state}|${outcome || ''}`
@@ -1187,6 +1680,9 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
         sessionId: payload.sessionId || '',
         paneKey: payload.paneKey || '',
       })
+    }
+    if (outcome === 'failure') {
+      schedulePassiveStructuredChatProbe(payload as unknown as PassiveProbeEventPayload, tracked)
     }
     await syncStatusBar('event:agent.status.changed', { forcePost: false })
   })
