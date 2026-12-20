@@ -1,0 +1,262 @@
+/**
+ * packages/flowdeck/src/panel/main.tsx
+ *
+ * Classic IIFE browser entry point for Orca FlowDeck zero-React lightweight `h()` TSX panel.
+ * Bundled by `packages/flowdeck/scripts/build-panel.mjs` into `plugins/flowdeck/panel/{app.js,app.css}`.
+ */
+import './styles/panel.css'
+import { createRenderScheduler, h, renderToDom } from './ui-runtime.ts'
+import {
+  createEmptyLiveState,
+  createFlowDeckStore,
+  createPresetState,
+  type DemoPresetId,
+  type FlowDeckStore,
+  type ThemeMode,
+} from './store.ts'
+import { createFlowDeckRpcClient, type OrcaWindowBridgeLike } from './rpc/client.ts'
+import { createPanelActions, FlowDeckApp } from './App.ts'
+import type { FlowDeckPanelActions } from './actions.ts'
+import type {
+  FlowDeckBootstrapData,
+  OrchestrationSnapshotData,
+  RoutingHealthResult,
+  WorkRouteSnapshotData,
+} from '../../../../plugins/flowdeck/src/orca-types.ts'
+
+declare global {
+  interface Window {
+    orca?: OrcaWindowBridgeLike
+    __FD_BOOTED__?: boolean
+    __FLOWDECK_HARNESS_OPTIONS__?: {
+      readonly preset?: DemoPresetId
+      readonly showSimulatedStatusBar?: boolean
+    }
+    __FLOWDECK_PANEL__?: {
+      readonly store: FlowDeckStore
+      readonly actions: FlowDeckPanelActions
+      loadPreset(preset: DemoPresetId): void
+      setTheme(theme: ThemeMode): void
+      simulateAllCooled(): void
+      simulateUncertain(): void
+      flush(): void
+    }
+  }
+}
+
+function readHostTheme(doc: Document): ThemeMode {
+  const root = doc.documentElement
+  if (root.dataset.theme === 'dark' || root.classList.contains('dark')) return 'dark'
+  if (root.dataset.theme === 'light' || root.classList.contains('light')) return 'light'
+  return 'dark'
+}
+
+function applyHostTheme(mode: ThemeMode, store: FlowDeckStore, doc: Document): void {
+  doc.documentElement.dataset.theme = mode
+  store.setSlice('ui', { theme: mode })
+}
+
+async function hydrateFromWorker(
+  store: FlowDeckStore,
+  rpc: ReturnType<typeof createFlowDeckRpcClient>,
+): Promise<void> {
+  if (!rpc.isConnected) return
+  try {
+    const locale = typeof window !== 'undefined' ? window.orca?.locale : 'zh'
+    const boot = await rpc.invoke<FlowDeckBootstrapData>('flowdeck.bootstrap', { locale })
+    if (boot) {
+      store.applyBootstrap(boot)
+      if (boot.pendingNavigationIntent?.id) {
+        void rpc.ackNavigationIntent(boot.pendingNavigationIntent.id)
+      }
+      const cwd = boot.focusedCwd || boot.workspaces?.[0]?.path
+      if (cwd) {
+        const [wrSnap, orchSnap, health] = await Promise.all([
+          rpc.invoke<WorkRouteSnapshotData>('flowdeck.workroute.snapshot', { cwd }).catch(() => null),
+          rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd }).catch(() => null),
+          rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd }).catch(() => null),
+        ])
+        store.batch(() => {
+          if (wrSnap) store.applyWorkRouteSnapshot(wrSnap)
+          if (orchSnap) store.applyOrchestrationSnapshot(orchSnap)
+          if (health?.ok) store.applyRoutingHealth(health)
+          store.setSlice('board', { loading: false })
+        })
+      } else {
+        store.setSlice('board', { loading: false })
+      }
+    }
+  } catch {
+    store.setSlice('board', { loading: false })
+    store.setSlice('ui', { booted: true })
+  }
+}
+
+function mountPanel(): void {
+  const container = document.getElementById('root')
+  if (!container) return
+
+  const orcaBridge = window.orca
+  const harnessOpts = window.__FLOWDECK_HARNESS_OPTIONS__
+  const rpc = createFlowDeckRpcClient(orcaBridge?.plugin)
+
+  const initialState = harnessOpts?.preset
+    ? createPresetState(harnessOpts.preset)
+    : (rpc.isConnected ? createEmptyLiveState() : createPresetState('routing_normal'))
+  const store = createFlowDeckStore(initialState)
+  const actions = createPanelActions(store, rpc)
+  const showSimulatedStatusBar = Boolean(harnessOpts?.showSimulatedStatusBar)
+
+  applyHostTheme(readHostTheme(document), store, document)
+
+  const paint = (): void => {
+    const state = store.getState()
+    renderToDom(
+      <FlowDeckApp
+        state={state}
+        actions={actions}
+        showSimulatedStatusBar={showSimulatedStatusBar}
+      />,
+      container,
+      document,
+    )
+    scheduler.syncCountdownLoop(
+      () => store.hasActiveCountdowns(),
+      () => {
+        store.tickCountdowns(Date.now())
+      },
+    )
+  }
+
+  const scheduler = createRenderScheduler(paint, { useRaf: true })
+  store.subscribe(() => scheduler.schedule())
+
+  // Wire host theme updates
+  if (orcaBridge?.theme && typeof orcaBridge.theme.onChange === 'function') {
+    orcaBridge.theme.onChange((ev) => {
+      const next: ThemeMode = ev?.colorScheme === 'light' ? 'light' : 'dark'
+      applyHostTheme(next, store, document)
+    })
+  }
+
+  // Wire all 7 PluginPanelEvents + 300ms flowdeck.intent.ack handshake
+  rpc.wireNavigationIntents((intent) => {
+    store.applyNavigationIntent(intent)
+  })
+  rpc.on('flowdeck.workroute.changed', (snap) => {
+    if (snap) store.applyWorkRouteSnapshot(snap)
+  })
+  rpc.on('flowdeck.routing.updated', () => {
+    const cwd = store.getState().workspace.path
+    void rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd }).then((h) => {
+      if (h?.ok) store.applyRoutingHealth(h)
+    }).catch(() => {})
+  })
+  rpc.on('flowdeck.migration.updated', (ev) => {
+    if (ev?.coexistence) {
+      store.setSlice('workspace', { coexistence: ev.coexistence })
+    }
+  })
+  rpc.on('flowdeck.notice', (ev) => {
+    if (ev?.message) {
+      store.pushToast(ev.message, ev.level === 'error' ? 'danger' : ev.level)
+    }
+  })
+  rpc.on('flowdeck.focus.changed', (ev) => {
+    if (ev?.cwd) {
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        path: prev.pinned ? prev.path : ev.cwd!,
+        name: prev.pinned ? prev.name : (ev.cwd!.split('/').filter(Boolean).pop() || prev.name),
+      }))
+    }
+  })
+  rpc.on('flowdeck.changed', (ev) => {
+    if (ev?.cwd) {
+      store.setSlice('board', { rev: ev.rev })
+    }
+  })
+
+  // Expose controlled handle for headless verification harness
+  window.__FLOWDECK_PANEL__ = {
+    store,
+    actions,
+    loadPreset(preset: DemoPresetId) {
+      const theme = store.getState().ui.theme
+      const next = createPresetState(preset)
+      store.replaceState({ ...next, ui: { ...next.ui, theme } })
+      scheduler.flushSync()
+    },
+    setTheme(theme: ThemeMode) {
+      applyHostTheme(theme, store, document)
+      scheduler.flushSync()
+    },
+    simulateAllCooled() {
+      const now = Date.now()
+      store.batch(() => {
+        store.setSlice('routing', (prev) => ({
+          ...prev,
+          config: { ...prev.config, modules: { smartRouting: true } },
+          cooldowns: ['claude', 'antigravity', 'codex', 'dsh', 'opencode'].map((id) => ({
+            key: `agent:${id}`,
+            scope: 'agent' as const,
+            agent: id,
+            model: null,
+            reasonKind: 'rate_limit_429' as const,
+            source: 'manual' as const,
+            expiresAt: now + 10 * 60 * 1000,
+            remainingMs: 10 * 60 * 1000,
+            message: '全员限流测试',
+          })),
+        }))
+        store.setSlice('workspace', (prev) => ({ ...prev, preset: { ...prev.preset, smartRouting: undefined } }))
+        store.setSlice('ui', {
+          subview: null,
+          activeTab: 'board',
+          dispatchBanner: {
+            tone: 'danger',
+            kind: 'all_cooled',
+            title: '全部备用跳均在冷却 · 严禁自动盲派',
+            detail: '已拦截自动派发，最早解锁约 10m 后；请手动恢复冷却或在确认派发中决策。',
+          },
+        })
+      })
+      scheduler.flushSync()
+    },
+    simulateUncertain() {
+      store.setSlice('ui', {
+        subview: null,
+        activeTab: 'board',
+        dispatchBanner: {
+          tone: 'danger',
+          kind: 'uncertain',
+          title: 'uncertain 硬停 · 禁止自动切备用且禁止写入冷却',
+          detail: '收到 outcome_unknown / agent_session_operation_unknown：为防止并发双跑，已硬停自动切备用，请先核查活跃会话再决定是否重试。',
+        },
+      })
+      scheduler.flushSync()
+    },
+    flush() {
+      scheduler.flushSync()
+    },
+  }
+
+  // Initial synchronous paint & boot signal
+  scheduler.flushSync()
+  window.__FD_BOOTED__ = true
+
+  if (rpc.isConnected && !harnessOpts?.preset) {
+    void hydrateFromWorker(store, rpc)
+  }
+
+  window.addEventListener('beforeunload', () => {
+    scheduler.dispose()
+    rpc.dispose()
+  })
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', mountPanel, { once: true })
+} else {
+  mountPanel()
+}

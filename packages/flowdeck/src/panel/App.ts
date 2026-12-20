@@ -1,0 +1,1043 @@
+/**
+ * packages/flowdeck/src/panel/App.ts
+ *
+ * Root FlowDeck narrow-sidebar shell (`FlowDeckApp`) + action controller (`createPanelActions`)
+ * binding all UI events cleanly to the 6-slice store and `FlowDeckRpcClient`.
+ */
+import { h, type VNode } from './ui-runtime.ts'
+import {
+  previewContextFromState,
+  type EnvSectionId,
+  type FlowDeckPanelState,
+  type FlowDeckStore,
+  type PopoverId,
+  type PrimaryTabId,
+  type WorkRouteFilterId,
+} from './store.ts'
+import type { FlowDeckPanelActions } from './actions.ts'
+import type { FlowDeckRpcClient } from './rpc/client.ts'
+import {
+  computeStatusBarSummary,
+  getAgentDescriptors,
+  getEffectiveSmartRouting,
+  precomputeMapOrchestration,
+  resolveSingleTicketDispatch,
+  TRACK_META,
+} from './domain/routing-preview.ts'
+import { TopBar } from './components/TopBar.ts'
+import { PrimaryTabs } from './components/PrimaryTabs.ts'
+import { Popovers } from './components/Popovers.ts'
+import { BoardView } from './views/BoardView.ts'
+import { MapView } from './views/MapView.ts'
+import { WorkRouteView } from './views/WorkRouteView.ts'
+import { NewDemandView } from './views/NewDemandView.ts'
+import { ConfirmDispatchView } from './views/ConfirmDispatchView.ts'
+import { MapOrchestrationView } from './views/MapOrchestrationView.ts'
+import { EnvSettingsView } from './views/EnvSettingsView.ts'
+import type {
+  CooldownEntry,
+  DemandDispatchResult,
+  OrchestrationLaunchResult,
+  OrchestrationWorkerReadResult,
+  RoutingAutoRecommendResult,
+  RoutingHealthResult,
+  TrackId,
+  WorkspaceIsolation,
+} from '../../../../plugins/flowdeck/src/orca-types.ts'
+
+export function createPanelActions(
+  store: FlowDeckStore,
+  rpc: FlowDeckRpcClient | null,
+): FlowDeckPanelActions {
+  const pushAutoToast = (msg: string, tone: 'info' | 'warning' | 'danger' | 'success' = 'info'): void => {
+    const id = store.pushToast(msg, tone)
+    if (typeof setTimeout === 'function') {
+      const t = setTimeout(() => store.removeToast(id), 3200)
+      if (typeof t === 'object' && t && 'unref' in t && typeof (t as { unref?: () => void }).unref === 'function') {
+        ;(t as { unref: () => void }).unref()
+      }
+    }
+  }
+
+  const persistConfigPatch = (patch: Record<string, unknown>): void => {
+    if (!rpc?.isConnected) return
+    void rpc.invoke('flowdeck.config.set', { patch }).catch(() => {})
+  }
+
+  const actions: FlowDeckPanelActions = {
+    switchTab(tab: PrimaryTabId) {
+      store.setSlice('ui', { activeTab: tab, subview: null, popover: null })
+    },
+
+    togglePopover(popover: Exclude<PopoverId, null>) {
+      const cur = store.getState().ui.popover
+      store.setSlice('ui', { popover: cur === popover ? null : popover })
+    },
+
+    closePopover() {
+      store.setSlice('ui', { popover: null })
+    },
+
+    toggleEnvSettings() {
+      const st = store.getState()
+      if (st.ui.subview?.kind === 'env-settings') {
+        store.setSlice('ui', { subview: null, popover: null })
+        return
+      }
+      const smart = getEffectiveSmartRouting(st.routing.config, st.workspace.preset)
+      const hasCd = st.routing.cooldowns.some((c) => c.expiresAt === null || c.expiresAt > st.ui.now)
+      store.setSlice('ui', {
+        popover: null,
+        subview: { kind: 'env-settings', section: smart && hasCd ? 'routing' : 'env' },
+      })
+    },
+
+    openEnvSection(section: EnvSectionId) {
+      const st = store.getState()
+      const smart = getEffectiveSmartRouting(st.routing.config, st.workspace.preset)
+      store.setSlice('ui', {
+        popover: null,
+        subview: { kind: 'env-settings', section: (!smart && section === 'routing') ? 'settings' : section },
+      })
+    },
+
+    closeSubview() {
+      store.setSlice('ui', { subview: null })
+    },
+
+    openNewDemand() {
+      store.setSlice('ui', { popover: null, subview: { kind: 'new-demand' } })
+    },
+
+    openConfirmDispatch(ticketKey: string) {
+      store.setSlice('ui', (prev) => ({
+        ...prev,
+        popover: null,
+        confirmDraft: {
+          ticketKey,
+          hopIndex: null,
+          agentOverride: '',
+          surface: 'auto',
+          isolation: 'current',
+          roleKey: '',
+        },
+        subview: { kind: 'confirm-dispatch', ticketKey },
+      }))
+    },
+
+    openMapOrchestration() {
+      store.setSlice('ui', { popover: null, subview: { kind: 'map-orchestration' } })
+    },
+
+    openStatusTarget(target) {
+      store.setSlice('ui', { popover: null })
+      if (target === 'workroute#gates') {
+        store.setSlice('ui', { subview: null, activeTab: 'workroute' })
+        store.setSlice('workroute', { filter: 'attention' })
+      } else if (target === 'workroute#active') {
+        store.setSlice('ui', { subview: null, activeTab: 'workroute' })
+        store.setSlice('workroute', { filter: 'all' })
+      } else if (target === 'routing#cooldowns') {
+        actions.openEnvSection('routing')
+      } else {
+        store.setSlice('ui', { subview: null, activeTab: 'board' })
+      }
+    },
+
+    toggleWorkspacePin() {
+      const pinned = !store.getState().workspace.pinned
+      store.setSlice('workspace', { pinned })
+      store.setSlice('ui', { popover: null })
+      pushAutoToast(pinned ? '已固定当前工作区' : '已恢复跟随 Orca 宿主')
+    },
+
+    selectWorkspace(cwd: string) {
+      const ws = store.getState().workspace.workspaces.find((w) => w.path === cwd)
+      store.setSlice('workspace', {
+        path: cwd,
+        name: ws?.name || cwd.split('/').filter(Boolean).pop() || cwd,
+        pinned: true,
+      })
+      store.setSlice('ui', { popover: null })
+      if (rpc?.isConnected) {
+        void rpc.request('flowdeck.snapshot.read', { cwd }).catch(() => {})
+      }
+    },
+
+    refreshSnapshot() {
+      const cwd = store.getState().workspace.path
+      store.setSlice('ui', { popover: null })
+      if (rpc?.isConnected) {
+        void rpc.request('flowdeck.snapshot.refresh', { cwd }).catch(() => {})
+        void rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd, forceRefresh: true })
+          .then((h) => { if (h?.ok) store.applyRoutingHealth(h) })
+          .catch(() => {})
+      }
+      pushAutoToast('已刷新当前工作区与并发快照', 'success')
+    },
+
+    dismissCoexistence() {
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        coexistenceDismissed: true,
+        coexistence: { ...prev.coexistence, dismissedForSession: true },
+      }))
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.migration.dismissCoexistence', undefined).catch(() => {})
+      }
+    },
+
+    confirmPostMigration() {
+      store.setSlice('workspace', { needsPostMigrationConfirmation: false })
+      pushAutoToast('已确认迁移后的默认派发配置', 'success')
+    },
+
+    dismissOnboarding() {
+      const st = store.getState()
+      store.setSlice('workspace', { onboardingDismissed: true })
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.onboarding.dismiss', {
+          cwd: st.workspace.path,
+          dismiss: true,
+          stageHash: st.workspace.onboarding?.failingStageHash,
+        }).catch(() => {})
+      }
+    },
+
+    updateWorkspaceSmartRouting(value) {
+      const nextVal = value === 'inherit' ? undefined : (value === 'true')
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        preset: { ...prev.preset, smartRouting: nextVal },
+      }))
+      if (rpc?.isConnected) {
+        void rpc.request('flowdeck.prefs.set', {
+          key: `flowdeck:ws:${store.getState().workspace.name}`,
+          value: { ...store.getState().workspace.preset, smartRouting: nextVal },
+        }).catch(() => {})
+      }
+    },
+
+    updateWorkspaceAgent(agent: string) {
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        preset: { ...prev.preset, agent },
+      }))
+    },
+
+    setBoardQuery(query: string) {
+      store.setSlice('board', { query })
+    },
+
+    quickDispatch(ticketKey: string) {
+      const st = store.getState()
+      const ticket = st.board.tickets.find((t) => t.key === ticketKey)
+      if (!ticket) return
+      const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket)
+      if (plan.decision === 'degraded_all_cooled') {
+        store.setSlice('ui', {
+          dispatchBanner: {
+            tone: 'danger',
+            kind: 'all_cooled',
+            title: '全部备用跳均在冷却 · 严禁自动盲派',
+            detail: `#${ticketKey} 的 4 跳候选全部处于冷却，请手动恢复冷却或在确认派发中选择其他 Agent。`,
+          },
+        })
+        return
+      }
+
+      if (rpc?.isConnected) {
+        void rpc.invoke<DemandDispatchResult>('flowdeck.demand.dispatch', {
+          cwd: st.workspace.path,
+          objective: ticket.title,
+          tickets: [{ ticketKey: ticket.key, title: ticket.title, body: ticket.body, labels: [...(ticket.labels || [])] }],
+          autoFocus: true,
+        }).then((res) => {
+          if (res?.uncertain || res?.status === 'uncertain_halted') {
+            store.setSlice('ui', {
+              dispatchBanner: {
+                tone: 'danger',
+                kind: 'uncertain',
+                title: 'uncertain 硬停 · 禁止自动切备用且禁止写入冷却',
+                detail: res.message || '收到 outcome_unknown，请先核查活跃会话再决定是否重试。',
+              },
+            })
+          }
+        }).catch(() => {})
+      }
+
+      store.batch(() => {
+        store.setSlice('workroute', (prev) => ({
+          ...prev,
+          tickets: [
+            {
+              key: ticket.key,
+              title: ticket.title,
+              state: 'working',
+              live: true,
+              agent: plan.selectedAgent,
+              surface: plan.surface === 'terminal' ? 'Terminal' : 'Chat',
+              branch: plan.isolation === 'new-child' ? `ticket-${ticket.key}-auto` : 'current',
+              pr: null,
+              updated: '刚刚',
+            },
+            ...prev.tickets.filter((w) => w.key !== ticket.key),
+          ],
+        }))
+        store.setSlice('routing', (prev) => {
+          const cur = prev.concurrency[plan.selectedAgent]
+          if (!cur) return prev
+          return {
+            ...prev,
+            concurrency: {
+              ...prev.concurrency,
+              [plan.selectedAgent]: { ...cur, working: cur.working + 1 },
+            },
+          }
+        })
+        if (plan.hopIndex > 0 && plan.chain) {
+          store.setSlice('ui', {
+            dispatchBanner: {
+              tone: 'warning',
+              kind: 'failover',
+              title: `已自动切换备用：${plan.chain.hops[0]!.agent} → ${plan.selectedAgent} (备${plan.hopIndex})`,
+              detail: `#${ticketKey} 派发原因：${plan.reason}${plan.autoEscalateWT ? `；检测到 #${plan.collisionTicket} 运行中，已自动升格 Ticket Worktree。` : ''}`,
+            },
+          })
+          pushAutoToast(`FlowDeck · 已切换备用路由 (${plan.selectedAgent})`, 'warning')
+        } else {
+          store.setSlice('ui', {
+            dispatchBanner: {
+              tone: 'success',
+              kind: 'dispatched',
+              title: `已派发 #${ticketKey} → ${plan.selectedAgent}`,
+              detail: `${plan.smart && plan.roleMatch && plan.trackInfo ? `角色 ${plan.roleMatch.role.name} · 轨道 ${TRACK_META[plan.trackInfo.track].short}` : '纯净单 Agent'}${plan.autoEscalateWT ? ' · 已自动升格 Ticket Worktree 避撞' : ''}`,
+            },
+          })
+          pushAutoToast(`已派发 #${ticketKey} 至 ${plan.selectedAgent}`, 'success')
+        }
+      })
+    },
+
+    setDemandField(field, value) {
+      store.setSlice('ui', (prev) => ({
+        ...prev,
+        demandForm: { ...prev.demandForm, [field]: value },
+      }))
+    },
+
+    submitDemand() {
+      const st = store.getState()
+      const form = st.ui.demandForm
+      const title = form.title.trim() || '新建自动化需求'
+      const newKey = String(115 + st.board.tickets.length)
+      const newTicket = {
+        key: newKey,
+        title,
+        body: form.body,
+        labels: [] as string[],
+        wave: 1,
+        writeTargets: [] as string[],
+        readOnly: false,
+      }
+      const plan = resolveSingleTicketDispatch(previewContextFromState(st), newTicket, {
+        track: form.trackOverride || undefined,
+        roleKey: form.roleOverride || undefined,
+        isolation: form.isolationOverride || undefined,
+      })
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.demand.dispatch', {
+          cwd: st.workspace.path,
+          objective: title,
+          tickets: [{
+            ticketKey: newKey,
+            title,
+            body: form.body,
+            track: form.trackOverride || undefined,
+            roleKey: form.roleOverride || undefined,
+          }],
+        }).catch(() => {})
+      }
+      store.batch(() => {
+        store.setSlice('board', (prev) => ({ ...prev, tickets: [newTicket, ...prev.tickets] }))
+        store.setSlice('workroute', (prev) => ({
+          ...prev,
+          tickets: [
+            {
+              key: newKey,
+              title,
+              state: 'working',
+              live: true,
+              agent: plan.selectedAgent,
+              surface: 'Chat',
+              branch: plan.isolation === 'new-child' ? `ticket-${newKey}-demand` : 'current',
+              pr: null,
+              updated: '刚刚',
+            },
+            ...prev.tickets,
+          ],
+        }))
+        store.setSlice('ui', {
+          subview: null,
+          activeTab: 'board',
+          dispatchBanner: {
+            tone: plan.hopIndex > 0 ? 'warning' : 'success',
+            kind: plan.hopIndex > 0 ? 'failover' : 'dispatched',
+            title: plan.hopIndex > 0
+              ? `需求 #${newKey} 已自动切备用 → ${plan.selectedAgent}`
+              : `需求 #${newKey} 已自动分配 → ${plan.selectedAgent}`,
+            detail: `${plan.smart && plan.trackInfo && plan.roleMatch ? `轨道 ${TRACK_META[plan.trackInfo.track].label} · 角色 ${plan.roleMatch.role.name}` : '纯净直跑'}${plan.autoEscalateWT ? ' · 已自动升格独立 Ticket Worktree' : ''}`,
+          },
+        })
+      })
+      pushAutoToast(`需求 #${newKey} 已自动分配给 ${plan.selectedAgent}`, plan.hopIndex > 0 ? 'warning' : 'success')
+    },
+
+    pickConfirmHop(hopIndex: number) {
+      store.setSlice('ui', (prev) => ({
+        ...prev,
+        confirmDraft: { ...prev.confirmDraft, hopIndex },
+      }))
+    },
+
+    setConfirmDraft(patch) {
+      store.setSlice('ui', (prev) => ({
+        ...prev,
+        confirmDraft: { ...prev.confirmDraft, ...patch },
+      }))
+    },
+
+    submitConfirmDispatch() {
+      const st = store.getState()
+      const draft = st.ui.confirmDraft
+      const ticket = st.board.tickets.find((t) => t.key === draft.ticketKey) || st.board.tickets[0]
+      if (!ticket) return
+      const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket, {
+        hopIndex: draft.hopIndex !== null ? draft.hopIndex : undefined,
+        surface: draft.surface !== 'auto' ? draft.surface : undefined,
+        isolation: draft.isolation,
+        roleKey: draft.roleKey || undefined,
+      })
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.deliver.send', {
+          cwd: st.workspace.path,
+          ticketKey: ticket.key,
+          text: ticket.title,
+          agent: plan.selectedAgent,
+          model: plan.selectedModel,
+          surface: plan.surface,
+          bypassAutoFailover: true,
+          strategy: plan.isolation === 'new-child' ? 'ticket-worktree' : 'confirm',
+        }).catch(() => {})
+      }
+      store.setSlice('ui', {
+        subview: null,
+        activeTab: 'board',
+        dispatchBanner: {
+          tone: 'info',
+          kind: 'manual',
+          title: `已按手动确认派发 #${ticket.key} → ${plan.selectedAgent}`,
+          detail: `bypassAutoFailover: true · ${plan.isolation === 'new-child' ? '独立 Ticket Worktree' : '当前工作区'} · ${plan.surface}`,
+        },
+      })
+      pushAutoToast(`已手动派发 #${ticket.key} (${plan.selectedAgent})`, 'success')
+    },
+
+    dismissDispatchBanner() {
+      store.setSlice('ui', { dispatchBanner: null })
+    },
+
+    setMapTicketAgent(ticketKey: string, agent: string) {
+      store.setSlice('map', (prev) => {
+        const next = { ...prev.overrides }
+        if (!agent) delete next[ticketKey]
+        else next[ticketKey] = { ...(next[ticketKey] || {}), agent }
+        return { ...prev, overrides: next }
+      })
+    },
+
+    launchMapCoordinator() {
+      const st = store.getState()
+      const mapTickets = st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets
+      const preview = precomputeMapOrchestration(previewContextFromState(st), mapTickets, st.map.overrides)
+
+      if (rpc?.isConnected) {
+        void rpc.invoke<OrchestrationLaunchResult>('flowdeck.orchestration.launch', {
+          cwd: st.workspace.path,
+          objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
+          tickets: mapTickets.map((t) => ({
+            ticketKey: t.key,
+            title: t.title,
+            deps: [...(t.deps || [])],
+            agent: st.map.overrides[t.key]?.agent,
+          })),
+        }).catch(() => {})
+      }
+
+      store.batch(() => {
+        store.setSlice('workroute', (prev) => ({
+          ...prev,
+          runs: [
+            {
+              id: `run_${st.map.mapKey || 'map'}_${String(st.ui.now).slice(-3)}`,
+              title: `Map #${st.map.mapKey || '105'} 自动编排 (${preview.metrics.ticketCount} 票)`,
+              status: 'running',
+              coordinator: preview.coordinator.switched
+                ? `${preview.coordinator.hop.agent} (Q4=A 从 claude 切备用)`
+                : preview.coordinator.hop.agent,
+              wavesDone: `0/${preview.metrics.waveCount}`,
+              activeWorkers: preview.waves[0]?.items.length || 1,
+            },
+            ...prev.runs,
+          ],
+        }))
+        store.setSlice('ui', {
+          subview: null,
+          activeTab: 'workroute',
+          dispatchBanner: preview.coordinator.switched
+            ? {
+                tone: 'warning',
+                kind: 'failover',
+                title: `编排领队已从 claude 切至 ${preview.coordinator.hop.agent} (Q4=A)`,
+                detail: `0 路由 MCP 往返 · 省 ${preview.metrics.savedPct}% 领队上下文；原因：${preview.coordinator.reason}`,
+              }
+            : {
+                tone: 'success',
+                kind: 'dispatched',
+                title: `已启动编排领队 (${preview.coordinator.hop.agent})`,
+                detail: `已加载离线 coordinator-pack.md（${preview.metrics.waveCount} 波次 / ${preview.metrics.ticketCount} 张票 / 0 路由 MCP 往返）。`,
+              },
+        })
+      })
+      pushAutoToast('Coordinator Chat 已启动，进入运行态观测', preview.coordinator.switched ? 'warning' : 'success')
+    },
+
+    setWorkRouteFilter(filter: WorkRouteFilterId) {
+      store.setSlice('workroute', { filter })
+    },
+
+    toggleWorkRouteStrip() {
+      store.setSlice('workroute', (prev) => ({ ...prev, stripExpanded: !prev.stripExpanded }))
+    },
+
+    resolveGate(gateId: string, runId: string, optionText: string) {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.orchestration.steer', {
+          runId,
+          kind: 'gate_resolution',
+          gateId,
+          text: optionText,
+        }).catch(() => {})
+      }
+      store.setSlice('workroute', (prev) => ({
+        ...prev,
+        gates: prev.gates.map((g) => (g.id === gateId ? { ...g, status: 'resolved' } : g)),
+      }))
+      pushAutoToast(`已裁决：${optionText}`, 'success')
+    },
+
+    focusTicketSession(ticketKey, terminalId, workspaceId) {
+      if (rpc?.isConnected && terminalId) {
+        void rpc.invoke('flowdeck.workroute.focus', { terminalId, ticketKey, workspaceId }).catch(() => {})
+      }
+      pushAutoToast(`已定位 #${ticketKey} 会话`, 'info')
+    },
+
+    resumeTicketSession(ticketKey, workspaceId) {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.workroute.resume', {
+          ticketKey,
+          cwd: store.getState().workspace.path,
+          workspaceId,
+        }).catch(() => {})
+      }
+      pushAutoToast(`已触发 #${ticketKey} 会话恢复`, 'success')
+    },
+
+    openPrChecks(workspaceId) {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.desktop.openChecks', {
+          cwd: store.getState().workspace.path,
+          workspaceId,
+        }).catch(() => {})
+      }
+      pushAutoToast('已打开 Orca PR Checks 面板', 'info')
+    },
+
+    readOrchestrationWorker(dispatchId) {
+      if (rpc?.isConnected) {
+        void rpc.invoke<OrchestrationWorkerReadResult>('flowdeck.orchestration.workerRead', {
+          dispatchId,
+          limit: 6,
+        }).then((res) => {
+          if (res?.ok) store.setSlice('workroute', { workerReadPreview: res })
+        }).catch(() => {})
+      }
+    },
+
+    stopOrchestrationWorker(dispatchId) {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.orchestration.workerStop', { dispatchId }).catch(() => {})
+      }
+      pushAutoToast(`已请求安全停机 ${dispatchId}`, 'warning')
+    },
+
+    releaseOrchestrationWorker(dispatchId) {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.orchestration.workerRelease', { dispatchId }).catch(() => {})
+      }
+      pushAutoToast(`已释放 Worker ${dispatchId}`, 'info')
+    },
+
+    closeWorkerPreview() {
+      store.setSlice('workroute', { workerReadPreview: null })
+    },
+
+    toggleMasterSmartRouting() {
+      const st = store.getState()
+      const nextSmart = !st.routing.config.modules.smartRouting
+      store.batch(() => {
+        store.setSlice('routing', (prev) => ({
+          ...prev,
+          config: { ...prev.config, modules: { smartRouting: nextSmart } },
+        }))
+        store.setSlice('workspace', (prev) => ({
+          ...prev,
+          preset: { ...prev.preset, smartRouting: undefined },
+        }))
+        if (!nextSmart && st.ui.subview?.kind === 'env-settings' && st.ui.subview.section === 'routing') {
+          store.setSlice('ui', { subview: { kind: 'env-settings', section: 'settings' } })
+        }
+      })
+      persistConfigPatch({ modules: { smartRouting: nextSmart } })
+      pushAutoToast(
+        nextSmart
+          ? '已开启智能路由模块'
+          : '已关闭智能路由模块（纯净态；新开启的会话将不再加载路由工具）',
+      )
+    },
+
+    autoRecommendTracks() {
+      if (rpc?.isConnected) {
+        void rpc.invoke<RoutingAutoRecommendResult>('flowdeck.routing.autoRecommend', { forceRefresh: true })
+          .then((res) => {
+            if (res?.ok && res.config) {
+              store.setSlice('routing', (prev) => ({ ...prev, config: res.config! }))
+            }
+          })
+          .catch(() => {})
+      }
+      store.setSlice('routing', (prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          routing: {
+            ...prev.config.routing,
+            tracks: {
+              ...prev.config.routing.tracks,
+              deep: { ...prev.config.routing.tracks.deep, agent: 'claude' },
+              balanced: { ...prev.config.routing.tracks.balanced, agent: 'antigravity' },
+              execution: { ...prev.config.routing.tracks.execution, agent: 'codex' },
+            },
+          },
+        },
+      }))
+      pushAutoToast('已按本机已装 Agent 智能推荐三轨', 'success')
+    },
+
+    toggleFidelityBanner() {
+      store.setSlice('routing', (prev) => ({ ...prev, fidelityBannerExpanded: !prev.fidelityBannerExpanded }))
+    },
+
+    adjustConcurrencyPreview(agentId, delta) {
+      store.setSlice('routing', (prev) => {
+        const cur = prev.concurrency[agentId] || { working: 0, starting: 0, waiting: 0 }
+        return {
+          ...prev,
+          concurrency: {
+            ...prev.concurrency,
+            [agentId]: { ...cur, working: Math.max(0, cur.working + delta) },
+          },
+        }
+      })
+    },
+
+    toggleManualBreak() {
+      store.setSlice('routing', (prev) => ({ ...prev, manualBreakOpen: !prev.manualBreakOpen }))
+    },
+
+    setManualBreakField(field, value) {
+      store.setSlice('routing', (prev) => {
+        const nextForm = { ...prev.manualBreakForm, [field]: value }
+        if (field === 'agent') {
+          const desc = getAgentDescriptors(prev.catalog)[String(value)]
+          nextForm.model = desc?.models[0] || 'auto'
+        }
+        return { ...prev, manualBreakForm: nextForm }
+      })
+    },
+
+    confirmManualBreak() {
+      const st = store.getState()
+      const f = st.routing.manualBreakForm
+      const key = f.scope === 'agent' ? `agent:${f.agent}` : `model:${f.agent}:${f.model}`
+      const preset = f.durationMin === 15 ? '15m' : (f.durationMin === 30 ? '30m' : (f.durationMin === 60 ? '60m' : 'manual'))
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.cooldown.set', {
+          agent: f.agent,
+          model: f.scope === 'model' ? f.model : undefined,
+          scope: f.scope,
+          reasonKind: 'manual',
+          preset,
+          message: '用户两步手动熔断 (manual)',
+          cwd: st.workspace.path,
+        }).catch(() => {})
+      }
+      const entry: CooldownEntry = {
+        key,
+        scope: f.scope,
+        agent: f.agent,
+        model: f.scope === 'model' ? f.model : null,
+        reasonKind: 'manual',
+        source: 'manual',
+        expiresAt: f.durationMin > 0 ? st.ui.now + f.durationMin * 60 * 1000 : null,
+        remainingMs: f.durationMin > 0 ? f.durationMin * 60 * 1000 : null,
+        message: '用户两步手动熔断 (manual)',
+      }
+      store.setSlice('routing', (prev) => ({
+        ...prev,
+        manualBreakOpen: false,
+        cooldowns: [entry, ...prev.cooldowns.filter((c) => c.key !== key)],
+      }))
+      pushAutoToast(`已熔断 ${key}`, 'warning')
+    },
+
+    recoverCooldown(key: string) {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.cooldown.clear', {
+          key,
+          cwd: store.getState().workspace.path,
+        }).catch(() => {})
+      }
+      store.setSlice('routing', (prev) => ({
+        ...prev,
+        cooldowns: prev.cooldowns.filter((c) => c.key !== key),
+      }))
+      pushAutoToast(`已恢复 ${key}`, 'success')
+    },
+
+    toggleTrackEdit(track: TrackId) {
+      store.setSlice('routing', (prev) => ({ ...prev, trackEdit: prev.trackEdit === track ? null : track }))
+    },
+
+    setTrackPrimaryAgent(track: TrackId, agent: string) {
+      store.setSlice('routing', (prev) => {
+        const nextTracks = {
+          ...prev.config.routing.tracks,
+          [track]: { ...prev.config.routing.tracks[track], agent },
+        }
+        return {
+          ...prev,
+          config: { ...prev.config, routing: { ...prev.config.routing, tracks: nextTracks } },
+        }
+      })
+      persistConfigPatch({ routing: { tracks: { [track]: { agent } } } })
+    },
+
+    setTrackHop(track, hopIndex, patch) {
+      store.setSlice('routing', (prev) => {
+        const existing = [...(prev.config.routing.tracks[track].fallbacks || [])]
+        if (!existing[hopIndex]) return prev
+        const desc = patch.agent ? getAgentDescriptors(prev.catalog)[patch.agent] : undefined
+        existing[hopIndex] = {
+          ...existing[hopIndex]!,
+          ...patch,
+          ...(patch.agent && !patch.model && desc?.models[0] ? { model: desc.models[0] } : {}),
+        }
+        const nextTracks = {
+          ...prev.config.routing.tracks,
+          [track]: { ...prev.config.routing.tracks[track], fallbacks: existing },
+        }
+        return {
+          ...prev,
+          config: { ...prev.config, routing: { ...prev.config.routing, tracks: nextTracks } },
+        }
+      })
+      const updated = store.getState().routing.config.routing.tracks[track].fallbacks
+      persistConfigPatch({ routing: { tracks: { [track]: { fallbacks: updated } } } })
+    },
+
+    toggleCapsCard() {
+      store.setSlice('routing', (prev) => ({ ...prev, capsExpanded: !prev.capsExpanded }))
+    },
+
+    setOverflowPolicy(policy) {
+      store.setSlice('routing', (prev) => {
+        const nextPolicies = { ...prev.config.routing.agentPolicies }
+        for (const k of Object.keys(nextPolicies)) {
+          nextPolicies[k] = { ...nextPolicies[k]!, overflowPolicy: policy }
+        }
+        return {
+          ...prev,
+          config: {
+            ...prev.config,
+            routing: {
+              ...prev.config.routing,
+              concurrency: { ...prev.config.routing.concurrency, overflowPolicy: policy },
+              agentPolicies: nextPolicies,
+            },
+          },
+        }
+      })
+      persistConfigPatch({ routing: { concurrency: { overflowPolicy: policy } } })
+    },
+
+    setAgentMaxConcurrent(agentId, cap) {
+      store.setSlice('routing', (prev) => {
+        const cur = prev.config.routing.agentPolicies[agentId] || { fallbacks: [], maxConcurrent: null }
+        return {
+          ...prev,
+          config: {
+            ...prev.config,
+            routing: {
+              ...prev.config.routing,
+              agentPolicies: {
+                ...prev.config.routing.agentPolicies,
+                [agentId]: { ...cur, maxConcurrent: cap },
+              },
+            },
+          },
+        }
+      })
+      persistConfigPatch({ routing: { agentPolicies: { [agentId]: { maxConcurrent: cap } } } })
+    },
+
+    toggleRoster() {
+      store.setSlice('routing', (prev) => ({ ...prev, rosterExpanded: !prev.rosterExpanded }))
+    },
+
+    togglePackSource(sourceId: string) {
+      store.setSlice('routing', (prev) => {
+        const nextSources = prev.config.prompts.sources.map((s) =>
+          s.id === sourceId ? { ...s, enabled: !s.enabled } : s,
+        )
+        return {
+          ...prev,
+          config: { ...prev.config, prompts: { ...prev.config.prompts, sources: nextSources } },
+        }
+      })
+      const target = store.getState().routing.config.prompts.sources.find((s) => s.id === sourceId)
+      if (rpc?.isConnected && target) {
+        void rpc.invoke('flowdeck.roster.manage', {
+          action: 'toggle',
+          sourceId,
+          enabled: target.enabled,
+        }).catch(() => {})
+      }
+      pushAutoToast(target?.enabled ? `已挂载 ${target.label || sourceId} 角色包` : '已停用外部角色包，回退内置 3 角色')
+    },
+
+    setRosterQuery(query: string) {
+      store.setSlice('routing', { rosterQuery: query })
+    },
+
+    setRoleTrack(roleKey: string, track: TrackId) {
+      store.setSlice('routing', (prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          routing: {
+            ...prev.config.routing,
+            agents: {
+              ...prev.config.routing.agents,
+              [roleKey]: { ...(prev.config.routing.agents[roleKey] || {}), track },
+            },
+          },
+        },
+      }))
+      persistConfigPatch({ routing: { agents: { [roleKey]: { track } } } })
+      pushAutoToast(`已更新 ${roleKey} 默认轨道 → ${track}`)
+    },
+
+    runQuickSkill(skillName: string) {
+      store.setSlice('ui', { popover: null })
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.deliver.send', {
+          cwd: store.getState().workspace.path,
+          text: `/${skillName}`,
+          strategy: 'auto',
+        }).catch(() => {})
+      }
+      pushAutoToast(`已快捷派发 /${skillName}`, 'success')
+    },
+
+    syncSkills() {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.skills.install', {
+          skills: [],
+          targetId: 'global-shared',
+          cwd: store.getState().workspace.path,
+          lang: store.getState().workspace.skillLang,
+          updateOutdated: true,
+        }).catch(() => {})
+      }
+      pushAutoToast('已触发统一技能同步 (.flowdeck-skills.json)', 'success')
+    },
+
+    setSkillLang(lang) {
+      store.setSlice('workspace', { skillLang: lang })
+      pushAutoToast(`技能语言已切换为 ${lang === 'zh' ? '中文' : 'English'}`)
+    },
+
+    cleanLegacySkillManifests() {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.skills.cleanLegacyManifests', undefined).catch(() => {})
+      }
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        coexistence: { ...prev.coexistence, canCleanLegacySkillManifests: false, legacySkillManifestPaths: [] },
+      }))
+      pushAutoToast('已清理旧插件残留技能清单', 'success')
+    },
+
+    runChecks() {
+      if (rpc?.isConnected) {
+        void rpc.request('flowdeck.checks.run', { cwd: store.getState().workspace.path }).catch(() => {})
+      }
+      pushAutoToast('环境健康检查已刷新', 'success')
+    },
+
+    applyRulesOptIn(action) {
+      if (rpc?.isConnected) {
+        void rpc.invoke('flowdeck.rules.optIn', { action, cwd: store.getState().workspace.path }).catch(() => {})
+      }
+      pushAutoToast('已更新工作区 AGENTS.md 规则块', 'success')
+    },
+
+    setGlobalDispatch(patch) {
+      store.setSlice('routing', (prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          dispatch: { ...prev.config.dispatch, ...patch },
+        },
+      }))
+      persistConfigPatch({ dispatch: patch })
+    },
+
+    copyText(text: string, label = '文本') {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(text).catch(() => {})
+      }
+      pushAutoToast(`已复制${label}`, 'success')
+    },
+
+    simulateUninstallLegacy() {
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        coexistence: {
+          ...prev.coexistence,
+          legacyDeckInstalled: false,
+          legacyTarInstalled: false,
+          detectedPlugins: [],
+          uninstallCommands: [],
+          canCleanLegacySkillManifests: true,
+        },
+      }))
+      pushAutoToast('已确认卸载旧插件，共存提示已清除', 'success')
+    },
+  }
+
+  return actions
+}
+
+export function FlowDeckApp(props: {
+  readonly state: FlowDeckPanelState
+  readonly actions: FlowDeckPanelActions
+  readonly showSimulatedStatusBar?: boolean
+}): VNode {
+  const { state, actions, showSimulatedStatusBar } = props
+  const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset)
+  const summary = computeStatusBarSummary({
+    smart,
+    gates: state.workroute.gates,
+    cooldowns: state.routing.cooldowns,
+    workRouteTickets: state.workroute.tickets,
+    runs: state.workroute.runs,
+    coexistenceDetected: state.workspace.coexistence.legacyDeckInstalled || state.workspace.coexistence.legacyTarInstalled,
+    now: state.ui.now,
+  })
+
+  const subview = state.ui.subview
+  let body: VNode[]
+  if (subview?.kind === 'env-settings') {
+    body = [h(EnvSettingsView, { key: 'env-settings', state, actions })]
+  } else if (subview?.kind === 'new-demand') {
+    body = [h(NewDemandView, { key: 'new-demand', state, actions })]
+  } else if (subview?.kind === 'confirm-dispatch') {
+    body = [h(ConfirmDispatchView, { key: 'confirm-dispatch', state, actions })]
+  } else if (subview?.kind === 'map-orchestration') {
+    body = [h(MapOrchestrationView, { key: 'map-orchestration', state, actions })]
+  } else {
+    const mainView = state.ui.activeTab === 'board'
+      ? h(BoardView, { key: 'board', state, actions })
+      : (state.ui.activeTab === 'map-v2'
+        ? h(MapView, { key: 'map', state, actions })
+        : h(WorkRouteView, { key: 'workroute', state, summary, actions }))
+    body = [
+      h(PrimaryTabs, { key: 'tabs', state, summary, actions }),
+      h('main', { key: 'main', className: 'fd-main', 'data-testid': 'fd-main' }, mainView),
+    ]
+  }
+
+  return h(
+    'div',
+    {
+      className: 'fd-shell',
+      'data-testid': 'fd-panel-shell',
+      'data-active-tab': state.ui.activeTab,
+      'data-subview': subview ? subview.kind : '',
+      'data-theme': state.ui.theme,
+    },
+    h(TopBar, { state, summary, actions }),
+    ...body,
+    h(Popovers, { state, actions }),
+    showSimulatedStatusBar
+      ? h(
+          'footer',
+          { className: 'orca-statusbar', 'data-testid': 'orca-statusbar' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: `orca-sb-item ${summary.work.tone}`,
+              'data-testid': 'sb-flowdeck-work',
+              title: summary.work.tooltip,
+              onClick: () => actions.openStatusTarget(summary.work.target),
+            },
+            summary.work.label,
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: `orca-sb-item ${summary.env.tone}`,
+              'data-testid': 'sb-flowdeck-env',
+              title: summary.env.tooltip,
+              onClick: () => actions.openEnvSection('env'),
+            },
+            summary.env.label,
+          ),
+        )
+      : null,
+    state.ui.toasts.length > 0
+      ? h(
+          'div',
+          { className: 'fd-toast-layer', 'data-testid': 'toast-layer', 'aria-live': 'polite' },
+          state.ui.toasts.map((t) =>
+            h('div', { key: t.id, className: `fd-toast is-${t.tone}` }, h('span', null, t.message)),
+          ),
+        )
+      : null,
+  )
+}

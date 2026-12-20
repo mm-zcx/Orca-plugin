@@ -1,0 +1,213 @@
+/**
+ * packages/flowdeck/src/panel/views/MapOrchestrationView.ts
+ *
+ * Subview: Map one-click auto-dispatch deterministic precomputation preview:
+ *   - Token savings evidence (`0 路由 MCP`, `领队载荷 34.9k -> 4.9k 字 (-85.9%)`, `~8.5k tok`)
+ *   - Coordinator failover disclosure (Q4=A when balanced primary unavailable)
+ *   - Vertically stacked wave cards with track/role/hop/WT write-conflict escalation/spillover/read-only manifest (<=80 files)
+ *   - Per-ticket manual Agent override + one-click Coordinator launch
+ */
+import { Fragment, h, type VNode } from '../ui-runtime.ts'
+import { previewContextFromState, type FlowDeckPanelState } from '../store.ts'
+import type { FlowDeckPanelActions } from '../actions.ts'
+import {
+  getAgentDescriptors,
+  precomputeMapOrchestration,
+  TRACK_META,
+} from '../domain/routing-preview.ts'
+import { Icon } from '../components/Icons.ts'
+
+export function MapOrchestrationView(props: {
+  readonly state: FlowDeckPanelState
+  readonly actions: FlowDeckPanelActions
+}): VNode {
+  const { state, actions } = props
+  const ctx = previewContextFromState(state)
+  const mapTickets = state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets
+  const preview = precomputeMapOrchestration(ctx, mapTickets, state.map.overrides)
+  const agents = Object.values(getAgentDescriptors(state.routing.catalog))
+  const m = preview.metrics
+
+  return h(
+    Fragment,
+    null,
+    h(
+      'div',
+      { className: 'fd-subview-header' },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'fd-icon-btn',
+          'data-testid': 'subview-back-btn',
+          onClick: () => actions.closeSubview(),
+        },
+        h(Icon, { name: 'arrowLeft' }),
+      ),
+      h(
+        'span',
+        { className: 'fd-subview-title' },
+        `${state.map.mapKey ? `Map #${state.map.mapKey}` : 'Map'} · 一键自动分配编排预览`,
+      ),
+    ),
+    h(
+      'div',
+      { className: 'fd-main', 'data-testid': 'fd-main' },
+      h(
+        'section',
+        { className: 'fd-card', 'data-testid': 'map-precompute-summary' },
+        h(
+          'div',
+          { className: 'fd-row-between' },
+          h('span', { className: 'fd-card-title' }, h(Icon, { name: 'zap', size: 'sm' }), ' Worker 确定性预计算完成'),
+          h('span', { className: 'fd-pill is-success' }, '0 路由 MCP'),
+        ),
+        h(
+          'div',
+          { className: 'fd-wrap' },
+          h('span', { className: 'fd-pill is-info' }, `领队载荷 34.9k → ${(m.unifiedChars / 1000).toFixed(1)}k 字 (-${m.savedPct}%)`),
+          h('span', { className: 'fd-pill is-muted' }, `约省 ~${(m.savedTokens / 1000).toFixed(1)}k tok`),
+        ),
+        h(
+          'div',
+          { className: 'fd-card-sub' },
+          '已离线落盘 ',
+          h('span', { className: 'fd-code-chip' }, 'specs/*.md'),
+          ' + ',
+          h('span', { className: 'fd-code-chip' }, 'plan.json (4跳)'),
+          ' + ',
+          h('span', { className: 'fd-code-chip' }, 'coordinator-pack.md'),
+          '（仅内联 ',
+          h('span', { className: 'fd-code-chip' }, 'retry-1'),
+          '；3 次失败触发人工硬门控 Q3=A）。',
+        ),
+      ),
+      preview.coordinator.switched
+        ? h(
+            'div',
+            { className: 'fd-callout is-warning', 'data-testid': 'coordinator-failover-preview' },
+            h('div', { className: 'fd-callout-head' }, h('span', null, '领队路由自动避险 (Q4=A 诚实披露)')),
+            h(
+              'div',
+              null,
+              'Balanced 主跳 ',
+              h('strong', null, 'claude'),
+              ' 不可用，启动 Coordinator Chat 时将自动切换至 ',
+              h('strong', null, preview.coordinator.hop.agent),
+              `（${preview.coordinator.reason}）。`,
+            ),
+          )
+        : h(
+            'div',
+            { className: 'fd-card' },
+            h(
+              'div',
+              { className: 'fd-row-between' },
+              h('span', { className: 'fd-card-title' }, 'Coordinator 领队路由 (Balanced)'),
+              h('span', { className: 'fd-pill is-success' }, `${preview.coordinator.hop.agent} · 就绪`),
+            ),
+          ),
+      preview.waves.map((w) =>
+        h(
+          'section',
+          { key: w.waveNum, className: 'fd-wave-box', 'data-testid': `map-wave-${w.waveNum}` },
+          h(
+            'div',
+            { className: 'fd-row-between' },
+            h('span', { className: 'fd-card-title' }, `波次 ${w.waveNum} (${w.items.length} 票并行)`),
+            h('span', { className: 'fd-muted fd-nowrap' }, 'Deep > Bal > Exec'),
+          ),
+          w.items.map((it) =>
+            h(
+              'div',
+              { key: it.ticket.key, className: 'fd-wave-item', 'data-testid': `map-wave-ticket-${it.ticket.key}` },
+              h(
+                'div',
+                { className: 'fd-row-between' },
+                h(
+                  'div',
+                  { className: 'fd-row fd-flex-1' },
+                  h('span', { className: 'fd-key' }, `#${it.ticket.key}`),
+                  h('span', { className: 'fd-card-title' }, it.ticket.title),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'fd-wrap' },
+                preview.smart
+                  ? h('span', { className: `fd-pill is-${TRACK_META[it.trackInfo.track].tone}` }, TRACK_META[it.trackInfo.track].short)
+                  : null,
+                it.roleMatch
+                  ? h('span', { className: 'fd-pill is-muted' }, it.roleMatch.role.name)
+                  : null,
+                h(
+                  'span',
+                  { className: `fd-pill is-${it.hopIndex > 0 ? 'warning' : 'info'}` },
+                  `${it.selectedAgent}${it.hopIndex > 0 ? ` (备${it.hopIndex})` : ''}`,
+                ),
+                h(
+                  'span',
+                  { className: `fd-pill is-${it.isolation === 'new-child' ? 'purple' : 'muted'}` },
+                  it.isolation === 'new-child' ? 'Ticket Worktree' : '当前工作区',
+                ),
+                it.ticket.readOnly
+                  ? h('span', { className: 'fd-pill is-success' }, '只读清单 ≤80 文件')
+                  : null,
+              ),
+              it.writeConflictNote
+                ? h('div', { className: 'fd-muted fd-text-purple' }, it.writeConflictNote)
+                : null,
+              it.concEdgeNote
+                ? h('div', { className: 'fd-muted fd-text-warning' }, it.concEdgeNote)
+                : null,
+              it.fidelityNotes.length > 0
+                ? h('div', { className: 'fd-muted' }, it.fidelityNotes[0])
+                : null,
+              h(
+                'div',
+                { className: 'fd-row-between' },
+                h(
+                  'span',
+                  { className: 'fd-muted fd-ellipsis' },
+                  it.retry1 ? `内联 retry-1: ${it.retry1.agent}` : '无次级备用',
+                ),
+                h(
+                  'select',
+                  {
+                    className: 'fd-select fd-select-compact',
+                    'data-testid': `map-override-${it.ticket.key}`,
+                    value: state.map.overrides[it.ticket.key]?.agent || '',
+                    onChange: (ev: Event) =>
+                      actions.setMapTicketAgent(it.ticket.key, (ev.target as HTMLSelectElement).value),
+                  },
+                  h('option', { value: '' }, `自动 (${it.selectedAgent})`),
+                  agents.map((a) => h('option', { key: a.id, value: a.id }, `手动: ${a.name}`)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { className: 'fd-sticky-actions' },
+      h(
+        'button',
+        { type: 'button', className: 'fd-btn is-lg', onClick: () => actions.closeSubview() },
+        '取消',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'fd-btn is-primary is-lg is-flex',
+          'data-testid': 'launch-coordinator-btn',
+          onClick: () => actions.launchMapCoordinator(),
+        },
+        h(Icon, { name: 'play', size: 'sm' }),
+        ` 启动编排领队 (${m.ticketCount} 张)`,
+      ),
+    ),
+  )
+}

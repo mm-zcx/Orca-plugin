@@ -1,0 +1,216 @@
+/**
+ * packages/flowdeck/src/panel/views/ConfirmDispatchView.ts
+ *
+ * Subview: Confirm Dispatch with clickable 4-hop quick-pick cards (`bypassAutoFailover: true`),
+ * zero internal transport codes, WT collision awareness, Surface/Isolation/Role selectors,
+ * and effective precedence disclosure.
+ */
+import { Fragment, h, type VNode } from '../ui-runtime.ts'
+import { previewContextFromState, type FlowDeckPanelState } from '../store.ts'
+import type { FlowDeckPanelActions } from '../actions.ts'
+import {
+  getActiveRoster,
+  getEffectiveSmartRouting,
+  resolveSingleTicketDispatch,
+  TRACK_META,
+} from '../domain/routing-preview.ts'
+import { Icon } from '../components/Icons.ts'
+import type { WorkspaceIsolation } from '../../../../../plugins/flowdeck/src/orca-types.ts'
+
+export function ConfirmDispatchView(props: {
+  readonly state: FlowDeckPanelState
+  readonly actions: FlowDeckPanelActions
+}): VNode {
+  const { state, actions } = props
+  const draft = state.ui.confirmDraft
+  const ticket = state.board.tickets.find((t) => t.key === draft.ticketKey)
+    || state.board.tickets[0]
+    || { key: draft.ticketKey || '108', title: '待派发工单' }
+  const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset)
+  const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra)
+  const ctx = previewContextFromState(state)
+  const plan = resolveSingleTicketDispatch(ctx, ticket, {
+    hopIndex: draft.hopIndex !== null ? draft.hopIndex : undefined,
+    agent: draft.agentOverride || undefined,
+    surface: draft.surface !== 'auto' ? draft.surface : undefined,
+    isolation: draft.isolation,
+    roleKey: draft.roleKey || undefined,
+  })
+
+  return h(
+    Fragment,
+    null,
+    h(
+      'div',
+      { className: 'fd-subview-header' },
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'fd-icon-btn',
+          'data-testid': 'subview-back-btn',
+          onClick: () => actions.closeSubview(),
+        },
+        h(Icon, { name: 'arrowLeft' }),
+      ),
+      h('span', { className: 'fd-subview-title' }, `确认派发 · #${ticket.key} ${ticket.title}`),
+    ),
+    h(
+      'div',
+      { className: 'fd-main', 'data-testid': 'fd-main' },
+      smart && plan.chain && plan.trackInfo
+        ? h(
+            'section',
+            { className: 'fd-card', 'data-testid': 'confirm-hops-card' },
+            h(
+              'div',
+              { className: 'fd-row-between' },
+              h('span', { className: 'fd-card-title' }, '4 跳候选快选（手动覆盖不自动跳链）'),
+              h('span', { className: `fd-pill is-${TRACK_META[plan.trackInfo.track].tone}` }, TRACK_META[plan.trackInfo.track].short),
+            ),
+            h(
+              'div',
+              { className: 'fd-hop-list' },
+              plan.chain.hops.map((hop) => {
+                const isSelected = draft.hopIndex !== null
+                  ? draft.hopIndex === hop.hopIndex
+                  : Boolean(plan.chain?.selected && plan.chain.selected.hopIndex === hop.hopIndex)
+                const cls = isSelected
+                  ? 'is-selected'
+                  : (hop.health.includes('cooled') ? 'is-cooled' : (hop.health === 'cap_full' ? 'is-full' : ''))
+                return h(
+                  'button',
+                  {
+                    key: `${hop.hopIndex}-${hop.agent}-${hop.model}`,
+                    type: 'button',
+                    className: `fd-hop-row is-clickable fd-hop-btn ${cls}`,
+                    'data-testid': `confirm-hop-${hop.hopIndex}`,
+                    onClick: () => actions.pickConfirmHop(hop.hopIndex),
+                  },
+                  h(
+                    'div',
+                    { className: 'fd-row-between' },
+                    h(
+                      'span',
+                      { className: 'fd-row fd-gap-4 fd-flex-1' },
+                      h('span', { className: 'fd-hop-rank' }, hop.hopIndex === 0 ? '主' : `备${hop.hopIndex}`),
+                      h('strong', { className: 'fd-mono' }, hop.agent),
+                      h('span', { className: 'fd-muted fd-ellipsis' }, `${hop.model} · ${hop.effort}`),
+                    ),
+                    h(
+                      'span',
+                      {
+                        className: `fd-pill is-${isSelected ? 'info' : (hop.health.includes('cooled') ? 'danger' : (hop.health === 'cap_full' ? 'warning' : 'muted'))}`,
+                      },
+                      isSelected ? '已选' : hop.healthLabel,
+                    ),
+                  ),
+                  hop.fidelity.notes.length > 0
+                    ? h('div', { className: 'fd-muted' }, hop.fidelity.notes[0])
+                    : null,
+                )
+              }),
+            ),
+          )
+        : null,
+      plan.autoEscalateWT
+        ? h(
+            'div',
+            { className: 'fd-callout is-warning', 'data-testid': 'confirm-wt-collision-callout' },
+            h(
+              'div',
+              null,
+              h('strong', null, h(Icon, { name: 'gitBranch', size: 'sm' }), ' 碰撞避险 (Q2=A)'),
+              `：检测到 #${plan.collisionTicket} 运行中，已自动升格为独立 Ticket Worktree。`,
+            ),
+          )
+        : null,
+      h(
+        'section',
+        { className: 'fd-card' },
+        h('div', { className: 'fd-card-title' }, '派发目标与参数'),
+        h(
+          'div',
+          { className: 'fd-grid-2' },
+          h(
+            'div',
+            { className: 'fd-field' },
+            h('label', { className: 'fd-label' }, '派发模式'),
+            h(
+              'select',
+              {
+                className: 'fd-select',
+                'data-testid': 'confirm-isolation-select',
+                value: plan.isolation,
+                onChange: (ev: Event) =>
+                  actions.setConfirmDraft({ isolation: (ev.target as HTMLSelectElement).value as WorkspaceIsolation }),
+              },
+              h('option', { value: 'current' }, '当前工作区新会话'),
+              h('option', { value: 'new-child' }, '独立 Ticket Worktree'),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'fd-field' },
+            h('label', { className: 'fd-label' }, '会话形态 (Surface)'),
+            h(
+              'select',
+              {
+                className: 'fd-select',
+                'data-testid': 'confirm-surface-select',
+                value: draft.surface,
+                onChange: (ev: Event) =>
+                  actions.setConfirmDraft({
+                    surface: (ev.target as HTMLSelectElement).value as 'auto' | 'chat' | 'terminal',
+                  }),
+              },
+              h('option', { value: 'auto' }, '跟随 Orca 设置（自动）'),
+              h('option', { value: 'chat' }, 'Chat 会话'),
+              h('option', { value: 'terminal' }, '终端会话'),
+            ),
+          ),
+        ),
+        smart && plan.roleMatch
+          ? h(
+              'div',
+              { className: 'fd-field' },
+              h('label', { className: 'fd-label' }, '注入角色 (仅写入离线规格，0 领队开销)'),
+              h(
+                'select',
+                {
+                  className: 'fd-select',
+                  'data-testid': 'confirm-role-select',
+                  value: draft.roleKey,
+                  onChange: (ev: Event) =>
+                    actions.setConfirmDraft({ roleKey: (ev.target as HTMLSelectElement).value }),
+                },
+                h('option', { value: '' }, `自动：${plan.roleMatch.role.name} (${plan.roleMatch.role.personaBytes} B)`),
+                roster.map((r) => h('option', { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.personaBytes} B)`)),
+              ),
+            )
+          : null,
+        h('div', { className: 'fd-muted' }, `生效解析：${plan.precedence}`),
+      ),
+    ),
+    h(
+      'div',
+      { className: 'fd-sticky-actions' },
+      h(
+        'button',
+        { type: 'button', className: 'fd-btn is-lg', onClick: () => actions.closeSubview() },
+        '取消',
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'fd-btn is-primary is-lg is-flex',
+          'data-testid': 'confirm-dispatch-submit-btn',
+          onClick: () => actions.submitConfirmDispatch(),
+        },
+        h(Icon, { name: 'play', size: 'sm' }),
+        ` 确认派发 (${plan.selectedAgent})`,
+      ),
+    ),
+  )
+}
