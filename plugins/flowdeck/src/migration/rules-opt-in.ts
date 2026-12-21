@@ -10,8 +10,28 @@
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { RulesOptInRequest, RulesOptInResult } from '../orca-types.ts'
+import type {
+  ActiveLeanCodingLevel,
+  LeanCodingLevel,
+  LeanCodingRulesRemoveResult,
+  LeanCodingRulesStatus,
+  LeanCodingRulesStatusResult,
+  LeanCodingRulesSyncResult,
+  RulesOptInRequest,
+  RulesOptInResult,
+} from '../orca-types.ts'
+import {
+  AGENTS_LEAN_CODING_END_MARKER,
+  AGENTS_LEAN_CODING_MAX_CHARS,
+  AGENTS_LEAN_CODING_START_PREFIX,
+} from '../routing/budgets.ts'
 import { atomicWriteText, enqueueFileTx, isENOENT } from './atomic-fs.ts'
+
+export {
+  AGENTS_LEAN_CODING_END_MARKER,
+  AGENTS_LEAN_CODING_MAX_CHARS,
+  AGENTS_LEAN_CODING_START_PREFIX,
+}
 
 export const RULES_FILE_NAME = 'AGENTS.md'
 export const RULES_SCHEMA_VERSION = 1
@@ -798,4 +818,563 @@ export async function handleRulesOptIn(
     smartRoutingMode: smartRouting,
     message: `Unsupported rules opt-in action: ${String(req.action)}`,
   }
+}
+
+// ---------------------------------------------------------------------------
+// Independent `flowdeck:lean-coding` Explicit Rule Opt-in Block (ADR-0012 §2.2)
+// ---------------------------------------------------------------------------
+
+export const FLOWDECK_LEAN_CODING_END_MARKER = AGENTS_LEAN_CODING_END_MARKER
+
+const LEAN_CODING_START_RE =
+  /<!--\s*flowdeck:lean-coding:start\s+v(\d+)(?:\s+level=(lite|full|ultra))?\s*-->/g
+const LEAN_CODING_END_RE = /<!--\s*flowdeck:lean-coding:end\s*-->/g
+const ANY_LEAN_CODING_TAG_RE = /flowdeck:lean-coding:/g
+
+function isActiveLeanCodingRulesLevel(value: unknown): value is ActiveLeanCodingLevel {
+  return value === 'lite' || value === 'full' || value === 'ultra'
+}
+
+export function formatLeanCodingStartMarker(level: ActiveLeanCodingLevel): string {
+  return `${AGENTS_LEAN_CODING_START_PREFIX} level=${level} -->`
+}
+
+/**
+ * Generates the high-density distilled `AGENTS.md` Lean Coding discipline block
+ * strictly `<= 900 chars` (`AGENTS_LEAN_CODING_MAX_CHARS`) for `lite`, `full`, and `ultra`.
+ * Completely independent from `<!-- flowdeck:rules:start v1 -->`.
+ */
+export function getLeanCodingRulesSnippet(
+  level: ActiveLeanCodingLevel,
+  options: { eol?: RulesEol } = {},
+): string {
+  if (!isActiveLeanCodingRulesLevel(level)) {
+    throw new Error(`Invalid active Lean Coding level: ${String(level)}`)
+  }
+  const eol: RulesEol = options.eol === '\r\n' ? '\r\n' : '\n'
+  const levelRule =
+    level === 'lite'
+      ? '- Level `lite`: write minimal necessary code for the requested change; avoid unrelated refactors and speculative abstractions.'
+      : level === 'full'
+        ? '- Level `full`: write minimal necessary code, reuse existing abstractions, and explicitly name skipped scope, edge cases, and risks.'
+        : '- Level `ultra`: challenge requirement, abstraction, and dependency necessity first; write minimal code, reuse abstractions, and name skipped scope & risks.'
+
+  const lines: readonly string[] = [
+    formatLeanCodingStartMarker(level),
+    `## Lean Coding Discipline (${level})`,
+    levelRule,
+    '- Ladder: edit existing symbols first → inline simple logic → extract only when reused or isolating clear complexity.',
+    '- Inviolable: never remove input validation, error handling, security checks, or tests to save lines.',
+    '- Debt marker: annotate deliberate simplifications verbatim as `shortcut: <compromise> — revisit when <trigger>`.',
+    '- Precedence: explicit `/tdd` (red→green test-first) and `/codebase-design` (deep modules & seams) override micro-minimalism.',
+    FLOWDECK_LEAN_CODING_END_MARKER,
+  ]
+  return lines.join(eol)
+}
+
+export interface LeanCodingRulesBlockSpan {
+  startIndex: number
+  endIndex: number
+  version: number
+  level: ActiveLeanCodingLevel | null
+  block: string
+}
+
+export type ParsedLeanCodingRulesMarkers =
+  | { kind: 'none' }
+  | { kind: 'malformed'; errorCode: 'MALFORMED_MARKERS'; error: string }
+  | { kind: 'present'; span: LeanCodingRulesBlockSpan }
+
+/**
+ * Parses `<!-- flowdeck:lean-coding:start v1 level=(lite|full|ultra) -->` ...
+ * `<!-- flowdeck:lean-coding:end -->` markers.
+ * Also tolerates bare `<!-- flowdeck:lean-coding:start v1 -->` (`level: null`) so
+ * callers can flag it as `'outdated'` for 1-click sync.
+ * Hard-refuses any malformed, unclosed, duplicate, unpaired, reversed, or nested/overlapping markers.
+ */
+export function parseLeanCodingRulesMarkers(content: string): ParsedLeanCodingRulesMarkers {
+  const text = String(content ?? '')
+  const starts = [...text.matchAll(LEAN_CODING_START_RE)].map((m) => ({
+    index: m.index ?? 0,
+    endIndex: (m.index ?? 0) + m[0].length,
+    version: Number.parseInt(m[1], 10),
+    level: isActiveLeanCodingRulesLevel(m[2]) ? m[2] : null,
+  }))
+  const ends = [...text.matchAll(LEAN_CODING_END_RE)].map((m) => ({
+    index: m.index ?? 0,
+    endIndex: (m.index ?? 0) + m[0].length,
+  }))
+  const allMentions = [...text.matchAll(ANY_LEAN_CODING_TAG_RE)]
+
+  if (allMentions.length !== starts.length + ends.length) {
+    return {
+      kind: 'malformed',
+      errorCode: 'MALFORMED_MARKERS',
+      error: `Found malformed or unclosed flowdeck:lean-coding marker in ${RULES_FILE_NAME}; refusing to modify file.`,
+    }
+  }
+
+  if (starts.length === 0 && ends.length === 0) {
+    return { kind: 'none' }
+  }
+
+  if (starts.length > 1 || ends.length > 1) {
+    return {
+      kind: 'malformed',
+      errorCode: 'MALFORMED_MARKERS',
+      error: `Found duplicate or nested flowdeck:lean-coding markers (starts=${starts.length}, ends=${ends.length}) in ${RULES_FILE_NAME}; refusing to modify file.`,
+    }
+  }
+
+  if (starts.length !== 1 || ends.length !== 1) {
+    return {
+      kind: 'malformed',
+      errorCode: 'MALFORMED_MARKERS',
+      error: `Found unpaired flowdeck:lean-coding marker (starts=${starts.length}, ends=${ends.length}) in ${RULES_FILE_NAME}; refusing to modify file.`,
+    }
+  }
+
+  const start = starts[0]!
+  const end = ends[0]!
+  if (end.index < start.endIndex) {
+    return {
+      kind: 'malformed',
+      errorCode: 'MALFORMED_MARKERS',
+      error: `Found flowdeck:lean-coding end marker before start marker in ${RULES_FILE_NAME}; refusing to modify file.`,
+    }
+  }
+
+  const block = text.slice(start.index, end.endIndex)
+  if (ANY_FLOWDECK_TAG_RE.test(block) || ANY_LEGACY_TAR_TAG_RE.test(block)) {
+    ANY_FLOWDECK_TAG_RE.lastIndex = 0
+    ANY_LEGACY_TAR_TAG_RE.lastIndex = 0
+    return {
+      kind: 'malformed',
+      errorCode: 'MALFORMED_MARKERS',
+      error: `Found nested or overlapping flowdeck:rules and flowdeck:lean-coding markers in ${RULES_FILE_NAME}; refusing to modify file.`,
+    }
+  }
+  ANY_FLOWDECK_TAG_RE.lastIndex = 0
+  ANY_LEGACY_TAR_TAG_RE.lastIndex = 0
+
+  return {
+    kind: 'present',
+    span: {
+      startIndex: start.index,
+      endIndex: end.endIndex,
+      version: start.version,
+      level: start.level,
+      block,
+    },
+  }
+}
+
+export interface LeanCodingRulesStatusReport extends LeanCodingRulesStatusResult {
+  workspacePath: string
+  exists: boolean
+  blockLevel: ActiveLeanCodingLevel | null
+  eol: RulesEol
+  errorCode?: string
+}
+
+export interface LeanCodingRulesSyncReport extends LeanCodingRulesSyncResult {
+  workspacePath: string
+  action: 'created' | 'appended' | 'updated' | 'unchanged' | 'refused'
+  changed: boolean
+  blockLevel: ActiveLeanCodingLevel | null
+  eol?: RulesEol
+  errorCode?: string
+}
+
+export interface LeanCodingRulesRemoveReport extends LeanCodingRulesRemoveResult {
+  workspacePath: string
+  action: 'removed' | 'deleted-empty-file' | 'absent' | 'not-installed' | 'refused'
+  changed: boolean
+  removed: boolean
+  eol?: RulesEol
+  errorCode?: string
+}
+
+/**
+ * Read-only inspection of `<workspacePath>/AGENTS.md` for the independent
+ * `flowdeck:lean-coding` rule block. Never writes to disk.
+ */
+export async function getLeanCodingRulesStatus(
+  workspacePath: string,
+  effectiveEnabled: boolean,
+  effectiveLevel: LeanCodingLevel,
+): Promise<LeanCodingRulesStatusReport> {
+  const ws = await resolveLocalWorkspace(workspacePath)
+  if (!ws.ok) {
+    return {
+      ok: false,
+      status: 'absent',
+      workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
+      exists: false,
+      blockLevel: null,
+      effectiveLevel,
+      effectiveEnabled,
+      eol: '\n',
+      errorCode: ws.errorCode,
+      message: ws.error,
+    }
+  }
+
+  const st = await lstatOrNull(ws.filePath)
+  if (!st) {
+    return {
+      ok: true,
+      status: 'absent',
+      workspacePath: ws.workspacePath,
+      filePath: ws.filePath,
+      exists: false,
+      blockLevel: null,
+      effectiveLevel,
+      effectiveEnabled,
+      eol: '\n',
+    }
+  }
+
+  if (st.isSymbolicLink() || !st.isFile()) {
+    return {
+      ok: false,
+      status: 'malformed',
+      workspacePath: ws.workspacePath,
+      filePath: ws.filePath,
+      exists: true,
+      blockLevel: null,
+      effectiveLevel,
+      effectiveEnabled,
+      eol: '\n',
+      errorCode: 'SYMLINK_NOT_ALLOWED',
+      message: `Refusing to operate on symbolic link or non-regular file: ${ws.filePath}`,
+    }
+  }
+
+  const raw = await fs.readFile(ws.filePath, 'utf8')
+  const eol = detectEol(raw)
+  const parsed = parseLeanCodingRulesMarkers(raw)
+
+  if (parsed.kind === 'malformed') {
+    return {
+      ok: false,
+      status: 'malformed',
+      workspacePath: ws.workspacePath,
+      filePath: ws.filePath,
+      exists: true,
+      blockLevel: null,
+      effectiveLevel,
+      effectiveEnabled,
+      eol,
+      errorCode: parsed.errorCode,
+      message: parsed.error,
+    }
+  }
+
+  if (parsed.kind === 'none') {
+    return {
+      ok: true,
+      status: 'absent',
+      workspacePath: ws.workspacePath,
+      filePath: ws.filePath,
+      exists: true,
+      blockLevel: null,
+      effectiveLevel,
+      effectiveEnabled,
+      eol,
+    }
+  }
+
+  if (!effectiveEnabled || !isActiveLeanCodingRulesLevel(effectiveLevel)) {
+    return {
+      ok: true,
+      status: 'stale_disabled',
+      workspacePath: ws.workspacePath,
+      filePath: ws.filePath,
+      exists: true,
+      blockLevel: parsed.span.level,
+      effectiveLevel,
+      effectiveEnabled,
+      eol,
+    }
+  }
+
+  const expected = getLeanCodingRulesSnippet(effectiveLevel, { eol })
+  const status: LeanCodingRulesStatus =
+    parsed.span.version === RULES_SCHEMA_VERSION &&
+    parsed.span.level === effectiveLevel &&
+    parsed.span.block === expected
+      ? 'present'
+      : 'outdated'
+
+  return {
+    ok: true,
+    status,
+    workspacePath: ws.workspacePath,
+    filePath: ws.filePath,
+    exists: true,
+    blockLevel: parsed.span.level,
+    effectiveLevel,
+    effectiveEnabled,
+    eol,
+  }
+}
+
+/**
+ * Explicit, non-silent sync of the independent `flowdeck:lean-coding` block in
+ * `<workspacePath>/AGENTS.md`.
+ * - Hard-refuses when `!effectiveEnabled || effectiveLevel === 'off'` (must use `removeLeanCodingRules`).
+ * - Hard-refuses malformed/unclosed/nested/duplicate markers with 0 bytes modified.
+ * - Uses atomic file tx lock; never modifies `flowdeck:rules` or unrelated user prose.
+ */
+export async function syncLeanCodingRules(
+  workspacePath: string,
+  effectiveEnabled: boolean,
+  effectiveLevel: LeanCodingLevel,
+  options: { eol?: RulesEol } = {},
+): Promise<LeanCodingRulesSyncReport> {
+  if (!effectiveEnabled || !isActiveLeanCodingRulesLevel(effectiveLevel)) {
+    const current = await getLeanCodingRulesStatus(workspacePath, effectiveEnabled, effectiveLevel)
+    return {
+      ok: false,
+      status: current.status,
+      action: 'refused',
+      changed: false,
+      workspacePath: current.workspacePath,
+      ...(current.filePath ? { filePath: current.filePath } : {}),
+      blockLevel: current.blockLevel,
+      effectiveLevel,
+      effectiveEnabled,
+      errorCode: 'LEAN_CODING_DISABLED',
+      message: 'Refusing to sync Lean Coding rules block while Lean Coding is disabled or level is "off"; use remove instead.',
+    }
+  }
+
+  const ws = await resolveLocalWorkspace(workspacePath)
+  if (!ws.ok) {
+    return {
+      ok: false,
+      status: 'absent',
+      action: 'refused',
+      changed: false,
+      workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
+      blockLevel: null,
+      effectiveLevel,
+      effectiveEnabled,
+      errorCode: ws.errorCode,
+      message: ws.error,
+    }
+  }
+
+  return enqueueFileTx(ws.filePath, async () => {
+    const st = await lstatOrNull(ws.filePath)
+    if (!st) {
+      const eol: RulesEol = options.eol === '\r\n' ? '\r\n' : '\n'
+      const snippet = getLeanCodingRulesSnippet(effectiveLevel, { eol })
+      await atomicWriteText(ws.filePath, `${snippet}${eol}`, { fileMode: 0o644, dirMode: 0o755 })
+      return {
+        ok: true,
+        status: 'present',
+        action: 'created',
+        changed: true,
+        workspacePath: ws.workspacePath,
+        filePath: ws.filePath,
+        blockLevel: effectiveLevel,
+        effectiveLevel,
+        effectiveEnabled,
+        eol,
+      }
+    }
+
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return {
+        ok: false,
+        status: 'malformed',
+        action: 'refused',
+        changed: false,
+        workspacePath: ws.workspacePath,
+        filePath: ws.filePath,
+        blockLevel: null,
+        effectiveLevel,
+        effectiveEnabled,
+        errorCode: 'SYMLINK_NOT_ALLOWED',
+        message: `Refusing to write symbolic link or non-regular file: ${ws.filePath}`,
+      }
+    }
+
+    const raw = await fs.readFile(ws.filePath, 'utf8')
+    const eol: RulesEol = options.eol ?? detectEol(raw)
+    const parsed = parseLeanCodingRulesMarkers(raw)
+
+    if (parsed.kind === 'malformed') {
+      return {
+        ok: false,
+        status: 'malformed',
+        action: 'refused',
+        changed: false,
+        workspacePath: ws.workspacePath,
+        filePath: ws.filePath,
+        blockLevel: null,
+        effectiveLevel,
+        effectiveEnabled,
+        eol,
+        errorCode: parsed.errorCode,
+        message: parsed.error,
+      }
+    }
+
+    const snippet = getLeanCodingRulesSnippet(effectiveLevel, { eol })
+    let nextContent: string
+    let action: LeanCodingRulesSyncReport['action']
+
+    if (parsed.kind === 'none') {
+      nextContent = appendBlockPreservingBytes(raw, snippet, eol)
+      action = 'appended'
+    } else {
+      nextContent = `${raw.slice(0, parsed.span.startIndex)}${snippet}${raw.slice(parsed.span.endIndex)}`
+      if (nextContent === raw) {
+        return {
+          ok: true,
+          status: 'present',
+          action: 'unchanged',
+          changed: false,
+          workspacePath: ws.workspacePath,
+          filePath: ws.filePath,
+          blockLevel: effectiveLevel,
+          effectiveLevel,
+          effectiveEnabled,
+          eol,
+        }
+      }
+      action = 'updated'
+    }
+
+    const mode = st.mode & 0o777
+    await atomicWriteText(ws.filePath, nextContent, { fileMode: mode || 0o644, dirMode: 0o755 })
+    return {
+      ok: true,
+      status: 'present',
+      action,
+      changed: true,
+      workspacePath: ws.workspacePath,
+      filePath: ws.filePath,
+      blockLevel: effectiveLevel,
+      effectiveLevel,
+      effectiveEnabled,
+      eol,
+    }
+  })
+}
+
+/**
+ * Explicit, idempotent removal of ONLY the `flowdeck:lean-coding` block from
+ * `<workspacePath>/AGENTS.md`. Preserves `flowdeck:rules` and all surrounding prose
+ * byte-for-byte; hard-refuses malformed markers with 0 bytes modified.
+ */
+export async function removeLeanCodingRules(
+  workspacePath: string,
+  options: { deleteIfEmpty?: boolean } = {},
+): Promise<LeanCodingRulesRemoveReport> {
+  const ws = await resolveLocalWorkspace(workspacePath)
+  if (!ws.ok) {
+    return {
+      ok: false,
+      status: 'absent',
+      action: 'refused',
+      changed: false,
+      removed: false,
+      workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
+      errorCode: ws.errorCode,
+      message: ws.error,
+    }
+  }
+
+  return enqueueFileTx(ws.filePath, async () => {
+    const st = await lstatOrNull(ws.filePath)
+    if (!st) {
+      return {
+        ok: true,
+        status: 'absent',
+        action: 'absent',
+        changed: false,
+        removed: false,
+        workspacePath: ws.workspacePath,
+        filePath: ws.filePath,
+      }
+    }
+
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return {
+        ok: false,
+        status: 'malformed',
+        action: 'refused',
+        changed: false,
+        removed: false,
+        workspacePath: ws.workspacePath,
+        filePath: ws.filePath,
+        errorCode: 'SYMLINK_NOT_ALLOWED',
+        message: `Refusing to modify symbolic link or non-regular file: ${ws.filePath}`,
+      }
+    }
+
+    const raw = await fs.readFile(ws.filePath, 'utf8')
+    const eol = detectEol(raw)
+    const parsed = parseLeanCodingRulesMarkers(raw)
+
+    if (parsed.kind === 'malformed') {
+      return {
+        ok: false,
+        status: 'malformed',
+        action: 'refused',
+        changed: false,
+        removed: false,
+        workspacePath: ws.workspacePath,
+        filePath: ws.filePath,
+        eol,
+        errorCode: parsed.errorCode,
+        message: parsed.error,
+      }
+    }
+
+    if (parsed.kind === 'none') {
+      return {
+        ok: true,
+        status: 'absent',
+        action: 'not-installed',
+        changed: false,
+        removed: false,
+        workspacePath: ws.workspacePath,
+        filePath: ws.filePath,
+        eol,
+      }
+    }
+
+    const cleaned = removeSpanPreservingBytes(raw, parsed.span.startIndex, parsed.span.endIndex, eol)
+    if (cleaned.empty && options.deleteIfEmpty !== false) {
+      await fs.unlink(ws.filePath)
+      return {
+        ok: true,
+        status: 'absent',
+        action: 'deleted-empty-file',
+        changed: true,
+        removed: true,
+        workspacePath: ws.workspacePath,
+        filePath: ws.filePath,
+        eol,
+      }
+    }
+
+    const mode = st.mode & 0o777
+    await atomicWriteText(ws.filePath, cleaned.content, { fileMode: mode || 0o644, dirMode: 0o755 })
+    return {
+      ok: true,
+      status: 'absent',
+      action: 'removed',
+      changed: true,
+      removed: true,
+      workspacePath: ws.workspacePath,
+      filePath: ws.filePath,
+      eol,
+    }
+  })
 }

@@ -65,10 +65,13 @@ import type {
   WorkspaceIsolation,
 } from './orca-types.ts'
 import { atomicWriteText } from './routing/atomic-fs.ts'
+import { buildLeanCodingDisciplineSection } from './routing/brief-builder.ts'
 import { classifyDemandTrack } from './routing/classifier.ts'
 import {
   createDefaultFlowDeckConfigV1,
+  isLeanCodingLevel,
   resolveDispatchConfig,
+  resolveEffectiveLeanCodingLevel,
   resolveEffectiveSmartRouting,
 } from './routing/config-store.ts'
 import type { CooldownSnapshotLike, CooldownStore } from './routing/cooldown-store.ts'
@@ -195,6 +198,8 @@ export function parseWorkspaceDispatchPreset(raw: unknown): WorkspaceDispatchPre
     : 0
   const out: WorkspaceDispatchPresetV1 = { workspacePath, updatedAt }
   if (typeof rec.smartRouting === 'boolean') out.smartRouting = rec.smartRouting
+  if (typeof rec.leanCoding === 'boolean') out.leanCoding = rec.leanCoding
+  if (isLeanCodingLevel(rec.leanCodingLevel)) out.leanCodingLevel = rec.leanCodingLevel
   if (rec.deliveryMode === 'auto' || rec.deliveryMode === 'new-terminal' || rec.deliveryMode === 'ticket-worktree') {
     out.deliveryMode = rec.deliveryMode
     out.defaultMode = rec.deliveryMode
@@ -856,6 +861,19 @@ export async function executeDelivery(
     ? opts.workspaceOverride
     : readWorkspaceDispatchPreset(opts.prefs, workspace.path)
   const { enabled: smartRoutingEffective } = resolveEffectiveSmartRouting(config, workspacePreset)
+  const { level: effectiveLeanLevel } = resolveEffectiveLeanCodingLevel({
+    config,
+    workspacePreset,
+    oneOffLevel: req.leanCodingLevel,
+  })
+  const leanDisciplineSection =
+    req.emptySession !== true && effectiveLeanLevel !== 'off'
+      ? buildLeanCodingDisciplineSection(req.roleKey ?? '', effectiveLeanLevel, { writeTools: true })
+      : ''
+  const dispatchPromptText =
+    leanDisciplineSection && !/^## Lean Coding \((?:lite|full|ultra)\)/m.test(rawText)
+      ? `${rawText.trimEnd()}\n\n${leanDisciplineSection}`
+      : rawText
 
   // T3c direct Chat continuation when chatRef is explicitly supplied
   if (typeof req.chatRef === 'string' && req.chatRef.trim() !== '') {
@@ -1196,7 +1214,7 @@ export async function executeDelivery(
           workspaceId: workspace.id,
           ticketKey: cleanTicketKey,
           title: req.title,
-          prompt: rawText,
+          prompt: dispatchPromptText,
           agent: hop.agent,
           baseBranch: req.baseBranch,
           createCopy: req.createCopy,
@@ -1376,7 +1394,7 @@ export async function executeDelivery(
     }
 
     // Branch B: Current-workspace launch (CLI `launchAgent` or Host API `agent.launch`)
-    let promptToSend = rawText
+    let promptToSend = dispatchPromptText
     let promptFile: string | undefined
     if (promptToSend.length > PROMPT_HOST_CAP && opts.dataDir) {
       const overflow = await writeOverflowPrompt(opts.dataDir, promptToSend, currentNow)

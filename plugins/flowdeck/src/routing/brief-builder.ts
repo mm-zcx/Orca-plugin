@@ -10,8 +10,10 @@ import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type {
+  ActiveLeanCodingLevel,
   FidelityAdjustment,
   HostKind,
+  LeanCodingLevel,
   OrcaAgentCatalog,
   RoutingDecision,
   TrackId,
@@ -23,6 +25,9 @@ import {
   COORDINATOR_PROMPT_MAX_BYTES,
   COORDINATOR_PROMPT_MAX_CHARS,
   FLOWDECK_META_MAX_BYTES,
+  LEAN_CODING_BRIEF_MAX_BYTES_ARCHITECT_ULTRA,
+  LEAN_CODING_BRIEF_MAX_BYTES_REVIEWER,
+  LEAN_CODING_BRIEF_MAX_BYTES_WRITER,
   PATH_B_ROLE_BRIEF_MAX_BYTES,
   PATH_B_TICKET_CONTEXT_MAX_BYTES,
   ROLE_BRIEF_MAX_PERSONA_BYTES,
@@ -202,6 +207,7 @@ export interface FlowDeckMetaV3 {
   selectedEffort: string
   routingDecision: RoutingDecision | string
   hopIndex: number
+  leanLevel?: ActiveLeanCodingLevel
 }
 
 export interface ParsedSpecMeta {
@@ -221,7 +227,12 @@ export interface ParsedSpecMeta {
   selectedEffort?: string
   routingDecision?: string
   hopIndex?: number
+  leanLevel?: ActiveLeanCodingLevel
   raw: Record<string, unknown>
+}
+
+function isActiveLeanLevel(value: unknown): value is ActiveLeanCodingLevel {
+  return value === 'lite' || value === 'full' || value === 'ultra'
 }
 
 export function formatFlowDeckMetaComment(input: {
@@ -237,6 +248,7 @@ export function formatFlowDeckMetaComment(input: {
   selectedEffort?: string
   routingDecision?: RoutingDecision | string
   hopIndex?: number
+  leanLevel?: LeanCodingLevel
 }): { payload: FlowDeckMetaV3; line: string } {
   const clean = (v: unknown, max = 160): string => sanitizeSingleLine(v, max)
   const selectedAgent = clean(input.selectedAgent || input.plannedPrimary, 48) || 'claude'
@@ -258,6 +270,7 @@ export function formatFlowDeckMetaComment(input: {
     hopIndex: typeof input.hopIndex === 'number' && Number.isInteger(input.hopIndex) && input.hopIndex >= 0
       ? input.hopIndex
       : 0,
+    ...(isActiveLeanLevel(input.leanLevel) ? { leanLevel: input.leanLevel } : {}),
   }
 
   let line = `<!-- FLOWDECK-META: ${JSON.stringify(payload)} -->`
@@ -307,6 +320,7 @@ export function parseSpecMeta(markdown: string): ParsedSpecMeta | null {
             selectedEffort: typeof parsed.selectedEffort === 'string' ? parsed.selectedEffort : undefined,
             routingDecision: typeof parsed.routingDecision === 'string' ? parsed.routingDecision : undefined,
             hopIndex: typeof parsed.hopIndex === 'number' ? parsed.hopIndex : undefined,
+            leanLevel: isActiveLeanLevel(parsed.leanLevel) ? parsed.leanLevel : undefined,
             raw: parsed,
           }
         }
@@ -376,6 +390,132 @@ export function parseSpecMeta(markdown: string): ParsedSpecMeta | null {
 }
 
 // ---------------------------------------------------------------------------
+// 2b. Differential Role Persona Lean Coding Discipline Injection (ADR-0012 §3)
+// ---------------------------------------------------------------------------
+
+export type LeanCodingRoleCategory =
+  | 'research_docs'
+  | 'architect'
+  | 'review_diagnosis'
+  | 'writer'
+  | 'readonly_custom'
+
+export function classifyLeanCodingRoleCategory(
+  roleKey: string,
+  options?: { writeTools?: boolean },
+): LeanCodingRoleCategory {
+  const norm = String(roleKey ?? '').trim().toLowerCase()
+  if (
+    norm === 'researcher' ||
+    norm === 'writer' ||
+    norm.endsWith('/researcher') ||
+    norm.endsWith('/writer')
+  ) {
+    return 'research_docs'
+  }
+  if (norm === 'architect' || norm.endsWith('/architect')) {
+    return 'architect'
+  }
+  if (
+    norm === 'reviewer' ||
+    norm === 'debugger' ||
+    norm.endsWith('/reviewer') ||
+    norm.endsWith('/debugger')
+  ) {
+    return 'review_diagnosis'
+  }
+  if (
+    norm === 'implementer' ||
+    norm === 'tester' ||
+    norm.endsWith('/implementer') ||
+    norm.endsWith('/tester')
+  ) {
+    return 'writer'
+  }
+  if (options?.writeTools === false) {
+    return 'readonly_custom'
+  }
+  return 'writer'
+}
+
+/**
+ * Pure helper generating differential Lean Coding discipline prose by role responsibility
+ * and active level (ADR-0012 §3):
+ * - `'off'` -> `''` (`0 B`)
+ * - Research & Docs (`researcher`, `writer`) -> `''` (`0 B`) at all levels
+ * - Architecture (`architect`) -> `''` (`0 B`) at `lite`/`full`; `<= 200 B` at `ultra`
+ * - Review & Diagnosis (`reviewer`, `debugger`) -> `<= 250 B`
+ * - Code & Test Writers (`implementer`, `tester`, custom `writeTools: true` excl. `writer`) -> `<= 600 B`
+ */
+export function buildLeanCodingDisciplineSection(
+  roleKey: string,
+  level: LeanCodingLevel,
+  options?: { writeTools?: boolean },
+): string {
+  if (!isActiveLeanLevel(level)) return ''
+
+  const category = classifyLeanCodingRoleCategory(roleKey, options)
+  if (category === 'research_docs' || category === 'readonly_custom') {
+    return ''
+  }
+
+  if (category === 'architect') {
+    if (level !== 'ultra') return ''
+    const hint = [
+      '## Lean Coding (ultra)',
+      '- Challenge scope & premature abstractions before adding layers.',
+      '- `/codebase-design` deep-module & seam freedom takes precedence over micro-minimalism.',
+    ].join('\n')
+    return utf8ByteLength(hint) <= LEAN_CODING_BRIEF_MAX_BYTES_ARCHITECT_ULTRA
+      ? hint
+      : sliceUtf8Prefix(hint, LEAN_CODING_BRIEF_MAX_BYTES_ARCHITECT_ULTRA)
+  }
+
+  if (category === 'review_diagnosis') {
+    const checkLine =
+      level === 'ultra'
+        ? '- Flag bloat, dead code, missing `shortcut:` triggers, and challenge added scope/deps.'
+        : level === 'full'
+          ? '- Flag over-engineering, dead code, and `shortcut:` comments missing revisit triggers.'
+          : '- Flag unnecessary abstractions/bloat and `shortcut:` comments missing revisit triggers.'
+    const section = [
+      `## Lean Coding (${level})`,
+      checkLine,
+      '- Never suppress Standards+Spec dual-axis review or root-cause verification.',
+    ].join('\n')
+    return utf8ByteLength(section) <= LEAN_CODING_BRIEF_MAX_BYTES_REVIEWER
+      ? section
+      : sliceUtf8Prefix(section, LEAN_CODING_BRIEF_MAX_BYTES_REVIEWER)
+  }
+
+  // Code & Test Writers (`<= 600 B`)
+  const lines = [`## Lean Coding (${level})`]
+  if (level === 'lite') {
+    lines.push(
+      '- Write minimal necessary code; avoid unrelated refactors. Never cut validations, error handling, or tests.',
+    )
+  } else if (level === 'full') {
+    lines.push(
+      '- Write minimal necessary code, reuse existing abstractions, and avoid unrelated refactors. Never cut validations, error handling, or tests.',
+      '- Explicitly name skipped scope, uncovered edge cases, and risks.',
+    )
+  } else {
+    lines.push(
+      '- Challenge requirement, abstraction, and dependency necessity before coding; write minimal necessary code and reuse existing abstractions. Never cut validations, error handling, or tests.',
+      '- Explicitly name skipped scope, uncovered edge cases, and risks.',
+    )
+  }
+  lines.push(
+    '- TDD precedence: when TDD is required, red→green test-first takes precedence; apply minimal-code discipline to the green implementation.',
+    '- Mark deliberate simplifications verbatim: `shortcut: <compromise> — revisit when <trigger>`.',
+  )
+  const section = lines.join('\n')
+  return utf8ByteLength(section) <= LEAN_CODING_BRIEF_MAX_BYTES_WRITER
+    ? section
+    : sliceUtf8Prefix(section, LEAN_CODING_BRIEF_MAX_BYTES_WRITER)
+}
+
+// ---------------------------------------------------------------------------
 // 3. Offline `--spec-file` Builder (`<= 12,288 B`) & Path B Role Brief (`<= 8,192 B`)
 // ---------------------------------------------------------------------------
 
@@ -424,6 +564,7 @@ export interface BuildPlanSpecFileInput {
   url?: string
   files?: string[]
   smartRoutingEffective: boolean
+  leanCodingLevel?: LeanCodingLevel
   roleKey?: string
   roleName?: string
   personaMarkdown?: string
@@ -447,6 +588,7 @@ export interface BuiltPlanSpecFile {
   metaLine: string | null
   markdown: string
   bytes: number
+  leanDisciplineBytes: number
   personaTruncated: boolean
   bodyTruncated: boolean
   sha256: string
@@ -456,7 +598,7 @@ export interface BuiltPlanSpecFile {
  * Compile offline `--spec-file` (`specs/<key>.md`) strictly adhering to `SPEC_FILE_MAX_BYTES = 12,288 B`:
  * - Line 1 retains `[#<ticketKey>]` prefix for WorkRoute binding.
  * - Line 2 carries `FLOWDECK-META v3 <= 1,024 B` when `smartRoutingEffective === true` (omitted when `false`).
- * - Guardrails are reserved first and NEVER truncated.
+ * - Guardrails and differential Lean Coding discipline are reserved first and NEVER truncated.
  * - Role Persona is truncated at Markdown heading boundaries (`<= 3,072 B`).
  * - Ticket body is middle-truncated (`65% head + 25% tail`) with `flowdeck_issue_get(body="full")` pointer.
  */
@@ -464,6 +606,7 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
   const safeKey = sanitizeSingleLine(input.ticketKey, 32)
   const conciseTitle = sanitizeSingleLine(input.title, 96) || `Ticket #${safeKey}`
   const roleName = sanitizeSingleLine(input.roleName || input.roleKey || '', 48)
+  const leanLevel: LeanCodingLevel = input.leanCodingLevel ?? 'off'
   const taskTitle =
     input.smartRoutingEffective && roleName
       ? `[#${safeKey}] [${roleName}] ${conciseTitle}`
@@ -486,6 +629,7 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
       selectedEffort: input.selectedEffort ?? 'auto',
       routingDecision: input.routingDecision ?? 'primary',
       hopIndex: input.hopIndex ?? 0,
+      leanLevel,
     })
     meta = formatted.payload
     metaLine = formatted.line
@@ -493,6 +637,10 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
 
   const headerBlock = metaLine ? `${titleLine}\n${metaLine}` : titleLine
   const guardrailsBlock = buildGuardrailsSection(safeKey, input.writeTools === true, false)
+  const leanBlock = buildLeanCodingDisciplineSection(input.roleKey ?? '', leanLevel, {
+    writeTools: input.writeTools,
+  })
+  const leanDisciplineBytes = utf8ByteLength(leanBlock)
 
   // Persona section (strictly omitted when smartRoutingEffective === false)
   let personaBlock = ''
@@ -511,8 +659,8 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
   // Manifest section (only when injected, already bounded <= 2,048 B)
   const manifestBlock = buildReadonlyManifestSection(input.workspaceManifest)
 
-  // Compute remaining byte budget for Ticket Context (never starving guardrails, meta, persona, or manifest)
-  const staticBlocks = [headerBlock, personaBlock, manifestBlock, guardrailsBlock].filter(Boolean)
+  // Compute remaining byte budget for Ticket Context (never starving guardrails, lean discipline, meta, persona, or manifest)
+  const staticBlocks = [headerBlock, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
   const separatorOverhead = (staticBlocks.length + 1) * 2 + 2 // '\n\n' joins + trailing '\n'
   const usedStaticBytes =
     staticBlocks.reduce((acc, s) => acc + utf8ByteLength(s), 0) + separatorOverhead
@@ -538,7 +686,7 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
   const bodyTrunc = truncateTicketBodyMiddle(rawBody, safeKey, bodyBudget)
   const contextBlock = `${ctxPrefix}${bodyTrunc.text}`
 
-  const sections = [headerBlock, contextBlock, personaBlock, manifestBlock, guardrailsBlock].filter(Boolean)
+  const sections = [headerBlock, contextBlock, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
   let markdown = `${sections.join('\n\n')}\n`
 
   // Final defensive hard clamp to guarantee <= SPEC_FILE_MAX_BYTES (12,288 B)
@@ -547,7 +695,7 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
     const shrunkBodyBudget = Math.max(64, utf8ByteLength(bodyTrunc.text) - excess - 32)
     const shrunkBody = truncateTicketBodyMiddle(rawBody, safeKey, shrunkBodyBudget)
     const shrunkContext = `${ctxPrefix}${shrunkBody.text}`
-    const rebuilt = [headerBlock, shrunkContext, personaBlock, manifestBlock, guardrailsBlock].filter(Boolean)
+    const rebuilt = [headerBlock, shrunkContext, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
     markdown = `${rebuilt.join('\n\n')}\n`
   }
 
@@ -561,6 +709,7 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
     metaLine,
     markdown,
     bytes,
+    leanDisciplineBytes,
     personaTruncated,
     bodyTruncated: bodyTrunc.truncated,
     sha256,
@@ -574,6 +723,7 @@ export interface BuildPathBRoleBriefInput {
   url?: string
   files?: string[]
   smartRoutingEffective: boolean
+  leanCodingLevel?: LeanCodingLevel
   roleKey?: string
   roleName?: string
   personaMarkdown?: string
@@ -585,6 +735,7 @@ export interface BuildPathBRoleBriefInput {
 export interface BuiltPathBRoleBrief {
   markdown: string
   bytes: number
+  leanDisciplineBytes: number
   personaTruncated: boolean
   bodyTruncated: boolean
 }
@@ -598,12 +749,17 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
   const safeKey = sanitizeSingleLine(input.ticketKey, 32)
   const conciseTitle = sanitizeSingleLine(input.title, 96) || `Ticket #${safeKey}`
   const roleName = sanitizeSingleLine(input.roleName || input.roleKey || '', 48)
+  const leanLevel: LeanCodingLevel = input.leanCodingLevel ?? 'off'
   const titleLine =
     input.smartRoutingEffective && roleName
       ? `# [#${safeKey}] [${roleName}] ${conciseTitle}`
       : `# [#${safeKey}] ${conciseTitle}`
 
   const guardrailsBlock = buildGuardrailsSection(safeKey, input.writeTools !== false, true)
+  const leanBlock = buildLeanCodingDisciplineSection(input.roleKey ?? '', leanLevel, {
+    writeTools: input.writeTools !== false,
+  })
+  const leanDisciplineBytes = utf8ByteLength(leanBlock)
 
   let personaBlock = ''
   let personaTruncated = false
@@ -620,7 +776,7 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
 
   const manifestBlock = buildReadonlyManifestSection(input.workspaceManifest)
 
-  const staticBlocks = [titleLine, personaBlock, manifestBlock, guardrailsBlock].filter(Boolean)
+  const staticBlocks = [titleLine, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
   const overhead = (staticBlocks.length + 1) * 2 + 2
   const usedBytes = staticBlocks.reduce((acc, s) => acc + utf8ByteLength(s), 0) + overhead
   const contextBudget = Math.min(
@@ -641,7 +797,7 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
   const bodyTrunc = truncateTicketBodyMiddle(rawBody, safeKey, bodyBudget)
   const contextBlock = `${ctxPrefix}${bodyTrunc.text}`
 
-  const sections = [titleLine, contextBlock, personaBlock, manifestBlock, guardrailsBlock].filter(Boolean)
+  const sections = [titleLine, contextBlock, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
   let markdown = `${sections.join('\n\n')}\n`
 
   if (utf8ByteLength(markdown) > PATH_B_ROLE_BRIEF_MAX_BYTES) {
@@ -649,12 +805,13 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
     const shrunkBodyBudget = Math.max(64, utf8ByteLength(bodyTrunc.text) - excess - 32)
     const shrunkBody = truncateTicketBodyMiddle(rawBody, safeKey, shrunkBodyBudget)
     const shrunkCtx = `${ctxPrefix}${shrunkBody.text}`
-    markdown = `${[titleLine, shrunkCtx, personaBlock, manifestBlock, guardrailsBlock].filter(Boolean).join('\n\n')}\n`
+    markdown = `${[titleLine, shrunkCtx, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean).join('\n\n')}\n`
   }
 
   return {
     markdown,
     bytes: utf8ByteLength(markdown),
+    leanDisciplineBytes,
     personaTruncated,
     bodyTruncated: bodyTrunc.truncated,
   }

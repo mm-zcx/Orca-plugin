@@ -42,6 +42,7 @@ import {
 import {
   normalizeFlowDeckConfigV1,
   resolveDispatchConfig,
+  resolveEffectiveLeanCodingLevel,
   resolveEffectiveSmartRouting,
 } from './config-store.ts'
 import type { CooldownSnapshotLike } from './cooldown-store.ts'
@@ -405,6 +406,11 @@ export async function planDemandExecution(
   const isGitRepo = deps.isGitRepo !== false
   const workspaceDir = request.cwd ? path.resolve(request.cwd) : ''
   const { enabled: smartRoutingEffective } = resolveEffectiveSmartRouting(cfg, deps.workspacePreset)
+  const { level: effectiveLeanLevel } = resolveEffectiveLeanCodingLevel({
+    config: cfg,
+    workspacePreset: deps.workspacePreset,
+    oneOffLevel: request.leanCodingLevel,
+  })
 
   if (!Array.isArray(request.tickets) || request.tickets.length === 0) {
     return {
@@ -412,6 +418,7 @@ export async function planDemandExecution(
       status: 'invalid_input',
       executionPath: 'path_b',
       smartRoutingEffective,
+      effectiveLeanLevel,
       hostKind,
       message: 'tickets must be a non-empty array',
     }
@@ -431,6 +438,7 @@ export async function planDemandExecution(
       status: 'fail_closed_remote',
       executionPath: 'path_a',
       smartRoutingEffective,
+      effectiveLeanLevel,
       hostKind,
       message: `远端/受限宿主 "${hostKind}" 严格 fail-closed 拒单，不触发自动派发或 WSL 唤醒，请在本机或配对服务器执行。`,
     }
@@ -496,6 +504,7 @@ export async function planDemandExecution(
       status: dagResult.code === 'DAG_CYCLE_DETECTED' ? 'cycle_detected' : 'invalid_input',
       executionPath: pathDecision.executionPath,
       smartRoutingEffective,
+      effectiveLeanLevel,
       hostKind,
       cycleNodes: dagResult.cycleTaskIds,
       message: dagResult.error,
@@ -611,6 +620,7 @@ export async function planDemandExecution(
       url: single.ticket.url,
       files: single.ticket.files,
       smartRoutingEffective,
+      leanCodingLevel: effectiveLeanLevel,
       roleKey: single.roleResult?.roleKey,
       roleName: single.roleResult?.roleName,
       personaMarkdown: persona?.markdown,
@@ -660,6 +670,7 @@ export async function planDemandExecution(
       status: 'planned',
       executionPath: 'path_b',
       smartRoutingEffective,
+      effectiveLeanLevel,
       hostKind,
       waves: [[single.ticketKey]],
       tasks: [taskSummary],
@@ -745,6 +756,7 @@ export async function planDemandExecution(
       url: ct.ticket.url,
       files: ct.ticket.files,
       smartRoutingEffective,
+      leanCodingLevel: effectiveLeanLevel,
       roleKey: ct.roleResult?.roleKey,
       roleName: ct.roleResult?.roleName,
       personaMarkdown: persona?.markdown,
@@ -936,6 +948,7 @@ export async function planDemandExecution(
     workspaceDir,
     hostKind,
     smartRoutingEffective,
+    ...(effectiveLeanLevel !== 'off' ? { effectiveLeanLevel } : {}),
     waves: dagResult.waves.map((w) => w.taskIds),
     coordinatorCandidate: coordinatorRes.candidate,
     runCreateCommand,
@@ -965,6 +978,7 @@ export async function planDemandExecution(
     status: 'planned',
     executionPath: 'path_a',
     smartRoutingEffective,
+    effectiveLeanLevel,
     hostKind,
     planId,
     planDir,

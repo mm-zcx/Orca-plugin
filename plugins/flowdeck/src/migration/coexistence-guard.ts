@@ -9,7 +9,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import type { LegacyCoexistenceStatus } from '../orca-types.ts'
+import type { ExternalPonytailCoexistenceStatus, LegacyCoexistenceStatus } from '../orca-types.ts'
 import { resolveRealHomeDir, type EnvLookup } from '../data-dir.ts'
 import { ensureDir, getErrnoCode, isENOENT, normalizeFsKey } from './atomic-fs.ts'
 
@@ -657,4 +657,160 @@ export class CoexistenceSessionGuard {
 /** Helper to check if `homeDir` defaults cleanly when omitted. */
 export function resolveCoexistenceHomeDir(opts: { homeDir?: string; env?: EnvLookup | null } = {}): string {
   return path.resolve(opts.homeDir || resolveRealHomeDir(opts.env) || os.homedir())
+}
+
+// ---------------------------------------------------------------------------
+// Read-Only External Standalone Ponytail Coexistence Detection (ADR-0012 §2.3)
+// ---------------------------------------------------------------------------
+
+const FLOWDECK_SKILLS_MANIFEST_FILE = '.flowdeck-skills.json'
+
+export interface DetectExternalPonytailCoexistenceOptions {
+  homeDir?: string
+  env?: EnvLookup | null
+  xdgConfigHome?: string
+  managedSkillNames?: ReadonlySet<string>
+  now?: () => number
+}
+
+const PONYTAIL_SKILL_NAME_RE = /^ponytail(?:$|[-_])/i
+const PONYTAIL_HOOK_REF_RE = /ponytail/i
+
+async function readManagedFlowDeckSkillNames(canonicalSkillsDir: string): Promise<Set<string>> {
+  const names = new Set<string>()
+  const manifestPath = path.join(canonicalSkillsDir, FLOWDECK_SKILLS_MANIFEST_FILE)
+  try {
+    const st = await lstatOrNull(manifestPath)
+    if (!st || st.isSymbolicLink() || !st.isFile()) return names
+    const raw = await fs.readFile(manifestPath, 'utf8')
+    const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''))
+    if (isPlainObject(parsed) && isPlainObject(parsed.skills)) {
+      for (const skillName of Object.keys(parsed.skills)) {
+        if (typeof skillName === 'string' && skillName.trim()) {
+          names.add(skillName.trim())
+        }
+      }
+    }
+  } catch {
+    // fail-open on missing or malformed manifest
+  }
+  return names
+}
+
+async function scanUnmanagedPonytailSkillsInDir(
+  dirPath: string,
+  managedNames: ReadonlySet<string>,
+): Promise<string[]> {
+  let entries
+  try {
+    entries = await fs.readdir(dirPath, { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  const found: string[] = []
+  for (const ent of entries) {
+    if (!PONYTAIL_SKILL_NAME_RE.test(ent.name)) continue
+    if (!ent.isDirectory() && !ent.isSymbolicLink()) continue
+    if (managedNames.has(ent.name)) continue
+    found.push(ent.name)
+  }
+  return found
+}
+
+function valueReferencesPonytail(value: unknown, depth = 0): boolean {
+  if (depth > 16 || value == null) return false
+  if (typeof value === 'string') return PONYTAIL_HOOK_REF_RE.test(value)
+  if (Array.isArray(value)) {
+    return value.some((item) => valueReferencesPonytail(item, depth + 1))
+  }
+  if (isPlainObject(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      if (PONYTAIL_HOOK_REF_RE.test(k) || valueReferencesPonytail(v, depth + 1)) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+async function detectClaudeSettingsPonytailHooks(homeDir: string): Promise<boolean> {
+  const settingsPath = path.join(homeDir, '.claude', 'settings.json')
+  try {
+    const st = await lstatOrNull(settingsPath)
+    if (!st || st.isSymbolicLink() || !st.isFile()) return false
+    const raw = await fs.readFile(settingsPath, 'utf8')
+    const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ''))
+    if (!isPlainObject(parsed) || parsed.hooks == null) return false
+    return valueReferencesPonytail(parsed.hooks)
+  } catch {
+    // fail-open on missing or corrupt settings.json
+    return false
+  }
+}
+
+async function probePonytailBandDirExists(bandDirPath: string): Promise<boolean> {
+  try {
+    const st = await fs.stat(bandDirPath)
+    return st.isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Strictly read-only detection of standalone external Ponytail installations (ADR-0012 §2.3,
+ * spec §3.4):
+ * 1. Scans `~/.agents/skills/ponytail*` and `~/.claude/skills/ponytail*` for unmanaged
+ *    directories/symlinks (skipping names tracked in `.flowdeck-skills.json` or `managedSkillNames`).
+ * 2. Read-only parses `~/.claude/settings.json` (fail-open) checking if `hooks` references `ponytail`.
+ * 3. Passively `stat`s `${XDG_CONFIG_HOME:-$HOME/.config}/ponytail/band` directory existence
+ *    without reading any CSV files.
+ *
+ * Guarantees 0 disk writes and 0 CSV reads.
+ */
+export async function detectExternalPonytailCoexistence(
+  options: DetectExternalPonytailCoexistenceOptions = {},
+): Promise<ExternalPonytailCoexistenceStatus> {
+  const homeDir = resolveCoexistenceHomeDir({ homeDir: options.homeDir, env: options.env })
+  const checkedAt = (options.now ?? Date.now)()
+
+  const canonicalSkillsDir = path.join(homeDir, '.agents', 'skills')
+  const claudeSkillsDir = path.join(homeDir, '.claude', 'skills')
+
+  const xdgConfigHome =
+    options.xdgConfigHome && options.xdgConfigHome.trim()
+      ? path.resolve(options.xdgConfigHome.trim())
+      : (readEnvString(options.env ?? process.env, 'XDG_CONFIG_HOME')
+          ? path.resolve(readEnvString(options.env ?? process.env, 'XDG_CONFIG_HOME'))
+          : path.join(homeDir, '.config'))
+  const candidateBandDir = path.join(xdgConfigHome, 'ponytail', 'band')
+
+  const manifestManaged = await readManagedFlowDeckSkillNames(canonicalSkillsDir)
+  const managedNames = new Set<string>(manifestManaged)
+  if (options.managedSkillNames) {
+    for (const name of options.managedSkillNames) {
+      if (typeof name === 'string' && name.trim()) managedNames.add(name.trim())
+    }
+  }
+
+  const [canonicalUnmanaged, claudeUnmanaged, claudeHooksDetected, bandDirDetected] =
+    await Promise.all([
+      scanUnmanagedPonytailSkillsInDir(canonicalSkillsDir, managedNames),
+      scanUnmanagedPonytailSkillsInDir(claudeSkillsDir, managedNames),
+      detectClaudeSettingsPonytailHooks(homeDir),
+      probePonytailBandDirExists(candidateBandDir),
+    ])
+
+  const unmanagedSkills = [...new Set([...canonicalUnmanaged, ...claudeUnmanaged])].sort()
+  const detected = unmanagedSkills.length > 0 || claudeHooksDetected
+
+  return {
+    detected,
+    unmanagedSkills,
+    claudeHooksDetected,
+    bandDirDetected,
+    bandDirPath: bandDirDetected ? candidateBandDir : null,
+    checkedAt,
+  }
 }
