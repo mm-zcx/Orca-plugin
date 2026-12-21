@@ -3,8 +3,8 @@
   "manifestVersion": 2,
   "id": "flowdeck",
   "name": "Orca FlowDeck",
-  "version": "1.0.0",
-  "description": "Orca FlowDeck: unified Orca-native engineering workbench and demand-driven multi-agent orchestration plugin with 4-backend issue tracker, Map V2, 27 bilingual skills, live WorkRoute, 3-track Smart Routing with 4-hop failover & dual-granularity cooldowns, and converged 11/10-tool MCP server.",
+  "version": "1.1.0",
+  "description": "Orca FlowDeck: unified Orca-native engineering workbench and demand-driven multi-agent orchestration plugin with 4-backend issue tracker, Map V2, 27 bilingual skills, live WorkRoute, 3-track Smart Routing with 4-hop failover & dual-granularity cooldowns, converged 11/10-tool MCP server, and opt-in Lean Coding Module (L1–L4).",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.314"

@@ -114,8 +114,8 @@ function stripJsComments(source: string): string {
   return out
 }
 
-describe('Release Audit: FlowDeck v1.0.0 manifest exact counts & toolchain contract', () => {
-  test('orca-plugin.json, package.json, and tsconfig.json match v1.0.0 locked identity and exact counts', async () => {
+describe('Release Audit: FlowDeck v1.1.0 manifest exact counts & toolchain contract', () => {
+  test('orca-plugin.json, package.json, and tsconfig.json match v1.1.0 locked identity and exact counts', async () => {
     const manifest = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'orca-plugin.json'), 'utf8')) as FlowDeckManifest
     const pluginPkg = JSON.parse(await fs.readFile(path.join(PLUGIN_ROOT, 'package.json'), 'utf8')) as {
       version: string
@@ -128,8 +128,8 @@ describe('Release Audit: FlowDeck v1.0.0 manifest exact counts & toolchain contr
     assert.equal(manifest.manifestVersion, 2)
     assert.equal(manifest.id, 'flowdeck')
     assert.equal(manifest.name, 'Orca FlowDeck')
-    assert.equal(manifest.version, '1.0.0')
-    assert.equal(pluginPkg.version, '1.0.0')
+    assert.equal(manifest.version, '1.1.0')
+    assert.equal(pluginPkg.version, '1.1.0')
     assert.equal(pluginPkg.type, 'module')
     assert.equal(manifest.engines.orca, '>=1.4.314')
     assert.equal(manifest.execution, 'trusted-worker')
@@ -258,7 +258,7 @@ describe('Release Audit: FlowDeck v1.0.0 manifest exact counts & toolchain contr
         dependencies?: Record<string, string>
         devDependencies?: Record<string, string>
       }
-      assert.equal(workspacePkg.version, '1.0.0')
+      assert.equal(workspacePkg.version, '1.1.0')
       const allDeps = { ...workspacePkg.dependencies, ...workspacePkg.devDependencies }
       for (const banned of ['react', 'react-dom', '@types/react', '@types/react-dom', 'vite', '@vitejs/plugin-react']) {
         assert.equal(Object.hasOwn(allDeps, banned), false, `packages/flowdeck/package.json must not depend on ${banned}`)
@@ -419,6 +419,11 @@ describe('Release Audit: sole orca-compat child_process gate & forbidden static 
       { label: 'cross-plugin import from plugins/mattpocock-deck', re: /from\s+['"][^'"]*plugins\/mattpocock-deck/ },
       { label: 'cross-plugin import from plugins/team-agent-router', re: /from\s+['"][^'"]*plugins\/team-agent-router/ },
       { label: 'cross-package import from packages/mattpocock-deck', re: /from\s+['"][^'"]*packages\/mattpocock-deck/ },
+      { label: 'ponytail CSV writer lock (.ponytail-writer)', re: /\.ponytail-writer/ },
+      { label: 'ponytail band lock (.agy-band.lock)', re: /\.agy-band\.lock/ },
+      { label: 'external .ponytail-active flag file', re: /\.ponytail-active/ },
+      { label: 'SkillLens 30-day watermark.json ledger', re: /\bwatermark\.json\b/ },
+      { label: 'SkillLens session-index.json ledger', re: /\bsession-index\.json\b/ },
     ]
 
     const violations: string[] = []
@@ -534,7 +539,7 @@ describe('Release Audit: sole orca-compat child_process gate & forbidden static 
 })
 
 describe('Release Audit: bundle sizes, file count, skills tree & 7 built-in personas gate', () => {
-  test('all built artifacts, skills trees, 7 personas, and package totals sit strictly within v1.0.0 hard limits', async () => {
+  test('all built artifacts, skills trees, skills-packs, 7 personas, and package totals sit strictly within v1.1.0 hard limits', async () => {
     const ARTIFACT_LIMITS: Record<string, number> = {
       'bundle/core.mjs': 3_670_016, // 3.5 MiB
       'bundle/mcp-server.mjs': 358_400, // 350 KiB
@@ -571,6 +576,28 @@ describe('Release Audit: bundle sizes, file count, skills tree & 7 built-in pers
     await walkRegularOnly(path.join(PLUGIN_ROOT, 'skills-zh'), 'skills-zh')
     assert.ok(skillFiles <= 200, `skills/ + skills-zh/ file count ${skillFiles} exceeds 200`)
     assert.ok(skillBytes <= 2_097_152, `skills/ + skills-zh/ bytes ${skillBytes} exceeds 2 MiB`)
+
+    // skills-packs/ optional pack sub-gate: <= 32 regular files, <= 512 KiB, zero symlinks
+    let packFiles = 0
+    let packBytes = 0
+    const walkPackRegularOnly = async (dir: string, relBase: string): Promise<void> => {
+      const entries = await fs.readdir(dir, { withFileTypes: true })
+      for (const entry of entries) {
+        const abs = path.join(dir, entry.name)
+        const rel = `${relBase}/${entry.name}`
+        const st = await fs.lstat(abs)
+        assert.equal(st.isSymbolicLink(), false, `symlink forbidden in skills-packs tree: ${rel}`)
+        if (st.isDirectory()) {
+          await walkPackRegularOnly(abs, rel)
+        } else if (st.isFile()) {
+          packFiles += 1
+          packBytes += st.size
+        }
+      }
+    }
+    await walkPackRegularOnly(path.join(PLUGIN_ROOT, 'skills-packs'), 'skills-packs')
+    assert.ok(packFiles > 0 && packFiles <= 32, `skills-packs/ file count ${packFiles} must be in 1..32`)
+    assert.ok(packBytes > 0 && packBytes <= 524_288, `skills-packs/ bytes ${packBytes} exceeds 512 KiB`)
 
     // 7 built-in fallback Role Personas exist and fit <= 3,072 B each
     const expectedPersonas = [

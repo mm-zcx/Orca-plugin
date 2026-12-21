@@ -71,7 +71,7 @@ import {
 
 /** Canonical MCP handshake server name (ADR-0010 §1.2). */
 export const MCP_SERVER_NAME = 'orca-flowdeck'
-export const MCP_DEFAULT_VERSION = '1.0.0'
+export const MCP_DEFAULT_VERSION = '1.1.0'
 export const MCP_CORE_TOOL_COUNT = FLOWDECK_CORE_TOOL_DEFS.length
 export const MCP_ROUTING_ON_TOOL_COUNT = FLOWDECK_CORE_TOOL_DEFS.length + 1
 export const MCP_ROUTING_OFF_TOOL_COUNT = FLOWDECK_CORE_TOOL_DEFS.length

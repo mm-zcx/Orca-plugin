@@ -69676,6 +69676,29 @@ function onboardingPrefKey(projectId, workspacePath, os5) {
   return onboardingWorkspacePrefKey(workspacePath, os5);
 }
 
+// packages/flowdeck/src/shared/lean-coding-types.ts
+var LEAN_CODING_LEVELS = Object.freeze([
+  "off",
+  "lite",
+  "full",
+  "ultra"
+]);
+var ACTIVE_LEAN_CODING_LEVELS = Object.freeze([
+  "lite",
+  "full",
+  "ultra"
+]);
+function isLeanCodingLevel(value) {
+  return value === "off" || value === "lite" || value === "full" || value === "ultra";
+}
+
+// packages/flowdeck/src/shared/config-schema.ts
+var TRACK_IDS = Object.freeze(["deep", "balanced", "execution"]);
+var LAUNCH_SURFACES = Object.freeze(["auto", "chat", "terminal"]);
+var DELIVERY_MODES = Object.freeze(["auto", "new-terminal", "ticket-worktree"]);
+var WORKSPACE_ISOLATIONS = Object.freeze(["current", "new-child"]);
+var OVERFLOW_POLICIES = Object.freeze(["spillover", "serial"]);
+
 // packages/flowdeck/src/shared/dispatch-override.ts
 var DISPATCH_OVERRIDE_PREF_PREFIX = FLOWDECK_WS_PREF_PREFIX;
 var DISPATCH_OVERRIDE_LRU_CAP = 64;
@@ -69717,6 +69740,8 @@ function parseWorkspaceDispatchOverride(raw) {
   const updatedAt = typeof rec.updatedAt === "number" && Number.isFinite(rec.updatedAt) && rec.updatedAt >= 0 ? Math.floor(rec.updatedAt) : 0;
   const out = { workspacePath, updatedAt };
   if (typeof rec.smartRouting === "boolean") out.smartRouting = rec.smartRouting;
+  if (typeof rec.leanCoding === "boolean") out.leanCoding = rec.leanCoding;
+  if (isLeanCodingLevel(rec.leanCodingLevel)) out.leanCodingLevel = rec.leanCodingLevel;
   const rawMode = rec.deliveryMode ?? rec.defaultMode;
   if (isDispatchMode(rawMode)) {
     out.deliveryMode = rawMode;
