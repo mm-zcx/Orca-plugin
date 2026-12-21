@@ -43,6 +43,12 @@ import {
   type DeliveryTracker,
 } from './delivery.ts'
 import { appendFlowDeckEvent } from './flowdeck-log.ts'
+import {
+  createHygieneService,
+  createTestStateTracker,
+  type HygieneService,
+  type TestStateTracker,
+} from './hygiene/index.ts'
 import { createRoutingIpcBridge, syncMcpServerBundle } from './mcp-sync.ts'
 import {
   canonicalSkillRootFor,
@@ -78,6 +84,8 @@ import {
   createPromptRegistry,
   createWorkspaceManifestCache,
   gcOldPlans,
+  resolveEffectiveLeanCoding,
+  resolveEffectiveLeanCodingLevel,
   resolveEffectiveSmartRouting,
   type CooldownStore,
   type FlowDeckConfigStore,
@@ -258,6 +266,8 @@ interface WorkerState {
   readonly manifestCache: WorkspaceManifestCache
   readonly workspaceSync: WorkspaceSyncController
   readonly workRouteRuntime: WorkRouteRuntime
+  readonly testStateTracker: TestStateTracker
+  readonly hygieneService: HygieneService
   readonly passiveCooldownProbe: PassiveCooldownProbeController
   readonly deliveryTracker: DeliveryTracker
   readonly chatRegistry: ChatRegistry
@@ -287,6 +297,16 @@ const EMPTY_COUNTS: StatusBarCountsSnapshot = Object.freeze({
 })
 
 let state: WorkerState | null = null
+
+/** Exposes the active L4 `HygieneService` handle cleanly for P5 `rpc-router.ts` wiring. */
+export function getActiveHygieneService(): HygieneService | null {
+  return state?.hygieneService ?? null
+}
+
+/** Exposes the active L4 `TestStateTracker` handle cleanly for P5 `rpc-router.ts` / orchestration wiring. */
+export function getActiveTestStateTracker(): TestStateTracker | null {
+  return state?.testStateTracker ?? null
+}
 
 export function resolvePluginRoot(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -409,6 +429,8 @@ async function teardown(current: WorkerState): Promise<void> {
   current.deliveryTracker.dispose()
   current.chatRegistry.clear()
   current.notifications.reset()
+  current.hygieneService.dispose()
+  current.testStateTracker.clearAll()
   current.workRouteRuntime.dispose()
   current.workspaceSync.dispose()
   current.chunkStore.dispose()
@@ -429,6 +451,8 @@ export async function deactivate(): Promise<void> {
   current.deliveryTracker.dispose()
   current.chatRegistry.clear()
   current.notifications.reset()
+  current.hygieneService.dispose()
+  current.testStateTracker.clearAll()
   current.workRouteRuntime.dispose()
   const deadline = Date.now() + SETTLE_BUDGET_MS
   await within(current.refreshStatusBar(), deadline - Date.now())
@@ -641,6 +665,35 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
   orchestrationWatcherRef = orchestrationWatcher
 
+  const testStateTracker = createTestStateTracker()
+  const hygieneService = createHygieneService({
+    resolveEffectiveConfig: async (workspacePath) => {
+      const config = await configStore.load()
+      const prefsRes = await runtime.services.settingsLogs.getPrefs().catch(() => null)
+      const prefs = prefsRes?.ok ? prefsRes.data.prefs : {}
+      const preset = readWorkspaceDispatchPreset(prefs, workspacePath)
+      const resolved = resolveEffectiveLeanCodingLevel({ config, workspacePreset: preset })
+      return {
+        enabled: resolved.enabled,
+        level: resolved.level,
+        bandBridge: resolved.bandBridge,
+      }
+    },
+    resolveHostId: (workspacePath) => workspaceSync.resolveHostIdForWorkspace(workspacePath),
+    testStateTracker,
+    homeDir: realHomeDir,
+  })
+
+  const resolveWorkspacePathFromId = (workspaceId: string | null | undefined): string | null => {
+    if (typeof workspaceId === 'string' && workspaceId.trim()) {
+      const ws = workspaceSync.getWorkspaces().find((w) => w.id === workspaceId.trim())
+      if (ws?.path) return ws.path
+      const remote = workspaceSync.findRemoteWorkspace(workspaceId.trim())
+      if (remote?.path) return remote.path
+    }
+    return workspaceSync.getFocusedCwd()
+  }
+
   const workRouteRuntime = createWorkRouteRuntime({
     orca,
     engine: runtime.workRoute,
@@ -654,9 +707,49 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     getOrchestrationSnapshot: () => orchestration.getCachedSnapshot(),
     isNotificationsEnabled,
     navigationIntent,
+    onHygieneToolEvent: (ev) => {
+      const wsPath = resolveWorkspacePathFromId(ev.workspaceId)
+      if (!wsPath) return
+      const res = testStateTracker.recordToolEvent({
+        workspaceKey: wsPath,
+        tool: ev.tool,
+        command: ev.command,
+        filePath: ev.filePath,
+        isError: ev.isError,
+        outputTail: ev.outputTail,
+        at: ev.at,
+      })
+      if (res.changed) {
+        hygieneService.notifyTestStateChanged(wsPath)
+      }
+    },
   })
   onWorkRouteMutatedRef = (info) => {
     workRouteRuntime.handleWorkRouteMutated(info)
+  }
+
+  const refreshLeanCodingShutter = async (): Promise<void> => {
+    try {
+      const [config, prefsRes] = await Promise.all([
+        configStore.load(),
+        runtime.services.settingsLogs.getPrefs().catch(() => null),
+      ])
+      const prefs = prefsRes?.ok ? prefsRes.data.prefs : {}
+      const enabledKeys: string[] = []
+      const workspaces = workspaceSync.getWorkspaces()
+      for (const ws of workspaces) {
+        const preset = readWorkspaceDispatchPreset(prefs, ws.path)
+        if (resolveEffectiveLeanCoding(config, preset).enabled) {
+          enabledKeys.push(ws.id, ws.path)
+        }
+      }
+      if (config.modules.leanCoding === true && workspaces.length === 0) {
+        enabledKeys.push('*')
+      }
+      workRouteRuntime.setLeanCodingWorkspaces(enabledKeys)
+    } catch {
+      workRouteRuntime.setLeanCodingWorkspaces(null)
+    }
   }
 
   const passiveCooldownProbe = createPassiveCooldownProbeController({
@@ -688,6 +781,8 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     manifestCache,
     workspaceSync,
     workRouteRuntime,
+    testStateTracker,
+    hygieneService,
     passiveCooldownProbe,
     deliveryTracker,
     chatRegistry,
@@ -743,6 +838,8 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
       activeCooldownCount: coolSnap?.activeCount ?? 0,
       at: Date.now(),
     })
+    hygieneService.invalidate()
+    await refreshLeanCodingShutter()
     await scheduleCooldownAutoHeal()
     await refreshStatusBar()
   }
@@ -993,7 +1090,15 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
 
   try {
     await workspaceSync.refreshFromHost()
+    await refreshLeanCodingShutter()
     await workRouteRuntime.syncAndReconcile().catch(() => {})
+
+    const unsubscribeHygiene = hygieneService.onSnapshotChanged(({ workspacePath, snapshot }) => {
+      if (state !== current) return
+      if (snapshot.coverage.reasons.includes('module_disabled')) return
+      orca.panels.post('flowdeck.hygiene.changed', { workspacePath, snapshot })
+    })
+    current.disposables.push({ dispose: unsubscribeHygiene })
 
     current.disposables.push(
       ...registerFlowDeckRpcHandlers({
@@ -1050,6 +1155,7 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
         .refreshFromHost()
         .then(async (snapshot) => {
           onboardingWatcher.switchWorkspace(snapshot.focusedCwd)
+          await refreshLeanCodingShutter()
           await workRouteRuntime.syncAndReconcile().catch(() => {})
           if (snapshot.changed) await refreshStatusBar()
         })
@@ -1062,6 +1168,14 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
       orca.events.on('workspace.changed', onWorkspaceEvent),
       orca.events.on('workspace.created', onWorkspaceEvent),
       orca.events.on('workspace.removed', (payload) => {
+        const removedWsId = typeof (payload as { workspaceId?: unknown })?.workspaceId === 'string'
+          ? (payload as { workspaceId: string }).workspaceId.trim()
+          : ''
+        const removedWsPath = removedWsId ? resolveWorkspacePathFromId(removedWsId) : null
+        if (removedWsPath) {
+          hygieneService.invalidate(removedWsPath)
+          testStateTracker.clearWorkspace(removedWsPath)
+        }
         workRouteRuntime.handleWorkspaceRemoved(payload)
         onWorkspaceEvent()
       }),
@@ -1077,10 +1191,19 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
           hostId?: string | null
           agent?: string | null
           state?: string | null
-          mainAgent?: { outcome?: string | null } | null
+          mainAgent?: { state?: string | null; outcome?: string | null } | null
         }
         if (rec?.mainAgent?.outcome === 'failure') {
           passiveCooldownProbe.handleAgentStatusChanged(rec)
+        }
+        const status = typeof rec?.state === 'string'
+          ? rec.state
+          : (typeof rec?.mainAgent?.state === 'string' ? rec.mainAgent.state : null)
+        if (status === 'done' || status === 'waiting') {
+          const wsPath = resolveWorkspacePathFromId(rec?.workspaceId)
+          if (wsPath) {
+            hygieneService.notifyAgentStatusChanged(wsPath, status)
+          }
         }
       }),
     )

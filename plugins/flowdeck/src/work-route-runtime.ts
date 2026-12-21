@@ -60,12 +60,18 @@ import type {
   WorktreeLinkedRef,
 } from './orca-types.ts'
 import { pickMostUrgentTicket } from './status-bar.ts'
+import {
+  HYGIENE_HOOK_COMMAND_MAX_CHARS,
+  HYGIENE_HOOK_FILEPATH_MAX_CHARS,
+  HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES,
+  sliceUtf8Suffix,
+} from './routing/budgets.ts'
 import type { WorkspaceSyncController } from './workspace-sync.ts'
 import { extractTicketKeyFromWorktree } from './worktree.ts'
 
 export const WORK_ROUTE_STATUS_DEBOUNCE_MS = 250
 export const WORK_ROUTE_HOOK_DEBOUNCE_MS = 500
-const HOOK_QUEUE_MAX = 500
+export const HOOK_QUEUE_MAX = 500
 const CLI_SYNC_MIN_INTERVAL_MS = CONCURRENCY_SNAPSHOT_TTL_MS
 
 interface SharedLiveAgentsCache {
@@ -145,6 +151,143 @@ export function resolveWorkRouteHookWriteTool(raw: unknown): string | null {
   return WRITE_HOOK_TOOL_MAP[norm] ?? null
 }
 
+/**
+ * O(1) static tool map for L4 Code Hygiene observe-only `agent.tool.after` capture (ADR-0013 §2.3).
+ * Active ONLY when `Lean Coding Module` is enabled in memory for the workspace.
+ */
+const HYGIENE_HOOK_TOOL_MAP: Readonly<Record<string, 'Bash' | 'Edit' | 'Write'>> = Object.freeze({
+  Bash: 'Bash',
+  bash: 'Bash',
+  run_command: 'Bash',
+  shell: 'Bash',
+  Edit: 'Edit',
+  edit: 'Edit',
+  edit_file: 'Edit',
+  MultiEdit: 'Edit',
+  multi_edit: 'Edit',
+  Write: 'Write',
+  write: 'Write',
+  write_file: 'Write',
+})
+
+/** O(1) mapping of `Bash`/`Edit`/`Write` (and common aliases) for L4 Code Hygiene tracking. */
+export function resolveHygieneHookTool(raw: unknown): 'Bash' | 'Edit' | 'Write' | null {
+  const norm = normalizeHookToolName(raw)
+  return HYGIENE_HOOK_TOOL_MAP[norm] ?? null
+}
+
+export interface BoundedHygieneHookRecord {
+  readonly tool: 'Bash' | 'Edit' | 'Write'
+  readonly workspaceId: string | null
+  readonly terminalId: string | null
+  readonly agent: string | null
+  readonly at: number
+  readonly command?: string
+  readonly filePath?: string
+  readonly isError: boolean
+  readonly outputTail?: string
+}
+
+function extractBoundedOutputTail(rawOutput: unknown): string | undefined {
+  let candidate = ''
+  if (typeof rawOutput === 'string') {
+    candidate = rawOutput
+  } else if (rawOutput && typeof rawOutput === 'object' && !Array.isArray(rawOutput)) {
+    const rec = rawOutput as Record<string, unknown>
+    const stdout = typeof rec.stdout === 'string' ? rec.stdout : ''
+    const stderr = typeof rec.stderr === 'string' ? rec.stderr : ''
+    if (stdout && stderr) {
+      const sTail = stdout.length > HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES
+        ? stdout.slice(stdout.length - HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES)
+        : stdout
+      const eTail = stderr.length > HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES
+        ? stderr.slice(stderr.length - HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES)
+        : stderr
+      candidate = `${sTail}\n${eTail}`
+    } else if (stdout) {
+      candidate = stdout
+    } else if (stderr) {
+      candidate = stderr
+    } else if (typeof rec.text === 'string') {
+      candidate = rec.text
+    } else if (typeof rec.output === 'string') {
+      candidate = rec.output
+    }
+  }
+  if (!candidate) return undefined
+  // O(1) char-length pre-slice avoids measuring UTF-8 bytes over huge 128 KiB+ strings on the sync stack
+  const preSliced = candidate.length > HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES
+    ? candidate.slice(candidate.length - HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES)
+    : candidate
+  return sliceUtf8Suffix(preSliced, HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES)
+}
+
+function buildBoundedHygieneHookRecord(
+  tool: 'Bash' | 'Edit' | 'Write',
+  rec: Record<string, unknown>,
+  workspaceId: string | null,
+  terminalId: string | null,
+  agent: string | null,
+  at: number,
+): BoundedHygieneHookRecord {
+  const inputRaw = rec.input ?? rec.args
+  const inputObj = inputRaw && typeof inputRaw === 'object' && !Array.isArray(inputRaw)
+    ? (inputRaw as Record<string, unknown>)
+    : null
+  const outputRaw = rec.output ?? rec.result
+  const outputObj = outputRaw && typeof outputRaw === 'object' && !Array.isArray(outputRaw)
+    ? (outputRaw as Record<string, unknown>)
+    : null
+
+  const isError =
+    rec.isError === true
+    || rec.is_error === true
+    || outputObj?.isError === true
+    || outputObj?.is_error === true
+    || outputObj?.ok === false
+    || (typeof outputObj?.exitCode === 'number' && outputObj.exitCode !== 0)
+
+  if (tool === 'Bash') {
+    const rawCmd =
+      (typeof inputObj?.command === 'string' && inputObj.command)
+      || (typeof inputObj?.cmd === 'string' && inputObj.cmd)
+      || (typeof inputObj?.CommandLine === 'string' && inputObj.CommandLine)
+      || (typeof rec.command === 'string' && rec.command)
+      || ''
+    const command = rawCmd ? rawCmd.slice(0, HYGIENE_HOOK_COMMAND_MAX_CHARS) : undefined
+    const outputTail = extractBoundedOutputTail(outputRaw)
+    return {
+      tool,
+      workspaceId,
+      terminalId,
+      agent,
+      at,
+      ...(command !== undefined ? { command } : {}),
+      isError,
+      ...(outputTail !== undefined ? { outputTail } : {}),
+    }
+  }
+
+  const rawPath =
+    (typeof inputObj?.file_path === 'string' && inputObj.file_path)
+    || (typeof inputObj?.filePath === 'string' && inputObj.filePath)
+    || (typeof inputObj?.path === 'string' && inputObj.path)
+    || (typeof inputObj?.Path === 'string' && inputObj.Path)
+    || (typeof inputObj?.TargetFile === 'string' && inputObj.TargetFile)
+    || (typeof rec.filePath === 'string' && rec.filePath)
+    || ''
+  const filePath = rawPath ? rawPath.slice(0, HYGIENE_HOOK_FILEPATH_MAX_CHARS) : undefined
+  return {
+    tool,
+    workspaceId,
+    terminalId,
+    agent,
+    at,
+    ...(filePath !== undefined ? { filePath } : {}),
+    isError,
+  }
+}
+
 export interface WorkRouteRuntimeDeps {
   readonly orca: Pick<OrcaWorkerApi, 'host' | 'panels'> & { readonly grantedCapabilities?: readonly string[] }
   readonly engine: DeckWorkRouteEngine
@@ -164,6 +307,7 @@ export interface WorkRouteRuntimeDeps {
   readonly blockedDwellMs?: number
   readonly waitingDwellMs?: number
   readonly navigationIntent?: NavigationIntentController
+  readonly onHygieneToolEvent?: (event: BoundedHygieneHookRecord) => void
 }
 
 export type UrgentRuntimeTarget =
@@ -330,6 +474,8 @@ export interface WorkRouteRuntime {
     event: PluginHooks['agent.tool.after']['event'],
     next: (event?: PluginHooks['agent.tool.after']['event']) => HookContinue,
   ): HookContinue
+  setLeanCodingWorkspaces(workspaceKeys: Iterable<string> | null): void
+  setLeanCodingEnabledPredicate(predicate: ((workspaceId: string | null) => boolean) | null): void
   getSnapshot(cwdOverride?: string | null): Promise<WorkRouteSnapshotData>
   getTicketLiveBinding(workspaceId: string | null, ticketKey: string): Promise<TicketLiveBinding | null>
   getActiveWorkingTicketsInWorkspace(workspaceId: string): Promise<string[]>
@@ -352,15 +498,21 @@ export interface WorkRouteRuntime {
   dispose(): void
 }
 
-interface QueuedHookItem {
-  tool: string
-  input: unknown
-  output: unknown
-  terminalId: string | null
-  workspaceId: string | null
-  agent: string | null
-  at: number
-}
+type QueuedHookItem =
+  | {
+      readonly kind: 'workroute'
+      readonly tool: string
+      readonly input: unknown
+      readonly output: unknown
+      readonly terminalId: string | null
+      readonly workspaceId: string | null
+      readonly agent: string | null
+      readonly at: number
+    }
+  | {
+      readonly kind: 'hygiene'
+      readonly record: BoundedHygieneHookRecord
+    }
 
 const EMPTY_SNAPSHOT_BASE = Object.freeze({
   workspaceId: null,
@@ -518,10 +670,37 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
   }
 
   const hookQueue: QueuedHookItem[] = []
+  const leanCodingWorkspaces = new Set<string>()
+  let leanCodingPredicate: ((workspaceId: string | null) => boolean) | null = null
   let drainScheduled = false
   let pushTimer: NodeJS.Timeout | undefined
   let pushDueAt = 0
   let disposed = false
+
+  function isLeanCodingActiveInMemory(workspaceId: string | null): boolean {
+    if (leanCodingPredicate !== null) {
+      return leanCodingPredicate(workspaceId)
+    }
+    if (leanCodingWorkspaces.size === 0) return false
+    if (leanCodingWorkspaces.has('*')) return true
+    return workspaceId !== null && leanCodingWorkspaces.has(workspaceId)
+  }
+
+  function setLeanCodingWorkspaces(workspaceKeys: Iterable<string> | null): void {
+    leanCodingWorkspaces.clear()
+    if (!workspaceKeys) return
+    for (const key of workspaceKeys) {
+      if (typeof key === 'string' && key.trim() !== '') {
+        leanCodingWorkspaces.add(key.trim())
+      }
+    }
+  }
+
+  function setLeanCodingEnabledPredicate(
+    predicate: ((workspaceId: string | null) => boolean) | null,
+  ): void {
+    leanCodingPredicate = typeof predicate === 'function' ? predicate : null
+  }
 
   interface DwellEpisode {
     ticketKey: string
@@ -979,7 +1158,20 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
       if (disposed || hookQueue.length === 0) return
       const batch = hookQueue.splice(0, hookQueue.length)
       let boundCount = 0
+      let hasWorkRouteItem = false
       for (const item of batch) {
+        if (item.kind === 'hygiene') {
+          if (item.record.terminalId && item.record.agent) {
+            knownAgentByTerminal.set(item.record.terminalId, item.record.agent)
+          }
+          try {
+            deps.onHygieneToolEvent?.(item.record)
+          } catch {
+            // observe-only hygiene hook must never fail
+          }
+          continue
+        }
+        hasWorkRouteItem = true
         if (item.terminalId && item.agent) {
           knownAgentByTerminal.set(item.terminalId, item.agent)
         }
@@ -1000,7 +1192,9 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
       if (boundCount > 0) {
         void engine.flushBindings().catch(() => {})
       }
-      schedulePush(hookDebounceMs)
+      if (hasWorkRouteItem) {
+        schedulePush(hookDebounceMs)
+      }
     })
   }
 
@@ -1133,18 +1327,23 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
   /**
    * M7-PURE observe-only `agent.tool.after` Hook:
    * - Strictly synchronous `< 5 ms` (O(1) map lookup + array push + `queueMicrotask`).
-   * - ZERO host API calls, ZERO disk I/O, ZERO panel posts, ZERO logging on the sync stack.
+   * - ZERO host API calls, ZERO disk I/O, ZERO panel posts, ZERO regexes, ZERO logging on the sync stack.
    * - Normalizes BOTH `flowdeck_*` and legacy `deck_*` write tool names.
+   * - When Lean Coding Module is enabled in memory for the workspace, captures bounded primitives
+   *   for `Bash` / `Edit` / `Write` (`command <= 256`, `filePath <= 512`, `outputTail <= 4096 B`)
+   *   into the same `HOOK_QUEUE_MAX = 500` async queue.
    */
   function handleToolAfterHook(
     event: PluginHooks['agent.tool.after']['event'],
     next: (event?: PluginHooks['agent.tool.after']['event']) => HookContinue,
   ): HookContinue {
-    if (!disposed && event && typeof event === 'object') {
+    if (!disposed && event && typeof event === 'object' && hookQueue.length < HOOK_QUEUE_MAX) {
       const rec = event as unknown as Record<string, unknown>
-      const canonicalTool = resolveWorkRouteHookWriteTool(rec.toolName ?? rec.tool)
-      if (canonicalTool !== null && hookQueue.length < HOOK_QUEUE_MAX) {
+      const rawTool = rec.toolName ?? rec.tool
+      const canonicalTool = resolveWorkRouteHookWriteTool(rawTool)
+      if (canonicalTool !== null) {
         hookQueue.push({
+          kind: 'workroute',
           tool: canonicalTool,
           input: rec.input ?? rec.args,
           output: rec.output ?? rec.result,
@@ -1154,6 +1353,27 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
           at: Date.now(),
         })
         scheduleDrainHookQueue()
+      } else if (leanCodingWorkspaces.size > 0 || leanCodingPredicate !== null) {
+        const hygieneTool = resolveHygieneHookTool(rawTool)
+        if (hygieneTool !== null) {
+          const workspaceId = typeof rec.workspaceId === 'string' ? rec.workspaceId : null
+          if (isLeanCodingActiveInMemory(workspaceId)) {
+            const terminalId = typeof rec.terminalId === 'string' ? rec.terminalId : null
+            const agent = typeof rec.agent === 'string' ? rec.agent : null
+            hookQueue.push({
+              kind: 'hygiene',
+              record: buildBoundedHygieneHookRecord(
+                hygieneTool,
+                rec,
+                workspaceId,
+                terminalId,
+                agent,
+                Date.now(),
+              ),
+            })
+            scheduleDrainHookQueue()
+          }
+        }
       }
     }
     return next(event)
@@ -1509,6 +1729,8 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
     handleAgentStatusChanged,
     handleWorkRouteMutated,
     handleToolAfterHook,
+    setLeanCodingWorkspaces,
+    setLeanCodingEnabledPredicate,
     getSnapshot,
     getTicketLiveBinding,
     getActiveWorkingTicketsInWorkspace,
@@ -1530,6 +1752,8 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
         pushTimer = undefined
       }
       hookQueue.length = 0
+      leanCodingWorkspaces.clear()
+      leanCodingPredicate = null
       dwellEpisodes.clear()
     },
   }
