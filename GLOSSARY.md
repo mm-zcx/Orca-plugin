@@ -268,6 +268,14 @@ _Avoid_: Ponytail 模块, 少写代码插件, 极简模式开关
 The active intensity tier (`off`, `lite`, `full`, or `ultra`) governing minimal-code discipline within an enabled Lean Coding Module, resolved deterministically from One-off Dispatch, Workspace Dispatch Preset, and Unified Config global default without mutating disk state on ad-hoc chat commands.
 _Avoid_: ponytail mode flag, .ponytail-active, 会话模式文件
 
+**Code Hygiene Snapshot (编码卫生快照)**:
+A lightweight, workspace-scoped summary computed on demand for an enabled Lean Coding Module from local repository changes and observed tool activity — covering symbol reuse, dangling callers, post-edit test state, and shortcut debt — paired with its explicit Observation Coverage.
+_Avoid_: Band 遥测面板, 全局指标流, 实时代码监控
+
+**External Band Bridge (外部 Band 只读桥接)**:
+An opt-in, strictly read-only FlowDeck adapter that surfaces locally generated external Ponytail usage summaries (such as Claude Code cost, token totals, and historical trends) with explicit source attribution, without writing external ledgers or adding host permissions.
+_Avoid_: 内嵌账本引擎, 费用采集器, Band 双向同步
+
 **Unified Config (统一配置真源)**:
 The single plugin-owned configuration document that holds module switches (Smart Routing, Lean Coding), Global Defaults, routing policies, and Role Roster sources, eliminating split-brain settings across host settings and separate plugin configs.
 _Avoid_: 双头配置, 同步配置副本, settings.yaml
@@ -331,7 +339,7 @@ A reversible, auditable revision applied by SkillOpt to a Role Persona override,
 _Avoid_: 补丁文件, 技能热补丁, 原地覆盖
 
 **Observation Coverage (观测覆盖面)**:
-The explicit breakdown of which Orca execution surfaces (Orchestration Runs, local hooked tools, session token history, and unobservable free Chat or remote sessions) contributed evidence to a SkillLens diagnostic pass, so unobserved gaps are never mistaken for healthy behavior.
+The explicit breakdown of which execution and workspace surfaces contributed evidence to an observability view — spanning FlowDeck's local Code Hygiene Snapshot, optional External Band Bridge, and future SkillLens diagnostics — so unobserved gaps are never mistaken for healthy or zero-cost behavior.
 _Avoid_: 采集率, 埋点完整度, 日志覆盖
 
 **Post-Adopt Baseline (采纳后基线)**:
