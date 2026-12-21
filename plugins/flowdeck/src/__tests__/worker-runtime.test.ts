@@ -1,9 +1,11 @@
 /**
  * plugins/flowdeck/src/__tests__/worker-runtime.test.ts — Single Worker runtime fusion tests:
  *   - Static zero `node:child_process` boundary across all 15 S6 runtime modules
- *   - Full `activate()` / `deactivate()` lifecycle (87 RPCs, 8 commands, 4 events, 1 hook)
+ *   - Full `activate()` / `deactivate()` lifecycle (92 RPCs, 8 commands, 4 events, 1 hook)
  *   - `flowdeck.bootstrap`, `flowdeck.config.get/set`, `flowdeck.roster.*`, `flowdeck.migration.*`,
- *     `flowdeck.rules.optIn`, `flowdeck.onboarding.*`, bidirectional chunking (`chunk.*`),
+ *     `flowdeck.rules.optIn`, `flowdeck.rules.leanCoding.{status,sync,remove}`,
+ *     `flowdeck.hygiene.{get,refresh}`, `flowdeck.skills.{list,readDoc}` (27 core + 4 ponytail),
+ *     `flowdeck.onboarding.*`, bidirectional chunking (`chunk.*`),
  *     15s TTL / 300ms ACK navigation intent handshake
  *   - `flowdeck-log.ts`: exact 8 low-volume event allowlist, `2 MiB x 3` rotation, strict redaction
  *     of `orcaSessionId`, tokens, and secrets
@@ -18,6 +20,8 @@ import { fileURLToPath } from 'node:url'
 import type { Disposable, OrcaWorkerApi } from 'orca/worker'
 
 import { createChatRegistry, opaqueChatRefForSessionId } from '../chat-registry.ts'
+import { workspacePresetPrefKeyForPath } from '../delivery.ts'
+import { createTestStateTracker } from '../hygiene/index.ts'
 import {
   appendFlowDeckEvent,
   FLOWDECK_AUDIT_EVENT_TYPES,
@@ -34,8 +38,9 @@ import {
   resolveChunkedInput,
   splitWireSafe,
 } from '../rpc-chunk.ts'
-import { FLOWDECK_RPC_HANDLER_COUNT } from '../rpc-router.ts'
-import { activate, deactivate } from '../worker.ts'
+import { createInFlightTracker, FLOWDECK_RPC_HANDLER_COUNT, registerFlowDeckRpcHandlers } from '../rpc-router.ts'
+import { createDefaultFlowDeckConfigV1 } from '../routing/index.ts'
+import { activate, deactivate, getActiveTestStateTracker } from '../worker.ts'
 
 const SRC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -399,8 +404,8 @@ describe('worker-runtime: static boundary, logging, chunking, navigation & chat-
   })
 })
 
-describe('worker-runtime: full activate()/deactivate() lifecycle & 87 flowdeck.* RPCs', () => {
-  test('registers all 87 RPCs, 8 commands, 4 events, 1 hook and handles config/roster/rules/bootstrap', async () => {
+describe('worker-runtime: full activate()/deactivate() lifecycle & 92 flowdeck.* RPCs', () => {
+  test('registers all 92 RPCs, 8 commands, 4 events, 1 hook and handles config/roster/rules/hygiene/skills/bootstrap', async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-worker-e2e-'))
     const dataDir = path.join(tmpRoot, 'data')
     const homeDir = path.join(tmpRoot, 'home')
@@ -428,7 +433,13 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 87 flowdeck.*
     try {
       await activate(mock.orca)
 
+      assert.equal(FLOWDECK_RPC_HANDLER_COUNT, 92)
       assert.equal(mock.rpcHandlers.size, FLOWDECK_RPC_HANDLER_COUNT)
+      assert.ok(mock.rpcHandlers.has('flowdeck.hygiene.get'))
+      assert.ok(mock.rpcHandlers.has('flowdeck.hygiene.refresh'))
+      assert.ok(mock.rpcHandlers.has('flowdeck.rules.leanCoding.status'))
+      assert.ok(mock.rpcHandlers.has('flowdeck.rules.leanCoding.sync'))
+      assert.ok(mock.rpcHandlers.has('flowdeck.rules.leanCoding.remove'))
       assert.equal(mock.commands.size, 8)
       assert.ok(mock.commands.has('flowdeck.open-status-target'))
       assert.ok(mock.commands.has('flowdeck.new-demand'))
@@ -446,10 +457,11 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 87 flowdeck.*
       const boot = (await mock.rpcHandlers.get('flowdeck.bootstrap')!({ locale: 'zh-CN' }, {})) as {
         pluginVersion: string
         focusedCwd: string
-        config: { modules: { smartRouting: boolean } }
+        config: { modules: { smartRouting: boolean; leanCoding?: boolean } }
       }
       assert.equal(boot.pluginVersion, '1.0.0')
       assert.equal(boot.config.modules.smartRouting, true)
+      assert.equal(boot.config.modules.leanCoding, false)
 
       // Roster search & reload
       const roster = (await mock.rpcHandlers.get('flowdeck.roster.search')!({ query: 'architect' }, {})) as {
@@ -489,6 +501,290 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 87 flowdeck.*
       assert.equal(rulesWrite.status, 'written')
       assert.equal(rulesWrite.smartRoutingMode, false)
 
+      const agentsMdPath = path.join(wsDir, 'AGENTS.md')
+      const agentsMdAfterFlowdeckRules = await fs.readFile(agentsMdPath, 'utf8')
+
+      // --- v1.1 Lean Coding OFF-state checks ---
+      const hygieneOff = (await mock.rpcHandlers.get('flowdeck.hygiene.get')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        enabled: boolean
+        level: string
+        bandDirDetected: boolean
+        coexistence: { detected: boolean; bandDirDetected: boolean }
+        snapshot: {
+          level: string
+          coverage: { state: string; reasons: string[]; gitObserved: boolean; testsObserved: boolean }
+          reuse: { reusePct: number | null }
+          callers: { openCount: number | null }
+          tests: { state: string | null }
+          debt: { shortcutCount: number | null }
+        }
+      }
+      assert.equal(hygieneOff.ok, true)
+      assert.equal(hygieneOff.enabled, false)
+      assert.equal(hygieneOff.level, 'off')
+      assert.equal(hygieneOff.bandDirDetected, false)
+      assert.equal(hygieneOff.coexistence.detected, false)
+      assert.equal(hygieneOff.snapshot.coverage.state, 'unobserved')
+      assert.deepEqual(hygieneOff.snapshot.coverage.reasons, ['module_disabled'])
+      assert.equal(hygieneOff.snapshot.reuse.reusePct, null)
+      assert.equal(hygieneOff.snapshot.callers.openCount, null)
+      assert.equal(hygieneOff.snapshot.tests.state, null)
+      assert.equal(hygieneOff.snapshot.debt.shortcutCount, null)
+
+      const hygieneRefreshOff = (await mock.rpcHandlers.get('flowdeck.hygiene.refresh')!({ cwd: wsDir }, {})) as typeof hygieneOff
+      assert.equal(hygieneRefreshOff.ok, true)
+      assert.equal(hygieneRefreshOff.enabled, false)
+      assert.deepEqual(hygieneRefreshOff.snapshot.coverage.reasons, ['module_disabled'])
+
+      // skills.list in OFF state returns exact 27 core skills (0 Ponytail)
+      const skillsOff = (await mock.rpcHandlers.get('flowdeck.skills.list')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        data: { skills: Array<{ name: string; packId?: string; optionalPack?: boolean; disableModelInvocation?: boolean }> }
+      }
+      assert.equal(skillsOff.ok, true)
+      assert.equal(skillsOff.data.skills.length, 27)
+      assert.equal(skillsOff.data.skills.filter((s) => s.packId === 'ponytail' || s.name.startsWith('ponytail')).length, 0)
+
+      // leanCoding rules status & sync refusal in OFF state (0 silent edits to AGENTS.md)
+      const leanRulesOff = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.status')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        status: string
+        effectiveEnabled: boolean
+        effectiveLevel: string
+      }
+      assert.equal(leanRulesOff.ok, true)
+      assert.equal(leanRulesOff.status, 'absent')
+      assert.equal(leanRulesOff.effectiveEnabled, false)
+      assert.equal(leanRulesOff.effectiveLevel, 'off')
+
+      const leanRulesSyncRefused = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.sync')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        changed?: boolean
+      }
+      assert.equal(leanRulesSyncRefused.ok, false)
+      assert.equal(leanRulesSyncRefused.changed, false)
+      assert.equal(await fs.readFile(agentsMdPath, 'utf8'), agentsMdAfterFlowdeckRules)
+
+      // --- v1.1 Enable Lean Coding globally via flowdeck.config.set (lossless, zero silent AGENTS.md write) ---
+      const setLeanOn = (await mock.rpcHandlers.get('flowdeck.config.set')!(
+        { patch: { modules: { leanCoding: true }, leanCoding: { defaultLevel: 'full', bandBridge: true } } },
+        {},
+      )) as {
+        ok: boolean
+        config?: { modules: { leanCoding?: boolean }; leanCoding?: { defaultLevel?: string; bandBridge?: boolean } }
+      }
+      assert.equal(setLeanOn.ok, true)
+      assert.equal(setLeanOn.config?.modules.leanCoding, true)
+      assert.equal(setLeanOn.config?.leanCoding?.defaultLevel, 'full')
+      assert.equal(setLeanOn.config?.leanCoding?.bandBridge, true)
+      // Must NEVER silently edit AGENTS.md
+      assert.equal(await fs.readFile(agentsMdPath, 'utf8'), agentsMdAfterFlowdeckRules)
+
+      // skills.list in ENABLED state returns 27 core + 4 ponytail optional pack entries
+      const skillsOn = (await mock.rpcHandlers.get('flowdeck.skills.list')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        data: { skills: Array<{ name: string; installed: boolean; packId?: string; optionalPack?: boolean; disableModelInvocation?: boolean }> }
+      }
+      assert.equal(skillsOn.ok, true)
+      assert.equal(skillsOn.data.skills.length, 31)
+      const ponytailEntries = skillsOn.data.skills.filter((s) => s.packId === 'ponytail')
+      assert.equal(ponytailEntries.length, 4)
+      assert.deepEqual(
+        ponytailEntries.map((s) => s.name).sort(),
+        ['ponytail', 'ponytail-audit', 'ponytail-debt', 'ponytail-review'],
+      )
+      for (const entry of ponytailEntries) {
+        assert.equal(entry.optionalPack, true)
+        assert.equal(entry.disableModelInvocation, true)
+        assert.equal(entry.installed, true)
+      }
+
+      // skills.readDoc serves bilingual EN & ZH docs for ponytail optional pack AND keeps core 27 lookup intact
+      const ponytailDoc = (await mock.rpcHandlers.get('flowdeck.skills.readDoc')!(
+        { skillName: 'ponytail', lang: 'both' },
+        {},
+      )) as { ok: boolean; data: { skillName: string; en?: string; zh?: string } }
+      assert.equal(ponytailDoc.ok, true)
+      assert.equal(ponytailDoc.data.skillName, 'ponytail')
+      assert.ok(ponytailDoc.data.en && ponytailDoc.data.en.includes('disable-model-invocation: true'))
+      assert.ok(ponytailDoc.data.zh && ponytailDoc.data.zh.includes('disable-model-invocation: true'))
+
+      const coreSkillName = skillsOff.data.skills[0]!.name
+      const coreDoc = (await mock.rpcHandlers.get('flowdeck.skills.readDoc')!(
+        { skillName: coreSkillName, lang: 'both' },
+        {},
+      )) as { ok: boolean; data: { skillName: string; en?: string; zh?: string } }
+      assert.equal(coreDoc.ok, true)
+      assert.equal(coreDoc.data.skillName, coreSkillName)
+      assert.ok(coreDoc.data.en || coreDoc.data.zh)
+
+      // config.set emitted flowdeck.routing.updated immediately and debounced flowdeck.changed (250ms)
+      assert.ok(mock.posted.some((p) => p.event === 'flowdeck.routing.updated'))
+      await new Promise((r) => setTimeout(r, 300))
+      assert.ok(mock.posted.some((p) => p.event === 'flowdeck.changed'))
+
+      // hygiene.get & hygiene.refresh when enabled on non-git wsDir return honest unobserved non_git_workspace
+      const hygieneOn = (await mock.rpcHandlers.get('flowdeck.hygiene.get')!({ cwd: wsDir }, {})) as typeof hygieneOff
+      assert.equal(hygieneOn.ok, true)
+      assert.equal(hygieneOn.enabled, true)
+      assert.equal(hygieneOn.level, 'full')
+      assert.equal(hygieneOn.snapshot.coverage.state, 'unobserved')
+      assert.deepEqual(hygieneOn.snapshot.coverage.reasons, ['non_git_workspace'])
+
+      const hygieneRefreshOn = (await mock.rpcHandlers.get('flowdeck.hygiene.refresh')!({ cwd: wsDir }, {})) as typeof hygieneOff
+      assert.equal(hygieneRefreshOn.ok, true)
+      assert.equal(hygieneRefreshOn.enabled, true)
+      assert.equal(hygieneRefreshOn.level, 'full')
+
+      // demand.plan passes through one-off leanCodingLevel override ('lite' over global 'full')
+      const demandPlan = (await mock.rpcHandlers.get('flowdeck.demand.plan')!(
+        {
+          cwd: wsDir,
+          objective: 'Implement feature',
+          tickets: [{ ticketKey: '134', title: 'Test lean coding override' }],
+          leanCodingLevel: 'lite',
+        },
+        {},
+      )) as { ok: boolean; effectiveLeanLevel?: string }
+      assert.equal(demandPlan.ok, true)
+      assert.equal(demandPlan.effectiveLeanLevel, 'lite')
+
+      // Explicit flowdeck.rules.leanCoding.sync writes independent block without disturbing flowdeck:rules
+      const leanRulesSync = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.sync')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        status: string
+        blockLevel?: string | null
+        effectiveLevel: string
+        effectiveEnabled: boolean
+        changed?: boolean
+      }
+      assert.equal(leanRulesSync.ok, true)
+      assert.equal(leanRulesSync.status, 'present')
+      assert.equal(leanRulesSync.blockLevel, 'full')
+      assert.equal(leanRulesSync.effectiveLevel, 'full')
+      assert.equal(leanRulesSync.effectiveEnabled, true)
+      assert.equal(leanRulesSync.changed, true)
+      const agentsMdWithBoth = await fs.readFile(agentsMdPath, 'utf8')
+      assert.ok(agentsMdWithBoth.includes('<!-- flowdeck:rules:start v1 -->'))
+      assert.ok(agentsMdWithBoth.includes('<!-- flowdeck:lean-coding:start v1 level=full -->'))
+
+      // Changing defaultLevel to 'ultra' must NOT silently edit AGENTS.md; status becomes 'outdated'
+      await mock.rpcHandlers.get('flowdeck.config.set')!(
+        { patch: { leanCoding: { defaultLevel: 'ultra' } } },
+        {},
+      )
+      assert.equal(await fs.readFile(agentsMdPath, 'utf8'), agentsMdWithBoth)
+      const leanRulesDrift = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.status')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        status: string
+        blockLevel?: string | null
+        effectiveLevel: string
+      }
+      assert.equal(leanRulesDrift.ok, true)
+      assert.equal(leanRulesDrift.status, 'outdated')
+      assert.equal(leanRulesDrift.blockLevel, 'full')
+      assert.equal(leanRulesDrift.effectiveLevel, 'ultra')
+
+      // Lossless toggle off -> on retains defaultLevel='ultra' and bandBridge=true; off yields stale_disabled
+      const setLeanOff = (await mock.rpcHandlers.get('flowdeck.config.set')!(
+        { patch: { modules: { leanCoding: false } } },
+        {},
+      )) as typeof setLeanOn
+      assert.equal(setLeanOff.ok, true)
+      assert.equal(setLeanOff.config?.modules.leanCoding, false)
+      assert.equal(setLeanOff.config?.leanCoding?.defaultLevel, 'ultra')
+      assert.equal(setLeanOff.config?.leanCoding?.bandBridge, true)
+      assert.equal(await fs.readFile(agentsMdPath, 'utf8'), agentsMdWithBoth)
+
+      const leanRulesStale = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.status')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        status: string
+        effectiveEnabled: boolean
+      }
+      assert.equal(leanRulesStale.ok, true)
+      assert.equal(leanRulesStale.status, 'stale_disabled')
+      assert.equal(leanRulesStale.effectiveEnabled, false)
+
+      // Explicit remove deletes ONLY flowdeck:lean-coding block and preserves flowdeck:rules byte-for-byte
+      const leanRulesRemove = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.remove')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        status: string
+        removed?: boolean
+      }
+      assert.equal(leanRulesRemove.ok, true)
+      assert.equal(leanRulesRemove.status, 'absent')
+      assert.equal(leanRulesRemove.removed, true)
+      assert.equal(await fs.readFile(agentsMdPath, 'utf8'), agentsMdAfterFlowdeckRules)
+
+      // After global OFF, skills.list returns 27 core skills again and unmanaged/unmodified ponytail pack is cleaned up
+      const skillsOffAgain = (await mock.rpcHandlers.get('flowdeck.skills.list')!({ cwd: wsDir }, {})) as typeof skillsOff
+      assert.equal(skillsOffAgain.ok, true)
+      assert.equal(skillsOffAgain.data.skills.length, 27)
+
+      // Workspace preset override via flowdeck.prefs.set enables Lean Coding for this workspace while global stays OFF
+      const wsPrefKey = workspacePresetPrefKeyForPath(wsDir)
+      const prefSetRes = (await mock.rpcHandlers.get('flowdeck.prefs.set')!(
+        {
+          key: wsPrefKey,
+          value: JSON.stringify({
+            workspacePath: wsDir,
+            leanCoding: true,
+            leanCodingLevel: 'lite',
+            updatedAt: Date.now(),
+          }),
+        },
+        {},
+      )) as { ok: boolean }
+      assert.equal(prefSetRes.ok, true)
+
+      const skillsWsOn = (await mock.rpcHandlers.get('flowdeck.skills.list')!({ cwd: wsDir }, {})) as typeof skillsOn
+      assert.equal(skillsWsOn.ok, true)
+      assert.equal(skillsWsOn.data.skills.length, 31)
+
+      const hygieneWsOn = (await mock.rpcHandlers.get('flowdeck.hygiene.get')!({ cwd: wsDir }, {})) as typeof hygieneOff
+      assert.equal(hygieneWsOn.ok, true)
+      assert.equal(hygieneWsOn.enabled, true)
+      assert.equal(hygieneWsOn.level, 'lite')
+
+      // Active TestStateTracker is exposed and wired to worker runtime
+      const activeTracker = getActiveTestStateTracker()
+      assert.ok(activeTracker !== null)
+      const beforeIngest = activeTracker!.getState(wsDir)
+      assert.equal(beforeIngest.state, null)
+      const trackerDirect = createTestStateTracker()
+      trackerDirect.ingestWorkerReadMessages(wsDir, [
+        { tools: ['Bash'], text: 'npm test\n12 passed, 0 failed' },
+      ])
+      assert.equal(trackerDirect.getState(wsDir).state, 'pass')
+
+      // Malformed flowdeck:lean-coding marker hard-refusal on status/sync/remove (0 bytes modified)
+      const malformedAgentsMd = `${agentsMdAfterFlowdeckRules}\n<!-- flowdeck:lean-coding:start v1 level=lite -->\nunclosed\n`
+      await fs.writeFile(agentsMdPath, malformedAgentsMd, 'utf8')
+      const malformedStatus = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.status')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        status: string
+      }
+      assert.equal(malformedStatus.ok, false)
+      assert.equal(malformedStatus.status, 'malformed')
+      const malformedSync = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.sync')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        status: string
+        changed?: boolean
+      }
+      assert.equal(malformedSync.ok, false)
+      assert.equal(malformedSync.status, 'malformed')
+      assert.equal(malformedSync.changed, false)
+      const malformedRemove = (await mock.rpcHandlers.get('flowdeck.rules.leanCoding.remove')!({ cwd: wsDir }, {})) as {
+        ok: boolean
+        status: string
+        removed?: boolean
+      }
+      assert.equal(malformedRemove.ok, false)
+      assert.equal(malformedRemove.status, 'malformed')
+      assert.equal(malformedRemove.removed, false)
+      assert.equal(await fs.readFile(agentsMdPath, 'utf8'), malformedAgentsMd)
+
       // Status bar updated with flowdeck-work and flowdeck-env
       const ids = new Set(mock.statusBarUpdates.map((u) => u.id))
       assert.ok(ids.has('flowdeck-work'))
@@ -501,6 +797,176 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 87 flowdeck.*
         if (v === undefined) delete process.env[k]
         else process.env[k] = v
       }
+      await fs.rm(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  test('workerRead feeds TestStateTracker when Lean Coding is enabled (and skips when disabled); hygiene.refresh calls refresh()', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-rpc-hygiene-'))
+    const wsDir = path.join(tmpRoot, 'ws')
+    await fs.mkdir(wsDir, { recursive: true })
+    try {
+      const handlers = new Map<string, (input: unknown, ctx: unknown) => Promise<unknown>>()
+      const chunkStore = createRpcChunkStore()
+      const tracker = createTestStateTracker()
+      let leanEnabled = false
+      let getCalls = 0
+      let refreshCalls = 0
+      let notifiedTestState = 0
+
+      const baseSnapshot = {
+        workspacePath: wsDir,
+        computedAt: Date.now(),
+        level: 'full' as const,
+        coverage: {
+          state: 'observed' as const,
+          reasons: ['local_git_and_hook' as const],
+          gitObserved: true,
+          testsObserved: true,
+          externalBandObserved: false,
+        },
+        reuse: { reusePct: 75, reused: 3, created: 1 },
+        callers: { openCount: 0, locations: [] },
+        tests: { state: 'pass' as const, passed: 10, failed: 0 },
+        debt: { shortcutCount: 0, noTriggerCount: 0 },
+        externalBand: null,
+      }
+
+      const disposables = registerFlowDeckRpcHandlers({
+        orca: {
+          host: { has: () => false, call: async () => ({}) },
+          panels: {
+            handle: (name: string, fn: (input: unknown, ctx: unknown) => Promise<unknown>) => {
+              handlers.set(name, fn)
+              return { dispose() { handlers.delete(name) } }
+            },
+            post: () => {},
+          },
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['orca'],
+        inFlight: createInFlightTracker(),
+        core: { apiOk: (data: unknown) => ({ ok: true, data }), apiErr: (code: string, message: string) => ({ ok: false, error: { code, message } }) } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['core'],
+        runtime: {
+          services: {
+            settingsLogs: { getPrefs: async () => ({ ok: true, data: { prefs: {} } }) },
+          },
+          assembly: { skills: { invalidate: () => {} } },
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['runtime'],
+        workspaceSync: {
+          getFocusedCwd: () => wsDir,
+          getWorkspaces: () => [{ id: 'ws-1', name: 'ws', path: wsDir, branch: 'main', kind: 'worktree', projectId: 'p1', hostId: 'local' }],
+          findRemoteWorkspace: () => null,
+          notifyChanged: () => {},
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['workspaceSync'],
+        workRouteRuntime: { setLeanCodingWorkspaces: () => {} } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['workRouteRuntime'],
+        deliveryTracker: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['deliveryTracker'],
+        navigationIntent: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['navigationIntent'],
+        chunkStore,
+        configStore: {
+          load: async () => {
+            const cfg = createDefaultFlowDeckConfigV1()
+            cfg.modules.leanCoding = leanEnabled
+            return cfg
+          },
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['configStore'],
+        cooldownStore: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['cooldownStore'],
+        promptRegistry: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['promptRegistry'],
+        chatRegistry: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['chatRegistry'],
+        orchestration: {
+          getCachedSnapshot: () => ({
+            at: Date.now(),
+            available: true,
+            totalActiveWorkers: 1,
+            totalPendingGates: 0,
+            runs: [
+              {
+                runId: 'run-1',
+                objective: 'obj',
+                coordinatorWorkspaceId: 'ws-1',
+                tasks: [],
+                gates: [],
+                counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 1, pendingGates: 0 },
+                workers: [
+                  {
+                    dispatchId: 'disp-1',
+                    taskId: 't-1',
+                    runId: 'run-1',
+                    state: 'running',
+                    liveness: 'live',
+                    terminalState: 'active',
+                    isChatWorker: true,
+                    workspace: wsDir,
+                  },
+                ],
+              },
+            ],
+          }),
+          workerRead: async () => ({
+            ok: true,
+            dispatchId: 'disp-1',
+            messages: [
+              { id: 'm1', role: 'assistant', tools: ['Bash'], text: 'npm test\n8 passed, 0 failed' },
+            ],
+          }),
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['orchestration'],
+        onboardingWatcher: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['onboardingWatcher'],
+        dataDir: tmpRoot,
+        pluginRoot: path.resolve(SRC_DIR, '..'),
+        pluginVersion: '1.0.0',
+        coreVersion: 'sha256-test',
+        realHomeDir: tmpRoot,
+        log: () => {},
+        readDeliveryOptions: async () => ({} as never),
+        refreshStatusBar: async () => {},
+        hygieneService: {
+          getSnapshot: async () => {
+            getCalls += 1
+            return baseSnapshot
+          },
+          refresh: async () => {
+            refreshCalls += 1
+            return baseSnapshot
+          },
+          notifyAgentStatusChanged: () => {},
+          notifyTestStateChanged: () => {
+            notifiedTestState += 1
+          },
+          onSnapshotChanged: () => () => {},
+          invalidate: () => {},
+          dispose: () => {},
+        },
+        testStateTracker: tracker,
+      })
+
+      assert.equal(handlers.size, 92)
+
+      // Disabled: workerRead does NOT ingest into TestStateTracker, hygiene.get/refresh invoke 0 git calls
+      await handlers.get('flowdeck.orchestration.workerRead')!({ dispatchId: 'disp-1' }, {})
+      assert.equal(tracker.getState(wsDir).state, null)
+      assert.equal(notifiedTestState, 0)
+      await handlers.get('flowdeck.hygiene.get')!({ cwd: wsDir }, {})
+      await handlers.get('flowdeck.hygiene.refresh')!({ cwd: wsDir }, {})
+      assert.equal(getCalls, 0)
+      assert.equal(refreshCalls, 0)
+
+      // Enabled: workerRead ingests test pass and notifies hygieneService; hygiene.get/refresh route properly
+      leanEnabled = true
+      await handlers.get('flowdeck.orchestration.workerRead')!({ dispatchId: 'disp-1' }, {})
+      assert.equal(tracker.getState(wsDir).state, 'pass')
+      assert.equal(tracker.getState(wsDir).passed, 8)
+      assert.equal(notifiedTestState, 1)
+
+      const hGet = (await handlers.get('flowdeck.hygiene.get')!({ cwd: wsDir }, {})) as { ok: boolean; enabled: boolean }
+      const hRef = (await handlers.get('flowdeck.hygiene.refresh')!({ cwd: wsDir }, {})) as { ok: boolean; enabled: boolean }
+      assert.equal(hGet.ok, true)
+      assert.equal(hGet.enabled, true)
+      assert.equal(hRef.ok, true)
+      assert.equal(hRef.enabled, true)
+      assert.equal(getCalls, 1)
+      assert.equal(refreshCalls, 1)
+
+      for (const d of disposables) d.dispose()
+      chunkStore.dispose()
+    } finally {
       await fs.rm(tmpRoot, { recursive: true, force: true })
     }
   })

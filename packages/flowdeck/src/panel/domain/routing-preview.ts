@@ -130,6 +130,42 @@ export const BUILTIN_ROSTER: readonly PanelRoleItem[] = Object.freeze([
     summary: '负责确定性代码实现、单测补齐与构建验证',
     personaBytes: 1490,
   },
+  {
+    roleKey: 'builtin/tester',
+    name: '测试工程师',
+    layer: 'builtin',
+    track: 'execution',
+    keywords: ['单测', '集成测试', '回归', 'tdd', 'qa', '验收'],
+    summary: '负责 TDD 红绿测试先行、边界覆盖与回归防护',
+    personaBytes: 1410,
+  },
+  {
+    roleKey: 'builtin/reviewer',
+    name: '代码审查员',
+    layer: 'builtin',
+    track: 'balanced',
+    keywords: ['审查', '复核', 'code-review', '审计'],
+    summary: '负责 Standards + Spec 双轴并行评审与跨调用点风险核查',
+    personaBytes: 1520,
+  },
+  {
+    roleKey: 'builtin/debugger',
+    name: '缺陷诊断专家',
+    layer: 'builtin',
+    track: 'balanced',
+    keywords: ['排障', '诊断', '根因', '崩坏', '回归定位'],
+    summary: '负责硬 Bug 与性能退化的定位→假设→实证循环',
+    personaBytes: 1460,
+  },
+  {
+    roleKey: 'builtin/writer',
+    name: '技术文档专家',
+    layer: 'builtin',
+    track: 'balanced',
+    keywords: ['文档', '手册', 'readme', 'changelog', '发布说明'],
+    summary: '负责技术文档、规格说明与发布日志撰写',
+    personaBytes: 1320,
+  },
 ])
 
 export const EXTRA_PACK_ROSTER: readonly PanelRoleItem[] = Object.freeze([

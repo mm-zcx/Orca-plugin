@@ -13,11 +13,17 @@
  */
 import type {
   AgentConcurrencyStats,
+  CodeHygieneSnapshot,
   CooldownEntry,
   DemandPlanResult,
+  ExternalPonytailCoexistenceStatus,
   FlowDeckBootstrapData,
   FlowDeckConfigV1,
+  FlowDeckHygieneChangedEvent,
   HostKind,
+  HygieneGetResult,
+  LeanCodingLevel,
+  LeanCodingRulesStatusResult,
   LegacyCoexistenceStatus,
   LocalOrcaWorkspace,
   NavigationIntent,
@@ -75,6 +81,14 @@ export interface PanelToast {
   readonly tone: 'info' | 'warning' | 'danger' | 'success'
 }
 
+export interface SkillDocPreviewState {
+  readonly skillName: string
+  readonly lang: 'zh' | 'en'
+  readonly zh?: string
+  readonly en?: string
+  readonly loading?: boolean
+}
+
 export interface WorkspaceSlice {
   readonly name: string
   readonly path: string
@@ -91,8 +105,13 @@ export interface WorkspaceSlice {
   readonly onboardingDismissed: boolean
   readonly onboarding: OnboardingStateData | null
   readonly rulesStatus: RulesOptInResult | null
+  readonly leanRulesStatus: LeanCodingRulesStatusResult | null
+  readonly externalPonytailCoexistence: ExternalPonytailCoexistenceStatus | null
+  readonly bandDirDetected: boolean
   readonly skillLang: 'zh' | 'en'
   readonly skills: readonly QuickSkillEntry[]
+  readonly quickSkillQuery: string
+  readonly skillDocPreview: SkillDocPreviewState | null
   readonly checksSummary: { readonly status: 'ok' | 'warn' | 'fail'; readonly passed: number; readonly total: number; readonly detail: string }
 }
 
@@ -118,6 +137,9 @@ export interface WorkRouteSlice {
   readonly filter: WorkRouteFilterId
   readonly stripExpanded: boolean
   readonly workerReadPreview: OrchestrationWorkerReadResult | null
+  readonly hygieneSnapshot: CodeHygieneSnapshot | null
+  readonly hygieneExpanded: boolean
+  readonly hygieneLoading: boolean
 }
 
 export interface ManualBreakFormState {
@@ -157,6 +179,7 @@ export interface ConfirmDraftState {
   readonly surface: 'auto' | 'chat' | 'terminal'
   readonly isolation: WorkspaceIsolation
   readonly roleKey: string
+  readonly leanCodingLevel: LeanCodingLevel | ''
 }
 
 export interface UiSlice {
@@ -186,12 +209,21 @@ export interface FlowDeckPanelState {
 
 export type PanelSliceName = keyof FlowDeckPanelState
 
-export type DemoPresetId = 'pure_off' | 'routing_normal' | 'failover_spillover' | 'role_roster_open'
+export type DemoPresetId =
+  | 'pure_off'
+  | 'routing_normal'
+  | 'failover_spillover'
+  | 'role_roster_open'
+  | 'lean_off'
+  | 'lean_observed'
+  | 'lean_partial_drift'
+  | 'lean_band_bridge'
 
 export function createDefaultConfig(): FlowDeckConfigV1 {
   return {
     version: 1,
-    modules: { smartRouting: true },
+    modules: { smartRouting: true, leanCoding: false },
+    leanCoding: { defaultLevel: 'full', bandBridge: false },
     dispatch: {
       agent: 'claude',
       model: 'claude-sonnet-4-6',
@@ -353,6 +385,12 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
   let rosterExpanded = false
   let dispatchBanner: DispatchBannerState | null = null
   let needsPostMigrationConfirmation = false
+  let workspacePreset: Partial<WorkspaceDispatchPresetV1> = {}
+  let hygieneSnapshot: CodeHygieneSnapshot | null = null
+  let hygieneExpanded = false
+  let leanRulesStatus: LeanCodingRulesStatusResult | null = null
+  let externalPonytailCoexistence: ExternalPonytailCoexistenceStatus | null = null
+  let bandDirDetected = false
 
   if (preset === 'pure_off') {
     config.modules.smartRouting = false
@@ -464,6 +502,147 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
     config.routing.agents['ws/orca-compat-guardian'] = { track: 'deep' }
     rosterExpanded = true
     subview = { kind: 'env-settings', section: 'routing' }
+  } else if (preset === 'lean_off') {
+    config.modules.smartRouting = true
+    config.modules.leanCoding = false
+    config.leanCoding = { defaultLevel: 'full', bandBridge: false }
+    activeTab = 'workroute'
+    hygieneExpanded = false
+    hygieneSnapshot = null
+    leanRulesStatus = {
+      ok: true,
+      status: 'absent',
+      blockLevel: null,
+      effectiveLevel: 'off',
+      effectiveEnabled: false,
+    }
+  } else if (preset === 'lean_observed') {
+    config.modules.smartRouting = true
+    config.modules.leanCoding = true
+    config.leanCoding = { defaultLevel: 'full', bandBridge: false }
+    activeTab = 'workroute'
+    hygieneExpanded = false
+    bandDirDetected = true
+    leanRulesStatus = {
+      ok: true,
+      status: 'present',
+      filePath: '/workspace/Orca-plugin/AGENTS.md',
+      blockLevel: 'full',
+      effectiveLevel: 'full',
+      effectiveEnabled: true,
+    }
+    hygieneSnapshot = {
+      workspacePath: '/workspace/Orca-plugin',
+      computedAt: now,
+      level: 'full',
+      coverage: {
+        state: 'observed',
+        reasons: ['local_git_and_hook'],
+        gitObserved: true,
+        testsObserved: true,
+        externalBandObserved: false,
+      },
+      reuse: { reusePct: 74, reused: 14, created: 5 },
+      callers: {
+        openCount: 2,
+        locations: [
+          { symbol: 'classifyTrack', file: 'src/routing/classifier.ts', line: 142 },
+          { symbol: 'buildWorkerSpec', file: 'src/delivery.ts', line: 88 },
+        ],
+      },
+      tests: { state: 'pass', passed: 18, failed: 0, updatedAt: now },
+      debt: { shortcutCount: 3, noTriggerCount: 1 },
+      externalBand: null,
+    }
+  } else if (preset === 'lean_partial_drift') {
+    config.modules.smartRouting = true
+    config.modules.leanCoding = true
+    config.leanCoding = { defaultLevel: 'full', bandBridge: false }
+    workspacePreset = { leanCodingLevel: 'ultra' }
+    activeTab = 'workroute'
+    hygieneExpanded = true
+    bandDirDetected = true
+    leanRulesStatus = {
+      ok: true,
+      status: 'outdated',
+      filePath: '/workspace/Orca-plugin/AGENTS.md',
+      blockLevel: 'lite',
+      effectiveLevel: 'ultra',
+      effectiveEnabled: true,
+      message: 'AGENTS.md block is lite, workspace effective level is ultra',
+    }
+    externalPonytailCoexistence = {
+      detected: true,
+      unmanagedSkills: ['ponytail'],
+      claudeHooksDetected: true,
+      bandDirDetected: true,
+      bandDirPath: '~/.config/ponytail/band',
+      checkedAt: now,
+    }
+    hygieneSnapshot = {
+      workspacePath: '/workspace/Orca-plugin',
+      computedAt: now,
+      level: 'ultra',
+      coverage: {
+        state: 'partial',
+        reasons: ['git_only_no_test_hook'],
+        gitObserved: true,
+        testsObserved: false,
+        externalBandObserved: false,
+      },
+      reuse: { reusePct: null, reused: 1, created: 1 },
+      callers: { openCount: 0, locations: [] },
+      tests: { state: null },
+      debt: { shortcutCount: 2, noTriggerCount: 1 },
+      externalBand: null,
+    }
+  } else if (preset === 'lean_band_bridge') {
+    config.modules.smartRouting = true
+    config.modules.leanCoding = true
+    config.leanCoding = { defaultLevel: 'full', bandBridge: true }
+    activeTab = 'workroute'
+    hygieneExpanded = true
+    bandDirDetected = true
+    leanRulesStatus = {
+      ok: true,
+      status: 'present',
+      filePath: '/workspace/Orca-plugin/AGENTS.md',
+      blockLevel: 'full',
+      effectiveLevel: 'full',
+      effectiveEnabled: true,
+    }
+    hygieneSnapshot = {
+      workspacePath: '/workspace/Orca-plugin',
+      computedAt: now,
+      level: 'full',
+      coverage: {
+        state: 'observed',
+        reasons: ['local_git_and_hook', 'external_claude_band_only'],
+        gitObserved: true,
+        testsObserved: true,
+        externalBandObserved: true,
+      },
+      reuse: { reusePct: 74, reused: 14, created: 5 },
+      callers: {
+        openCount: 2,
+        locations: [
+          { symbol: 'classifyTrack', file: 'src/routing/classifier.ts', line: 142 },
+          { symbol: 'buildWorkerSpec', file: 'src/delivery.ts', line: 88 },
+        ],
+      },
+      tests: { state: 'pass', passed: 18, failed: 0, updatedAt: now },
+      debt: { shortcutCount: 3, noTriggerCount: 1 },
+      externalBand: {
+        sourceLabel: 'External Ponytail Ledger (Claude Code only)',
+        projectKey: 'Orca-plugin',
+        costUsd: 12.4,
+        tokensTotal: 1_800_000,
+        tokensOutput: 410_000,
+        agentMinutes: 42,
+        twelveWeekSummary: { sessions: 19, activeWeeks: 6 },
+        boardHtmlPath: '~/.config/ponytail/band/board.html',
+      },
+    }
   }
 
   return {
@@ -476,7 +655,7 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       hostKind: 'local',
       backendId: 'GitHub (mm-zcx/Orca-plugin)',
       omittedHostIds: ['relayed-wsl:Ubuntu'],
-      preset: {},
+      preset: workspacePreset,
       coexistence: {
         legacyDeckInstalled: coexistenceDetected,
         legacyTarInstalled: coexistenceDetected,
@@ -498,8 +677,13 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       onboardingDismissed: false,
       onboarding: null,
       rulesStatus: null,
+      leanRulesStatus,
+      externalPonytailCoexistence,
+      bandDirDetected,
       skillLang: 'zh',
       skills: DEFAULT_SKILLS,
+      quickSkillQuery: '',
+      skillDocPreview: null,
       checksSummary: { status: 'ok', passed: 6, total: 6, detail: '全部通过' },
     },
     board: {
@@ -522,6 +706,9 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       filter: 'all',
       stripExpanded,
       workerReadPreview: null,
+      hygieneSnapshot,
+      hygieneExpanded,
+      hygieneLoading: false,
     },
     routing: {
       config,
@@ -562,6 +749,7 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
         surface: 'auto',
         isolation: 'current',
         roleKey: '',
+        leanCodingLevel: '',
       },
       dispatchBanner,
       toasts: [],
@@ -579,7 +767,17 @@ export function createEmptyLiveState(now = Date.now()): FlowDeckPanelState {
     ...base,
     board: { tickets: [], query: '', loading: true, rev: 0 },
     map: { mapKey: '', mapTitle: '', tickets: [], overrides: {}, serverPlan: null },
-    workroute: { tickets: [], runs: [], gates: [], filter: 'all', stripExpanded: false, workerReadPreview: null },
+    workroute: {
+      tickets: [],
+      runs: [],
+      gates: [],
+      filter: 'all',
+      stripExpanded: false,
+      workerReadPreview: null,
+      hygieneSnapshot: null,
+      hygieneExpanded: false,
+      hygieneLoading: false,
+    },
     ui: { ...base.ui, booted: false },
   }
 }
@@ -612,6 +810,9 @@ export interface FlowDeckStore {
   applyRoutingHealth(health: RoutingHealthResult): void
   applyWorkRouteSnapshot(snap: WorkRouteSnapshotData): void
   applyOrchestrationSnapshot(snap: OrchestrationSnapshotData): void
+  applyHygieneResult(res: HygieneGetResult): void
+  applyHygieneChanged(ev: FlowDeckHygieneChangedEvent): void
+  applyLeanRulesStatus(res: LeanCodingRulesStatusResult): void
   applyNavigationIntent(intent: NavigationIntent): void
   tickCountdowns(now?: number): boolean
   hasActiveCountdowns(): boolean
@@ -785,6 +986,40 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
         }
       }
       store.setSlice('workroute', (prev) => ({ ...prev, runs, gates }))
+    },
+
+    applyHygieneResult(res: HygieneGetResult) {
+      store.batch(() => {
+        store.setSlice('workroute', (prev) => ({
+          ...prev,
+          hygieneSnapshot: res.snapshot ?? prev.hygieneSnapshot,
+          hygieneLoading: false,
+        }))
+        store.setSlice('workspace', (prev) => ({
+          ...prev,
+          externalPonytailCoexistence: res.coexistence ?? prev.externalPonytailCoexistence,
+          bandDirDetected: typeof res.bandDirDetected === 'boolean' ? res.bandDirDetected : prev.bandDirDetected,
+        }))
+      })
+    },
+
+    applyHygieneChanged(ev: FlowDeckHygieneChangedEvent) {
+      if (!ev?.snapshot) return
+      if (ev.workspacePath && current.workspace.path && ev.workspacePath !== current.workspace.path) {
+        return
+      }
+      store.setSlice('workroute', (prev) => ({
+        ...prev,
+        hygieneSnapshot: ev.snapshot,
+        hygieneLoading: false,
+      }))
+    },
+
+    applyLeanRulesStatus(res: LeanCodingRulesStatusResult) {
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        leanRulesStatus: res,
+      }))
     },
 
     applyNavigationIntent(intent: NavigationIntent) {

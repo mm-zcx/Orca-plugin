@@ -3,12 +3,14 @@
 //
 // Zero-npm-dependency Headless Chrome CDP verification for the REAL compiled
 // Orca FlowDeck lightweight panel bundle (`plugins/flowdeck/panel/{index.html,app.js,app.css}`):
-//   - 114 / 114 layout cells:
+//   - Existing v1.0 114 / 114 layout cells + S1, S2, S3 interactive scenarios
+//   - New v1.1 Lean Coding 150 / 150 layout cells:
 //       2 themes (dark, light) x 3 widths (280, 320, 380) x
-//       (4 presets default + 3 non-subview presets x 3 tabs + 4 key subviews + 2 floating popovers)
+//       (4 Lean presets x 6 views/overlays + remote relayed-wsl unobserved variant)
+//     + all 5 v1.1 interactive flows (Flow A–E)
 //     with overflowFailures = 0, consoleErrors = 0, pageErrors = 0.
 //   - Real `plugins/flowdeck/panel/index.html` cold-boot + 300ms `flowdeck.intent.ack` check.
-//   - All 3 end-to-end interactive scenarios (S1, S2, S3) + SVG namespace & focus preservation checks.
+//   - Optional `--shots <dir>` export for production 320px dark/light expanded Code Hygiene + Band Bridge screenshots.
 
 import http from 'node:http'
 import fs from 'node:fs'
@@ -147,6 +149,12 @@ function renderHarnessHtml() {
           if (route === 'flowdeck.intent.ack') {
             window.__HARNESS_ACKED_INTENTS__.push(input && input.id);
             return { acked: true, id: input && input.id };
+          }
+          if (route === 'flowdeck.rules.leanCoding.sync') {
+            return { ok: true, status: 'present', blockLevel: 'ultra', effectiveLevel: 'ultra', effectiveEnabled: true, changed: true };
+          }
+          if (route === 'flowdeck.rules.leanCoding.remove') {
+            return { ok: true, status: 'absent', removed: true };
           }
           return { ok: true };
         },
@@ -349,9 +357,29 @@ async function run() {
           mainScroll: main ? main.scrollWidth : 0,
           mainClient: main ? main.clientWidth : 0,
           worstChild,
+          hasForbiddenGlyph: /[▶▾▸■]/.test(pane.textContent || ''),
+          hasInternalCode: /\bT[1-4][a-c]?\b/.test(pane.textContent || ''),
+          topbarBtnCount: pane.querySelector('[data-testid="fd-topbar"]')
+            ? pane.querySelectorAll('[data-testid="fd-topbar"] > button').length
+            : null,
+          tabCount: pane.querySelector('[data-testid="fd-tabs"]')
+            ? pane.querySelectorAll('[data-testid="fd-tabs"] [role="tab"]').length
+            : null,
+          statusItemCount: pane.querySelector('[data-testid="orca-statusbar"]')
+            ? pane.querySelectorAll('[data-testid="orca-statusbar"] > button').length
+            : null,
         };
       })()`)
-      if (metrics.mainScroll > metrics.mainClient + 1 || metrics.worstChild) {
+      if (
+        metrics.mainScroll > metrics.mainClient + 1
+        || metrics.paneScroll > metrics.paneClient + 1
+        || metrics.worstChild
+        || metrics.hasForbiddenGlyph
+        || metrics.hasInternalCode
+        || (metrics.topbarBtnCount !== null && metrics.topbarBtnCount !== 4)
+        || (metrics.tabCount !== null && metrics.tabCount !== 3)
+        || (metrics.statusItemCount !== null && metrics.statusItemCount !== 2)
+      ) {
         return { label, metrics }
       }
       return null
@@ -425,8 +453,46 @@ async function run() {
       }
     }
 
-    assert(totalChecks === 114, `Expected exactly 114 layout checks, got ${totalChecks}`)
-    assert(overflowFailures.length === 0, `Horizontal overflow detected: ${JSON.stringify(overflowFailures, null, 2)}`)
+    assert(totalChecks === 114, `Expected exactly 114 v1.0 layout checks, got ${totalChecks}`)
+    assert(overflowFailures.length === 0, `Horizontal overflow or shell failure detected in v1.0 matrix: ${JSON.stringify(overflowFailures, null, 2)}`)
+
+    // 1b. New v1.1 Lean Coding 150-Cell Layout Matrix:
+    //     2 themes x 3 widths x (4 Lean presets x 6 views/overlays + 1 remote relayed-wsl check) = 150
+    const leanPresets = ['lean_off', 'lean_observed', 'lean_partial_drift', 'lean_band_bridge']
+    const leanViews = [
+      { id: 'workroute-collapsed', open: `window.__FLOWDECK_PANEL__.actions.switchTab('workroute'); window.__FLOWDECK_PANEL__.store.setSlice('workroute', { hygieneExpanded: false }); window.__FLOWDECK_PANEL__.flush();` },
+      { id: 'workroute-expanded', open: `window.__FLOWDECK_PANEL__.actions.switchTab('workroute'); window.__FLOWDECK_PANEL__.store.setSlice('workroute', { hygieneExpanded: true }); window.__FLOWDECK_PANEL__.flush();` },
+      { id: 'quick-skill-float', open: `window.__FLOWDECK_PANEL__.actions.switchTab('workroute'); window.__FLOWDECK_PANEL__.actions.togglePopover('skills'); window.__FLOWDECK_PANEL__.flush();` },
+      { id: 'preset-popover', open: `window.__FLOWDECK_PANEL__.actions.closePopover(); window.__FLOWDECK_PANEL__.actions.togglePopover('preset'); window.__FLOWDECK_PANEL__.flush();` },
+      { id: 'confirm-dispatch', open: `window.__FLOWDECK_PANEL__.actions.openConfirmDispatch('108'); window.__FLOWDECK_PANEL__.flush();` },
+      { id: 'env-settings', open: `window.__FLOWDECK_PANEL__.actions.openEnvSection('settings'); window.__FLOWDECK_PANEL__.flush();` },
+    ]
+    let v11Checks = 0
+
+    for (const theme of themes) {
+      await setTheme(theme)
+      for (const w of widths) {
+        await setWidth(w)
+        for (const lp of leanPresets) {
+          await loadPreset(lp)
+          for (const v of leanViews) {
+            await evalJs(v.open)
+            v11Checks += 1
+            const err = await checkOverflow(`${theme}/${w}/${lp}/${v.id}`)
+            if (err) overflowFailures.push(err)
+          }
+          if (lp === 'lean_partial_drift') {
+            await evalJs(`window.__FLOWDECK_PANEL__.actions.switchTab('workroute'); window.__FLOWDECK_PANEL__.simulateRemoteHost(true);`)
+            v11Checks += 1
+            const err = await checkOverflow(`${theme}/${w}/${lp}/workroute-remote-unobserved`)
+            if (err) overflowFailures.push(err)
+          }
+        }
+      }
+    }
+
+    assert(v11Checks === 150, `Expected exactly 150 v1.1 layout checks, got ${v11Checks}`)
+    assert(overflowFailures.length === 0, `Horizontal overflow or shell failure detected in v1.1 matrix: ${JSON.stringify(overflowFailures, null, 2)}`)
 
     // 2. Verify real SVG createElementNS & keyed input focus preservation & 300ms flowdeck.intent.ack
     await setWidth(280)
@@ -539,17 +605,113 @@ async function run() {
     const rosterText = await evalJs(`document.querySelector('[data-testid="role-roster-card"]').textContent`)
     assert(rosterText.includes('窄侧栏 UI 体验专家') && rosterText.includes('Orca 兼容红线守护者') && rosterText.includes('≤3 KiB'), 'Role Roster preset must show layered roles and byte budget')
 
+    // 6. v1.1 Lean Coding Interactive Flows (Flow A – Flow E)
+    await setWidth(320)
+    await setTheme('dark')
+
+    // Flow A: lean_off zero-UI invariant
+    await loadPreset('lean_off')
+    assert(await evalJs(`document.querySelectorAll('[data-lean-coding-dom="true"]').length === 0`), 'lean_off must mount 0 Lean Coding DOM in WorkRoute')
+    assert(await evalJs(`document.querySelector('[data-testid="wr-code-hygiene-strip"]') === null`), 'lean_off must omit hygiene strip')
+    await evalJs(`document.querySelector('[data-testid="quick-skill-trigger-btn"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelectorAll('[data-ponytail-skill="true"]').length === 0`), 'lean_off Quick Skill Float must render 0 /ponytail* entries')
+    await evalJs(`document.querySelector('[data-testid="workspace-preset-trigger"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelector('[data-testid="ws-preset-lean-level-select"]') === null`), 'lean_off Preset Popover must hide leanCodingLevel selector')
+    await evalJs(`window.__FLOWDECK_PANEL__.actions.openConfirmDispatch('108'); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelector('[data-testid="confirm-lean-coding-card"]') === null`), 'lean_off Confirm Dispatch must hide lean coding card')
+
+    // Flow B: Lossless toggle off -> on -> off -> on
+    await evalJs(`window.__FLOWDECK_PANEL__.actions.openEnvSection('settings'); window.__FLOWDECK_PANEL__.flush();`)
+    await evalJs(`document.querySelector('[data-testid="settings-lean-coding-switch"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelector('[data-testid="settings-lean-level-select"]').value === 'full'`), 'Expected default level full')
+    await evalJs(`(() => { const s = document.querySelector('[data-testid="settings-lean-level-select"]'); s.value = 'ultra'; s.dispatchEvent(new Event('change', { bubbles: true })); window.__FLOWDECK_PANEL__.flush(); })()`)
+    await evalJs(`document.querySelector('[data-testid="settings-band-bridge-switch"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    await evalJs(`document.querySelector('[data-testid="settings-lean-coding-switch"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    await evalJs(`window.__FLOWDECK_PANEL__.actions.switchTab('workroute'); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelector('[data-testid="wr-code-hygiene-strip"]') === null`), 'Toggling OFF must remove WorkRoute hygiene strip')
+    await evalJs(`window.__FLOWDECK_PANEL__.actions.openEnvSection('settings'); window.__FLOWDECK_PANEL__.flush(); document.querySelector('[data-testid="settings-lean-coding-switch"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelector('[data-testid="settings-lean-level-select"]').value === 'ultra'`), 'Toggling back ON must preserve saved level ultra')
+    assert(await evalJs(`document.querySelector('[data-testid="settings-band-bridge-switch"]').getAttribute('aria-checked') === 'true'`), 'Toggling back ON must preserve bandBridge=true')
+
+    // Flow C: lean_observed collapsed/expanded, test states, 4 /ponytail* skills, Confirm Dispatch differential Role Persona budgets
+    await loadPreset('lean_observed')
+    const obsCollapsed = await evalJs(`document.querySelector('[data-testid="hygiene-collapsed-summary"]').textContent`)
+    assert(obsCollapsed.includes('精简: full') && obsCollapsed.includes('复用 74%') && obsCollapsed.includes('测试 pass (18)') && obsCollapsed.includes('悬空 2') && obsCollapsed.includes('debt 3'), `Unexpected collapsed strip: ${obsCollapsed}`)
+    await evalJs(`document.querySelector('[data-testid="toggle-hygiene-strip-btn"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    const obsExpanded = await evalJs(`document.querySelector('[data-testid="wr-code-hygiene-strip"]').textContent`)
+    assert(obsExpanded.includes('14 reused / 5 created') && obsExpanded.includes('src/routing/classifier.ts:142') && obsExpanded.includes('3 total · 1 no-trigger') && obsExpanded.includes('observed · 已实测'), 'Missing expanded hygiene fields')
+    await evalJs(`window.__FLOWDECK_PANEL__.setHygieneTestState('stale');`)
+    assert(await evalJs(`document.querySelector('[data-testid="hygiene-chip-tests"]').textContent.includes('stale')`), 'Expected stale test chip')
+    await evalJs(`document.querySelector('[data-testid="quick-skill-trigger-btn"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelectorAll('[data-ponytail-skill="true"]').length === 4`), 'lean_observed Quick Skill Float must render 4 /ponytail* skills')
+    await evalJs(`window.__FLOWDECK_PANEL__.actions.openConfirmDispatch('108'); window.__FLOWDECK_PANEL__.flush();`)
+    await evalJs(`(() => { const s = document.querySelector('[data-testid="confirm-role-select"]'); s.value = 'builtin/implementer'; s.dispatchEvent(new Event('change', { bubbles: true })); window.__FLOWDECK_PANEL__.flush(); })()`)
+    assert(await evalJs(`document.querySelector('[data-testid="confirm-lean-budget-label"]').textContent.includes('implementer <=600B (TDD 优先)')`), 'Expected implementer <=600B (TDD 优先)')
+    await evalJs(`(() => { const s = document.querySelector('[data-testid="confirm-role-select"]'); s.value = 'builtin/reviewer'; s.dispatchEvent(new Event('change', { bubbles: true })); window.__FLOWDECK_PANEL__.flush(); })()`)
+    assert(await evalJs(`document.querySelector('[data-testid="confirm-lean-budget-label"]').textContent.includes('reviewer <=250B')`), 'Expected reviewer <=250B')
+    await evalJs(`(() => { const s = document.querySelector('[data-testid="confirm-role-select"]'); s.value = 'builtin/architect'; s.dispatchEvent(new Event('change', { bubbles: true })); window.__FLOWDECK_PANEL__.flush(); })()`)
+    assert(await evalJs(`document.querySelector('[data-testid="confirm-lean-budget-label"]').textContent.includes('architect 0B')`), 'Expected architect 0B at full')
+
+    // Flow D: lean_partial_drift honest degradation (partial + remote relayed-wsl) + non-silent AGENTS.md drift sync + external coexistence
+    await loadPreset('lean_partial_drift')
+    assert(await evalJs(`document.querySelector('[data-testid="hygiene-chip-callers"]') === null`), 'openCount=0 must omit callers warning pill')
+    assert(await evalJs(`document.querySelector('[data-testid="hygiene-reuse-value"]').textContent.trim() === '—'`), 'Partial <3 symbols must render —')
+    assert(await evalJs(`document.querySelector('[data-testid="hygiene-tests-value"]').textContent.trim() === '测试 —'`), 'No test hook must render 测试 —')
+    assert(await evalJs(`!document.querySelector('[data-testid="wr-code-hygiene-strip"]').textContent.includes('0%')`), 'Partial must never render 0%')
+    await evalJs(`window.__FLOWDECK_PANEL__.simulateRemoteHost(true);`)
+    const remoteText = await evalJs(`document.querySelector('[data-testid="wr-code-hygiene-strip"]').textContent`)
+    assert(remoteText.includes('relayed-wsl:Ubuntu') && remoteText.includes('零 WSL 唤醒'), 'Remote host must show relayed-wsl zero-WSL-wakeup banner')
+    assert(await evalJs(`document.querySelector('[data-testid="hygiene-callers-count"]').textContent.trim() === '—'`), 'Remote callers must render —')
+    assert(!remoteText.includes('$0.00'), 'Remote must never render $0.00')
+    await evalJs(`window.__FLOWDECK_PANEL__.actions.openEnvSection('settings'); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelector('[data-testid="agents-md-drift-callout"]') !== null`), 'Expected non-silent AGENTS.md drift callout')
+    assert(await evalJs(`document.querySelector('[data-testid="external-ponytail-callout"]') !== null`), 'Expected external Ponytail coexistence warning')
+    await evalJs(`(async () => { document.querySelector('[data-testid="sync-agents-lean-btn"]').click(); await new Promise(r => setTimeout(r, 30)); window.__FLOWDECK_PANEL__.flush(); })()`)
+    assert(await evalJs(`document.querySelector('[data-testid="agents-md-synced-callout"]') !== null`), 'Clicking sync must mark AGENTS.md synced')
+
+    // Flow E: lean_band_bridge explicit Claude-only read-only label & non-write caveat
+    await loadPreset('lean_band_bridge')
+    const bandText = await evalJs(`document.querySelector('[data-testid="band-bridge-summary"]').textContent`)
+    assert(bandText.includes('外部 Ponytail 账本（仅 Claude Code）') && bandText.includes('External Ponytail Ledger (Claude Code only)'), 'Expected explicit Claude-only Band Bridge label')
+    assert(bandText.includes('$12.40 · 1.8M tok · 42m') && bandText.includes('复制 board.html 路径') && bandText.includes('绝不写入 CSV'), 'Expected Band metrics, copy button, and non-write caveat')
+
+    // Optional screenshot export (--shots <dir>) for 320px dark & 320px light expanded WorkRoute Code Hygiene + Band Bridge
+    const shotsIdx = process.argv.indexOf('--shots')
+    const capturedScreenshots = []
+    if (shotsIdx !== -1 && process.argv[shotsIdx + 1]) {
+      const shotsDir = process.argv[shotsIdx + 1]
+      fs.mkdirSync(shotsDir, { recursive: true })
+      for (const theme of ['dark', 'light']) {
+        await setTheme(theme)
+        await setWidth(320)
+        await loadPreset('lean_band_bridge')
+        await evalJs(`window.__FLOWDECK_PANEL__.store.setSlice('ui', { toasts: [] }); window.__FLOWDECK_PANEL__.flush();`)
+        await new Promise((r) => setTimeout(r, 120))
+        const clip = await evalJs(`(() => {
+          const r = document.querySelector('[data-testid="orca-pane"]').getBoundingClientRect();
+          return { x: Math.max(0, r.left - 8), y: Math.max(0, r.top - 8), width: r.width + 16, height: r.height + 16, scale: 2 };
+        })()`)
+        const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip })
+        const outPath = path.join(shotsDir, `flowdeck-v1.1-panel-320-${theme}.png`)
+        fs.writeFileSync(outPath, Buffer.from(shot.data, 'base64'))
+        capturedScreenshots.push(outPath)
+      }
+    }
+
     assert(consoleErrors.length === 0, `Console errors: ${JSON.stringify(consoleErrors)}`)
     assert(pageErrors.length === 0, `Page errors: ${JSON.stringify(pageErrors)}`)
 
     console.log(JSON.stringify({
       ok: true,
-      totalLayoutChecks: totalChecks,
+      totalLayoutChecks: totalChecks + v11Checks,
+      v10LayoutChecks: totalChecks,
+      v11LayoutChecks: v11Checks,
       matrix: {
         widths,
         themes,
-        presets,
-        subviews: ['new-demand', 'map-orch', 'confirm-dispatch', 'env-routing'],
+        v10Presets: presets,
+        v11Presets: leanPresets,
+        subviews: ['new-demand', 'map-orch', 'confirm-dispatch', 'env-routing', 'env-settings'],
         popovers: ['workspace-preset-trigger', 'quick-skill-trigger-btn'],
       },
       overflowFailures: 0,
@@ -561,6 +723,7 @@ async function run() {
         intentAckWithin300ms: true,
         keyedFocusPreserved: true,
       },
+      screenshots: capturedScreenshots,
     }, null, 2))
   } finally {
     cdp.ws.close()

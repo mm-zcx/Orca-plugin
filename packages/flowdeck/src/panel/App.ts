@@ -35,8 +35,15 @@ import { ConfirmDispatchView } from './views/ConfirmDispatchView.ts'
 import { MapOrchestrationView } from './views/MapOrchestrationView.ts'
 import { EnvSettingsView } from './views/EnvSettingsView.ts'
 import type {
+  ActiveLeanCodingLevel,
   CooldownEntry,
   DemandDispatchResult,
+  HygieneGetResult,
+  HygieneRefreshResult,
+  LeanCodingLevel,
+  LeanCodingRulesRemoveResult,
+  LeanCodingRulesStatusResult,
+  LeanCodingRulesSyncResult,
   OrchestrationLaunchResult,
   OrchestrationWorkerReadResult,
   RoutingAutoRecommendResult,
@@ -44,6 +51,13 @@ import type {
   TrackId,
   WorkspaceIsolation,
 } from '../../../../plugins/flowdeck/src/orca-types.ts'
+import type { SkillsReadDocData } from '../shared/api-contract/index.ts'
+import {
+  DEFAULT_LEAN_CODING_LEVEL,
+  getEffectiveLeanCoding,
+  getQuickSkillsCatalog,
+  resolveEffectiveLeanCodingLevel,
+} from './domain/lean-coding-preview.ts'
 
 export function createPanelActions(
   store: FlowDeckStore,
@@ -62,6 +76,41 @@ export function createPanelActions(
   const persistConfigPatch = (patch: Record<string, unknown>): void => {
     if (!rpc?.isConnected) return
     void rpc.invoke('flowdeck.config.set', { patch }).catch(() => {})
+  }
+
+  const syncLeanStatusFromWorker = (): void => {
+    if (!rpc?.isConnected) return
+    const cwd = store.getState().workspace.path
+    void rpc.invoke<HygieneGetResult>('flowdeck.hygiene.get', { cwd })
+      .then((res) => { if (res?.ok) store.applyHygieneResult(res) })
+      .catch(() => {})
+    void rpc.invoke<LeanCodingRulesStatusResult>('flowdeck.rules.leanCoding.status', { cwd })
+      .then((res) => { if (res?.ok) store.applyLeanRulesStatus(res) })
+      .catch(() => {})
+  }
+
+  const recomputeLocalLeanRulesDrift = (): void => {
+    const st = store.getState()
+    const cur = st.workspace.leanRulesStatus
+    if (!cur || cur.status === 'absent' || cur.status === 'malformed') return
+    const effectiveEnabled = getEffectiveLeanCoding(st.routing.config, st.workspace.preset)
+    const { level } = resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset)
+    let nextStatus: LeanCodingRulesStatusResult['status'] = cur.status
+    if (!effectiveEnabled || level === 'off') {
+      nextStatus = 'stale_disabled'
+    } else if (cur.blockLevel && cur.blockLevel === level) {
+      nextStatus = 'present'
+    } else {
+      nextStatus = 'outdated'
+    }
+    store.setSlice('workspace', {
+      leanRulesStatus: {
+        ...cur,
+        status: nextStatus,
+        effectiveEnabled,
+        effectiveLevel: level,
+      },
+    })
   }
 
   const actions: FlowDeckPanelActions = {
@@ -120,6 +169,7 @@ export function createPanelActions(
           surface: 'auto',
           isolation: 'current',
           roleKey: '',
+          leanCodingLevel: '',
         },
         subview: { kind: 'confirm-dispatch', ticketKey },
       }))
@@ -223,6 +273,38 @@ export function createPanelActions(
         ...prev,
         preset: { ...prev.preset, agent },
       }))
+    },
+
+    updateWorkspaceLeanCoding(value) {
+      const nextVal = value === 'inherit' ? undefined : (value === 'true')
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        preset: { ...prev.preset, leanCoding: nextVal },
+      }))
+      recomputeLocalLeanRulesDrift()
+      if (rpc?.isConnected) {
+        void rpc.request('flowdeck.prefs.set', {
+          key: `flowdeck:ws:${store.getState().workspace.name}`,
+          value: JSON.stringify({ ...store.getState().workspace.preset, leanCoding: nextVal }),
+        }).catch(() => {})
+        syncLeanStatusFromWorker()
+      }
+    },
+
+    updateWorkspaceLeanCodingLevel(value) {
+      const nextVal: LeanCodingLevel | undefined = value === 'inherit' ? undefined : value
+      store.setSlice('workspace', (prev) => ({
+        ...prev,
+        preset: { ...prev.preset, leanCodingLevel: nextVal },
+      }))
+      recomputeLocalLeanRulesDrift()
+      if (rpc?.isConnected) {
+        void rpc.request('flowdeck.prefs.set', {
+          key: `flowdeck:ws:${store.getState().workspace.name}`,
+          value: JSON.stringify({ ...store.getState().workspace.preset, leanCodingLevel: nextVal }),
+        }).catch(() => {})
+        syncLeanStatusFromWorker()
+      }
     },
 
     setBoardQuery(query: string) {
@@ -418,6 +500,10 @@ export function createPanelActions(
         isolation: draft.isolation,
         roleKey: draft.roleKey || undefined,
       })
+      const effectiveLean = getEffectiveLeanCoding(st.routing.config, st.workspace.preset)
+      const resolvedLean = effectiveLean
+        ? resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset, draft.leanCodingLevel || null)
+        : null
       if (rpc?.isConnected) {
         void rpc.invoke('flowdeck.deliver.send', {
           cwd: st.workspace.path,
@@ -426,6 +512,8 @@ export function createPanelActions(
           agent: plan.selectedAgent,
           model: plan.selectedModel,
           surface: plan.surface,
+          roleKey: draft.roleKey || plan.roleMatch?.role.roleKey,
+          ...(effectiveLean && draft.leanCodingLevel ? { leanCodingLevel: draft.leanCodingLevel } : {}),
           bypassAutoFailover: true,
           strategy: plan.isolation === 'new-child' ? 'ticket-worktree' : 'confirm',
         }).catch(() => {})
@@ -437,7 +525,7 @@ export function createPanelActions(
           tone: 'info',
           kind: 'manual',
           title: `已按手动确认派发 #${ticket.key} → ${plan.selectedAgent}`,
-          detail: `bypassAutoFailover: true · ${plan.isolation === 'new-child' ? '独立 Ticket Worktree' : '当前工作区'} · ${plan.surface}`,
+          detail: `bypassAutoFailover: true · ${plan.isolation === 'new-child' ? '独立 Ticket Worktree' : '当前工作区'} · ${plan.surface}${resolvedLean ? ` · leanLevel=${resolvedLean.level}` : ''}`,
         },
       })
       pushAutoToast(`已手动派发 #${ticket.key} (${plan.selectedAgent})`, 'success')
@@ -520,6 +608,33 @@ export function createPanelActions(
       store.setSlice('workroute', (prev) => ({ ...prev, stripExpanded: !prev.stripExpanded }))
     },
 
+    toggleHygieneStrip() {
+      store.setSlice('workroute', (prev) => ({ ...prev, hygieneExpanded: !prev.hygieneExpanded }))
+    },
+
+    refreshHygiene() {
+      const cwd = store.getState().workspace.path
+      if (rpc?.isConnected) {
+        store.setSlice('workroute', { hygieneLoading: true })
+        void rpc.invoke<HygieneRefreshResult>('flowdeck.hygiene.refresh', { cwd })
+          .then((res) => {
+            if (res?.ok) store.applyHygieneResult(res)
+            else store.setSlice('workroute', { hygieneLoading: false })
+          })
+          .catch(() => {
+            store.setSlice('workroute', { hygieneLoading: false })
+          })
+      } else {
+        store.setSlice('workroute', (prev) => ({
+          ...prev,
+          hygieneSnapshot: prev.hygieneSnapshot
+            ? { ...prev.hygieneSnapshot, computedAt: Date.now() }
+            : prev.hygieneSnapshot,
+        }))
+      }
+      pushAutoToast('已触发代码卫生快照手动刷新', 'success')
+    },
+
     resolveGate(gateId: string, runId: string, optionText: string) {
       if (rpc?.isConnected) {
         void rpc.invoke('flowdeck.orchestration.steer', {
@@ -599,7 +714,7 @@ export function createPanelActions(
       store.batch(() => {
         store.setSlice('routing', (prev) => ({
           ...prev,
-          config: { ...prev.config, modules: { smartRouting: nextSmart } },
+          config: { ...prev.config, modules: { ...prev.config.modules, smartRouting: nextSmart } },
         }))
         store.setSlice('workspace', (prev) => ({
           ...prev,
@@ -861,6 +976,7 @@ export function createPanelActions(
 
     runQuickSkill(skillName: string) {
       store.setSlice('ui', { popover: null })
+      store.setSlice('workspace', { skillDocPreview: null })
       if (rpc?.isConnected) {
         void rpc.invoke('flowdeck.deliver.send', {
           cwd: store.getState().workspace.path,
@@ -869,6 +985,232 @@ export function createPanelActions(
         }).catch(() => {})
       }
       pushAutoToast(`已快捷派发 /${skillName}`, 'success')
+    },
+
+    setQuickSkillQuery(query: string) {
+      store.setSlice('workspace', { quickSkillQuery: query })
+    },
+
+    openQuickSkillDoc(skillName: string) {
+      const st = store.getState()
+      const lang = st.workspace.skillLang
+      const cat = getQuickSkillsCatalog()
+      const found = [...cat.core, ...cat.ponytail].find((s) => s.name === skillName)
+      const fallbackZh = found ? `/${found.name} — ${found.descZh}` : `/${skillName}`
+      const fallbackEn = found ? `/${found.name} — ${found.descEn}` : `/${skillName}`
+      store.setSlice('workspace', {
+        skillDocPreview: {
+          skillName,
+          lang,
+          zh: fallbackZh,
+          en: fallbackEn,
+          loading: Boolean(rpc?.isConnected),
+        },
+      })
+      if (rpc?.isConnected) {
+        void rpc.request<SkillsReadDocData>('flowdeck.skills.readDoc', {
+          skillName,
+          cwd: st.workspace.path,
+          lang: 'both',
+        }).then((res) => {
+          if (res.ok && res.data) {
+            store.setSlice('workspace', (prev) => {
+              if (prev.skillDocPreview?.skillName !== skillName) return prev
+              return {
+                ...prev,
+                skillDocPreview: {
+                  ...prev.skillDocPreview,
+                  zh: res.data.zh || fallbackZh,
+                  en: res.data.en || fallbackEn,
+                  loading: false,
+                },
+              }
+            })
+          } else {
+            store.setSlice('workspace', (prev) => (
+              prev.skillDocPreview?.skillName === skillName
+                ? { ...prev, skillDocPreview: { ...prev.skillDocPreview, loading: false } }
+                : prev
+            ))
+          }
+        }).catch(() => {
+          store.setSlice('workspace', (prev) => (
+            prev.skillDocPreview?.skillName === skillName
+              ? { ...prev, skillDocPreview: { ...prev.skillDocPreview, loading: false } }
+              : prev
+          ))
+        })
+      }
+    },
+
+    setQuickSkillDocLang(lang) {
+      store.setSlice('workspace', (prev) => (
+        prev.skillDocPreview ? { ...prev, skillDocPreview: { ...prev.skillDocPreview, lang } } : prev
+      ))
+    },
+
+    closeQuickSkillDoc() {
+      store.setSlice('workspace', { skillDocPreview: null })
+    },
+
+    toggleLeanCodingModule() {
+      const st = store.getState()
+      const nextEnabled = !st.routing.config.modules.leanCoding
+      const savedLevel = st.routing.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL
+      store.batch(() => {
+        store.setSlice('routing', (prev) => ({
+          ...prev,
+          config: {
+            ...prev.config,
+            modules: { ...prev.config.modules, leanCoding: nextEnabled },
+            leanCoding: {
+              defaultLevel: prev.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL,
+              bandBridge: Boolean(prev.config.leanCoding?.bandBridge),
+            },
+          },
+        }))
+        recomputeLocalLeanRulesDrift()
+      })
+      persistConfigPatch({ modules: { leanCoding: nextEnabled } })
+      syncLeanStatusFromWorker()
+      pushAutoToast(
+        nextEnabled
+          ? `已开启精简编码模块（档位 ${savedLevel}）`
+          : '已关闭精简编码模块（保留已保存档位与 Band 开关，绝不静默改仓）',
+      )
+    },
+
+    setGlobalLeanCodingLevel(level: LeanCodingLevel) {
+      store.setSlice('routing', (prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          leanCoding: {
+            ...(prev.config.leanCoding || {}),
+            defaultLevel: level,
+          },
+        },
+      }))
+      recomputeLocalLeanRulesDrift()
+      persistConfigPatch({ leanCoding: { defaultLevel: level } })
+      syncLeanStatusFromWorker()
+      pushAutoToast(`全局精简编码档位已设为 ${level}（AGENTS.md 绝不静默改写）`)
+    },
+
+    toggleBandBridge() {
+      const st = store.getState()
+      const nextBridge = !st.routing.config.leanCoding?.bandBridge
+      store.setSlice('routing', (prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          leanCoding: {
+            defaultLevel: prev.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL,
+            bandBridge: nextBridge,
+          },
+        },
+      }))
+      persistConfigPatch({ leanCoding: { bandBridge: nextBridge } })
+      syncLeanStatusFromWorker()
+      pushAutoToast(
+        nextBridge
+          ? '已开启 External Band Bridge（只读外部 Claude Code 账本）'
+          : '已关闭 External Band Bridge',
+      )
+    },
+
+    syncLeanCodingRules() {
+      const st = store.getState()
+      const cwd = st.workspace.path
+      const { level } = resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset)
+      if (st.workspace.leanRulesStatus?.status === 'malformed') {
+        pushAutoToast('AGENTS.md 标记畸形，已硬拒绝写入，请先手动修复', 'danger')
+        return
+      }
+      if (level === 'off') {
+        pushAutoToast('当前档位为 off，无法写入精简编码规则块', 'warning')
+        return
+      }
+      if (rpc?.isConnected) {
+        void rpc.invoke<LeanCodingRulesSyncResult>('flowdeck.rules.leanCoding.sync', { cwd })
+          .then((res) => {
+            if (res && typeof res.status === 'string') {
+              store.applyLeanRulesStatus(res)
+              pushAutoToast(
+                res.ok
+                  ? `已写入 / 同步 AGENTS.md flowdeck:lean-coding 块 (${res.blockLevel || level})`
+                  : (res.message || '同步 AGENTS.md 失败'),
+                res.ok ? 'success' : 'danger',
+              )
+            }
+          })
+          .catch(() => {
+            pushAutoToast('同步 AGENTS.md 精简编码规则块失败', 'danger')
+          })
+      } else {
+        const targetLevel: ActiveLeanCodingLevel = level
+        store.setSlice('workspace', {
+          leanRulesStatus: {
+            ok: true,
+            status: 'present',
+            filePath: `${cwd}/AGENTS.md`,
+            blockLevel: targetLevel,
+            effectiveLevel: targetLevel,
+            effectiveEnabled: true,
+          },
+        })
+        pushAutoToast(`已显式同步 AGENTS.md flowdeck:lean-coding 块至 ${targetLevel}（不影响 flowdeck:rules）`, 'success')
+      }
+    },
+
+    removeLeanCodingRules() {
+      const st = store.getState()
+      const cwd = st.workspace.path
+      if (st.workspace.leanRulesStatus?.status === 'malformed') {
+        pushAutoToast('AGENTS.md 标记畸形，已硬拒绝清理，请先手动修复', 'danger')
+        return
+      }
+      if (rpc?.isConnected) {
+        void rpc.invoke<LeanCodingRulesRemoveResult>('flowdeck.rules.leanCoding.remove', { cwd })
+          .then((res) => {
+            if (res && typeof res.status === 'string') {
+              const effectiveEnabled = getEffectiveLeanCoding(store.getState().routing.config, store.getState().workspace.preset)
+              const { level } = resolveEffectiveLeanCodingLevel(store.getState().routing.config, store.getState().workspace.preset)
+              store.applyLeanRulesStatus({
+                ok: res.ok,
+                status: res.status,
+                filePath: res.filePath,
+                blockLevel: null,
+                effectiveLevel: level,
+                effectiveEnabled,
+                message: res.message,
+              })
+              pushAutoToast(
+                res.ok
+                  ? '已安全清理 AGENTS.md flowdeck:lean-coding 块（flowdeck:rules 保持不变）'
+                  : (res.message || '清理 AGENTS.md 失败'),
+                res.ok ? 'info' : 'danger',
+              )
+            }
+          })
+          .catch(() => {
+            pushAutoToast('清理 AGENTS.md 精简编码规则块失败', 'danger')
+          })
+      } else {
+        const effectiveEnabled = getEffectiveLeanCoding(st.routing.config, st.workspace.preset)
+        const { level } = resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset)
+        store.setSlice('workspace', {
+          leanRulesStatus: {
+            ok: true,
+            status: 'absent',
+            filePath: `${cwd}/AGENTS.md`,
+            blockLevel: null,
+            effectiveLevel: level,
+            effectiveEnabled,
+          },
+        })
+        pushAutoToast('已安全清理 AGENTS.md flowdeck:lean-coding 块（flowdeck:rules 保持不变）', 'info')
+      }
     },
 
     syncSkills() {

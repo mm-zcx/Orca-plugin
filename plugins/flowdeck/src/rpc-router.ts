@@ -1,11 +1,12 @@
 /**
- * plugins/flowdeck/src/rpc-router.ts — Unified `flowdeck.*` RPC Router (87 typed handlers).
+ * plugins/flowdeck/src/rpc-router.ts — Unified `flowdeck.*` RPC Router (92 typed handlers).
  *
  * Bridges:
  *   - 35 engine WEB_ROUTES (`flowdeck.health` .. `flowdeck.desktop.openFile`)
  *   - 30 workbench, delivery, worktree, skills, onboarding, WorkRoute & orchestration RPCs
  *   - 15 unified config, Smart Routing, cooldown, Role Roster & demand auto-dispatch RPCs
- *   - 3 rules opt-in, legacy migration & coexistence RPCs
+ *   - 6 rules opt-in (`optIn`, `leanCoding.{status,sync,remove}`), legacy migration & coexistence RPCs
+ *   - 2 Lean Coding L4 Code Hygiene RPCs (`hygiene.get`, `hygiene.refresh`)
  *   - 4 navigation intent & bidirectional chunking RPCs
  *
  * Strictly zero `node:child_process` imports.
@@ -20,12 +21,20 @@ import {
   DeliveryError,
   executeChatSend,
   executeDelivery,
+  FLOWDECK_WS_PREF_PREFIX,
   focusTerminal,
+  LEGACY_DISPATCH_OVERRIDE_PREF_PREFIX,
+  parseWorkspaceDispatchPreset,
   readWorkspaceDispatchPreset,
   resolveDeliveryTargets,
   type DeliveryOptions,
   type DeliveryTracker,
 } from './delivery.ts'
+import {
+  createUnobservedSnapshot,
+  type HygieneService,
+  type TestStateTracker,
+} from './hygiene/index.ts'
 import type {
   ApiErr,
   ApiMeta,
@@ -62,15 +71,26 @@ import { appendFlowDeckEvent } from './flowdeck-log.ts'
 import { buildSmartRoutingDisabledRefusal } from './mcp-sync.ts'
 import {
   cleanLegacySkillManifests,
+  detectExternalPonytailCoexistence,
   getFlowDeckMigrationStatus,
+  getLeanCodingRulesStatus,
   handleRulesOptIn,
   inspectAgentSkillReadiness,
   installSkills,
   isSkillTargetId,
   listSkillStatuses,
   listSkillTargets,
+  loadOptionalSkillPackCatalog,
+  locateInstalledSkill,
+  PONYTAIL_INCLUDED_SKILL_NAMES,
+  PONYTAIL_PACK_ID,
+  readOptionalSkillPackDoc,
+  removeLeanCodingRules,
   resolveEffectiveSkillLang,
+  shouldProjectPonytailPack,
   SkillProjectionError,
+  syncLeanCodingRules,
+  syncOptionalSkillPacks,
   withSkillsWriteLock,
   canonicalSkillRootFor,
   readFlowDeckSkillsManifest,
@@ -112,11 +132,22 @@ import type {
   DemandDispatchRequest,
   DemandDispatchResult,
   DemandPlanRequest,
+  ExternalPonytailCoexistenceStatus,
   FlowDeckBootstrapData,
   FlowDeckConfigGetRequest,
   FlowDeckConfigSetRequest,
   FlowDeckConfigV1,
   FlowDeckMigrationStatusData,
+  HygieneGetRequest,
+  HygieneGetResult,
+  HygieneRefreshRequest,
+  HygieneRefreshResult,
+  LeanCodingRulesRemoveRequest,
+  LeanCodingRulesRemoveResult,
+  LeanCodingRulesStatusRequest,
+  LeanCodingRulesStatusResult,
+  LeanCodingRulesSyncRequest,
+  LeanCodingRulesSyncResult,
   LegacyCoexistenceStatus,
   LocalOrcaWorkspace,
   MaybeChunkedInput,
@@ -148,12 +179,16 @@ import type {
   WorkRouteReopenRequest,
   WorkRouteResumeRequest,
   WorkRouteSnapshotRequest,
+  WorkspaceDispatchPresetV1,
   WorktreeCreateRequest,
   WorktreeOpenRequest,
 } from './orca-types.ts'
 import type { OrchestrationService } from './orchestration.ts'
 import {
+  isLeanCodingLevel,
   resolveDispatchConfig,
+  resolveEffectiveLeanCoding,
+  resolveEffectiveLeanCodingLevel,
   resolveEffectiveSmartRouting,
   suggestDefaultTracksFromCatalog,
   type CooldownStore,
@@ -163,12 +198,13 @@ import {
 import { FlowDeckChunkError, resolveChunkedInput, type RpcChunkStore } from './rpc-chunk.ts'
 import type { StatusBarLocale } from './status-bar.ts'
 import type { WorkRouteRuntime } from './work-route-runtime.ts'
+import { getActiveHygieneService, getActiveTestStateTracker } from './worker.ts'
 import type { WorkspaceSyncController } from './workspace-sync.ts'
 import { createTicketWorktree, openTicketWorktree } from './worktree.ts'
 
 export const LOCALE_PREF_KEY = 'flowdeck:locale'
 export const LEGACY_LOCALE_PREF_KEY = 'matt-deck:locale'
-export const FLOWDECK_RPC_HANDLER_COUNT = 87
+export const FLOWDECK_RPC_HANDLER_COUNT = 92
 
 const EDITOR_OPEN_MAX_PATH_LENGTH = 1_024
 const ROOT_DOC_FILES: ReadonlySet<string> = new Set(['AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md'])
@@ -275,6 +311,8 @@ export interface RpcRouterDeps {
   readonly enableCliLaunch?: boolean
   readonly onHostLocale?: (locale: StatusBarLocale) => void
   readonly onboardingOverrides?: Partial<Pick<OnboardingDeps, 'isIpcReady' | 'isSqliteAvailable' | 'probeBackendCli' | 'now'>>
+  readonly hygieneService?: HygieneService | null
+  readonly testStateTracker?: TestStateTracker | null
 }
 
 type LooseHandler = (input: unknown, context: PanelRequestContext) => Promise<unknown>
@@ -540,6 +578,176 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     return { enabled: res.enabled, scope: res.source === 'workspace' ? 'workspace' : 'global' }
   }
 
+  function resolveWorkspacePathFromReq(
+    req?: { workspacePath?: string; cwd?: string; workspaceId?: string },
+  ): string {
+    if (typeof req?.workspacePath === 'string' && req.workspacePath.trim()) {
+      return req.workspacePath.trim()
+    }
+    if (typeof req?.cwd === 'string' && req.cwd.trim()) {
+      return req.cwd.trim()
+    }
+    if (typeof req?.workspaceId === 'string' && req.workspaceId.trim()) {
+      const id = req.workspaceId.trim()
+      const local = workspaceSync.getWorkspaces().find((w) => w.id === id)
+      if (local?.path) return local.path
+      const remote = workspaceSync.findRemoteWorkspace(id)
+      if (remote?.path) return remote.path
+    }
+    return workspaceSync.getFocusedCwd() ?? ''
+  }
+
+  function collectWorkspacePresets(prefs: Readonly<Record<string, string>>): WorkspaceDispatchPresetV1[] {
+    const byPath = new Map<string, WorkspaceDispatchPresetV1>()
+    for (const [k, v] of Object.entries(prefs)) {
+      if (!k.startsWith(LEGACY_DISPATCH_OVERRIDE_PREF_PREFIX)) continue
+      const parsed = parseWorkspaceDispatchPreset(v)
+      if (parsed) byPath.set(parsed.workspacePath, parsed)
+    }
+    for (const [k, v] of Object.entries(prefs)) {
+      if (!k.startsWith(FLOWDECK_WS_PREF_PREFIX)) continue
+      const parsed = parseWorkspaceDispatchPreset(v)
+      if (parsed) byPath.set(parsed.workspacePath, parsed)
+    }
+    return [...byPath.values()]
+  }
+
+  function refreshLeanCodingMemoryShutter(
+    config: FlowDeckConfigV1,
+    prefs: Readonly<Record<string, string>>,
+  ): void {
+    const enabledKeys: string[] = []
+    const workspaces = workspaceSync.getWorkspaces()
+    for (const ws of workspaces) {
+      const preset = readWorkspaceDispatchPreset(prefs, ws.path)
+      if (resolveEffectiveLeanCoding(config, preset).enabled) {
+        enabledKeys.push(ws.id, ws.path)
+      }
+    }
+    if (config.modules.leanCoding === true && workspaces.length === 0) {
+      enabledKeys.push('*')
+    }
+    workRouteRuntime.setLeanCodingWorkspaces(enabledKeys)
+  }
+
+  async function reconcileLeanCodingAfterMutation(
+    config: FlowDeckConfigV1,
+    reason: string,
+  ): Promise<boolean> {
+    const prefs = await readPrefsMap()
+    refreshLeanCodingMemoryShutter(config, prefs)
+    const hygiene = deps.hygieneService ?? getActiveHygieneService()
+    hygiene?.invalidate()
+
+    // Best-effort optional skill pack sync (NEVER silently edits AGENTS.md)
+    let skillsMutated = false
+    try {
+      const allPresets = collectWorkspacePresets(prefs)
+      const shouldProject = shouldProjectPonytailPack(config, allPresets)
+      const canonicalRoot = canonicalSkillRootFor(deps.realHomeDir)
+      const manifest = await readFlowDeckSkillsManifest(canonicalRoot).catch(() => null)
+      const langRes = resolveEffectiveSkillLang({ prefs, manifestLang: manifest?.lang })
+      const coexistence = deps.getCoexistenceStatus ? await deps.getCoexistenceStatus().catch(() => null) : null
+      const syncRes = await syncOptionalSkillPacks({
+        pluginRoot: deps.pluginRoot,
+        realHomeDir: deps.realHomeDir,
+        pluginVersion: deps.pluginVersion,
+        packId: PONYTAIL_PACK_ID,
+        shouldProject,
+        config,
+        workspacePresets: allPresets,
+        lang: langRes.effectiveLang,
+        background: true,
+        coexistence,
+      })
+      skillsMutated =
+        syncRes.copiedSkills.length > 0
+        || syncRes.updatedSkills.length > 0
+        || syncRes.removedSkills.length > 0
+      if (skillsMutated) {
+        assembly.skills.invalidate({ reason: `flowdeck.optional-pack.${reason}` })
+      }
+    } catch (err) {
+      log(`[rpc] optional skill pack sync (${reason}) warning: ${describeError(err)}`)
+    }
+    return skillsMutated
+  }
+
+  async function buildHygieneResponse(
+    req: HygieneGetRequest | HygieneRefreshRequest | undefined,
+    forceRefresh: boolean,
+  ): Promise<HygieneGetResult> {
+    const workspacePath = resolveWorkspacePathFromReq(req)
+    const [config, prefs, coexistence] = await Promise.all([
+      configStore.load(),
+      readPrefsMap(),
+      detectExternalPonytailCoexistence({ homeDir: deps.realHomeDir }).catch(
+        (): ExternalPonytailCoexistenceStatus => ({
+          detected: false,
+          unmanagedSkills: [],
+          claudeHooksDetected: false,
+          bandDirDetected: false,
+          bandDirPath: null,
+          checkedAt: Date.now(),
+        }),
+      ),
+    ])
+    const preset = readWorkspaceDispatchPreset(prefs, workspacePath || null)
+    const resolved = resolveEffectiveLeanCodingLevel({ config, workspacePreset: preset })
+    const normalizedWs = workspacePath
+      ? (path.isAbsolute(workspacePath) ? path.resolve(workspacePath) : workspacePath)
+      : ''
+
+    if (!resolved.enabled) {
+      return {
+        ok: true,
+        enabled: false,
+        level: 'off',
+        snapshot: createUnobservedSnapshot(normalizedWs, 'module_disabled', 'off', Date.now()),
+        coexistence,
+        bandDirDetected: coexistence.bandDirDetected,
+      }
+    }
+
+    const hygiene = deps.hygieneService ?? getActiveHygieneService()
+    const snapshot = hygiene
+      ? (forceRefresh ? await hygiene.refresh(normalizedWs) : await hygiene.getSnapshot(normalizedWs))
+      : createUnobservedSnapshot(normalizedWs, 'non_git_workspace', resolved.level, Date.now())
+
+    return {
+      ok: true,
+      enabled: true,
+      level: resolved.level,
+      snapshot,
+      coexistence,
+      bandDirDetected: coexistence.bandDirDetected,
+    }
+  }
+
+  function resolveWorkspacePathForDispatch(dispatchId: string): string | null {
+    const snap = deps.orchestration.getCachedSnapshot()
+    if (snap && Array.isArray(snap.runs)) {
+      const localWorkspaces = workspaceSync.getWorkspaces()
+      for (const run of snap.runs) {
+        const worker = run.workers.find((w) => w.dispatchId === dispatchId)
+        if (!worker) continue
+        if (typeof worker.workspace === 'string' && worker.workspace.trim()) {
+          const wRef = worker.workspace.trim()
+          const matched = localWorkspaces.find(
+            (ws) => ws.id === wRef || ws.name === wRef || path.resolve(ws.path) === path.resolve(wRef),
+          )
+          if (matched?.path) return matched.path
+          if (path.isAbsolute(wRef)) return path.resolve(wRef)
+        }
+        if (typeof run.coordinatorWorkspaceId === 'string' && run.coordinatorWorkspaceId.trim()) {
+          const coordWs = localWorkspaces.find((ws) => ws.id === run.coordinatorWorkspaceId)
+          if (coordWs?.path) return coordWs.path
+        }
+      }
+    }
+    return workspaceSync.getFocusedCwd()
+  }
+
   async function buildRoutingHealth(req?: RoutingHealthRequest): Promise<RoutingHealthResult> {
     const config = await configStore.load()
     const targetCwd = (typeof req?.cwd === 'string' && req.cwd.trim()) || workspaceSync.getFocusedCwd()
@@ -715,8 +923,11 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     try {
       const req = asRecord(inputOf(input))
       const cwd = typeof req.cwd === 'string' && req.cwd.trim() ? req.cwd.trim() : workspaceSync.getFocusedCwd()
-      const prefs = await readPrefsMap()
-      const manifest = await readFlowDeckSkillsManifest(canonicalSkillRootFor(deps.realHomeDir)).catch(() => null)
+      const [config, prefs, manifest] = await Promise.all([
+        configStore.load(),
+        readPrefsMap(),
+        readFlowDeckSkillsManifest(canonicalSkillRootFor(deps.realHomeDir)).catch(() => null),
+      ])
       const langRes = resolveEffectiveSkillLang({
         explicitLang: req.lang === 'en' || req.lang === 'zh' ? req.lang : undefined,
         prefs,
@@ -728,10 +939,46 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         cwd,
         lang: langRes.effectiveLang,
       })
+      const preset = readWorkspaceDispatchPreset(prefs, cwd)
+      const leanEnabled = resolveEffectiveLeanCoding(config, preset).enabled
+      const skills: Array<Record<string, unknown>> = [...listed.skills]
+
+      if (leanEnabled) {
+        const packCatalog = await loadOptionalSkillPackCatalog(deps.pluginRoot, PONYTAIL_PACK_ID).catch(() => null)
+        if (packCatalog) {
+          const orderedNames = [
+            ...PONYTAIL_INCLUDED_SKILL_NAMES.filter((n) => packCatalog.names.includes(n)),
+            ...packCatalog.names.filter((n) => !PONYTAIL_INCLUDED_SKILL_NAMES.includes(n)),
+          ]
+          for (const name of orderedNames) {
+            const located = await locateInstalledSkill(name, {
+              cwd,
+              realHomeDir: deps.realHomeDir,
+            }).catch(() => null)
+            const installed = located !== null
+            const tracked = manifest?.skills[name]
+            const info = packCatalog.skills[listed.lang][name] ?? packCatalog.skills.en[name]
+            skills.push({
+              name,
+              installed,
+              source: located?.source ?? null,
+              path: located?.path ?? null,
+              status: installed ? 'ready' : 'missing',
+              installedLang: installed ? (tracked?.lang ?? listed.lang) : null,
+              installedVersion: installed ? (tracked?.version ?? packCatalog.version) : null,
+              bundledVersion: packCatalog.version,
+              packId: PONYTAIL_PACK_ID,
+              optionalPack: true,
+              disableModelInvocation: info?.disableModelInvocation ?? true,
+            })
+          }
+        }
+      }
+
       return packApi(
         core.apiOk({
           cwd: cwd ?? '',
-          skills: listed.skills,
+          skills,
           lang: listed.lang,
           bundledVersion: manifest?.skillsVersion ?? '1.0.0',
         }),
@@ -741,7 +988,30 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     }
   })
 
-  passthrough('flowdeck.skills.readDoc', (req: SkillsReadDocRequest) => services.checksSkills.readSkillDoc(req))
+  on('flowdeck.skills.readDoc', async (input) => {
+    try {
+      const req = inputOf(input) as SkillsReadDocRequest
+      const skillName = typeof req?.skillName === 'string' ? req.skillName.trim() : ''
+      if (skillName && PONYTAIL_INCLUDED_SKILL_NAMES.includes(skillName)) {
+        const docLang = req.lang === 'en' || req.lang === 'zh' || req.lang === 'both' ? req.lang : 'both'
+        const packDoc = await readOptionalSkillPackDoc(deps.pluginRoot, PONYTAIL_PACK_ID, skillName, docLang)
+        if (packDoc) {
+          return packApi(
+            core.apiOk({
+              skillName: packDoc.skillName,
+              ...(packDoc.en !== undefined ? { en: packDoc.en } : {}),
+              ...(packDoc.zh !== undefined ? { zh: packDoc.zh } : {}),
+              ...(packDoc.path !== undefined ? { path: packDoc.path } : {}),
+              ...(packDoc.pathZh !== undefined ? { pathZh: packDoc.pathZh } : {}),
+            }),
+          )
+        }
+      }
+      return packApi(await services.checksSkills.readSkillDoc(req))
+    } catch (err) {
+      return apiFailure(err)
+    }
+  })
   passthrough('flowdeck.settings.get', () => services.settingsLogs.getSettings())
   passthrough(
     'flowdeck.settings.set',
@@ -755,12 +1025,21 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   passthrough(
     'flowdeck.prefs.set',
     (req: PrefsSetRequest) => services.settingsLogs.setPrefs(req),
-    (req) => {
+    async (req) => {
       if (req.key === LOCALE_PREF_KEY || req.key === LEGACY_LOCALE_PREF_KEY) {
         refreshStatusBar()
       }
-      if (req.key.startsWith('flowdeck:ws:')) {
-        announceChange(workspaceSync.getFocusedCwd(), 0, ['config', 'routing'])
+      if (req.key.startsWith(FLOWDECK_WS_PREF_PREFIX) || req.key.startsWith(LEGACY_DISPATCH_OVERRIDE_PREF_PREFIX)) {
+        const config = await configStore.load().catch(() => null)
+        const skillsMutated = config
+          ? await reconcileLeanCodingAfterMutation(config, 'workspace_preset_updated')
+          : false
+        announceChange(
+          workspaceSync.getFocusedCwd(),
+          0,
+          skillsMutated ? ['config', 'routing', 'skills'] : ['config', 'routing'],
+        )
+        await Promise.resolve(deps.onRoutingUpdated?.('workspace_preset_updated')).catch(() => {})
         refreshStatusBar()
       }
     },
@@ -768,7 +1047,19 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   passthrough(
     'flowdeck.prefs.remove',
     (req: PrefsRemoveRequest) => services.settingsLogs.removePrefs(req),
-    () => {
+    async (req) => {
+      if (req.key.startsWith(FLOWDECK_WS_PREF_PREFIX) || req.key.startsWith(LEGACY_DISPATCH_OVERRIDE_PREF_PREFIX)) {
+        const config = await configStore.load().catch(() => null)
+        const skillsMutated = config
+          ? await reconcileLeanCodingAfterMutation(config, 'workspace_preset_removed')
+          : false
+        announceChange(
+          workspaceSync.getFocusedCwd(),
+          0,
+          skillsMutated ? ['config', 'routing', 'skills'] : ['config', 'routing'],
+        )
+        await Promise.resolve(deps.onRoutingUpdated?.('workspace_preset_removed')).catch(() => {})
+      }
       refreshStatusBar()
     },
   )
@@ -844,7 +1135,13 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   })
 
   on('flowdeck.deliver.send', async (input) => {
-    const req = inputOf(input) as DeliverSendRequest
+    const rawReq = inputOf(input) as DeliverSendRequest
+    const req: DeliverSendRequest = {
+      ...rawReq,
+      ...(isLeanCodingLevel(rawReq?.leanCodingLevel)
+        ? { leanCodingLevel: rawReq.leanCodingLevel }
+        : { leanCodingLevel: undefined }),
+    }
     const deliveryOpts = await deps.readDeliveryOptions()
     const result = await executeDelivery(orca, req, deliveryOpts)
     if (result.ok) {
@@ -1127,7 +1424,32 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
 
   on('flowdeck.orchestration.workerRead', async (input) => {
     const req = input as OrchestrationWorkerReadRequest
-    return pack(await deps.orchestration.workerRead(req))
+    const res = await deps.orchestration.workerRead(req)
+    if (res.ok && Array.isArray(res.messages) && res.messages.length > 0) {
+      try {
+        const wsPath = resolveWorkspacePathForDispatch(req.dispatchId)
+        if (wsPath) {
+          const [config, prefs] = await Promise.all([configStore.load(), readPrefsMap()])
+          const preset = readWorkspaceDispatchPreset(prefs, wsPath)
+          if (resolveEffectiveLeanCoding(config, preset).enabled) {
+            const tracker = deps.testStateTracker ?? getActiveTestStateTracker()
+            if (tracker) {
+              const ingested = tracker.ingestWorkerReadMessages(
+                wsPath,
+                res.messages as unknown as readonly Record<string, unknown>[],
+              )
+              if (ingested.changed) {
+                const hygiene = deps.hygieneService ?? getActiveHygieneService()
+                hygiene?.notifyTestStateChanged(wsPath)
+              }
+            }
+          }
+        }
+      } catch {
+        // fail-open: never affect workerRead response
+      }
+    }
+    return pack(res)
   })
 
   on('flowdeck.orchestration.workerStop', async (input) => {
@@ -1225,7 +1547,12 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         smartRoutingToggledOff,
       }).catch(() => {})
       await markPostMigrationConfirmed(runtime)
-      announceChange(workspaceSync.getFocusedCwd(), 0, ['config', 'routing'])
+      const skillsMutated = await reconcileLeanCodingAfterMutation(next, 'config_updated')
+      announceChange(
+        workspaceSync.getFocusedCwd(),
+        0,
+        skillsMutated ? ['config', 'routing', 'skills'] : ['config', 'routing'],
+      )
       await Promise.resolve(deps.onRoutingUpdated?.('config_updated')).catch(() => {})
       refreshStatusBar()
       return { ok: true, config: next, smartRoutingToggledOff }
@@ -1499,12 +1826,24 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   })
 
   on('flowdeck.demand.plan', async (input) => {
-    const req = inputOf(input) as DemandPlanRequest
+    const rawReq = inputOf(input) as DemandPlanRequest
+    const req: DemandPlanRequest = {
+      ...rawReq,
+      ...(isLeanCodingLevel(rawReq?.leanCodingLevel)
+        ? { leanCodingLevel: rawReq.leanCodingLevel }
+        : { leanCodingLevel: undefined }),
+    }
     return pack(await deps.orchestration.planDemand(req, { materialize: false }))
   })
 
   on('flowdeck.demand.dispatch', async (input) => {
-    const req = inputOf(input) as DemandDispatchRequest
+    const rawReq = inputOf(input) as DemandDispatchRequest
+    const req: DemandDispatchRequest = {
+      ...rawReq,
+      ...(isLeanCodingLevel(rawReq?.leanCodingLevel)
+        ? { leanCodingLevel: rawReq.leanCodingLevel }
+        : { leanCodingLevel: undefined }),
+    }
     const plan = await deps.orchestration.planDemand(req, { materialize: false })
     if (!plan.ok) {
       const failRes: DemandDispatchResult = {
@@ -1533,6 +1872,7 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
           effort: (ticket.effort ?? (plannedTask?.selectedEffort !== 'auto' ? plannedTask?.selectedEffort : undefined)) as DeliverSendRequest['effort'],
           track: plannedTask?.track,
           roleKey: plannedTask?.roleKey,
+          ...(isLeanCodingLevel(req.leanCodingLevel) ? { leanCodingLevel: req.leanCodingLevel } : {}),
           issueUrl: ticket.url,
           autoFocus: req.autoFocus,
           bypassAutoFailover: req.bypassAutoFailover,
@@ -1632,6 +1972,62 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     )
   })
 
+  on('flowdeck.rules.leanCoding.status', async (input): Promise<LeanCodingRulesStatusResult> => {
+    const req = asRecord(input) as unknown as LeanCodingRulesStatusRequest
+    const targetCwd = resolveWorkspacePathFromReq(req)
+    const [config, prefs] = await Promise.all([configStore.load(), readPrefsMap()])
+    const preset = readWorkspaceDispatchPreset(prefs, targetCwd || null)
+    const resolved = resolveEffectiveLeanCodingLevel({ config, workspacePreset: preset })
+    const report = await getLeanCodingRulesStatus(targetCwd, resolved.enabled, resolved.level)
+    return {
+      ok: report.ok,
+      status: report.status,
+      ...(report.filePath ? { filePath: report.filePath } : {}),
+      blockLevel: report.blockLevel,
+      effectiveLevel: report.effectiveLevel,
+      effectiveEnabled: report.effectiveEnabled,
+      ...(report.message ? { message: report.message } : {}),
+    }
+  })
+
+  on('flowdeck.rules.leanCoding.sync', async (input): Promise<LeanCodingRulesSyncResult> => {
+    const req = asRecord(input) as unknown as LeanCodingRulesSyncRequest
+    const targetCwd = resolveWorkspacePathFromReq(req)
+    const [config, prefs] = await Promise.all([configStore.load(), readPrefsMap()])
+    const preset = readWorkspaceDispatchPreset(prefs, targetCwd || null)
+    const resolved = resolveEffectiveLeanCodingLevel({ config, workspacePreset: preset })
+    const report = await syncLeanCodingRules(targetCwd, resolved.enabled, resolved.level)
+    if (report.ok && report.changed && targetCwd) {
+      announceChange(targetCwd, 0, ['checks'])
+    }
+    return {
+      ok: report.ok,
+      status: report.status,
+      ...(report.filePath ? { filePath: report.filePath } : {}),
+      blockLevel: report.blockLevel,
+      effectiveLevel: report.effectiveLevel,
+      effectiveEnabled: report.effectiveEnabled,
+      changed: report.changed,
+      ...(report.message ? { message: report.message } : {}),
+    }
+  })
+
+  on('flowdeck.rules.leanCoding.remove', async (input): Promise<LeanCodingRulesRemoveResult> => {
+    const req = asRecord(input) as unknown as LeanCodingRulesRemoveRequest
+    const targetCwd = resolveWorkspacePathFromReq(req)
+    const report = await removeLeanCodingRules(targetCwd)
+    if (report.ok && report.changed && targetCwd) {
+      announceChange(targetCwd, 0, ['checks'])
+    }
+    return {
+      ok: report.ok,
+      status: report.status,
+      ...(report.filePath ? { filePath: report.filePath } : {}),
+      removed: report.removed,
+      ...(report.message ? { message: report.message } : {}),
+    }
+  })
+
   on('flowdeck.migration.status', async () => buildMigrationStatus())
 
   on('flowdeck.migration.dismissCoexistence', async () => {
@@ -1645,7 +2041,20 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   })
 
   // =========================================================================
-  // 5. Navigation Intent & Bidirectional Chunking
+  // 5. Lean Coding L4 Code Hygiene (ADR-0013)
+  // =========================================================================
+  on('flowdeck.hygiene.get', async (input): Promise<HygieneGetResult> => {
+    const req = asRecord(input) as unknown as HygieneGetRequest
+    return buildHygieneResponse(req, false)
+  })
+
+  on('flowdeck.hygiene.refresh', async (input): Promise<HygieneRefreshResult> => {
+    const req = asRecord(input) as unknown as HygieneRefreshRequest
+    return buildHygieneResponse(req, true)
+  })
+
+  // =========================================================================
+  // 6. Navigation Intent & Bidirectional Chunking
   // =========================================================================
   on('flowdeck.intent.ack', async (input) => {
     const rec = asRecord(input)

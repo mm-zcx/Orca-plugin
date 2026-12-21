@@ -24,9 +24,19 @@ import {
   getEffectiveSmartRouting,
   TRACK_META,
 } from '../domain/routing-preview.ts'
+import {
+  DEFAULT_LEAN_CODING_LEVEL,
+  formatCoverageState,
+  formatLeanRulesStatusMeta,
+  getEffectiveLeanCoding,
+  LEAN_CODING_LEVELS,
+  LEAN_LEVEL_META,
+  resolveEffectiveLeanCodingLevel,
+} from '../domain/lean-coding-preview.ts'
+import { PONYTAIL_OPTIONAL_SKILL_PACK } from '../../shared/optional-skill-packs.ts'
 import { Icon } from '../components/Icons.ts'
 import { WaterlineCooldownPanel } from '../components/WaterlineCooldownPanel.ts'
-import type { TrackId, WorkspaceIsolation } from '../../../../../plugins/flowdeck/src/orca-types.ts'
+import type { LeanCodingLevel, TrackId, WorkspaceIsolation } from '../../../../../plugins/flowdeck/src/orca-types.ts'
 
 function RoleRosterCard(props: {
   readonly state: FlowDeckPanelState
@@ -393,6 +403,19 @@ export function EnvSettingsView(props: {
   const agents = Object.values(getAgentDescriptors(state.routing.catalog))
   const co = state.workspace.coexistence
   const coexistenceDetected = co.legacyDeckInstalled || co.legacyTarInstalled
+  const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset)
+  const globalLeanEnabled = Boolean(state.routing.config.modules.leanCoding)
+  const globalLeanLevel: LeanCodingLevel = state.routing.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL
+  const bandBridgeEnabled = Boolean(state.routing.config.leanCoding?.bandBridge)
+  const resolvedLean = resolveEffectiveLeanCodingLevel(state.routing.config, state.workspace.preset)
+  const leanRules = state.workspace.leanRulesStatus
+  const leanRulesStatus = leanRules?.status || 'absent'
+  const leanRulesMeta = formatLeanRulesStatusMeta(leanRulesStatus, leanRules?.blockLevel, resolvedLean.level)
+  const extPonytail = state.workspace.externalPonytailCoexistence
+  const extPonytailDetected = Boolean(extPonytail?.detected)
+  const showLeanRulesCard = effectiveLean || leanRulesStatus !== 'absent'
+  const hygieneSnap = state.workroute.hygieneSnapshot
+  const covStateMeta = formatCoverageState(hygieneSnap?.coverage?.state || (effectiveLean ? 'unobserved' : 'unobserved'))
 
   let body: VNode
   if (activeSec === 'routing') {
@@ -446,6 +469,49 @@ export function EnvSettingsView(props: {
           ),
         ),
       ),
+      h(
+        'section',
+        { className: 'fd-card', 'data-testid': 'env-lean-summary-card' },
+        h(
+          'div',
+          { className: 'fd-row-between' },
+          h('span', { className: 'fd-card-title' }, 'AGENTS.md 双规则块与精简编码'),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fd-btn is-xs',
+              onClick: () => actions.openEnvSection('settings'),
+            },
+            '前往设置',
+          ),
+        ),
+        h(
+          'div',
+          { className: 'fd-card-sub' },
+          '核心块 ',
+          h('span', { className: 'fd-code-chip' }, 'flowdeck:rules'),
+          ' 独立运行 · 精简块 ',
+          h('span', { className: 'fd-code-chip' }, 'flowdeck:lean-coding'),
+          `：${leanRulesMeta.badge}（当前模块：${effectiveLean ? `开启 · ${resolvedLean.level}` : '关闭'}）。`,
+        ),
+      ),
+      extPonytailDetected
+        ? h(
+            'section',
+            { className: 'fd-callout is-warning', 'data-testid': 'env-external-ponytail-callout' },
+            h(
+              'div',
+              { className: 'fd-callout-head' },
+              h('span', null, h(Icon, { name: 'alertTriangle', size: 'sm' }), ' 外部 Ponytail 只读共存提醒'),
+            ),
+            h(
+              'div',
+              null,
+              '检测到本机外部独立 Ponytail 技能或 ~/.claude/settings.json Hook；FlowDeck 仅只读探测，绝不改写外部配置。',
+            ),
+          )
+        : null,
       coexistenceDetected
         ? h(
             'section',
@@ -505,7 +571,7 @@ export function EnvSettingsView(props: {
           { className: 'fd-card-sub' },
           '真源：',
           h('span', { className: 'fd-code-chip' }, '~/.agents/skills/.flowdeck-skills.json'),
-          '（27 项双语技能；已只读合并旧 Deck + TAR 哈希基线，未改动旧清单）。',
+          '（27 项核心双语技能；11 项模型可见，Onboarding 严格仅锚定此 27 项）。',
         ),
         h(
           'div',
@@ -533,6 +599,38 @@ export function EnvSettingsView(props: {
               )
             : null,
         ),
+      ),
+      h(
+        'section',
+        { className: 'fd-card', 'data-testid': 'skills-optional-pack-card' },
+        h(
+          'div',
+          { className: 'fd-row-between' },
+          h('span', { className: 'fd-card-title' }, PONYTAIL_OPTIONAL_SKILL_PACK.labelZh),
+          h(
+            'span',
+            { className: `fd-pill is-${effectiveLean ? 'purple' : 'muted'}` },
+            effectiveLean ? '已启用 · +0 tok' : '未启用 (0 残留)',
+          ),
+        ),
+        h(
+          'div',
+          { className: 'fd-card-sub' },
+          '物理隔离目录 ',
+          h('span', { className: 'fd-code-chip' }, 'skills-packs/ponytail/{en,zh}'),
+          ' · 4 项技能全量强制 ',
+          h('span', { className: 'fd-code-chip' }, 'disable-model-invocation: true'),
+          '（关闭时走 SHA-256 哈希安全回收）。',
+        ),
+        effectiveLean
+          ? h(
+              'div',
+              { className: 'fd-wrap' },
+              PONYTAIL_OPTIONAL_SKILL_PACK.includedSkills.map((name) =>
+                h('span', { key: name, className: 'fd-pill is-purple' }, `/${name}`),
+              ),
+            )
+          : null,
       ),
     )
   } else {
@@ -563,6 +661,259 @@ export function EnvSettingsView(props: {
             : '已关闭：已隐藏所有路由/冷却/角色界面与探针，新开启会话仅加载 10 个核心工单工具，可随时无损开启。',
         ),
       ),
+      // Lean Coding Module (v1.1 ADR-0011 / ADR-0012 / ADR-0013)
+      h(
+        'section',
+        { className: 'fd-card', 'data-testid': 'settings-lean-coding-card' },
+        h(
+          'div',
+          { className: 'fd-row-between' },
+          h(
+            'div',
+            { className: 'fd-flex-1' },
+            h('div', { className: 'fd-card-title' }, 'Lean Coding Module（精简编码模块）'),
+            h(
+              'div',
+              { className: 'fd-card-sub' },
+              'config.json ',
+              h('span', { className: 'fd-code-chip' }, 'modules.leanCoding'),
+              ' · 默认关闭（显式启用）',
+            ),
+          ),
+          h('button', {
+            type: 'button',
+            className: 'fd-switch',
+            role: 'switch',
+            'aria-checked': globalLeanEnabled ? 'true' : 'false',
+            'data-testid': 'settings-lean-coding-switch',
+            onClick: () => actions.toggleLeanCodingModule(),
+          }),
+        ),
+        !effectiveLean
+          ? h(
+              'div',
+              { className: 'fd-card-sub', 'data-testid': 'settings-lean-off-note' },
+              '当前关闭（v1.0 纯净基线）：0 /ponytail* 入口、0 规则注入、0 WorkRoute 卫生扫描；已保存档位与 Band 开关保留不删，再次开启无损恢复。',
+            )
+          : [
+              h('div', { key: 'lc-div', className: 'fd-divider' }),
+              h(
+                'div',
+                { key: 'lc-level', className: 'fd-field' },
+                h('label', { className: 'fd-label' }, '全局默认档位 (leanCoding.defaultLevel)'),
+                h(
+                  'select',
+                  {
+                    className: 'fd-select',
+                    'data-testid': 'settings-lean-level-select',
+                    value: globalLeanLevel,
+                    onChange: (ev: Event) =>
+                      actions.setGlobalLeanCodingLevel((ev.target as HTMLSelectElement).value as LeanCodingLevel),
+                  },
+                  LEAN_CODING_LEVELS.map((lv) =>
+                    h('option', { key: lv, value: lv }, `${lv} — ${LEAN_LEVEL_META[lv].summaryZh}`),
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { key: 'lc-band', className: 'fd-row-between' },
+                h(
+                  'div',
+                  { className: 'fd-flex-1' },
+                  h('div', { className: 'fd-label fd-fw-600' }, 'External Band Bridge (只读外部账本)'),
+                  h(
+                    'div',
+                    { className: 'fd-muted', 'data-testid': 'settings-band-dir-hint' },
+                    state.workspace.bandDirDetected
+                      ? '检测到本机 ~/.config/ponytail/band/ 目录，可按需开启只读解析（绝不写入 CSV）'
+                      : '只读 ~/.config/ponytail/band/*.csv · 仅外部 Claude Code 账本，绝不写入',
+                  ),
+                ),
+                h('button', {
+                  type: 'button',
+                  className: 'fd-switch',
+                  role: 'switch',
+                  'aria-checked': bandBridgeEnabled ? 'true' : 'false',
+                  'data-testid': 'settings-band-bridge-switch',
+                  onClick: () => actions.toggleBandBridge(),
+                }),
+              ),
+            ],
+      ),
+      showLeanRulesCard
+        ? h(
+            'section',
+            { className: 'fd-card', 'data-testid': 'agents-md-lean-card' },
+            h(
+              'div',
+              { className: 'fd-row-between' },
+              h('span', { className: 'fd-card-title' }, h(Icon, { name: 'bookOpen', size: 'sm' }), ' AGENTS.md 独立精简编码规则块'),
+              h(
+                'span',
+                { className: `fd-pill is-${leanRulesMeta.tone}`, 'data-testid': 'agents-md-status-pill' },
+                `${leanRulesStatus} · ${leanRulesMeta.badge}`,
+              ),
+            ),
+            h(
+              'div',
+              { className: 'fd-card-sub' },
+              '标记：',
+              h('span', { className: 'fd-code-chip' }, 'flowdeck:lean-coding'),
+              '（上限 900c，与既有 ',
+              h('span', { className: 'fd-code-chip' }, 'flowdeck:rules'),
+              ' 100% 物理隔离互不干扰）。',
+            ),
+            h(
+              'div',
+              {
+                className: `fd-callout is-${leanRulesMeta.tone === 'muted' ? 'info' : leanRulesMeta.tone}`,
+                'data-testid':
+                  leanRulesStatus === 'outdated' || leanRulesStatus === 'stale_disabled'
+                    ? 'agents-md-drift-callout'
+                    : (leanRulesStatus === 'present'
+                        ? 'agents-md-synced-callout'
+                        : (leanRulesStatus === 'malformed' ? 'agents-md-malformed-callout' : 'agents-md-absent-callout')),
+              },
+              h('div', null, leanRules?.message && leanRulesStatus === 'malformed' ? leanRules.message : leanRulesMeta.detail),
+              h(
+                'div',
+                { className: 'fd-wrap' },
+                effectiveLean && resolvedLean.level !== 'off'
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fd-btn is-sm is-primary',
+                        'data-testid': 'sync-agents-lean-btn',
+                        disabled: leanRulesStatus === 'malformed',
+                        onClick: () => actions.syncLeanCodingRules(),
+                      },
+                      '写入 / 同步精简编码规则块',
+                    )
+                  : null,
+                leanRulesStatus !== 'absent'
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'fd-btn is-sm is-danger-outline',
+                        'data-testid': 'remove-agents-lean-btn',
+                        disabled: leanRulesStatus === 'malformed',
+                        onClick: () => actions.removeLeanCodingRules(),
+                      },
+                      '清理精简编码规则块',
+                    )
+                  : null,
+              ),
+            ),
+          )
+        : null,
+      extPonytailDetected
+        ? h(
+            'section',
+            { className: 'fd-callout is-warning', 'data-testid': 'external-ponytail-callout' },
+            h(
+              'div',
+              { className: 'fd-callout-head' },
+              h('span', null, h(Icon, { name: 'alertTriangle', size: 'sm' }), ' 外部 Ponytail 共存提醒 (只读探测)'),
+            ),
+            h(
+              'div',
+              null,
+              '检测到本机外部独立 Ponytail 技能或 ',
+              h('span', { className: 'fd-code-chip' }, '~/.claude/settings.json'),
+              ' Hook，开启时可能出现重复指令注入（FlowDeck 仅只读探测，绝不改写外部配置）。',
+            ),
+          )
+        : null,
+      effectiveLean
+        ? [
+            h(
+              'section',
+              { key: 'dual-ch', className: 'fd-card', 'data-testid': 'dual-channel-coverage-card' },
+              h('div', { className: 'fd-card-title' }, h(Icon, { name: 'activity', size: 'sm' }), ' 双通道生效覆盖说明'),
+              h(
+                'div',
+                { className: 'fd-hop-row' },
+                h(
+                  'div',
+                  { className: 'fd-row-between' },
+                  h('strong', { className: 'fd-fs-115' }, '派发链: 全 Agent 100%'),
+                  h('span', { className: 'fd-pill is-success' }, '确定性注入'),
+                ),
+                h(
+                  'div',
+                  { className: 'fd-muted' },
+                  '覆盖 Claude / Codex / Antigravity / Gemini / DSH / OpenCode / Hermes；Path A 写离线 --spec-file，Coordinator 0 B。',
+                ),
+              ),
+              h(
+                'div',
+                { className: 'fd-hop-row' },
+                h(
+                  'div',
+                  { className: 'fd-row-between' },
+                  h('strong', { className: 'fd-fs-115' }, '自由对话: AGENTS.md 独立块'),
+                  h('span', { className: `fd-pill is-${leanRulesMeta.tone}` }, leanRulesMeta.badge),
+                ),
+                h(
+                  'div',
+                  { className: 'fd-muted' },
+                  '无外部 Hook 依赖；也可在任意对话用 ',
+                  h('span', { className: 'fd-code-chip' }, '/ponytail'),
+                  ' 临时切换当前会话档位（零落盘）。',
+                ),
+              ),
+            ),
+            h(
+              'section',
+              { key: 'obs-cov', className: 'fd-card', 'data-testid': 'settings-observation-coverage-card' },
+              h(
+                'div',
+                { className: 'fd-row-between' },
+                h('span', { className: 'fd-card-title' }, h(Icon, { name: 'shield', size: 'sm' }), ' 逐信号 Observation Coverage'),
+                h('span', { className: `fd-pill is-${covStateMeta.tone}` }, covStateMeta.badge),
+              ),
+              h(
+                'div',
+                { className: 'fd-hop-list' },
+                h(
+                  'div',
+                  { className: 'fd-row-between fd-fs-11' },
+                  h('span', null, 'Git 符号复用 / 悬空调用 / shortcut:'),
+                  h(
+                    'span',
+                    { className: `fd-pill is-${hygieneSnap?.coverage?.gitObserved ? 'success' : 'muted'}` },
+                    hygieneSnap?.coverage?.gitObserved ? 'observed' : 'unobserved',
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'fd-row-between fd-fs-11' },
+                  h('span', null, '编辑后测试态 (Hook / worker-read)'),
+                  h(
+                    'span',
+                    { className: `fd-pill is-${hygieneSnap?.coverage?.testsObserved ? 'success' : 'muted'}` },
+                    hygieneSnap?.coverage?.testsObserved ? 'observed' : 'unobserved',
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'fd-row-between fd-fs-11' },
+                  h('span', null, 'External Band Bridge (仅 Claude Code)'),
+                  h(
+                    'span',
+                    { className: `fd-pill is-${bandBridgeEnabled && hygieneSnap?.coverage?.externalBandObserved ? 'info' : 'muted'}` },
+                    bandBridgeEnabled
+                      ? (hygieneSnap?.coverage?.externalBandObserved ? 'observed (只读)' : '未匹配 CSV')
+                      : '已关闭',
+                  ),
+                ),
+              ),
+            ),
+          ]
+        : null,
       h(
         'section',
         { className: 'fd-card' },

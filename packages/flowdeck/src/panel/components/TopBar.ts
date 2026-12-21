@@ -11,6 +11,7 @@ import { h, type VNode } from '../ui-runtime.ts'
 import type { FlowDeckPanelState } from '../store.ts'
 import type { FlowDeckPanelActions } from '../actions.ts'
 import { getEffectiveSmartRouting, type StatusBarSummary } from '../domain/routing-preview.ts'
+import { getEffectiveLeanCoding } from '../domain/lean-coding-preview.ts'
 import { Icon } from './Icons.ts'
 
 export function TopBar(props: {
@@ -20,11 +21,22 @@ export function TopBar(props: {
 }): VNode {
   const { state, summary, actions } = props
   const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset)
+  const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset)
   const hasWsOverride = Boolean(
-    state.workspace.preset.agent || typeof state.workspace.preset.smartRouting === 'boolean',
+    state.workspace.preset.agent
+    || typeof state.workspace.preset.smartRouting === 'boolean'
+    || typeof state.workspace.preset.leanCoding === 'boolean'
+    || state.workspace.preset.leanCodingLevel,
   )
   const coexistenceVisible = (state.workspace.coexistence.legacyDeckInstalled || state.workspace.coexistence.legacyTarInstalled)
-  const gearDotTone = coexistenceVisible
+  const leanRulesStatus = state.workspace.leanRulesStatus?.status
+  const leanDriftOrExtWarn = Boolean(
+    leanRulesStatus === 'outdated'
+    || leanRulesStatus === 'stale_disabled'
+    || leanRulesStatus === 'malformed'
+    || (effectiveLean && state.workspace.externalPonytailCoexistence?.detected),
+  )
+  const gearDotTone = coexistenceVisible || leanDriftOrExtWarn
     ? 'is-warning'
     : (smart && summary.counts.activeCooldowns > 0 ? 'is-danger' : '')
 

@@ -14,8 +14,15 @@ import {
   resolveSingleTicketDispatch,
   TRACK_META,
 } from '../domain/routing-preview.ts'
+import {
+  getDifferentialRoleBudget,
+  getEffectiveLeanCoding,
+  LEAN_CODING_LEVELS,
+  LEAN_LEVEL_META,
+  resolveEffectiveLeanCodingLevel,
+} from '../domain/lean-coding-preview.ts'
 import { Icon } from '../components/Icons.ts'
-import type { WorkspaceIsolation } from '../../../../../plugins/flowdeck/src/orca-types.ts'
+import type { LeanCodingLevel, WorkspaceIsolation } from '../../../../../plugins/flowdeck/src/orca-types.ts'
 
 export function ConfirmDispatchView(props: {
   readonly state: FlowDeckPanelState
@@ -27,6 +34,7 @@ export function ConfirmDispatchView(props: {
     || state.board.tickets[0]
     || { key: draft.ticketKey || '108', title: '待派发工单' }
   const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset)
+  const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset)
   const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra)
   const ctx = previewContextFromState(state)
   const plan = resolveSingleTicketDispatch(ctx, ticket, {
@@ -36,6 +44,14 @@ export function ConfirmDispatchView(props: {
     isolation: draft.isolation,
     roleKey: draft.roleKey || undefined,
   })
+  const wsLean = resolveEffectiveLeanCodingLevel(state.routing.config, state.workspace.preset)
+  const effectiveLeanResolved = resolveEffectiveLeanCodingLevel(
+    state.routing.config,
+    state.workspace.preset,
+    draft.leanCodingLevel || null,
+  )
+  const effectiveRoleKey = draft.roleKey || plan.roleMatch?.role.roleKey || 'builtin/implementer'
+  const leanBudget = getDifferentialRoleBudget(effectiveRoleKey, effectiveLeanResolved.level)
 
   return h(
     Fragment,
@@ -170,7 +186,7 @@ export function ConfirmDispatchView(props: {
             ),
           ),
         ),
-        smart && plan.roleMatch
+        (smart && plan.roleMatch) || effectiveLean
           ? h(
               'div',
               { className: 'fd-field' },
@@ -184,13 +200,78 @@ export function ConfirmDispatchView(props: {
                   onChange: (ev: Event) =>
                     actions.setConfirmDraft({ roleKey: (ev.target as HTMLSelectElement).value }),
                 },
-                h('option', { value: '' }, `自动：${plan.roleMatch.role.name} (${plan.roleMatch.role.personaBytes} B)`),
-                roster.map((r) => h('option', { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.personaBytes} B)`)),
+                h(
+                  'option',
+                  { value: '' },
+                  plan.roleMatch
+                    ? `自动：${plan.roleMatch.role.name} (${plan.roleMatch.role.personaBytes} B)`
+                    : '默认：工程实施专家 (builtin/implementer)',
+                ),
+                roster.map((r) => h('option', { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.roleKey.replace('builtin/', '')} · ${r.personaBytes} B)`)),
               ),
             )
           : null,
         h('div', { className: 'fd-muted' }, `生效解析：${plan.precedence}`),
       ),
+      effectiveLean
+        ? h(
+            'section',
+            { className: 'fd-card', 'data-testid': 'confirm-lean-coding-card' },
+            h(
+              'div',
+              { className: 'fd-row-between' },
+              h('span', { className: 'fd-card-title' }, h(Icon, { name: 'shield', size: 'sm' }), ' 精简编码单次覆写 (ADR-0012)'),
+              h(
+                'span',
+                { className: `fd-pill is-${LEAN_LEVEL_META[effectiveLeanResolved.level].tone}` },
+                effectiveLeanResolved.level,
+              ),
+            ),
+            h(
+              'div',
+              { className: 'fd-field' },
+              h('label', { className: 'fd-label' }, '本次派发档位（仅单次生效，永不回写预设）'),
+              h(
+                'select',
+                {
+                  className: 'fd-select',
+                  'data-testid': 'confirm-lean-level-select',
+                  value: draft.leanCodingLevel,
+                  onChange: (ev: Event) =>
+                    actions.setConfirmDraft({
+                      leanCodingLevel: (ev.target as HTMLSelectElement).value as LeanCodingLevel | '',
+                    }),
+                },
+                h('option', { value: '' }, `跟随当前档位 (${wsLean.level})`),
+                LEAN_CODING_LEVELS.map((lv) =>
+                  h('option', { key: lv, value: lv }, `${lv} — ${LEAN_LEVEL_META[lv].summaryZh}`),
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: `fd-callout is-${leanBudget.tone}`, 'data-testid': 'confirm-lean-budget-indicator' },
+              h(
+                'div',
+                { className: 'fd-row-between' },
+                h('strong', null, '差异化角色注入提示'),
+                h('span', { className: 'fd-code-chip', 'data-testid': 'confirm-lean-budget-label' }, leanBudget.label),
+              ),
+              h('div', null, leanBudget.note),
+              h(
+                'div',
+                { className: 'fd-muted' },
+                'FLOWDECK-META v3: ',
+                h(
+                  'span',
+                  { className: 'fd-code-chip' },
+                  effectiveLeanResolved.level === 'off' ? '省略 leanLevel' : `leanLevel="${effectiveLeanResolved.level}"`,
+                ),
+                ' · Coordinator 0 B',
+              ),
+            ),
+          )
+        : null,
     ),
     h(
       'div',

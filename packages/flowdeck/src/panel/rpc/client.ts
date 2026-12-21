@@ -12,6 +12,7 @@ import { apiErr, isApiErrorCode } from '../../shared/api-contract/index.ts'
 import type {
   FlowDeckChangedEvent,
   FlowDeckFocusChangedEvent,
+  FlowDeckHygieneChangedEvent,
   FlowDeckMigrationUpdatedEvent,
   FlowDeckNoticeEvent,
   FlowDeckRoutingUpdatedEvent,
@@ -76,6 +77,9 @@ const FAST_READ_ROUTES: ReadonlySet<string> = new Set([
   'flowdeck.migration.status',
   'flowdeck.agents.catalog',
   'flowdeck.deliver.targets',
+  'flowdeck.hygiene.get',
+  'flowdeck.hygiene.refresh',
+  'flowdeck.rules.leanCoding.status',
   'flowdeck.intent.ack',
 ])
 
@@ -91,6 +95,7 @@ export interface FlowDeckPanelEventMap {
   'flowdeck.workroute.changed': WorkRouteSnapshotData
   'flowdeck.routing.updated': FlowDeckRoutingUpdatedEvent
   'flowdeck.migration.updated': FlowDeckMigrationUpdatedEvent
+  'flowdeck.hygiene.changed': FlowDeckHygieneChangedEvent
 }
 
 export type FlowDeckPanelEventName = keyof FlowDeckPanelEventMap

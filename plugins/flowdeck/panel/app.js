@@ -660,6 +660,42 @@
       keywords: ["实现", "修复", "测试", "重构", "脚本", "构建", "bug", "fix", "test", "cli", "编译", "切片", "实施"],
       summary: "负责确定性代码实现、单测补齐与构建验证",
       personaBytes: 1490
+    },
+    {
+      roleKey: "builtin/tester",
+      name: "测试工程师",
+      layer: "builtin",
+      track: "execution",
+      keywords: ["单测", "集成测试", "回归", "tdd", "qa", "验收"],
+      summary: "负责 TDD 红绿测试先行、边界覆盖与回归防护",
+      personaBytes: 1410
+    },
+    {
+      roleKey: "builtin/reviewer",
+      name: "代码审查员",
+      layer: "builtin",
+      track: "balanced",
+      keywords: ["审查", "复核", "code-review", "审计"],
+      summary: "负责 Standards + Spec 双轴并行评审与跨调用点风险核查",
+      personaBytes: 1520
+    },
+    {
+      roleKey: "builtin/debugger",
+      name: "缺陷诊断专家",
+      layer: "builtin",
+      track: "balanced",
+      keywords: ["排障", "诊断", "根因", "崩坏", "回归定位"],
+      summary: "负责硬 Bug 与性能退化的定位→假设→实证循环",
+      personaBytes: 1460
+    },
+    {
+      roleKey: "builtin/writer",
+      name: "技术文档专家",
+      layer: "builtin",
+      track: "balanced",
+      keywords: ["文档", "手册", "readme", "changelog", "发布说明"],
+      summary: "负责技术文档、规格说明与发布日志撰写",
+      personaBytes: 1320
     }
   ]);
   var EXTRA_PACK_ROSTER = Object.freeze([
@@ -1258,7 +1294,8 @@
   function createDefaultConfig() {
     return {
       version: 1,
-      modules: { smartRouting: true },
+      modules: { smartRouting: true, leanCoding: false },
+      leanCoding: { defaultLevel: "full", bandBridge: false },
       dispatch: {
         agent: "claude",
         model: "claude-sonnet-4-6",
@@ -1417,6 +1454,12 @@
     let rosterExpanded = false;
     let dispatchBanner = null;
     let needsPostMigrationConfirmation = false;
+    let workspacePreset = {};
+    let hygieneSnapshot = null;
+    let hygieneExpanded = false;
+    let leanRulesStatus = null;
+    let externalPonytailCoexistence = null;
+    let bandDirDetected = false;
     if (preset === "pure_off") {
       config.modules.smartRouting = false;
     } else if (preset === "routing_normal") {
@@ -1527,6 +1570,147 @@
       config.routing.agents["ws/orca-compat-guardian"] = { track: "deep" };
       rosterExpanded = true;
       subview = { kind: "env-settings", section: "routing" };
+    } else if (preset === "lean_off") {
+      config.modules.smartRouting = true;
+      config.modules.leanCoding = false;
+      config.leanCoding = { defaultLevel: "full", bandBridge: false };
+      activeTab = "workroute";
+      hygieneExpanded = false;
+      hygieneSnapshot = null;
+      leanRulesStatus = {
+        ok: true,
+        status: "absent",
+        blockLevel: null,
+        effectiveLevel: "off",
+        effectiveEnabled: false
+      };
+    } else if (preset === "lean_observed") {
+      config.modules.smartRouting = true;
+      config.modules.leanCoding = true;
+      config.leanCoding = { defaultLevel: "full", bandBridge: false };
+      activeTab = "workroute";
+      hygieneExpanded = false;
+      bandDirDetected = true;
+      leanRulesStatus = {
+        ok: true,
+        status: "present",
+        filePath: "/workspace/Orca-plugin/AGENTS.md",
+        blockLevel: "full",
+        effectiveLevel: "full",
+        effectiveEnabled: true
+      };
+      hygieneSnapshot = {
+        workspacePath: "/workspace/Orca-plugin",
+        computedAt: now,
+        level: "full",
+        coverage: {
+          state: "observed",
+          reasons: ["local_git_and_hook"],
+          gitObserved: true,
+          testsObserved: true,
+          externalBandObserved: false
+        },
+        reuse: { reusePct: 74, reused: 14, created: 5 },
+        callers: {
+          openCount: 2,
+          locations: [
+            { symbol: "classifyTrack", file: "src/routing/classifier.ts", line: 142 },
+            { symbol: "buildWorkerSpec", file: "src/delivery.ts", line: 88 }
+          ]
+        },
+        tests: { state: "pass", passed: 18, failed: 0, updatedAt: now },
+        debt: { shortcutCount: 3, noTriggerCount: 1 },
+        externalBand: null
+      };
+    } else if (preset === "lean_partial_drift") {
+      config.modules.smartRouting = true;
+      config.modules.leanCoding = true;
+      config.leanCoding = { defaultLevel: "full", bandBridge: false };
+      workspacePreset = { leanCodingLevel: "ultra" };
+      activeTab = "workroute";
+      hygieneExpanded = true;
+      bandDirDetected = true;
+      leanRulesStatus = {
+        ok: true,
+        status: "outdated",
+        filePath: "/workspace/Orca-plugin/AGENTS.md",
+        blockLevel: "lite",
+        effectiveLevel: "ultra",
+        effectiveEnabled: true,
+        message: "AGENTS.md block is lite, workspace effective level is ultra"
+      };
+      externalPonytailCoexistence = {
+        detected: true,
+        unmanagedSkills: ["ponytail"],
+        claudeHooksDetected: true,
+        bandDirDetected: true,
+        bandDirPath: "~/.config/ponytail/band",
+        checkedAt: now
+      };
+      hygieneSnapshot = {
+        workspacePath: "/workspace/Orca-plugin",
+        computedAt: now,
+        level: "ultra",
+        coverage: {
+          state: "partial",
+          reasons: ["git_only_no_test_hook"],
+          gitObserved: true,
+          testsObserved: false,
+          externalBandObserved: false
+        },
+        reuse: { reusePct: null, reused: 1, created: 1 },
+        callers: { openCount: 0, locations: [] },
+        tests: { state: null },
+        debt: { shortcutCount: 2, noTriggerCount: 1 },
+        externalBand: null
+      };
+    } else if (preset === "lean_band_bridge") {
+      config.modules.smartRouting = true;
+      config.modules.leanCoding = true;
+      config.leanCoding = { defaultLevel: "full", bandBridge: true };
+      activeTab = "workroute";
+      hygieneExpanded = true;
+      bandDirDetected = true;
+      leanRulesStatus = {
+        ok: true,
+        status: "present",
+        filePath: "/workspace/Orca-plugin/AGENTS.md",
+        blockLevel: "full",
+        effectiveLevel: "full",
+        effectiveEnabled: true
+      };
+      hygieneSnapshot = {
+        workspacePath: "/workspace/Orca-plugin",
+        computedAt: now,
+        level: "full",
+        coverage: {
+          state: "observed",
+          reasons: ["local_git_and_hook", "external_claude_band_only"],
+          gitObserved: true,
+          testsObserved: true,
+          externalBandObserved: true
+        },
+        reuse: { reusePct: 74, reused: 14, created: 5 },
+        callers: {
+          openCount: 2,
+          locations: [
+            { symbol: "classifyTrack", file: "src/routing/classifier.ts", line: 142 },
+            { symbol: "buildWorkerSpec", file: "src/delivery.ts", line: 88 }
+          ]
+        },
+        tests: { state: "pass", passed: 18, failed: 0, updatedAt: now },
+        debt: { shortcutCount: 3, noTriggerCount: 1 },
+        externalBand: {
+          sourceLabel: "External Ponytail Ledger (Claude Code only)",
+          projectKey: "Orca-plugin",
+          costUsd: 12.4,
+          tokensTotal: 18e5,
+          tokensOutput: 41e4,
+          agentMinutes: 42,
+          twelveWeekSummary: { sessions: 19, activeWeeks: 6 },
+          boardHtmlPath: "~/.config/ponytail/band/board.html"
+        }
+      };
     }
     return {
       workspace: {
@@ -1538,7 +1722,7 @@
         hostKind: "local",
         backendId: "GitHub (mm-zcx/Orca-plugin)",
         omittedHostIds: ["relayed-wsl:Ubuntu"],
-        preset: {},
+        preset: workspacePreset,
         coexistence: {
           legacyDeckInstalled: coexistenceDetected,
           legacyTarInstalled: coexistenceDetected,
@@ -1556,8 +1740,13 @@
         onboardingDismissed: false,
         onboarding: null,
         rulesStatus: null,
+        leanRulesStatus,
+        externalPonytailCoexistence,
+        bandDirDetected,
         skillLang: "zh",
         skills: DEFAULT_SKILLS,
+        quickSkillQuery: "",
+        skillDocPreview: null,
         checksSummary: { status: "ok", passed: 6, total: 6, detail: "全部通过" }
       },
       board: {
@@ -1579,7 +1768,10 @@
         gates,
         filter: "all",
         stripExpanded,
-        workerReadPreview: null
+        workerReadPreview: null,
+        hygieneSnapshot,
+        hygieneExpanded,
+        hygieneLoading: false
       },
       routing: {
         config,
@@ -1619,7 +1811,8 @@
           agentOverride: "",
           surface: "auto",
           isolation: "current",
-          roleKey: ""
+          roleKey: "",
+          leanCodingLevel: ""
         },
         dispatchBanner,
         toasts: [],
@@ -1636,7 +1829,17 @@
       ...base,
       board: { tickets: [], query: "", loading: true, rev: 0 },
       map: { mapKey: "", mapTitle: "", tickets: [], overrides: {}, serverPlan: null },
-      workroute: { tickets: [], runs: [], gates: [], filter: "all", stripExpanded: false, workerReadPreview: null },
+      workroute: {
+        tickets: [],
+        runs: [],
+        gates: [],
+        filter: "all",
+        stripExpanded: false,
+        workerReadPreview: null,
+        hygieneSnapshot: null,
+        hygieneExpanded: false,
+        hygieneLoading: false
+      },
       ui: { ...base.ui, booted: false }
     };
   }
@@ -1805,6 +2008,37 @@
           }
         }
         store.setSlice("workroute", (prev) => ({ ...prev, runs, gates }));
+      },
+      applyHygieneResult(res) {
+        store.batch(() => {
+          store.setSlice("workroute", (prev) => ({
+            ...prev,
+            hygieneSnapshot: res.snapshot ?? prev.hygieneSnapshot,
+            hygieneLoading: false
+          }));
+          store.setSlice("workspace", (prev) => ({
+            ...prev,
+            externalPonytailCoexistence: res.coexistence ?? prev.externalPonytailCoexistence,
+            bandDirDetected: typeof res.bandDirDetected === "boolean" ? res.bandDirDetected : prev.bandDirDetected
+          }));
+        });
+      },
+      applyHygieneChanged(ev) {
+        if (!ev?.snapshot) return;
+        if (ev.workspacePath && current.workspace.path && ev.workspacePath !== current.workspace.path) {
+          return;
+        }
+        store.setSlice("workroute", (prev) => ({
+          ...prev,
+          hygieneSnapshot: ev.snapshot,
+          hygieneLoading: false
+        }));
+      },
+      applyLeanRulesStatus(res) {
+        store.setSlice("workspace", (prev) => ({
+          ...prev,
+          leanRulesStatus: res
+        }));
       },
       applyNavigationIntent(intent) {
         const smart = getEffectiveSmartRouting(current.routing.config, current.workspace.preset);
@@ -2206,6 +2440,9 @@
     "flowdeck.migration.status",
     "flowdeck.agents.catalog",
     "flowdeck.deliver.targets",
+    "flowdeck.hygiene.get",
+    "flowdeck.hygiene.refresh",
+    "flowdeck.rules.leanCoding.status",
     "flowdeck.intent.ack"
   ]);
   var FlowDeckRpcError = class extends Error {
@@ -2382,6 +2619,517 @@
     return client;
   }
 
+  // packages/flowdeck/src/shared/lean-coding-types.ts
+  var LEAN_CODING_LEVELS = Object.freeze([
+    "off",
+    "lite",
+    "full",
+    "ultra"
+  ]);
+  var ACTIVE_LEAN_CODING_LEVELS = Object.freeze([
+    "lite",
+    "full",
+    "ultra"
+  ]);
+  var DEFAULT_LEAN_CODING_LEVEL = "full";
+  function isLeanCodingLevel(value) {
+    return value === "off" || value === "lite" || value === "full" || value === "ultra";
+  }
+
+  // packages/flowdeck/src/shared/matt-skills.ts
+  var SKILLS_DATA = [
+    { name: "ask-matt", importance: "core" },
+    // 入口：不知道该用哪个技能时先问它
+    { name: "setup-matt-pocock-skills", importance: "core" },
+    // 前置：仓库初始化，不跑后面的流程接不上
+    { name: "wayfinder", importance: "core" },
+    // 主干：多议题项目的决策地图与拆票
+    { name: "grill-me", importance: "core" },
+    // 主干：拍板前的追问
+    { name: "grill-with-docs", importance: "core" },
+    // 主干：对照仓库文档的追问
+    { name: "to-spec", importance: "core" },
+    // 主干：讨论固化成规格
+    { name: "to-tickets", importance: "core" },
+    // 主干：规格拆成票
+    { name: "implement", importance: "core" },
+    // 主干：按规格逐项实现
+    { name: "handoff", importance: "core" },
+    // 主干收尾：压缩成交接文档
+    { name: "research", importance: "common" },
+    // 支撑：后台调研写文档
+    { name: "prototype", importance: "common" },
+    // 支撑：一次性原型
+    { name: "triage", importance: "core" },
+    // 主干：issue 分流，工作里有票就先用它
+    { name: "wizard", importance: "rare" },
+    // 专项：人工步骤向导
+    { name: "code-review", importance: "common" },
+    // 支撑：改动审查
+    { name: "diagnosing-bugs", importance: "common" },
+    // 支撑：硬 bug 定位
+    { name: "retro", importance: "rare" },
+    // 专项：会话复盘
+    { name: "grilling", importance: "core" },
+    // 主干：拍板前的追问（通用版）
+    { name: "domain-modeling", importance: "common" },
+    // 支撑：统一术语
+    { name: "to-questionnaire", importance: "rare" },
+    // 专项：整理成问卷
+    { name: "implement-spec", importance: "core" },
+    // 主干：整份规格一次跑完
+    { name: "tdd", importance: "common" },
+    // 支撑：先写失败测试
+    { name: "codebase-design", importance: "rare" },
+    // 专项：模块边界与接口设计
+    { name: "improve-codebase-architecture", importance: "rare" },
+    // 专项：深化机会扫描
+    { name: "pr", importance: "common" },
+    // 支撑：写 PR 正文
+    { name: "teach", importance: "rare" },
+    // 专项：跨 session 教学
+    { name: "wait-what", importance: "rare" },
+    // 专项：用大白话重讲
+    { name: "writing-for-agents", importance: "rare" }
+    // 专项：写给 agent 的文档写法
+  ];
+  var MATT_SKILL_PROBE_NAMES = SKILLS_DATA.map((s) => s.name);
+  var SKILLS = SKILLS_DATA;
+
+  // packages/flowdeck/src/shared/optional-skill-packs.ts
+  var PONYTAIL_OPTIONAL_PACK_ID = "ponytail";
+  var PONYTAIL_INCLUDED_SKILLS = Object.freeze([
+    "ponytail",
+    "ponytail-review",
+    "ponytail-audit",
+    "ponytail-debt"
+  ]);
+  var PONYTAIL_EXCLUDED_SKILLS = Object.freeze([
+    "ponytail-task-to-pr",
+    "ponytail-gain",
+    "ponytail-help"
+  ]);
+  var PONYTAIL_OPTIONAL_SKILL_PACK = Object.freeze({
+    id: PONYTAIL_OPTIONAL_PACK_ID,
+    moduleKey: "leanCoding",
+    labelZh: "可选技能包 · Ponytail",
+    labelEn: "Optional Skill Pack · Ponytail",
+    upstreamRepo: "https://github.com/DietrichGebert/ponytail",
+    version: "v5.4.0",
+    commitSha: "c018488",
+    includedSkills: PONYTAIL_INCLUDED_SKILLS,
+    excludedSkills: PONYTAIL_EXCLUDED_SKILLS,
+    skills: Object.freeze([
+      { name: "ponytail", importance: "core", disableModelInvocation: true },
+      { name: "ponytail-review", importance: "common", disableModelInvocation: true },
+      { name: "ponytail-audit", importance: "common", disableModelInvocation: true },
+      { name: "ponytail-debt", importance: "rare", disableModelInvocation: true }
+    ])
+  });
+  var OPTIONAL_SKILL_PACKS = Object.freeze([
+    PONYTAIL_OPTIONAL_SKILL_PACK
+  ]);
+
+  // packages/flowdeck/src/panel/domain/lean-coding-preview.ts
+  var SKILL_DESC_MAP = Object.freeze({
+    "ask-matt": { zh: "技能路由器：不知道该用哪个 skill 时问它", en: "Skill router: ask it when unsure which skill to use" },
+    "setup-matt-pocock-skills": { zh: "仓库初始化：issue tracker / 标签 / 文档路径", en: "Repo bootstrap: issue tracker / labels / doc paths" },
+    "wayfinder": { zh: "为多议题项目建决策地图与子票拆解", en: "Build decision maps + sub-ticket breakdowns for big projects" },
+    "triage": { zh: "issue 分流：归类→验证→追问，直至 ready-for-agent", en: "Route issues: classify -> verify -> grill, until ready-for-agent" },
+    "grilling": { zh: "在你拍板前反复追问澄清，直到设计落地", en: "Relentlessly question you until the design is locked down" },
+    "grill-with-docs": { zh: "对照仓库文档追问，直到说法与文档一致", en: "Interview against repo docs until claims match the docs" },
+    "grill-me": { zh: "不读写仓库，纯对话里反复追问", en: "Pure conversation interview without reading or writing the repo" },
+    "domain-modeling": { zh: "梳理领域术语，让代码 / 文档 / 对话用同一套词", en: "Lock down domain terms so code, docs and chat use one language" },
+    "research": { zh: "后台调研，写进 repo 内 markdown 并引源", en: "Background research written into repo markdown with sources" },
+    "prototype": { zh: "一次性原型回答设计问题", en: "One-off prototype answering a design question" },
+    "implement": { zh: "把规格文档拆成代码任务，逐项实现", en: "Break a spec into code tasks and implement them one by one" },
+    "implement-spec": { zh: "把整份规格在集成分支上一次跑完", en: "Run the whole spec on one integration branch in one go" },
+    "pr": { zh: "按固定三段形状写 PR 正文", en: "Write a PR body in the fixed three-section shape" },
+    "retro": { zh: "复盘编码会话，只提环境改进", en: "Review a coding session for environment improvements only" },
+    "code-review": { zh: "按仓库规范 + 原规格，双轴审查你的改动", en: "Review your diff on both repo standards and the originating spec" },
+    "codebase-design": { zh: "为代码找清晰的模块边界与接口", en: "Find clean module boundaries and interfaces for your code" },
+    "diagnosing-bugs": { zh: "硬 bug / 性能回归：定位→假设→验证，循环往复", en: "Hard bugs / perf regressions: locate -> hypothesize -> verify, loop" },
+    "improve-codebase-architecture": { zh: "扫出代码库的深化机会，输出 HTML 报告", en: "Scan the codebase for deepening opportunities, output an HTML report" },
+    "tdd": { zh: "测试驱动开发：先写失败测试，再写最小实现", en: "Test-driven dev: failing test first, then minimal implementation" },
+    "wizard": { zh: "生成一步一步带人操作的人工步骤向导", en: "Generate a step-by-step wizard for human-only steps" },
+    "handoff": { zh: "把当前对话压缩成交接文档", en: "Compress this conversation into a handoff doc" },
+    "teach": { zh: "跨 session 教你新技能", en: "Teach you new skills across sessions" },
+    "to-spec": { zh: "把零散讨论固化成可执行的规格文档", en: "Turn scattered discussions into an executable spec" },
+    "to-tickets": { zh: "把规格拆成 tickets", en: "Split specs into tickets" },
+    "to-questionnaire": { zh: "把答不上来的决定整理成问卷请人填", en: "Turn an unanswerable decision into a fill-in questionnaire" },
+    "wait-what": { zh: "用大白话重讲上一段没听懂的内容", en: "Rephrase the last message in plain language" },
+    "writing-for-agents": { zh: "写给 agent 看的文档写法", en: "How to write docs that agents read" },
+    "ponytail": { zh: "精简编码纪律：用最少必要代码完成改动并保持校验与测试", en: "Lean coding discipline: minimal necessary code while keeping validations and tests" },
+    "ponytail-review": { zh: "六维生产风险与跨调用点回归精简审查（与 code-review 互补）", en: "Six-dimension production-risk and cross-caller minimalism review (complements code-review)" },
+    "ponytail-audit": { zh: "代码库生产隐患、安全、并发、热点与死代码只读审计", en: "Read-only codebase audit for production bugs, security, concurrency, hotspots, and dead code" },
+    "ponytail-debt": { zh: "扫描 shortcut: 技术债注释并标出缺少复审触发条件的条目", en: "Scan shortcut: debt comments and flag entries missing revisit triggers" }
+  });
+  var LEAN_LEVEL_META = Object.freeze({
+    off: {
+      level: "off",
+      label: "off",
+      tone: "muted",
+      summaryZh: "关闭精简编码纪律注入",
+      summaryEn: "Disable lean coding injection",
+      approxChars: 0
+    },
+    lite: {
+      level: "lite",
+      label: "lite",
+      tone: "info",
+      summaryZh: "最小必要改动 + shortcut: 触发器格式",
+      summaryEn: "Minimal necessary edits + shortcut: trigger format",
+      approxChars: 580
+    },
+    full: {
+      level: "full",
+      label: "full",
+      tone: "purple",
+      summaryZh: "完整精简纪律 + 复用优先 + TDD 红绿优先保护",
+      summaryEn: "Full lean discipline + reuse-first + TDD protection",
+      approxChars: 742
+    },
+    ultra: {
+      level: "ultra",
+      label: "ultra",
+      tone: "warning",
+      summaryZh: "动手前质疑范围与抽象 + 完整精简纪律",
+      summaryEn: "Scope & abstraction questioning + full lean discipline",
+      approxChars: 812
+    }
+  });
+  function getEffectiveLeanCoding(config, workspacePreset) {
+    if (workspacePreset && typeof workspacePreset.leanCoding === "boolean") {
+      return workspacePreset.leanCoding;
+    }
+    return Boolean(config.modules?.leanCoding);
+  }
+  function resolveEffectiveLeanCodingLevel(config, workspacePreset, oneOffOverride) {
+    if (!getEffectiveLeanCoding(config, workspacePreset)) {
+      return {
+        level: "off",
+        source: "模块关闭 (强制 off)",
+        sourceEn: "Module disabled (forced off)"
+      };
+    }
+    if (oneOffOverride && isLeanCodingLevel(oneOffOverride)) {
+      return {
+        level: oneOffOverride,
+        source: "Level 1 · Confirm Dispatch 单次覆写",
+        sourceEn: "Level 1 · Confirm Dispatch one-off override"
+      };
+    }
+    if (workspacePreset?.leanCodingLevel && isLeanCodingLevel(workspacePreset.leanCodingLevel)) {
+      return {
+        level: workspacePreset.leanCodingLevel,
+        source: "Level 2 · 工作区预设 (ui-prefs.json)",
+        sourceEn: "Level 2 · Workspace Preset (ui-prefs.json)"
+      };
+    }
+    const rawGlobal = config.leanCoding?.defaultLevel;
+    const globalLevel = isLeanCodingLevel(rawGlobal) ? rawGlobal : DEFAULT_LEAN_CODING_LEVEL;
+    return {
+      level: globalLevel,
+      source: "Level 3 · 全局默认 (config.json)",
+      sourceEn: "Level 3 · Global Default (config.json)"
+    };
+  }
+  function getDifferentialRoleBudget(roleKey, effectiveLevel) {
+    const normalized = (roleKey || "builtin/implementer").trim();
+    const roleShort = normalized.replace(/^(?:builtin|agency|ws)\//, "") || "implementer";
+    if (effectiveLevel === "off") {
+      return {
+        roleKey: normalized,
+        roleShort,
+        capBytes: 0,
+        actualBytes: 0,
+        label: `${roleShort} 0B`,
+        note: "档位为 off，0 字节注入（FLOWDECK-META v3 省略 leanLevel）",
+        tone: "muted"
+      };
+    }
+    if (normalized === "builtin/implementer" || normalized === "builtin/tester" || roleShort === "implementer" || roleShort === "tester") {
+      const bytes2 = effectiveLevel === "lite" ? 410 : effectiveLevel === "full" ? 540 : 592;
+      return {
+        roleKey: normalized,
+        roleShort,
+        capBytes: 600,
+        actualBytes: bytes2,
+        label: `${roleShort} <=600B (TDD 优先)`,
+        note: `实注 ${bytes2} B / 600 B · 显式声明红绿 TDD 优先于极简实现，保留全部校验与测试，含 shortcut: 规范`,
+        tone: "purple"
+      };
+    }
+    if (normalized === "builtin/reviewer" || normalized === "builtin/debugger" || roleShort === "reviewer" || roleShort === "debugger") {
+      const bytes2 = effectiveLevel === "ultra" ? 242 : 214;
+      return {
+        roleKey: normalized,
+        roleShort,
+        capBytes: 250,
+        actualBytes: bytes2,
+        label: `${roleShort} <=250B`,
+        note: `实注 ${bytes2} B / 250 B · 审查过度抽象与缺失触发器的 shortcut: 注释，不压制双轴评审或根因排查`,
+        tone: "info"
+      };
+    }
+    if (normalized === "builtin/architect" || roleShort === "architect") {
+      if (effectiveLevel === "ultra") {
+        return {
+          roleKey: normalized,
+          roleShort,
+          capBytes: 200,
+          actualBytes: 176,
+          label: "architect <=200B (ultra 范围提示)",
+          note: "实注 176 B / 200 B · 仅注入 2 行范围质疑提示，保护深模块与 /codebase-design 设计自由",
+          tone: "warning"
+        };
+      }
+      return {
+        roleKey: normalized,
+        roleShort,
+        capBytes: 0,
+        actualBytes: 0,
+        label: "architect 0B",
+        note: "0 B · lite/full 零注入，完整保留深度模块与接缝设计自由",
+        tone: "success"
+      };
+    }
+    if (normalized === "builtin/researcher" || normalized === "builtin/writer" || roleShort === "researcher" || roleShort === "writer") {
+      return {
+        roleKey: normalized,
+        roleShort,
+        capBytes: 0,
+        actualBytes: 0,
+        label: `${roleShort} 0B`,
+        note: "0 B · 调研与文档角色零干扰，保持一手信源与文档清晰度",
+        tone: "success"
+      };
+    }
+    const bytes = effectiveLevel === "lite" ? 410 : effectiveLevel === "full" ? 540 : 592;
+    return {
+      roleKey: normalized,
+      roleShort,
+      capBytes: 600,
+      actualBytes: bytes,
+      label: `${roleShort} <=600B (TDD 优先)`,
+      note: `实注 ${bytes} B / 600 B · 自定义写角色适用精简编写预算（保留校验与测试）`,
+      tone: "purple"
+    };
+  }
+  function formatCoverageReason(reason) {
+    switch (reason) {
+      case "local_git_and_hook":
+        return "本机 Git 扫描与测试态 Hook / worker-read 均已覆盖";
+      case "git_only_no_test_hook":
+        return "本机 Git 已观测，但无测试态 Hook / worker-read 信号（测试态保持 —）";
+      case "diff_truncated":
+        return "变更超过 50 文件或 500 KiB，已按确定性切片有界截断";
+      case "non_git_workspace":
+        return "当前目录非本机 Git 仓库，跳过扫描并诚实降级为 —";
+      case "remote_host_skipped":
+        return "远端工作区（如 relayed-wsl / SSH）fail-closed 跳过本地 Git 扫描，零 WSL 唤醒";
+      case "module_disabled":
+        return "精简编码模块未开启";
+      case "external_claude_band_only":
+        return "外部账本仅覆盖本机 Claude Code Ponytail 记录";
+    }
+  }
+  function formatCoverageState(state) {
+    if (state === "observed") return { badge: "observed · 已实测", tone: "success" };
+    if (state === "partial") return { badge: "partial · 部分观测", tone: "warning" };
+    return { badge: "unobserved · 未观测", tone: "warning" };
+  }
+  function formatCompactTokens(tokens) {
+    if (tokens === null || !Number.isFinite(tokens)) return "—";
+    if (tokens >= 1e6) return `${(tokens / 1e6).toFixed(1)}M tok`;
+    if (tokens >= 1e3) return `${Math.round(tokens / 1e3)}k tok`;
+    return `${tokens} tok`;
+  }
+  function formatExternalBandSummary(band) {
+    if (!band) return null;
+    const costStr = band.costUsd !== null && Number.isFinite(band.costUsd) ? `$${band.costUsd.toFixed(2)}` : "—";
+    const tokStr = formatCompactTokens(band.tokensTotal);
+    const minStr = band.agentMinutes !== null && Number.isFinite(band.agentMinutes) ? `${Math.round(band.agentMinutes)}m` : "—";
+    const sessions = band.twelveWeekSummary?.sessions ?? 0;
+    const weeks = band.twelveWeekSummary?.activeWeeks ?? 0;
+    return {
+      sourceLabelZh: "外部 Ponytail 账本（仅 Claude Code）",
+      sourceLabelEn: band.sourceLabel || "External Ponytail Ledger (Claude Code only)",
+      metricsLine: `${costStr} · ${tokStr} · ${minStr}`,
+      twelveWeekText: `12 周：${sessions} 会话 / ${weeks} 活跃周`,
+      boardHtmlPath: band.boardHtmlPath,
+      projectKey: band.projectKey,
+      caveat: "仅只读解析外部 Claude Code 账本；Codex / Antigravity / Gemini / DSH 会话不计入，FlowDeck 绝不写入 CSV。"
+    };
+  }
+  function formatCodeHygieneDisplay(input) {
+    if (!input.effectiveEnabled) {
+      return {
+        mounted: false,
+        level: "off",
+        coverageState: "unobserved",
+        coverageBadge: "unobserved",
+        coverageTone: "muted",
+        coverageReasons: [],
+        isRemoteSkipped: false,
+        remoteBannerText: null,
+        reuseDisplay: "—",
+        reusePct: null,
+        reuseTone: "muted",
+        reuseNote: "",
+        testsChipText: "测试 —",
+        testsTone: "muted",
+        testsNote: "",
+        showCallersWarningPill: false,
+        callersOpenCount: null,
+        callersDisplay: "—",
+        callersLocations: [],
+        debtChipText: "debt —",
+        debtSummary: "—",
+        bandBridge: null
+      };
+    }
+    const snap = input.snapshot;
+    const covState = snap?.coverage?.state ?? "unobserved";
+    const covMeta = formatCoverageState(covState);
+    const rawReasons = snap?.coverage?.reasons ?? (input.hostKind !== "local" ? ["remote_host_skipped"] : ["non_git_workspace"]);
+    const reasonTexts = rawReasons.map(formatCoverageReason);
+    const isUnobserved = covState === "unobserved";
+    const isRemoteSkipped = rawReasons.includes("remote_host_skipped") || input.hostKind !== "local";
+    const remoteHostLabel = input.omittedHostIds?.[0] || input.hostKind;
+    const reusePct = !isUnobserved && snap?.reuse?.reusePct !== null && snap?.reuse?.reusePct !== void 0 ? snap.reuse.reusePct : null;
+    const reuseDisplay = reusePct !== null ? `${reusePct}%` : "—";
+    const reuseTone = reusePct === null ? "muted" : reusePct >= 65 ? "success" : "warning";
+    let reuseNote;
+    if (isUnobserved) {
+      reuseNote = isRemoteSkipped ? "远端工作区跳过本地 Git 扫描，诚实降级为 —" : "当前工作区未观测，诚实降级为 —";
+    } else if (snap && snap.reuse.reused !== null && snap.reuse.created !== null) {
+      const total = snap.reuse.reused + snap.reuse.created;
+      reuseNote = reusePct === null ? `样本不足 3 个符号 (${snap.reuse.reused} reused / ${snap.reuse.created} created = ${total})，诚实降级为 —` : `${snap.reuse.reused} reused / ${snap.reuse.created} created`;
+    } else {
+      reuseNote = "暂无可计算符号样本，诚实降级为 —";
+    }
+    const testState = !isUnobserved ? snap?.tests?.state ?? null : null;
+    let testsChipText = "测试 —";
+    let testsTone = "muted";
+    let testsNote = isUnobserved ? "未观测，测试态诚实降级为 —" : "未观测 · 无测试态 Hook / worker-read 信号，测试态保持 —";
+    if (testState === "pass") {
+      const passed = snap?.tests?.passed;
+      testsChipText = typeof passed === "number" ? `测试 pass (${passed})` : "测试 pass";
+      testsTone = "success";
+      testsNote = typeof passed === "number" ? `pass · ${passed} passed（最近编辑后测试通过）` : "pass · 最近编辑后测试通过";
+    } else if (testState === "fail") {
+      const failed = snap?.tests?.failed;
+      const passed = snap?.tests?.passed;
+      testsChipText = typeof failed === "number" ? `测试 fail (${failed})` : "测试 fail";
+      testsTone = "danger";
+      testsNote = typeof failed === "number" ? `fail · ${failed} failed${typeof passed === "number" ? ` / ${passed + failed} total` : ""}（请先修复回归）` : "fail · 最近测试存在失败用例";
+    } else if (testState === "stale") {
+      testsChipText = "测试 stale";
+      testsTone = "warning";
+      testsNote = "stale · 最近测试之后源码已发生编辑，建议重新运行测试";
+    }
+    const openCount = !isUnobserved && snap?.callers?.openCount !== null && snap?.callers?.openCount !== void 0 ? snap.callers.openCount : null;
+    const showCallersWarningPill = openCount !== null && openCount > 0;
+    const callersDisplay = openCount !== null ? String(openCount) : "—";
+    const callersLocations = !isUnobserved && snap?.callers?.locations ? snap.callers.locations : [];
+    const shortcutCount = !isUnobserved && snap?.debt?.shortcutCount !== null && snap?.debt?.shortcutCount !== void 0 ? snap.debt.shortcutCount : null;
+    const noTriggerCount = !isUnobserved && snap?.debt?.noTriggerCount !== null && snap?.debt?.noTriggerCount !== void 0 ? snap.debt.noTriggerCount : null;
+    const debtChipText = shortcutCount !== null ? `debt ${shortcutCount}` : "debt —";
+    const debtSummary = shortcutCount !== null ? `${shortcutCount} total · ${noTriggerCount ?? 0} no-trigger` : "—（未观测）";
+    const bandBridge = input.bandBridgeEnabled && snap?.externalBand ? formatExternalBandSummary(snap.externalBand) : null;
+    return {
+      mounted: true,
+      level: input.effectiveLevel,
+      coverageState: covState,
+      coverageBadge: covMeta.badge,
+      coverageTone: covMeta.tone,
+      coverageReasons: reasonTexts,
+      isRemoteSkipped,
+      remoteBannerText: isRemoteSkipped ? `远端工作区 (${remoteHostLabel}) · Fail-closed 跳过本地 Git 扫描，零 WSL 唤醒` : isUnobserved ? "本机非 Git 工作区 · 跳过代码卫生扫描，数值诚实降级为 —" : null,
+      reuseDisplay,
+      reusePct,
+      reuseTone,
+      reuseNote,
+      testsChipText,
+      testsTone,
+      testsNote,
+      showCallersWarningPill,
+      callersOpenCount: openCount,
+      callersDisplay,
+      callersLocations,
+      debtChipText,
+      debtSummary,
+      bandBridge
+    };
+  }
+  function formatLeanRulesStatusMeta(status, blockLevel, effectiveLevel) {
+    switch (status) {
+      case "present":
+        return {
+          badge: "已同步",
+          tone: "success",
+          detail: `已写入 flowdeck:lean-coding 块（level=${blockLevel || effectiveLevel || "full"} · ≤900 chars），与 flowdeck:rules 物理隔离。`
+        };
+      case "outdated":
+        return {
+          badge: "存在漂移",
+          tone: "warning",
+          detail: `仓库 AGENTS.md 当前为 ${blockLevel || "旧版"}，生效档位为 ${effectiveLevel || "full"}；FlowDeck 绝不静默改仓，请点击一键同步。`
+        };
+      case "stale_disabled":
+        return {
+          badge: "待清理",
+          tone: "warning",
+          detail: `仓库 AGENTS.md 仍保留 flowdeck:lean-coding (${blockLevel || "v1"})，当前模块/档位已关闭；绝不静默改仓，可一键安全清理。`
+        };
+      case "malformed":
+        return {
+          badge: "标记畸形",
+          tone: "danger",
+          detail: "检测到未配对、重复或嵌套的 flowdeck:lean-coding 标记；已硬拒绝自动写入与清理，请先手动修复 AGENTS.md。"
+        };
+      case "absent":
+      default:
+        return {
+          badge: "未写入",
+          tone: "muted",
+          detail: "尚未写入 AGENTS.md 独立精简编码块（≤900 chars）；自由对话可按需一键写入，不影响既有 flowdeck:rules。"
+        };
+    }
+  }
+  function importanceToTone(imp, pack) {
+    if (pack === "ponytail") return imp === "core" ? "purple" : imp === "common" ? "info" : "warning";
+    if (imp === "core") return "warning";
+    if (imp === "common") return "success";
+    return "info";
+  }
+  function skillDescFor(name, lang) {
+    const entry = SKILL_DESC_MAP[name];
+    return entry ? entry[lang] : name;
+  }
+  function getQuickSkillsCatalog() {
+    const core = SKILLS.map((s) => ({
+      name: s.name,
+      descZh: skillDescFor(s.name, "zh"),
+      descEn: skillDescFor(s.name, "en"),
+      importance: s.importance,
+      tone: importanceToTone(s.importance, "core"),
+      pack: "core",
+      userOnly: false
+    }));
+    const ponytail = PONYTAIL_OPTIONAL_SKILL_PACK.skills.map((s) => ({
+      name: s.name,
+      descZh: skillDescFor(s.name, "zh"),
+      descEn: skillDescFor(s.name, "en"),
+      importance: s.importance,
+      tone: importanceToTone(s.importance, "ponytail"),
+      pack: "ponytail",
+      userOnly: true
+    }));
+    return { core, ponytail };
+  }
+
   // packages/flowdeck/src/panel/components/Icons.ts
   function Icon(props) {
     const cls = ["fd-svg", props.size === "sm" ? "is-sm" : "", props.className || ""].filter(Boolean).join(" ");
@@ -2393,6 +3141,8 @@
     switch (props.name) {
       case "chevronDown":
         return h("svg", base, h("path", { d: "m6 9 6 6 6-6" }));
+      case "chevronUp":
+        return h("svg", base, h("path", { d: "m18 15-6-6-6 6" }));
       case "chevronRight":
         return h("svg", base, h("path", { d: "m9 18 6-6-6-6" }));
       case "arrowLeft":
@@ -2471,6 +3221,15 @@
         return h("svg", base, h("path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }));
       case "copy":
         return h("svg", base, h("rect", { width: "14", height: "14", x: "8", y: "8", rx: "2" }), h("path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" }));
+      case "bookOpen":
+        return h(
+          "svg",
+          base,
+          h("path", { d: "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" }),
+          h("path", { d: "M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" })
+        );
+      case "activity":
+        return h("svg", base, h("path", { d: "M22 12h-4l-3 9L9 3l-3 9H2" }));
     }
   }
 
@@ -2478,11 +3237,16 @@
   function TopBar(props) {
     const { state, summary, actions } = props;
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
+    const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
     const hasWsOverride = Boolean(
-      state.workspace.preset.agent || typeof state.workspace.preset.smartRouting === "boolean"
+      state.workspace.preset.agent || typeof state.workspace.preset.smartRouting === "boolean" || typeof state.workspace.preset.leanCoding === "boolean" || state.workspace.preset.leanCodingLevel
     );
     const coexistenceVisible = state.workspace.coexistence.legacyDeckInstalled || state.workspace.coexistence.legacyTarInstalled;
-    const gearDotTone = coexistenceVisible ? "is-warning" : smart && summary.counts.activeCooldowns > 0 ? "is-danger" : "";
+    const leanRulesStatus = state.workspace.leanRulesStatus?.status;
+    const leanDriftOrExtWarn = Boolean(
+      leanRulesStatus === "outdated" || leanRulesStatus === "stale_disabled" || leanRulesStatus === "malformed" || effectiveLean && state.workspace.externalPonytailCoexistence?.detected
+    );
+    const gearDotTone = coexistenceVisible || leanDriftOrExtWarn ? "is-warning" : smart && summary.counts.activeCooldowns > 0 ? "is-danger" : "";
     let presetLabel;
     let presetDotTone = "";
     if (!smart) {
@@ -2682,7 +3446,11 @@
     }
     if (popover === "preset") {
       const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
+      const effectiveLean2 = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
       const wsSmartVal = typeof state.workspace.preset.smartRouting === "boolean" ? String(state.workspace.preset.smartRouting) : "inherit";
+      const wsLeanVal = typeof state.workspace.preset.leanCoding === "boolean" ? String(state.workspace.preset.leanCoding) : "inherit";
+      const wsLeanLevelVal = state.workspace.preset.leanCodingLevel || "inherit";
+      const globalLeanLevel = state.routing.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL;
       const agents = Object.values(getAgentDescriptors(state.routing.catalog));
       return h(
         "div",
@@ -2730,6 +3498,42 @@
             agents.map((a) => h("option", { key: a.id, value: a.id }, a.name))
           )
         ),
+        h("div", { className: "fd-divider" }),
+        h(
+          "div",
+          { className: "fd-field" },
+          h("label", { className: "fd-label" }, "精简编码模块 (Lean Coding)"),
+          h(
+            "select",
+            {
+              className: "fd-select",
+              "data-testid": "ws-preset-lean-select",
+              value: wsLeanVal,
+              onChange: (ev) => actions.updateWorkspaceLeanCoding(ev.target.value)
+            },
+            h("option", { value: "inherit" }, `跟随全局 (${state.routing.config.modules.leanCoding ? "开启" : "关闭"})`),
+            h("option", { value: "true" }, "开启"),
+            h("option", { value: "false" }, "关闭")
+          )
+        ),
+        effectiveLean2 ? h(
+          "div",
+          { className: "fd-field", "data-testid": "ws-preset-lean-level-field" },
+          h("label", { className: "fd-label" }, "精简编码档位 (leanCodingLevel)"),
+          h(
+            "select",
+            {
+              className: "fd-select",
+              "data-testid": "ws-preset-lean-level-select",
+              value: wsLeanLevelVal,
+              onChange: (ev) => actions.updateWorkspaceLeanCodingLevel(
+                ev.target.value
+              )
+            },
+            h("option", { value: "inherit" }, `跟随全局 (${globalLeanLevel})`),
+            LEAN_CODING_LEVELS.map((lv) => h("option", { key: lv, value: lv }, lv))
+          )
+        ) : null,
         h(
           "div",
           { className: "fd-row-between" },
@@ -2747,6 +3551,49 @@
         )
       );
     }
+    const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
+    const catalog = getQuickSkillsCatalog();
+    const lang = state.workspace.skillLang;
+    const query = state.workspace.quickSkillQuery.trim().toLowerCase();
+    const matchesQuery = (s) => !query || s.name.toLowerCase().includes(query) || s.descZh.toLowerCase().includes(query) || s.descEn.toLowerCase().includes(query);
+    const filteredCore = catalog.core.filter(matchesQuery);
+    const filteredPonytail = effectiveLean ? catalog.ponytail.filter(matchesQuery) : [];
+    const docPreview = state.workspace.skillDocPreview;
+    const renderSkillRow = (s) => {
+      const desc = lang === "en" ? s.descEn : s.descZh;
+      return h(
+        "div",
+        {
+          key: s.name,
+          className: "fd-skill-item",
+          "data-ponytail-skill": s.pack === "ponytail" ? "true" : void 0
+        },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-skill-row fd-flex-1",
+            "data-testid": `quick-skill-${s.name}`,
+            title: `/${s.name} — ${desc}`,
+            onClick: () => actions.runQuickSkill(s.name)
+          },
+          h("span", { className: `fd-status-dot is-${s.tone}` }),
+          h("span", { className: "fd-key" }, `/${s.name}`),
+          h("span", { className: "fd-muted fd-ellipsis" }, desc)
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-xs is-ghost fd-no-shrink",
+            "data-testid": `quick-skill-doc-${s.name}`,
+            title: `查看 /${s.name} 双语文档`,
+            onClick: () => actions.openQuickSkillDoc(s.name)
+          },
+          h(Icon, { name: "bookOpen", size: "sm" })
+        )
+      );
+    };
     return h(
       "div",
       { className: "fd-popover", role: "dialog", "data-testid": "quick-skill-float" },
@@ -2760,20 +3607,107 @@
           h(Icon, { name: "x", size: "sm" })
         )
       ),
-      state.workspace.skills.map(
-        (s) => h(
-          "button",
-          {
-            key: s.name,
-            type: "button",
-            className: "fd-skill-row",
-            "data-testid": `quick-skill-${s.name}`,
-            onClick: () => actions.runQuickSkill(s.name)
-          },
-          h("span", { className: `fd-status-dot is-${s.tone}` }),
-          h("span", { className: "fd-key" }, `/${s.name}`),
-          h("span", { className: "fd-muted fd-ellipsis" }, s.desc)
+      docPreview ? h(
+        "div",
+        { className: "fd-doc-preview", "data-testid": "quick-skill-doc-preview" },
+        h(
+          "div",
+          { className: "fd-row-between" },
+          h("span", { className: "fd-key" }, `/${docPreview.skillName}`),
+          h(
+            "div",
+            { className: "fd-row fd-gap-4" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: `fd-btn is-xs ${docPreview.lang === "zh" ? "is-primary" : ""}`,
+                "data-testid": "quick-skill-doc-lang-zh",
+                onClick: () => actions.setQuickSkillDocLang("zh")
+              },
+              "中文"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: `fd-btn is-xs ${docPreview.lang === "en" ? "is-primary" : ""}`,
+                "data-testid": "quick-skill-doc-lang-en",
+                onClick: () => actions.setQuickSkillDocLang("en")
+              },
+              "EN"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs is-ghost",
+                "data-testid": "quick-skill-doc-close",
+                onClick: () => actions.closeQuickSkillDoc()
+              },
+              h(Icon, { name: "x", size: "sm" })
+            )
+          )
+        ),
+        h(
+          "div",
+          { className: "fd-doc-body", "data-testid": "quick-skill-doc-body" },
+          docPreview.loading ? "正在加载双语技能文档…" : docPreview.lang === "en" ? docPreview.en || docPreview.zh || "No English doc available." : docPreview.zh || docPreview.en || "暂无中文文档。"
+        ),
+        h(
+          "div",
+          { className: "fd-row-between" },
+          h("span", { className: "fd-muted" }, "双语文档预览"),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-xs is-primary",
+              "data-testid": "quick-skill-doc-dispatch",
+              onClick: () => actions.runQuickSkill(docPreview.skillName)
+            },
+            h(Icon, { name: "play", size: "sm" }),
+            ` 快捷派发 /${docPreview.skillName}`
+          )
         )
+      ) : null,
+      h(
+        "div",
+        { className: "fd-search-wrap" },
+        h("span", { className: "fd-search-icon" }, h(Icon, { name: "search", size: "sm" })),
+        h("input", {
+          className: "fd-input",
+          type: "text",
+          placeholder: effectiveLean ? "搜索核心 27 项或 Ponytail 技能…" : "搜索核心 27 项技能…",
+          "data-testid": "quick-skill-search-input",
+          value: state.workspace.quickSkillQuery,
+          onInput: (ev) => actions.setQuickSkillQuery(ev.target.value)
+        })
+      ),
+      h(
+        "div",
+        { className: "fd-skill-list" },
+        h(
+          "div",
+          { className: "fd-skill-group-label" },
+          h("span", null, `核心技能 (${filteredCore.length}/${catalog.core.length})`),
+          h("span", { className: "fd-mono" }, "11 visible")
+        ),
+        filteredCore.length > 0 ? filteredCore.map(renderSkillRow) : h("div", { className: "fd-muted" }, "无匹配的核心技能"),
+        effectiveLean ? [
+          h("div", { key: "pt-div", className: "fd-divider" }),
+          h(
+            "div",
+            {
+              key: "pt-head",
+              className: "fd-skill-group-label",
+              "data-testid": "quick-skill-ponytail-section"
+            },
+            h("span", null, "可选技能包 · Ponytail"),
+            h("span", { className: "fd-pill is-purple" }, "user-only · +0 tok")
+          ),
+          ...filteredPonytail.length > 0 ? filteredPonytail.map(renderSkillRow) : [h("div", { key: "pt-empty", className: "fd-muted" }, "无匹配的 Ponytail 技能")]
+        ] : null
       ),
       h("div", { className: "fd-divider" }),
       h(
@@ -3465,6 +4399,270 @@
     );
   }
 
+  // packages/flowdeck/src/panel/components/CodeHygieneStrip.ts
+  function CodeHygieneStrip(props) {
+    const { state, actions } = props;
+    const effectiveEnabled = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
+    if (!effectiveEnabled) return null;
+    const { level } = resolveEffectiveLeanCodingLevel(state.routing.config, state.workspace.preset);
+    const display = formatCodeHygieneDisplay({
+      effectiveEnabled,
+      effectiveLevel: level,
+      snapshot: state.workroute.hygieneSnapshot,
+      bandBridgeEnabled: Boolean(state.routing.config.leanCoding?.bandBridge),
+      hostKind: state.workspace.hostKind,
+      omittedHostIds: state.workspace.omittedHostIds
+    });
+    if (!display.mounted) return null;
+    const expanded = state.workroute.hygieneExpanded;
+    const isUnobserved = display.coverageState === "unobserved";
+    return h(
+      "section",
+      {
+        className: `fd-hygiene-card ${isUnobserved ? "is-unobserved" : ""}`,
+        "data-testid": "wr-code-hygiene-strip",
+        "data-lean-coding-dom": "true",
+        "data-coverage": display.coverageState
+      },
+      h(
+        "div",
+        { className: "fd-hygiene-head" },
+        h(
+          "div",
+          { className: "fd-hygiene-chips", "data-testid": "hygiene-collapsed-summary" },
+          h(
+            "span",
+            { className: "fd-hchip is-level", "data-testid": "hygiene-chip-level" },
+            `精简: ${display.level}`
+          ),
+          h(
+            "span",
+            { className: `fd-hchip is-${display.reuseTone}`, "data-testid": "hygiene-chip-reuse" },
+            `复用 ${display.reuseDisplay}`
+          ),
+          h(
+            "span",
+            { className: `fd-hchip is-${display.testsTone}`, "data-testid": "hygiene-chip-tests" },
+            display.testsChipText
+          ),
+          display.showCallersWarningPill ? h(
+            "span",
+            { className: "fd-hchip is-warning", "data-testid": "hygiene-chip-callers" },
+            h(Icon, { name: "alertTriangle", size: "sm" }),
+            ` 悬空 ${display.callersOpenCount}`
+          ) : null,
+          h(
+            "span",
+            { className: "fd-hchip is-muted", "data-testid": "hygiene-chip-debt" },
+            display.debtChipText
+          )
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-xs is-ghost",
+            "data-testid": "toggle-hygiene-strip-btn",
+            title: expanded ? "收起代码卫生快照" : "展开代码卫生快照",
+            onClick: () => actions.toggleHygieneStrip()
+          },
+          h(Icon, { name: expanded ? "chevronUp" : "chevronDown", size: "sm" })
+        )
+      ),
+      expanded ? [
+        h("div", { key: "div", className: "fd-divider" }),
+        h(
+          "div",
+          { key: "cov", className: "fd-row-between fd-align-start" },
+          h(
+            "span",
+            {
+              className: `fd-pill is-wrap is-${display.coverageTone} fd-flex-1`,
+              "data-testid": "hygiene-coverage-badge"
+            },
+            `Observation Coverage: ${display.coverageBadge}`
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-xs fd-no-shrink",
+              "data-testid": "hygiene-refresh-btn",
+              disabled: state.workroute.hygieneLoading,
+              title: "绕过 15s TTL 手动刷新本机 Git 代码卫生快照",
+              onClick: () => actions.refreshHygiene()
+            },
+            h(Icon, { name: "refresh", size: "sm" }),
+            state.workroute.hygieneLoading ? " 刷新中" : " 刷新"
+          )
+        ),
+        display.coverageReasons.length > 0 ? h(
+          "div",
+          { key: "reasons", className: "fd-muted", "data-testid": "hygiene-coverage-reasons" },
+          display.coverageReasons.join(" · ")
+        ) : null,
+        display.remoteBannerText ? h(
+          "div",
+          { key: "remote", className: "fd-callout is-warning", "data-testid": "hygiene-unobserved-banner" },
+          h(
+            "div",
+            { className: "fd-row fd-gap-4" },
+            h(Icon, { name: "alertTriangle", size: "sm" }),
+            h("strong", null, display.remoteBannerText)
+          ),
+          h(
+            "div",
+            null,
+            "所有未观测指标均诚实降级为 ",
+            h("span", { className: "fd-code-chip" }, "—"),
+            "，不展示虚假零值或通过状态。"
+          )
+        ) : null,
+        // 1. reuse_pct
+        h(
+          "div",
+          { key: "reuse", className: "fd-hygiene-section", "data-testid": "hygiene-reuse-box" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-label" }, "reuse_pct（符号复用率）"),
+            h("strong", { className: "fd-mono", "data-testid": "hygiene-reuse-value" }, display.reuseDisplay)
+          ),
+          display.reusePct !== null ? h(
+            "div",
+            { className: "fd-meter" },
+            h("div", {
+              className: `fd-meter-fill is-${display.reuseTone}`,
+              style: { width: `${Math.min(100, Math.max(0, display.reusePct))}%` }
+            })
+          ) : null,
+          h("div", { className: "fd-muted", "data-testid": "hygiene-reuse-note" }, display.reuseNote)
+        ),
+        // 2. tests
+        h(
+          "div",
+          { key: "tests", className: "fd-hygiene-section", "data-testid": "hygiene-tests-box" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-label" }, "tests（编辑后测试状态）"),
+            h(
+              "span",
+              { className: `fd-pill is-${display.testsTone}`, "data-testid": "hygiene-tests-value" },
+              display.testsChipText
+            )
+          ),
+          h("div", { className: "fd-muted", "data-testid": "hygiene-tests-note" }, display.testsNote)
+        ),
+        // 3. callers_open
+        h(
+          "div",
+          { key: "callers", className: "fd-hygiene-section", "data-testid": "hygiene-callers-box" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-label" }, "callers_open（悬空调用点）"),
+            h("strong", { className: "fd-mono", "data-testid": "hygiene-callers-count" }, display.callersDisplay)
+          ),
+          display.callersLocations.length > 0 ? display.callersLocations.map((loc, idx) => {
+            const fileLine = `${loc.file}:${loc.line}`;
+            return h(
+              "button",
+              {
+                key: `${fileLine}-${loc.symbol}-${idx}`,
+                type: "button",
+                className: "fd-caller-btn",
+                "data-testid": `hygiene-caller-${idx}`,
+                title: `点击复制 ${fileLine}`,
+                onClick: () => actions.copyText(fileLine, fileLine)
+              },
+              h(
+                "span",
+                { className: "fd-caller-meta" },
+                h("span", { className: "fd-caller-path" }, fileLine),
+                h("span", { className: "fd-muted fd-ellipsis" }, `${loc.symbol}()`)
+              ),
+              h(Icon, { name: "copy", size: "sm" })
+            );
+          }) : h(
+            "div",
+            { className: "fd-muted", "data-testid": "hygiene-callers-empty" },
+            isUnobserved ? "—（未观测，跳过本地扫描）" : "当前无悬空调用点"
+          )
+        ),
+        // 4. shortcut: debt
+        h(
+          "div",
+          { key: "debt", className: "fd-hygiene-section", "data-testid": "hygiene-debt-box" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-label" }, "shortcut: 技术债"),
+            !isUnobserved ? h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs",
+                "data-testid": "hygiene-run-debt-skill-btn",
+                onClick: () => actions.runQuickSkill("ponytail-debt")
+              },
+              "/ponytail-debt"
+            ) : null
+          ),
+          h(
+            "div",
+            { className: "fd-mono fd-fs-11 fd-fw-700", "data-testid": "hygiene-debt-summary" },
+            display.debtSummary
+          )
+        ),
+        // 5. Conditional 1-row Read-Only External Band Bridge
+        display.bandBridge ? h(
+          "div",
+          { key: "band", className: "fd-band-box", "data-testid": "band-bridge-summary" },
+          h(
+            "div",
+            { className: "fd-wrap" },
+            h(
+              "span",
+              { className: "fd-pill is-wrap is-info", "data-testid": "band-bridge-readonly-label" },
+              display.bandBridge.sourceLabelZh
+            )
+          ),
+          h(
+            "div",
+            { className: "fd-muted fd-fs-105", "data-testid": "band-bridge-en-label" },
+            display.bandBridge.sourceLabelEn
+          ),
+          h(
+            "div",
+            { className: "fd-wrap fd-row-between" },
+            h(
+              "span",
+              { className: "fd-band-metrics", "data-testid": "band-bridge-metrics" },
+              display.bandBridge.metricsLine
+            ),
+            display.bandBridge.boardHtmlPath ? h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs",
+                "data-testid": "copy-band-board-btn",
+                onClick: () => actions.copyText(display.bandBridge.boardHtmlPath, "board.html 路径")
+              },
+              h(Icon, { name: "copy", size: "sm" }),
+              " 复制 board.html 路径"
+            ) : null
+          ),
+          h(
+            "div",
+            { className: "fd-muted", "data-testid": "band-bridge-caveat" },
+            `${display.bandBridge.twelveWeekText} · ${display.bandBridge.caveat}`
+          )
+        ) : null
+      ] : null
+    );
+  }
+
   // packages/flowdeck/src/panel/views/WorkRouteView.ts
   function WorkRouteView(props) {
     const { state, summary, actions } = props;
@@ -3555,6 +4753,7 @@
         ),
         state.workroute.stripExpanded ? h(WaterlineCooldownPanel, { prefix: "wr", state, actions }) : null
       ) : null,
+      h(CodeHygieneStrip, { state, actions }),
       h(DispatchBanner, { state, actions }),
       showGates && pendingGates.length > 0 ? pendingGates.map(
         (g) => h(
@@ -3923,6 +5122,7 @@
     const draft = state.ui.confirmDraft;
     const ticket = state.board.tickets.find((t) => t.key === draft.ticketKey) || state.board.tickets[0] || { key: draft.ticketKey || "108", title: "待派发工单" };
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
+    const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
     const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra);
     const ctx = previewContextFromState(state);
     const plan = resolveSingleTicketDispatch(ctx, ticket, {
@@ -3932,6 +5132,14 @@
       isolation: draft.isolation,
       roleKey: draft.roleKey || void 0
     });
+    const wsLean = resolveEffectiveLeanCodingLevel(state.routing.config, state.workspace.preset);
+    const effectiveLeanResolved = resolveEffectiveLeanCodingLevel(
+      state.routing.config,
+      state.workspace.preset,
+      draft.leanCodingLevel || null
+    );
+    const effectiveRoleKey = draft.roleKey || plan.roleMatch?.role.roleKey || "builtin/implementer";
+    const leanBudget = getDifferentialRoleBudget(effectiveRoleKey, effectiveLeanResolved.level);
     return h(
       Fragment,
       null,
@@ -4053,7 +5261,7 @@
               )
             )
           ),
-          smart && plan.roleMatch ? h(
+          smart && plan.roleMatch || effectiveLean ? h(
             "div",
             { className: "fd-field" },
             h("label", { className: "fd-label" }, "注入角色 (仅写入离线规格，0 领队开销)"),
@@ -4065,12 +5273,72 @@
                 value: draft.roleKey,
                 onChange: (ev) => actions.setConfirmDraft({ roleKey: ev.target.value })
               },
-              h("option", { value: "" }, `自动：${plan.roleMatch.role.name} (${plan.roleMatch.role.personaBytes} B)`),
-              roster.map((r) => h("option", { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.personaBytes} B)`))
+              h(
+                "option",
+                { value: "" },
+                plan.roleMatch ? `自动：${plan.roleMatch.role.name} (${plan.roleMatch.role.personaBytes} B)` : "默认：工程实施专家 (builtin/implementer)"
+              ),
+              roster.map((r) => h("option", { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.roleKey.replace("builtin/", "")} · ${r.personaBytes} B)`))
             )
           ) : null,
           h("div", { className: "fd-muted" }, `生效解析：${plan.precedence}`)
-        )
+        ),
+        effectiveLean ? h(
+          "section",
+          { className: "fd-card", "data-testid": "confirm-lean-coding-card" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-card-title" }, h(Icon, { name: "shield", size: "sm" }), " 精简编码单次覆写 (ADR-0012)"),
+            h(
+              "span",
+              { className: `fd-pill is-${LEAN_LEVEL_META[effectiveLeanResolved.level].tone}` },
+              effectiveLeanResolved.level
+            )
+          ),
+          h(
+            "div",
+            { className: "fd-field" },
+            h("label", { className: "fd-label" }, "本次派发档位（仅单次生效，永不回写预设）"),
+            h(
+              "select",
+              {
+                className: "fd-select",
+                "data-testid": "confirm-lean-level-select",
+                value: draft.leanCodingLevel,
+                onChange: (ev) => actions.setConfirmDraft({
+                  leanCodingLevel: ev.target.value
+                })
+              },
+              h("option", { value: "" }, `跟随当前档位 (${wsLean.level})`),
+              LEAN_CODING_LEVELS.map(
+                (lv) => h("option", { key: lv, value: lv }, `${lv} — ${LEAN_LEVEL_META[lv].summaryZh}`)
+              )
+            )
+          ),
+          h(
+            "div",
+            { className: `fd-callout is-${leanBudget.tone}`, "data-testid": "confirm-lean-budget-indicator" },
+            h(
+              "div",
+              { className: "fd-row-between" },
+              h("strong", null, "差异化角色注入提示"),
+              h("span", { className: "fd-code-chip", "data-testid": "confirm-lean-budget-label" }, leanBudget.label)
+            ),
+            h("div", null, leanBudget.note),
+            h(
+              "div",
+              { className: "fd-muted" },
+              "FLOWDECK-META v3: ",
+              h(
+                "span",
+                { className: "fd-code-chip" },
+                effectiveLeanResolved.level === "off" ? "省略 leanLevel" : `leanLevel="${effectiveLeanResolved.level}"`
+              ),
+              " · Coordinator 0 B"
+            )
+          )
+        ) : null
       ),
       h(
         "div",
@@ -4607,6 +5875,19 @@
     const agents = Object.values(getAgentDescriptors(state.routing.catalog));
     const co = state.workspace.coexistence;
     const coexistenceDetected = co.legacyDeckInstalled || co.legacyTarInstalled;
+    const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
+    const globalLeanEnabled = Boolean(state.routing.config.modules.leanCoding);
+    const globalLeanLevel = state.routing.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL;
+    const bandBridgeEnabled = Boolean(state.routing.config.leanCoding?.bandBridge);
+    const resolvedLean = resolveEffectiveLeanCodingLevel(state.routing.config, state.workspace.preset);
+    const leanRules = state.workspace.leanRulesStatus;
+    const leanRulesStatus = leanRules?.status || "absent";
+    const leanRulesMeta = formatLeanRulesStatusMeta(leanRulesStatus, leanRules?.blockLevel, resolvedLean.level);
+    const extPonytail = state.workspace.externalPonytailCoexistence;
+    const extPonytailDetected = Boolean(extPonytail?.detected);
+    const showLeanRulesCard = effectiveLean || leanRulesStatus !== "absent";
+    const hygieneSnap = state.workroute.hygieneSnapshot;
+    const covStateMeta = formatCoverageState(hygieneSnap?.coverage?.state || (effectiveLean ? "unobserved" : "unobserved"));
     let body;
     if (activeSec === "routing") {
       body = h(RoutingSection, { state, actions });
@@ -4659,6 +5940,47 @@
             )
           )
         ),
+        h(
+          "section",
+          { className: "fd-card", "data-testid": "env-lean-summary-card" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-card-title" }, "AGENTS.md 双规则块与精简编码"),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs",
+                onClick: () => actions.openEnvSection("settings")
+              },
+              "前往设置"
+            )
+          ),
+          h(
+            "div",
+            { className: "fd-card-sub" },
+            "核心块 ",
+            h("span", { className: "fd-code-chip" }, "flowdeck:rules"),
+            " 独立运行 · 精简块 ",
+            h("span", { className: "fd-code-chip" }, "flowdeck:lean-coding"),
+            `：${leanRulesMeta.badge}（当前模块：${effectiveLean ? `开启 · ${resolvedLean.level}` : "关闭"}）。`
+          )
+        ),
+        extPonytailDetected ? h(
+          "section",
+          { className: "fd-callout is-warning", "data-testid": "env-external-ponytail-callout" },
+          h(
+            "div",
+            { className: "fd-callout-head" },
+            h("span", null, h(Icon, { name: "alertTriangle", size: "sm" }), " 外部 Ponytail 只读共存提醒")
+          ),
+          h(
+            "div",
+            null,
+            "检测到本机外部独立 Ponytail 技能或 ~/.claude/settings.json Hook；FlowDeck 仅只读探测，绝不改写外部配置。"
+          )
+        ) : null,
         coexistenceDetected ? h(
           "section",
           { className: "fd-callout is-warning", "data-testid": "env-coexistence-card" },
@@ -4715,7 +6037,7 @@
             { className: "fd-card-sub" },
             "真源：",
             h("span", { className: "fd-code-chip" }, "~/.agents/skills/.flowdeck-skills.json"),
-            "（27 项双语技能；已只读合并旧 Deck + TAR 哈希基线，未改动旧清单）。"
+            "（27 项核心双语技能；11 项模型可见，Onboarding 严格仅锚定此 27 项）。"
           ),
           h(
             "div",
@@ -4741,6 +6063,36 @@
               "清理旧残留清单"
             ) : null
           )
+        ),
+        h(
+          "section",
+          { className: "fd-card", "data-testid": "skills-optional-pack-card" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-card-title" }, PONYTAIL_OPTIONAL_SKILL_PACK.labelZh),
+            h(
+              "span",
+              { className: `fd-pill is-${effectiveLean ? "purple" : "muted"}` },
+              effectiveLean ? "已启用 · +0 tok" : "未启用 (0 残留)"
+            )
+          ),
+          h(
+            "div",
+            { className: "fd-card-sub" },
+            "物理隔离目录 ",
+            h("span", { className: "fd-code-chip" }, "skills-packs/ponytail/{en,zh}"),
+            " · 4 项技能全量强制 ",
+            h("span", { className: "fd-code-chip" }, "disable-model-invocation: true"),
+            "（关闭时走 SHA-256 哈希安全回收）。"
+          ),
+          effectiveLean ? h(
+            "div",
+            { className: "fd-wrap" },
+            PONYTAIL_OPTIONAL_SKILL_PACK.includedSkills.map(
+              (name) => h("span", { key: name, className: "fd-pill is-purple" }, `/${name}`)
+            )
+          ) : null
         )
       );
     } else {
@@ -4769,6 +6121,237 @@
             state.routing.config.modules.smartRouting ? "已开启：三轨路由、并发溢出、双粒度冷却与角色名录生效中。" : "已关闭：已隐藏所有路由/冷却/角色界面与探针，新开启会话仅加载 10 个核心工单工具，可随时无损开启。"
           )
         ),
+        // Lean Coding Module (v1.1 ADR-0011 / ADR-0012 / ADR-0013)
+        h(
+          "section",
+          { className: "fd-card", "data-testid": "settings-lean-coding-card" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h(
+              "div",
+              { className: "fd-flex-1" },
+              h("div", { className: "fd-card-title" }, "Lean Coding Module（精简编码模块）"),
+              h(
+                "div",
+                { className: "fd-card-sub" },
+                "config.json ",
+                h("span", { className: "fd-code-chip" }, "modules.leanCoding"),
+                " · 默认关闭（显式启用）"
+              )
+            ),
+            h("button", {
+              type: "button",
+              className: "fd-switch",
+              role: "switch",
+              "aria-checked": globalLeanEnabled ? "true" : "false",
+              "data-testid": "settings-lean-coding-switch",
+              onClick: () => actions.toggleLeanCodingModule()
+            })
+          ),
+          !effectiveLean ? h(
+            "div",
+            { className: "fd-card-sub", "data-testid": "settings-lean-off-note" },
+            "当前关闭（v1.0 纯净基线）：0 /ponytail* 入口、0 规则注入、0 WorkRoute 卫生扫描；已保存档位与 Band 开关保留不删，再次开启无损恢复。"
+          ) : [
+            h("div", { key: "lc-div", className: "fd-divider" }),
+            h(
+              "div",
+              { key: "lc-level", className: "fd-field" },
+              h("label", { className: "fd-label" }, "全局默认档位 (leanCoding.defaultLevel)"),
+              h(
+                "select",
+                {
+                  className: "fd-select",
+                  "data-testid": "settings-lean-level-select",
+                  value: globalLeanLevel,
+                  onChange: (ev) => actions.setGlobalLeanCodingLevel(ev.target.value)
+                },
+                LEAN_CODING_LEVELS.map(
+                  (lv) => h("option", { key: lv, value: lv }, `${lv} — ${LEAN_LEVEL_META[lv].summaryZh}`)
+                )
+              )
+            ),
+            h(
+              "div",
+              { key: "lc-band", className: "fd-row-between" },
+              h(
+                "div",
+                { className: "fd-flex-1" },
+                h("div", { className: "fd-label fd-fw-600" }, "External Band Bridge (只读外部账本)"),
+                h(
+                  "div",
+                  { className: "fd-muted", "data-testid": "settings-band-dir-hint" },
+                  state.workspace.bandDirDetected ? "检测到本机 ~/.config/ponytail/band/ 目录，可按需开启只读解析（绝不写入 CSV）" : "只读 ~/.config/ponytail/band/*.csv · 仅外部 Claude Code 账本，绝不写入"
+                )
+              ),
+              h("button", {
+                type: "button",
+                className: "fd-switch",
+                role: "switch",
+                "aria-checked": bandBridgeEnabled ? "true" : "false",
+                "data-testid": "settings-band-bridge-switch",
+                onClick: () => actions.toggleBandBridge()
+              })
+            )
+          ]
+        ),
+        showLeanRulesCard ? h(
+          "section",
+          { className: "fd-card", "data-testid": "agents-md-lean-card" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-card-title" }, h(Icon, { name: "bookOpen", size: "sm" }), " AGENTS.md 独立精简编码规则块"),
+            h(
+              "span",
+              { className: `fd-pill is-${leanRulesMeta.tone}`, "data-testid": "agents-md-status-pill" },
+              `${leanRulesStatus} · ${leanRulesMeta.badge}`
+            )
+          ),
+          h(
+            "div",
+            { className: "fd-card-sub" },
+            "标记：",
+            h("span", { className: "fd-code-chip" }, "flowdeck:lean-coding"),
+            "（上限 900c，与既有 ",
+            h("span", { className: "fd-code-chip" }, "flowdeck:rules"),
+            " 100% 物理隔离互不干扰）。"
+          ),
+          h(
+            "div",
+            {
+              className: `fd-callout is-${leanRulesMeta.tone === "muted" ? "info" : leanRulesMeta.tone}`,
+              "data-testid": leanRulesStatus === "outdated" || leanRulesStatus === "stale_disabled" ? "agents-md-drift-callout" : leanRulesStatus === "present" ? "agents-md-synced-callout" : leanRulesStatus === "malformed" ? "agents-md-malformed-callout" : "agents-md-absent-callout"
+            },
+            h("div", null, leanRules?.message && leanRulesStatus === "malformed" ? leanRules.message : leanRulesMeta.detail),
+            h(
+              "div",
+              { className: "fd-wrap" },
+              effectiveLean && resolvedLean.level !== "off" ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "fd-btn is-sm is-primary",
+                  "data-testid": "sync-agents-lean-btn",
+                  disabled: leanRulesStatus === "malformed",
+                  onClick: () => actions.syncLeanCodingRules()
+                },
+                "写入 / 同步精简编码规则块"
+              ) : null,
+              leanRulesStatus !== "absent" ? h(
+                "button",
+                {
+                  type: "button",
+                  className: "fd-btn is-sm is-danger-outline",
+                  "data-testid": "remove-agents-lean-btn",
+                  disabled: leanRulesStatus === "malformed",
+                  onClick: () => actions.removeLeanCodingRules()
+                },
+                "清理精简编码规则块"
+              ) : null
+            )
+          )
+        ) : null,
+        extPonytailDetected ? h(
+          "section",
+          { className: "fd-callout is-warning", "data-testid": "external-ponytail-callout" },
+          h(
+            "div",
+            { className: "fd-callout-head" },
+            h("span", null, h(Icon, { name: "alertTriangle", size: "sm" }), " 外部 Ponytail 共存提醒 (只读探测)")
+          ),
+          h(
+            "div",
+            null,
+            "检测到本机外部独立 Ponytail 技能或 ",
+            h("span", { className: "fd-code-chip" }, "~/.claude/settings.json"),
+            " Hook，开启时可能出现重复指令注入（FlowDeck 仅只读探测，绝不改写外部配置）。"
+          )
+        ) : null,
+        effectiveLean ? [
+          h(
+            "section",
+            { key: "dual-ch", className: "fd-card", "data-testid": "dual-channel-coverage-card" },
+            h("div", { className: "fd-card-title" }, h(Icon, { name: "activity", size: "sm" }), " 双通道生效覆盖说明"),
+            h(
+              "div",
+              { className: "fd-hop-row" },
+              h(
+                "div",
+                { className: "fd-row-between" },
+                h("strong", { className: "fd-fs-115" }, "派发链: 全 Agent 100%"),
+                h("span", { className: "fd-pill is-success" }, "确定性注入")
+              ),
+              h(
+                "div",
+                { className: "fd-muted" },
+                "覆盖 Claude / Codex / Antigravity / Gemini / DSH / OpenCode / Hermes；Path A 写离线 --spec-file，Coordinator 0 B。"
+              )
+            ),
+            h(
+              "div",
+              { className: "fd-hop-row" },
+              h(
+                "div",
+                { className: "fd-row-between" },
+                h("strong", { className: "fd-fs-115" }, "自由对话: AGENTS.md 独立块"),
+                h("span", { className: `fd-pill is-${leanRulesMeta.tone}` }, leanRulesMeta.badge)
+              ),
+              h(
+                "div",
+                { className: "fd-muted" },
+                "无外部 Hook 依赖；也可在任意对话用 ",
+                h("span", { className: "fd-code-chip" }, "/ponytail"),
+                " 临时切换当前会话档位（零落盘）。"
+              )
+            )
+          ),
+          h(
+            "section",
+            { key: "obs-cov", className: "fd-card", "data-testid": "settings-observation-coverage-card" },
+            h(
+              "div",
+              { className: "fd-row-between" },
+              h("span", { className: "fd-card-title" }, h(Icon, { name: "shield", size: "sm" }), " 逐信号 Observation Coverage"),
+              h("span", { className: `fd-pill is-${covStateMeta.tone}` }, covStateMeta.badge)
+            ),
+            h(
+              "div",
+              { className: "fd-hop-list" },
+              h(
+                "div",
+                { className: "fd-row-between fd-fs-11" },
+                h("span", null, "Git 符号复用 / 悬空调用 / shortcut:"),
+                h(
+                  "span",
+                  { className: `fd-pill is-${hygieneSnap?.coverage?.gitObserved ? "success" : "muted"}` },
+                  hygieneSnap?.coverage?.gitObserved ? "observed" : "unobserved"
+                )
+              ),
+              h(
+                "div",
+                { className: "fd-row-between fd-fs-11" },
+                h("span", null, "编辑后测试态 (Hook / worker-read)"),
+                h(
+                  "span",
+                  { className: `fd-pill is-${hygieneSnap?.coverage?.testsObserved ? "success" : "muted"}` },
+                  hygieneSnap?.coverage?.testsObserved ? "observed" : "unobserved"
+                )
+              ),
+              h(
+                "div",
+                { className: "fd-row-between fd-fs-11" },
+                h("span", null, "External Band Bridge (仅 Claude Code)"),
+                h(
+                  "span",
+                  { className: `fd-pill is-${bandBridgeEnabled && hygieneSnap?.coverage?.externalBandObserved ? "info" : "muted"}` },
+                  bandBridgeEnabled ? hygieneSnap?.coverage?.externalBandObserved ? "observed (只读)" : "未匹配 CSV" : "已关闭"
+                )
+              )
+            )
+          )
+        ] : null,
         h(
           "section",
           { className: "fd-card" },
@@ -4905,6 +6488,41 @@
       void rpc.invoke("flowdeck.config.set", { patch }).catch(() => {
       });
     };
+    const syncLeanStatusFromWorker = () => {
+      if (!rpc?.isConnected) return;
+      const cwd = store.getState().workspace.path;
+      void rpc.invoke("flowdeck.hygiene.get", { cwd }).then((res) => {
+        if (res?.ok) store.applyHygieneResult(res);
+      }).catch(() => {
+      });
+      void rpc.invoke("flowdeck.rules.leanCoding.status", { cwd }).then((res) => {
+        if (res?.ok) store.applyLeanRulesStatus(res);
+      }).catch(() => {
+      });
+    };
+    const recomputeLocalLeanRulesDrift = () => {
+      const st = store.getState();
+      const cur = st.workspace.leanRulesStatus;
+      if (!cur || cur.status === "absent" || cur.status === "malformed") return;
+      const effectiveEnabled = getEffectiveLeanCoding(st.routing.config, st.workspace.preset);
+      const { level } = resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset);
+      let nextStatus = cur.status;
+      if (!effectiveEnabled || level === "off") {
+        nextStatus = "stale_disabled";
+      } else if (cur.blockLevel && cur.blockLevel === level) {
+        nextStatus = "present";
+      } else {
+        nextStatus = "outdated";
+      }
+      store.setSlice("workspace", {
+        leanRulesStatus: {
+          ...cur,
+          status: nextStatus,
+          effectiveEnabled,
+          effectiveLevel: level
+        }
+      });
+    };
     const actions = {
       switchTab(tab) {
         store.setSlice("ui", { activeTab: tab, subview: null, popover: null });
@@ -4953,7 +6571,8 @@
             agentOverride: "",
             surface: "auto",
             isolation: "current",
-            roleKey: ""
+            roleKey: "",
+            leanCodingLevel: ""
           },
           subview: { kind: "confirm-dispatch", ticketKey }
         }));
@@ -5053,6 +6672,38 @@
           ...prev,
           preset: { ...prev.preset, agent }
         }));
+      },
+      updateWorkspaceLeanCoding(value) {
+        const nextVal = value === "inherit" ? void 0 : value === "true";
+        store.setSlice("workspace", (prev) => ({
+          ...prev,
+          preset: { ...prev.preset, leanCoding: nextVal }
+        }));
+        recomputeLocalLeanRulesDrift();
+        if (rpc?.isConnected) {
+          void rpc.request("flowdeck.prefs.set", {
+            key: `flowdeck:ws:${store.getState().workspace.name}`,
+            value: JSON.stringify({ ...store.getState().workspace.preset, leanCoding: nextVal })
+          }).catch(() => {
+          });
+          syncLeanStatusFromWorker();
+        }
+      },
+      updateWorkspaceLeanCodingLevel(value) {
+        const nextVal = value === "inherit" ? void 0 : value;
+        store.setSlice("workspace", (prev) => ({
+          ...prev,
+          preset: { ...prev.preset, leanCodingLevel: nextVal }
+        }));
+        recomputeLocalLeanRulesDrift();
+        if (rpc?.isConnected) {
+          void rpc.request("flowdeck.prefs.set", {
+            key: `flowdeck:ws:${store.getState().workspace.name}`,
+            value: JSON.stringify({ ...store.getState().workspace.preset, leanCodingLevel: nextVal })
+          }).catch(() => {
+          });
+          syncLeanStatusFromWorker();
+        }
       },
       setBoardQuery(query) {
         store.setSlice("board", { query });
@@ -5239,6 +6890,8 @@
           isolation: draft.isolation,
           roleKey: draft.roleKey || void 0
         });
+        const effectiveLean = getEffectiveLeanCoding(st.routing.config, st.workspace.preset);
+        const resolvedLean = effectiveLean ? resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset, draft.leanCodingLevel || null) : null;
         if (rpc?.isConnected) {
           void rpc.invoke("flowdeck.deliver.send", {
             cwd: st.workspace.path,
@@ -5247,6 +6900,8 @@
             agent: plan.selectedAgent,
             model: plan.selectedModel,
             surface: plan.surface,
+            roleKey: draft.roleKey || plan.roleMatch?.role.roleKey,
+            ...effectiveLean && draft.leanCodingLevel ? { leanCodingLevel: draft.leanCodingLevel } : {},
             bypassAutoFailover: true,
             strategy: plan.isolation === "new-child" ? "ticket-worktree" : "confirm"
           }).catch(() => {
@@ -5259,7 +6914,7 @@
             tone: "info",
             kind: "manual",
             title: `已按手动确认派发 #${ticket.key} → ${plan.selectedAgent}`,
-            detail: `bypassAutoFailover: true · ${plan.isolation === "new-child" ? "独立 Ticket Worktree" : "当前工作区"} · ${plan.surface}`
+            detail: `bypassAutoFailover: true · ${plan.isolation === "new-child" ? "独立 Ticket Worktree" : "当前工作区"} · ${plan.surface}${resolvedLean ? ` · leanLevel=${resolvedLean.level}` : ""}`
           }
         });
         pushAutoToast(`已手动派发 #${ticket.key} (${plan.selectedAgent})`, "success");
@@ -5330,6 +6985,27 @@
       },
       toggleWorkRouteStrip() {
         store.setSlice("workroute", (prev) => ({ ...prev, stripExpanded: !prev.stripExpanded }));
+      },
+      toggleHygieneStrip() {
+        store.setSlice("workroute", (prev) => ({ ...prev, hygieneExpanded: !prev.hygieneExpanded }));
+      },
+      refreshHygiene() {
+        const cwd = store.getState().workspace.path;
+        if (rpc?.isConnected) {
+          store.setSlice("workroute", { hygieneLoading: true });
+          void rpc.invoke("flowdeck.hygiene.refresh", { cwd }).then((res) => {
+            if (res?.ok) store.applyHygieneResult(res);
+            else store.setSlice("workroute", { hygieneLoading: false });
+          }).catch(() => {
+            store.setSlice("workroute", { hygieneLoading: false });
+          });
+        } else {
+          store.setSlice("workroute", (prev) => ({
+            ...prev,
+            hygieneSnapshot: prev.hygieneSnapshot ? { ...prev.hygieneSnapshot, computedAt: Date.now() } : prev.hygieneSnapshot
+          }));
+        }
+        pushAutoToast("已触发代码卫生快照手动刷新", "success");
       },
       resolveGate(gateId, runId, optionText) {
         if (rpc?.isConnected) {
@@ -5409,7 +7085,7 @@
         store.batch(() => {
           store.setSlice("routing", (prev) => ({
             ...prev,
-            config: { ...prev.config, modules: { smartRouting: nextSmart } }
+            config: { ...prev.config, modules: { ...prev.config.modules, smartRouting: nextSmart } }
           }));
           store.setSlice("workspace", (prev) => ({
             ...prev,
@@ -5653,6 +7329,7 @@
       },
       runQuickSkill(skillName) {
         store.setSlice("ui", { popover: null });
+        store.setSlice("workspace", { skillDocPreview: null });
         if (rpc?.isConnected) {
           void rpc.invoke("flowdeck.deliver.send", {
             cwd: store.getState().workspace.path,
@@ -5662,6 +7339,201 @@
           });
         }
         pushAutoToast(`已快捷派发 /${skillName}`, "success");
+      },
+      setQuickSkillQuery(query) {
+        store.setSlice("workspace", { quickSkillQuery: query });
+      },
+      openQuickSkillDoc(skillName) {
+        const st = store.getState();
+        const lang = st.workspace.skillLang;
+        const cat = getQuickSkillsCatalog();
+        const found = [...cat.core, ...cat.ponytail].find((s) => s.name === skillName);
+        const fallbackZh = found ? `/${found.name} — ${found.descZh}` : `/${skillName}`;
+        const fallbackEn = found ? `/${found.name} — ${found.descEn}` : `/${skillName}`;
+        store.setSlice("workspace", {
+          skillDocPreview: {
+            skillName,
+            lang,
+            zh: fallbackZh,
+            en: fallbackEn,
+            loading: Boolean(rpc?.isConnected)
+          }
+        });
+        if (rpc?.isConnected) {
+          void rpc.request("flowdeck.skills.readDoc", {
+            skillName,
+            cwd: st.workspace.path,
+            lang: "both"
+          }).then((res) => {
+            if (res.ok && res.data) {
+              store.setSlice("workspace", (prev) => {
+                if (prev.skillDocPreview?.skillName !== skillName) return prev;
+                return {
+                  ...prev,
+                  skillDocPreview: {
+                    ...prev.skillDocPreview,
+                    zh: res.data.zh || fallbackZh,
+                    en: res.data.en || fallbackEn,
+                    loading: false
+                  }
+                };
+              });
+            } else {
+              store.setSlice("workspace", (prev) => prev.skillDocPreview?.skillName === skillName ? { ...prev, skillDocPreview: { ...prev.skillDocPreview, loading: false } } : prev);
+            }
+          }).catch(() => {
+            store.setSlice("workspace", (prev) => prev.skillDocPreview?.skillName === skillName ? { ...prev, skillDocPreview: { ...prev.skillDocPreview, loading: false } } : prev);
+          });
+        }
+      },
+      setQuickSkillDocLang(lang) {
+        store.setSlice("workspace", (prev) => prev.skillDocPreview ? { ...prev, skillDocPreview: { ...prev.skillDocPreview, lang } } : prev);
+      },
+      closeQuickSkillDoc() {
+        store.setSlice("workspace", { skillDocPreview: null });
+      },
+      toggleLeanCodingModule() {
+        const st = store.getState();
+        const nextEnabled = !st.routing.config.modules.leanCoding;
+        const savedLevel = st.routing.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL;
+        store.batch(() => {
+          store.setSlice("routing", (prev) => ({
+            ...prev,
+            config: {
+              ...prev.config,
+              modules: { ...prev.config.modules, leanCoding: nextEnabled },
+              leanCoding: {
+                defaultLevel: prev.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL,
+                bandBridge: Boolean(prev.config.leanCoding?.bandBridge)
+              }
+            }
+          }));
+          recomputeLocalLeanRulesDrift();
+        });
+        persistConfigPatch({ modules: { leanCoding: nextEnabled } });
+        syncLeanStatusFromWorker();
+        pushAutoToast(
+          nextEnabled ? `已开启精简编码模块（档位 ${savedLevel}）` : "已关闭精简编码模块（保留已保存档位与 Band 开关，绝不静默改仓）"
+        );
+      },
+      setGlobalLeanCodingLevel(level) {
+        store.setSlice("routing", (prev) => ({
+          ...prev,
+          config: {
+            ...prev.config,
+            leanCoding: {
+              ...prev.config.leanCoding || {},
+              defaultLevel: level
+            }
+          }
+        }));
+        recomputeLocalLeanRulesDrift();
+        persistConfigPatch({ leanCoding: { defaultLevel: level } });
+        syncLeanStatusFromWorker();
+        pushAutoToast(`全局精简编码档位已设为 ${level}（AGENTS.md 绝不静默改写）`);
+      },
+      toggleBandBridge() {
+        const st = store.getState();
+        const nextBridge = !st.routing.config.leanCoding?.bandBridge;
+        store.setSlice("routing", (prev) => ({
+          ...prev,
+          config: {
+            ...prev.config,
+            leanCoding: {
+              defaultLevel: prev.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL,
+              bandBridge: nextBridge
+            }
+          }
+        }));
+        persistConfigPatch({ leanCoding: { bandBridge: nextBridge } });
+        syncLeanStatusFromWorker();
+        pushAutoToast(
+          nextBridge ? "已开启 External Band Bridge（只读外部 Claude Code 账本）" : "已关闭 External Band Bridge"
+        );
+      },
+      syncLeanCodingRules() {
+        const st = store.getState();
+        const cwd = st.workspace.path;
+        const { level } = resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset);
+        if (st.workspace.leanRulesStatus?.status === "malformed") {
+          pushAutoToast("AGENTS.md 标记畸形，已硬拒绝写入，请先手动修复", "danger");
+          return;
+        }
+        if (level === "off") {
+          pushAutoToast("当前档位为 off，无法写入精简编码规则块", "warning");
+          return;
+        }
+        if (rpc?.isConnected) {
+          void rpc.invoke("flowdeck.rules.leanCoding.sync", { cwd }).then((res) => {
+            if (res && typeof res.status === "string") {
+              store.applyLeanRulesStatus(res);
+              pushAutoToast(
+                res.ok ? `已写入 / 同步 AGENTS.md flowdeck:lean-coding 块 (${res.blockLevel || level})` : res.message || "同步 AGENTS.md 失败",
+                res.ok ? "success" : "danger"
+              );
+            }
+          }).catch(() => {
+            pushAutoToast("同步 AGENTS.md 精简编码规则块失败", "danger");
+          });
+        } else {
+          const targetLevel = level;
+          store.setSlice("workspace", {
+            leanRulesStatus: {
+              ok: true,
+              status: "present",
+              filePath: `${cwd}/AGENTS.md`,
+              blockLevel: targetLevel,
+              effectiveLevel: targetLevel,
+              effectiveEnabled: true
+            }
+          });
+          pushAutoToast(`已显式同步 AGENTS.md flowdeck:lean-coding 块至 ${targetLevel}（不影响 flowdeck:rules）`, "success");
+        }
+      },
+      removeLeanCodingRules() {
+        const st = store.getState();
+        const cwd = st.workspace.path;
+        if (st.workspace.leanRulesStatus?.status === "malformed") {
+          pushAutoToast("AGENTS.md 标记畸形，已硬拒绝清理，请先手动修复", "danger");
+          return;
+        }
+        if (rpc?.isConnected) {
+          void rpc.invoke("flowdeck.rules.leanCoding.remove", { cwd }).then((res) => {
+            if (res && typeof res.status === "string") {
+              const effectiveEnabled = getEffectiveLeanCoding(store.getState().routing.config, store.getState().workspace.preset);
+              const { level } = resolveEffectiveLeanCodingLevel(store.getState().routing.config, store.getState().workspace.preset);
+              store.applyLeanRulesStatus({
+                ok: res.ok,
+                status: res.status,
+                filePath: res.filePath,
+                blockLevel: null,
+                effectiveLevel: level,
+                effectiveEnabled,
+                message: res.message
+              });
+              pushAutoToast(
+                res.ok ? "已安全清理 AGENTS.md flowdeck:lean-coding 块（flowdeck:rules 保持不变）" : res.message || "清理 AGENTS.md 失败",
+                res.ok ? "info" : "danger"
+              );
+            }
+          }).catch(() => {
+            pushAutoToast("清理 AGENTS.md 精简编码规则块失败", "danger");
+          });
+        } else {
+          const effectiveEnabled = getEffectiveLeanCoding(st.routing.config, st.workspace.preset);
+          const { level } = resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset);
+          store.setSlice("workspace", {
+            leanRulesStatus: {
+              ok: true,
+              status: "absent",
+              filePath: `${cwd}/AGENTS.md`,
+              blockLevel: null,
+              effectiveLevel: level,
+              effectiveEnabled
+            }
+          });
+          pushAutoToast("已安全清理 AGENTS.md flowdeck:lean-coding 块（flowdeck:rules 保持不变）", "info");
+        }
       },
       syncSkills() {
         if (rpc?.isConnected) {
@@ -5839,15 +7711,19 @@
         }
         const cwd = boot.focusedCwd || boot.workspaces?.[0]?.path;
         if (cwd) {
-          const [wrSnap, orchSnap, health] = await Promise.all([
+          const [wrSnap, orchSnap, health, hygieneRes, leanRulesRes] = await Promise.all([
             rpc.invoke("flowdeck.workroute.snapshot", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null),
-            rpc.invoke("flowdeck.routing.health", { cwd }).catch(() => null)
+            rpc.invoke("flowdeck.routing.health", { cwd }).catch(() => null),
+            rpc.invoke("flowdeck.hygiene.get", { cwd }).catch(() => null),
+            rpc.invoke("flowdeck.rules.leanCoding.status", { cwd }).catch(() => null)
           ]);
           store.batch(() => {
             if (wrSnap) store.applyWorkRouteSnapshot(wrSnap);
             if (orchSnap) store.applyOrchestrationSnapshot(orchSnap);
             if (health?.ok) store.applyRoutingHealth(health);
+            if (hygieneRes?.ok) store.applyHygieneResult(hygieneRes);
+            if (leanRulesRes?.ok) store.applyLeanRulesStatus(leanRulesRes);
             store.setSlice("board", { loading: false });
           });
         } else {
@@ -5905,10 +7781,21 @@
     rpc.on("flowdeck.workroute.changed", (snap) => {
       if (snap) store.applyWorkRouteSnapshot(snap);
     });
+    rpc.on("flowdeck.hygiene.changed", (ev) => {
+      if (ev) store.applyHygieneChanged(ev);
+    });
     rpc.on("flowdeck.routing.updated", () => {
       const cwd = store.getState().workspace.path;
       void rpc.invoke("flowdeck.routing.health", { cwd }).then((h2) => {
         if (h2?.ok) store.applyRoutingHealth(h2);
+      }).catch(() => {
+      });
+      void rpc.invoke("flowdeck.hygiene.get", { cwd }).then((res) => {
+        if (res?.ok) store.applyHygieneResult(res);
+      }).catch(() => {
+      });
+      void rpc.invoke("flowdeck.rules.leanCoding.status", { cwd }).then((res) => {
+        if (res?.ok) store.applyLeanRulesStatus(res);
       }).catch(() => {
       });
     });
@@ -5929,6 +7816,15 @@
           path: prev.pinned ? prev.path : ev.cwd,
           name: prev.pinned ? prev.name : ev.cwd.split("/").filter(Boolean).pop() || prev.name
         }));
+        const cwd = store.getState().workspace.path;
+        void rpc.invoke("flowdeck.hygiene.get", { cwd }).then((res) => {
+          if (res?.ok) store.applyHygieneResult(res);
+        }).catch(() => {
+        });
+        void rpc.invoke("flowdeck.rules.leanCoding.status", { cwd }).then((res) => {
+          if (res?.ok) store.applyLeanRulesStatus(res);
+        }).catch(() => {
+        });
       }
     });
     rpc.on("flowdeck.changed", (ev) => {
@@ -5991,6 +7887,56 @@
             title: "uncertain 硬停 · 禁止自动切备用且禁止写入冷却",
             detail: "收到 outcome_unknown / agent_session_operation_unknown：为防止并发双跑，已硬停自动切备用，请先核查活跃会话再决定是否重试。"
           }
+        });
+        scheduler.flushSync();
+      },
+      simulateRemoteHost(remote) {
+        const st = store.getState();
+        store.batch(() => {
+          store.setSlice("workspace", {
+            hostKind: remote ? "relayed-wsl" : "local",
+            omittedHostIds: ["relayed-wsl:Ubuntu"]
+          });
+          if (remote) {
+            store.setSlice("workroute", {
+              hygieneExpanded: true,
+              hygieneSnapshot: {
+                workspacePath: st.workspace.path,
+                computedAt: Date.now(),
+                level: st.workroute.hygieneSnapshot?.level || "ultra",
+                coverage: {
+                  state: "unobserved",
+                  reasons: ["remote_host_skipped"],
+                  gitObserved: false,
+                  testsObserved: false,
+                  externalBandObserved: false
+                },
+                reuse: { reusePct: null, reused: null, created: null },
+                callers: { openCount: null, locations: [] },
+                tests: { state: null },
+                debt: { shortcutCount: null, noTriggerCount: null },
+                externalBand: null
+              }
+            });
+          }
+        });
+        scheduler.flushSync();
+      },
+      setHygieneTestState(testState) {
+        store.setSlice("workroute", (prev) => {
+          if (!prev.hygieneSnapshot) return prev;
+          return {
+            ...prev,
+            hygieneSnapshot: {
+              ...prev.hygieneSnapshot,
+              tests: {
+                ...prev.hygieneSnapshot.tests,
+                state: testState,
+                passed: testState === "pass" ? 18 : testState === "fail" ? 16 : prev.hygieneSnapshot.tests.passed,
+                failed: testState === "fail" ? 2 : 0
+              }
+            }
+          };
         });
         scheduler.flushSync();
       },

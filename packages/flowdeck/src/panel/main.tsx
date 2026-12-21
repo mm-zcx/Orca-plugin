@@ -18,7 +18,10 @@ import { createFlowDeckRpcClient, type OrcaWindowBridgeLike } from './rpc/client
 import { createPanelActions, FlowDeckApp } from './App.ts'
 import type { FlowDeckPanelActions } from './actions.ts'
 import type {
+  CodeHygieneTestState,
   FlowDeckBootstrapData,
+  HygieneGetResult,
+  LeanCodingRulesStatusResult,
   OrchestrationSnapshotData,
   RoutingHealthResult,
   WorkRouteSnapshotData,
@@ -39,6 +42,8 @@ declare global {
       setTheme(theme: ThemeMode): void
       simulateAllCooled(): void
       simulateUncertain(): void
+      simulateRemoteHost(remote: boolean): void
+      setHygieneTestState(testState: CodeHygieneTestState | null): void
       flush(): void
     }
   }
@@ -71,15 +76,19 @@ async function hydrateFromWorker(
       }
       const cwd = boot.focusedCwd || boot.workspaces?.[0]?.path
       if (cwd) {
-        const [wrSnap, orchSnap, health] = await Promise.all([
+        const [wrSnap, orchSnap, health, hygieneRes, leanRulesRes] = await Promise.all([
           rpc.invoke<WorkRouteSnapshotData>('flowdeck.workroute.snapshot', { cwd }).catch(() => null),
           rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd }).catch(() => null),
           rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd }).catch(() => null),
+          rpc.invoke<HygieneGetResult>('flowdeck.hygiene.get', { cwd }).catch(() => null),
+          rpc.invoke<LeanCodingRulesStatusResult>('flowdeck.rules.leanCoding.status', { cwd }).catch(() => null),
         ])
         store.batch(() => {
           if (wrSnap) store.applyWorkRouteSnapshot(wrSnap)
           if (orchSnap) store.applyOrchestrationSnapshot(orchSnap)
           if (health?.ok) store.applyRoutingHealth(health)
+          if (hygieneRes?.ok) store.applyHygieneResult(hygieneRes)
+          if (leanRulesRes?.ok) store.applyLeanRulesStatus(leanRulesRes)
           store.setSlice('board', { loading: false })
         })
       } else {
@@ -139,17 +148,26 @@ function mountPanel(): void {
     })
   }
 
-  // Wire all 7 PluginPanelEvents + 300ms flowdeck.intent.ack handshake
+  // Wire all 8 PluginPanelEvents + 300ms flowdeck.intent.ack handshake
   rpc.wireNavigationIntents((intent) => {
     store.applyNavigationIntent(intent)
   })
   rpc.on('flowdeck.workroute.changed', (snap) => {
     if (snap) store.applyWorkRouteSnapshot(snap)
   })
+  rpc.on('flowdeck.hygiene.changed', (ev) => {
+    if (ev) store.applyHygieneChanged(ev)
+  })
   rpc.on('flowdeck.routing.updated', () => {
     const cwd = store.getState().workspace.path
     void rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd }).then((h) => {
       if (h?.ok) store.applyRoutingHealth(h)
+    }).catch(() => {})
+    void rpc.invoke<HygieneGetResult>('flowdeck.hygiene.get', { cwd }).then((res) => {
+      if (res?.ok) store.applyHygieneResult(res)
+    }).catch(() => {})
+    void rpc.invoke<LeanCodingRulesStatusResult>('flowdeck.rules.leanCoding.status', { cwd }).then((res) => {
+      if (res?.ok) store.applyLeanRulesStatus(res)
     }).catch(() => {})
   })
   rpc.on('flowdeck.migration.updated', (ev) => {
@@ -169,6 +187,13 @@ function mountPanel(): void {
         path: prev.pinned ? prev.path : ev.cwd!,
         name: prev.pinned ? prev.name : (ev.cwd!.split('/').filter(Boolean).pop() || prev.name),
       }))
+      const cwd = store.getState().workspace.path
+      void rpc.invoke<HygieneGetResult>('flowdeck.hygiene.get', { cwd }).then((res) => {
+        if (res?.ok) store.applyHygieneResult(res)
+      }).catch(() => {})
+      void rpc.invoke<LeanCodingRulesStatusResult>('flowdeck.rules.leanCoding.status', { cwd }).then((res) => {
+        if (res?.ok) store.applyLeanRulesStatus(res)
+      }).catch(() => {})
     }
   })
   rpc.on('flowdeck.changed', (ev) => {
@@ -233,6 +258,56 @@ function mountPanel(): void {
           title: 'uncertain 硬停 · 禁止自动切备用且禁止写入冷却',
           detail: '收到 outcome_unknown / agent_session_operation_unknown：为防止并发双跑，已硬停自动切备用，请先核查活跃会话再决定是否重试。',
         },
+      })
+      scheduler.flushSync()
+    },
+    simulateRemoteHost(remote: boolean) {
+      const st = store.getState()
+      store.batch(() => {
+        store.setSlice('workspace', {
+          hostKind: remote ? 'relayed-wsl' : 'local',
+          omittedHostIds: ['relayed-wsl:Ubuntu'],
+        })
+        if (remote) {
+          store.setSlice('workroute', {
+            hygieneExpanded: true,
+            hygieneSnapshot: {
+              workspacePath: st.workspace.path,
+              computedAt: Date.now(),
+              level: st.workroute.hygieneSnapshot?.level || 'ultra',
+              coverage: {
+                state: 'unobserved',
+                reasons: ['remote_host_skipped'],
+                gitObserved: false,
+                testsObserved: false,
+                externalBandObserved: false,
+              },
+              reuse: { reusePct: null, reused: null, created: null },
+              callers: { openCount: null, locations: [] },
+              tests: { state: null },
+              debt: { shortcutCount: null, noTriggerCount: null },
+              externalBand: null,
+            },
+          })
+        }
+      })
+      scheduler.flushSync()
+    },
+    setHygieneTestState(testState: CodeHygieneTestState | null) {
+      store.setSlice('workroute', (prev) => {
+        if (!prev.hygieneSnapshot) return prev
+        return {
+          ...prev,
+          hygieneSnapshot: {
+            ...prev.hygieneSnapshot,
+            tests: {
+              ...prev.hygieneSnapshot.tests,
+              state: testState,
+              passed: testState === 'pass' ? 18 : (testState === 'fail' ? 16 : prev.hygieneSnapshot.tests.passed),
+              failed: testState === 'fail' ? 2 : 0,
+            },
+          },
+        }
       })
       scheduler.flushSync()
     },

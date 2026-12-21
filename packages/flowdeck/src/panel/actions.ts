@@ -10,6 +10,7 @@ import type {
   WorkRouteFilterId,
 } from './store.ts'
 import type {
+  LeanCodingLevel,
   TrackId,
   WorkspaceIsolation,
 } from '../../../../plugins/flowdeck/src/orca-types.ts'
@@ -36,6 +37,8 @@ export interface FlowDeckPanelActions {
   dismissOnboarding(): void
   updateWorkspaceSmartRouting(value: 'inherit' | 'true' | 'false'): void
   updateWorkspaceAgent(agent: string): void
+  updateWorkspaceLeanCoding(value: 'inherit' | 'true' | 'false'): void
+  updateWorkspaceLeanCodingLevel(value: 'inherit' | LeanCodingLevel): void
 
   // Board & Demand & Confirm Dispatch
   setBoardQuery(query: string): void
@@ -48,6 +51,7 @@ export interface FlowDeckPanelActions {
     isolation?: WorkspaceIsolation
     roleKey?: string
     agentOverride?: string
+    leanCodingLevel?: LeanCodingLevel | ''
   }): void
   submitConfirmDispatch(): void
   dismissDispatchBanner(): void
@@ -56,9 +60,11 @@ export interface FlowDeckPanelActions {
   setMapTicketAgent(ticketKey: string, agent: string): void
   launchMapCoordinator(): void
 
-  // WorkRoute & Orchestration
+  // WorkRoute & Orchestration & L4 Code Hygiene
   setWorkRouteFilter(filter: WorkRouteFilterId): void
   toggleWorkRouteStrip(): void
+  toggleHygieneStrip(): void
+  refreshHygiene(): void
   resolveGate(gateId: string, runId: string, optionText: string): void
   focusTicketSession(ticketKey: string, terminalId?: string, workspaceId?: string): void
   resumeTicketSession(ticketKey: string, workspaceId?: string): void
@@ -88,13 +94,22 @@ export interface FlowDeckPanelActions {
   setRosterQuery(query: string): void
   setRoleTrack(roleKey: string, track: TrackId): void
 
-  // Skills, Env & Settings
+  // Skills, Env & Settings & Lean Coding Module
   runQuickSkill(skillName: string): void
+  setQuickSkillQuery(query: string): void
+  openQuickSkillDoc(skillName: string): void
+  setQuickSkillDocLang(lang: 'zh' | 'en'): void
+  closeQuickSkillDoc(): void
   syncSkills(): void
   setSkillLang(lang: 'zh' | 'en'): void
   cleanLegacySkillManifests(): void
   runChecks(): void
   applyRulesOptIn(action: 'write' | 'remove' | 'migrate_legacy'): void
+  toggleLeanCodingModule(): void
+  setGlobalLeanCodingLevel(level: LeanCodingLevel): void
+  toggleBandBridge(): void
+  syncLeanCodingRules(): void
+  removeLeanCodingRules(): void
   setGlobalDispatch(patch: {
     agent?: string
     launchSurface?: 'auto' | 'chat' | 'terminal'

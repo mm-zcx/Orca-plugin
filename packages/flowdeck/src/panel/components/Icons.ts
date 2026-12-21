@@ -8,6 +8,7 @@ import { h, type VNode } from '../ui-runtime.ts'
 
 export type IconName =
   | 'chevronDown'
+  | 'chevronUp'
   | 'chevronRight'
   | 'arrowLeft'
   | 'sparkles'
@@ -28,6 +29,8 @@ export type IconName =
   | 'terminal'
   | 'messageSquare'
   | 'copy'
+  | 'bookOpen'
+  | 'activity'
 
 export function Icon(props: { name: IconName; size?: 'sm' | 'md'; className?: string }): VNode {
   const cls = ['fd-svg', props.size === 'sm' ? 'is-sm' : '', props.className || '']
@@ -42,6 +45,8 @@ export function Icon(props: { name: IconName; size?: 'sm' | 'md'; className?: st
   switch (props.name) {
     case 'chevronDown':
       return h('svg', base, h('path', { d: 'm6 9 6 6 6-6' }))
+    case 'chevronUp':
+      return h('svg', base, h('path', { d: 'm18 15-6-6-6 6' }))
     case 'chevronRight':
       return h('svg', base, h('path', { d: 'm9 18 6-6-6-6' }))
     case 'arrowLeft':
@@ -120,5 +125,14 @@ export function Icon(props: { name: IconName; size?: 'sm' | 'md'; className?: st
       return h('svg', base, h('path', { d: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z' }))
     case 'copy':
       return h('svg', base, h('rect', { width: '14', height: '14', x: '8', y: '8', rx: '2' }), h('path', { d: 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2' }))
+    case 'bookOpen':
+      return h(
+        'svg',
+        base,
+        h('path', { d: 'M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z' }),
+        h('path', { d: 'M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z' }),
+      )
+    case 'activity':
+      return h('svg', base, h('path', { d: 'M22 12h-4l-3 9L9 3l-3 9H2' }))
   }
 }
