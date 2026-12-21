@@ -168,6 +168,10 @@ _Avoid_: 软链接（不区分内外）, 代理链接
 The synchronization of bundled or evolved skills from the Canonical Skill Root into each installed agent's discovery location — creating Managed Symlinks for agents with dedicated folders (`claude`, `claude-agent-teams`, `antigravity`), recognizing canonical-root readers (`dsh`, `codex`, `gemini`), or surfacing setup guidance for self-managed agents (`hermes`).
 _Avoid_: 技能拷贝, 多份安装, 强制同步
 
+**Optional Skill Pack (可选技能包)**:
+A physically isolated, upstream-tracked set of bilingual skills (such as the Ponytail pack) gated by a FlowDeck module switch so it is projected into the Canonical Skill Root only when enabled and hash-safely removed when disabled, without perturbing core bundled skills.
+_Avoid_: 附加技能目录, 扩展包混装, 强制捆绑技能
+
 ### Workbench and dispatch presets
 
 **Workbench (工作台)**:
@@ -183,7 +187,7 @@ The lightweight floating popover anchored to the top bar for searching, quick-di
 _Avoid_: 技能页, 技能全屏抽屉, QuickPick 弹窗
 
 **Workspace Dispatch Preset (工作区派发预设)**:
-The workspace-scoped override — Effective Agent, model, reasoning effort, Surface, delivery mode, Workspace Isolation, and optional Smart Routing toggle — that overrides global settings for one workspace without affecting other workspaces.
+The workspace-scoped override — Effective Agent, model, reasoning effort, Surface, delivery mode, Workspace Isolation, and optional module toggles (Smart Routing, Lean Coding) — that overrides global settings for one workspace without affecting other workspaces.
 _Avoid_: 工作区覆写表单, 派发覆盖项, 局部配置
 
 **Global Default (全局默认)**:
@@ -256,8 +260,12 @@ _Avoid_: 合并版 Deck, 新 TAR, 双插件整合包, WorkDeck
 The single toggleable module (enabled by default) that bundles three-track auto-routing, Fallback Chains, Concurrency Spillover, Agent Cooldown, and Role Roster together; when disabled, the plugin degrades cleanly to a pure single-agent ticket and skill workflow.
 _Avoid_: 团队模式, 路由子插件, 角色开关, 自动派发模式
 
+**Lean Coding Module (精简编码模块)**:
+The opt-in toggleable module (disabled by default, with optional per-workspace override) that brings minimal-code engineering discipline, its Optional Skill Pack, and lightweight code-hygiene capabilities to Orca FlowDeck while imposing zero context overhead when disabled.
+_Avoid_: Ponytail 模块, 少写代码插件, 极简模式开关
+
 **Unified Config (统一配置真源)**:
-The single plugin-owned configuration document that holds the Smart Routing Module switch, Global Defaults, routing policies, and Role Roster sources, eliminating split-brain settings across host settings and separate plugin configs.
+The single plugin-owned configuration document that holds module switches (Smart Routing, Lean Coding), Global Defaults, routing policies, and Role Roster sources, eliminating split-brain settings across host settings and separate plugin configs.
 _Avoid_: 双头配置, 同步配置副本, settings.yaml
 
 **Host Settings (宿主基础设施设置)**:
