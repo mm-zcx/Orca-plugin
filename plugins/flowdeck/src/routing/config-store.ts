@@ -5,12 +5,15 @@
  */
 import path from 'node:path'
 import type {
+  ActiveLeanCodingLevel,
   AgentEffectiveSource,
   AgentPolicy,
   DeliveryMode,
   FallbackHop,
   FlowDeckConfigV1,
+  FlowDeckLeanCodingConfig,
   LaunchSurface,
+  LeanCodingLevel,
   OrcaAgentCatalog,
   OverflowPolicy,
   PromptSource,
@@ -30,6 +33,16 @@ export const LAUNCH_SURFACES: readonly LaunchSurface[] = Object.freeze(['auto', 
 export const DELIVERY_MODES: readonly DeliveryMode[] = Object.freeze(['auto', 'new-terminal', 'ticket-worktree'])
 export const WORKSPACE_ISOLATIONS: readonly WorkspaceIsolation[] = Object.freeze(['current', 'new-child'])
 export const OVERFLOW_POLICIES: readonly OverflowPolicy[] = Object.freeze(['spillover', 'serial'])
+export const LEAN_CODING_LEVELS: readonly LeanCodingLevel[] = Object.freeze(['off', 'lite', 'full', 'ultra'])
+export const DEFAULT_LEAN_CODING_LEVEL: ActiveLeanCodingLevel = 'full'
+
+export function isLeanCodingLevel(value: unknown): value is LeanCodingLevel {
+  return value === 'off' || value === 'lite' || value === 'full' || value === 'ultra'
+}
+
+export function isActiveLeanCodingLevel(value: unknown): value is ActiveLeanCodingLevel {
+  return value === 'lite' || value === 'full' || value === 'ultra'
+}
 
 export const MAX_FALLBACK_HOPS = 4
 export const MAX_EXTRA_FALLBACKS = 3
@@ -89,6 +102,11 @@ export function createDefaultFlowDeckConfigV1(): FlowDeckConfigV1 {
     version: FLOWDECK_CONFIG_VERSION,
     modules: {
       smartRouting: true,
+      leanCoding: false,
+    },
+    leanCoding: {
+      defaultLevel: DEFAULT_LEAN_CODING_LEVEL,
+      bandBridge: false,
     },
     dispatch: {
       agent: '',
@@ -214,6 +232,7 @@ export function normalizeFlowDeckConfigV1(raw: unknown): FlowDeckConfigV1 {
   if (!isPlainObject(raw)) return def
 
   const modulesRaw = isPlainObject(raw.modules) ? raw.modules : {}
+  const leanCodingRaw = isPlainObject(raw.leanCoding) ? raw.leanCoding : {}
   const dispatchRaw = isPlainObject(raw.dispatch) ? raw.dispatch : {}
   const routingRaw = isPlainObject(raw.routing) ? raw.routing : {}
   const tracksRaw = isPlainObject(routingRaw.tracks) ? routingRaw.tracks : {}
@@ -271,6 +290,13 @@ export function normalizeFlowDeckConfigV1(raw: unknown): FlowDeckConfigV1 {
     version: FLOWDECK_CONFIG_VERSION,
     modules: {
       smartRouting: modulesRaw.smartRouting === false ? false : true,
+      leanCoding: modulesRaw.leanCoding === true,
+    },
+    leanCoding: {
+      defaultLevel: isLeanCodingLevel(leanCodingRaw.defaultLevel)
+        ? leanCodingRaw.defaultLevel
+        : DEFAULT_LEAN_CODING_LEVEL,
+      bandBridge: leanCodingRaw.bandBridge === true,
     },
     dispatch: {
       agent: normalizeAgentKey(dispatchRaw.agent),
@@ -316,6 +342,20 @@ export function validateFlowDeckConfigV1(raw: unknown): string[] {
   }
   if (!isPlainObject(raw.modules) || typeof raw.modules.smartRouting !== 'boolean') {
     errors.push('modules.smartRouting must be a boolean')
+  } else if (raw.modules.leanCoding !== undefined && typeof raw.modules.leanCoding !== 'boolean') {
+    errors.push('modules.leanCoding must be a boolean when provided')
+  }
+  if (raw.leanCoding !== undefined) {
+    if (!isPlainObject(raw.leanCoding)) {
+      errors.push('leanCoding must be an object when provided')
+    } else {
+      if (raw.leanCoding.defaultLevel !== undefined && !isLeanCodingLevel(raw.leanCoding.defaultLevel)) {
+        errors.push('leanCoding.defaultLevel must be off | lite | full | ultra')
+      }
+      if (raw.leanCoding.bandBridge !== undefined && typeof raw.leanCoding.bandBridge !== 'boolean') {
+        errors.push('leanCoding.bandBridge must be a boolean')
+      }
+    }
   }
   if (!isPlainObject(raw.dispatch)) {
     errors.push('dispatch must be an object')
@@ -418,6 +458,7 @@ export function mergeFlowDeckConfigPatch(
 
   const cur = normalizeFlowDeckConfigV1(current)
   const modPatch = isPlainObject(patch.modules) ? patch.modules : {}
+  const leanPatch = isPlainObject(patch.leanCoding) ? patch.leanCoding : {}
   const dispPatch = isPlainObject(patch.dispatch) ? patch.dispatch : {}
   const routePatch = isPlainObject(patch.routing) ? patch.routing : {}
   const tracksPatch = isPlainObject(routePatch.tracks) ? routePatch.tracks : {}
@@ -488,6 +529,10 @@ export function mergeFlowDeckConfigPatch(
     modules: {
       ...cur.modules,
       ...modPatch,
+    },
+    leanCoding: {
+      ...(cur.leanCoding ?? { defaultLevel: DEFAULT_LEAN_CODING_LEVEL, bandBridge: false }),
+      ...leanPatch,
     },
     dispatch: {
       ...cur.dispatch,
@@ -611,6 +656,7 @@ function buildRawValidationCandidate(
   patchObj: Record<string, unknown>,
 ): Record<string, unknown> {
   const modPatch = isPlainObject(patchObj.modules) ? patchObj.modules : {}
+  const leanPatch = isPlainObject(patchObj.leanCoding) ? patchObj.leanCoding : undefined
   const dispPatch = isPlainObject(patchObj.dispatch) ? patchObj.dispatch : {}
   const routePatch = isPlainObject(patchObj.routing) ? patchObj.routing : {}
   const tracksPatch = isPlainObject(routePatch.tracks) ? routePatch.tracks : {}
@@ -632,6 +678,13 @@ function buildRawValidationCandidate(
   return {
     version: patchObj.version ?? current.version,
     modules: { ...current.modules, ...modPatch },
+    ...(patchObj.leanCoding !== undefined
+      ? {
+          leanCoding: leanPatch
+            ? { ...(current.leanCoding ?? {}), ...leanPatch }
+            : patchObj.leanCoding,
+        }
+      : (current.leanCoding ? { leanCoding: { ...current.leanCoding } } : {})),
     dispatch: { ...current.dispatch, ...dispPatch },
     routing: {
       ...current.routing,
@@ -727,6 +780,91 @@ export function resolveEffectiveSmartRouting(
     return { enabled: workspacePreset.smartRouting, scope: 'workspace' }
   }
   return { enabled: config.modules.smartRouting !== false, scope: 'global' }
+}
+
+/**
+ * Resolves effective `Lean Coding Module` enablement for a workspace (ADR-0011 §1):
+ *   `workspacePreset?.leanCoding ?? config.modules.leanCoding ?? false`
+ */
+export function resolveEffectiveLeanCoding(
+  config: FlowDeckConfigV1,
+  workspacePreset?: WorkspaceDispatchPresetV1 | null,
+): { enabled: boolean; scope: 'workspace' | 'global' } {
+  if (workspacePreset && typeof workspacePreset.leanCoding === 'boolean') {
+    return { enabled: workspacePreset.leanCoding, scope: 'workspace' }
+  }
+  return { enabled: config.modules.leanCoding === true, scope: 'global' }
+}
+
+export type LeanCodingLevelSource = 'module-disabled' | 'one-off' | 'workspace-override' | 'global-default'
+
+export interface ResolveEffectiveLeanCodingLevelInput {
+  config: FlowDeckConfigV1
+  workspacePreset?: WorkspaceDispatchPresetV1 | null
+  oneOffLevel?: LeanCodingLevel | null
+}
+
+export interface ResolvedLeanCodingLevel {
+  enabled: boolean
+  enabledScope: 'workspace' | 'global'
+  level: LeanCodingLevel
+  levelSource: LeanCodingLevelSource
+  bandBridge: boolean
+}
+
+/**
+ * Resolves effective `Lean Coding Level` via strict 4-level precedence (ADR-0012 §1):
+ *   1. Effective Module Gate: if `effectiveLeanCoding(W) === false` -> `'off'`
+ *   2. One-off / Confirm Dispatch override (`oneOffLevel`)
+ *   3. Workspace Dispatch Preset (`ui-prefs.json` `leanCodingLevel`)
+ *   4. Global Default (`config.leanCoding?.defaultLevel ?? 'full'`)
+ */
+export function resolveEffectiveLeanCodingLevel(
+  input: ResolveEffectiveLeanCodingLevelInput,
+): ResolvedLeanCodingLevel {
+  const cfg = normalizeFlowDeckConfigV1(input.config)
+  const ws = input.workspacePreset ?? null
+  const { enabled, scope: enabledScope } = resolveEffectiveLeanCoding(cfg, ws)
+  const bandBridge = enabled && cfg.leanCoding?.bandBridge === true
+
+  if (!enabled) {
+    return {
+      enabled: false,
+      enabledScope,
+      level: 'off',
+      levelSource: 'module-disabled',
+      bandBridge: false,
+    }
+  }
+
+  if (isLeanCodingLevel(input.oneOffLevel)) {
+    return {
+      enabled: true,
+      enabledScope,
+      level: input.oneOffLevel,
+      levelSource: 'one-off',
+      bandBridge,
+    }
+  }
+
+  if (ws && isLeanCodingLevel(ws.leanCodingLevel)) {
+    return {
+      enabled: true,
+      enabledScope,
+      level: ws.leanCodingLevel,
+      levelSource: 'workspace-override',
+      bandBridge,
+    }
+  }
+
+  const globalLevel: FlowDeckLeanCodingConfig['defaultLevel'] = cfg.leanCoding?.defaultLevel
+  return {
+    enabled: true,
+    enabledScope,
+    level: isLeanCodingLevel(globalLevel) ? globalLevel : DEFAULT_LEAN_CODING_LEVEL,
+    levelSource: 'global-default',
+    bandBridge,
+  }
 }
 
 function isConcreteValue(raw: string | undefined | null): raw is string {

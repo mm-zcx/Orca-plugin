@@ -174,3 +174,33 @@ export const AGENTS_RULES_TEMPLATE_OFF = [
   '- Manage issues and maps via `flowdeck_*` MCP tools: call `flowdeck_context` first, report work start/finish via `flowdeck_issue_report`, and check `flowdeck_work_route` before touching shared tickets.',
   AGENTS_RULES_END_MARKER,
 ].join('\n')
+
+// ---------------------------------------------------------------------------
+// 5. FlowDeck v1.1 Lean Coding & L4 Hygiene Additive Budgets (ADR-0011..0013)
+// ---------------------------------------------------------------------------
+
+/** Independent AGENTS.md Lean Coding opt-in block ceiling (zero impact on flowdeck:rules 600c/400c). */
+export const AGENTS_LEAN_CODING_MAX_CHARS = 900
+export const AGENTS_LEAN_CODING_START_PREFIX = '<!-- flowdeck:lean-coding:start v1'
+export const AGENTS_LEAN_CODING_END_MARKER = '<!-- flowdeck:lean-coding:end -->'
+
+/** Differential Role Persona injection byte caps (strictly inside ADR-0010 totals). */
+export const LEAN_CODING_BRIEF_MAX_BYTES_WRITER = 600
+export const LEAN_CODING_BRIEF_MAX_BYTES_REVIEWER = 250
+export const LEAN_CODING_BRIEF_MAX_BYTES_ARCHITECT_ULTRA = 200
+
+/** Optional Skill Pack `skills-packs/` size & file sub-gate limits. */
+export const OPTIONAL_SKILL_PACKS_MAX_FILES = 32
+export const OPTIONAL_SKILL_PACKS_MAX_BYTES = 524_288 // 512 KiB
+
+/** L4 Native Code Hygiene Snapshot guardrails (ADR-0013 §2–§3). */
+export const HYGIENE_MIN_REUSE_SYMBOLS = 3
+export const HYGIENE_DIFF_MAX_FILES = 50
+export const HYGIENE_DIFF_MAX_BYTES = 512_000 // 500 KiB
+export const HYGIENE_GIT_TIMEOUT_MS = 3_000
+export const HYGIENE_GIT_MAX_BUFFER_BYTES = 4_194_304 // 4 MiB
+export const HYGIENE_DEBOUNCE_MS = 3_000
+export const HYGIENE_CACHE_TTL_MS = 15_000
+export const HYGIENE_HOOK_COMMAND_MAX_CHARS = 256
+export const HYGIENE_HOOK_FILEPATH_MAX_CHARS = 512
+export const HYGIENE_HOOK_OUTPUT_TAIL_MAX_BYTES = 4_096 // 4 KiB

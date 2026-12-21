@@ -70,14 +70,48 @@ function fixture(t, { artifacts = {}, skills = { en: [1000, 1000], zh: [500] }, 
   }
 }
 
-test('passes when every FlowDeck v1.0 budget sits exactly at its ceiling', (t) => {
+test('passes when every FlowDeck v1.0/v1.1 budget sits exactly at its ceiling', (t) => {
   const fx = fixture(t, {
     skills: { en: Array(199).fill(1000), zh: [1_898_152] },
     result: { fileCount: 320, totalBytes: 8_388_608 },
   })
   const res = fx.run()
   assert.equal(res.status, 0, res.stdout + res.stderr)
-  assert.match(res.stdout, /^inspect-gate ok: 11\/11 checks passed/m)
+  assert.match(res.stdout, /^inspect-gate ok: 13\/13 checks passed/m)
+})
+
+test('enforces skills-packs/ optional pack file count, byte size, and zero-symlink sub-gate', (t) => {
+  const okFx = fixture(t)
+  for (let i = 0; i < 8; i += 1) {
+    sized(path.join(okFx.pluginDir, 'skills-packs', 'ponytail', i < 4 ? 'en' : 'zh', `s-${i}`, 'SKILL.md'), 4096)
+  }
+  let res = okFx.run()
+  assert.equal(res.status, 0, res.stdout + res.stderr)
+  assert.match(res.stdout, /PASS\s+skills-packs\/ files\s+actual 8\s+limit <= 32/)
+
+  const overCount = fixture(t)
+  for (let i = 0; i < 33; i += 1) {
+    sized(path.join(overCount.pluginDir, 'skills-packs', 'ponytail', 'en', `s-${i}`, 'SKILL.md'), 100)
+  }
+  res = overCount.run()
+  assert.equal(res.status, 1)
+  assert.match(res.stdout, /FAIL\s+skills-packs\/ files\s+actual 33\s+limit <= 32/)
+
+  const overBytes = fixture(t)
+  sized(path.join(overBytes.pluginDir, 'skills-packs', 'ponytail', 'en', 'big', 'SKILL.md'), 524_289)
+  res = overBytes.run()
+  assert.equal(res.status, 1)
+  assert.match(res.stdout, /FAIL\s+skills-packs\/ bytes\s+actual 524289 B\s+limit <= 524288 B/)
+
+  const linkedPack = fixture(t)
+  sized(path.join(linkedPack.pluginDir, 'skills-packs', 'ponytail', 'en', 'ponytail', 'SKILL.md'), 100)
+  symlinkSync(
+    path.join(linkedPack.pluginDir, 'skills-packs', 'ponytail', 'en', 'ponytail'),
+    path.join(linkedPack.pluginDir, 'skills-packs', 'ponytail', 'zh-link'),
+  )
+  res = linkedPack.run()
+  assert.equal(res.status, 1)
+  assert.match(res.stdout, /non-regular entry skills-packs\/ponytail\/zh-link/)
 })
 
 test('fails when fileCount > 320 or totalBytes > 8 MiB or panel/app.js > 768 KiB', (t) => {

@@ -12,6 +12,7 @@
  *   panel/app.css <= 122,880 B (120 KiB)
  *   panel/index.html <= 6,144 B (6 KiB)
  *   skills/ + skills-zh/ together <= 200 files and <= 2,097,152 B (2 MiB, regular files only)
+ *   skills-packs/ <= 32 files and <= 524,288 B (512 KiB, regular files only, zero symlinks)
  */
 import { spawnSync } from 'node:child_process'
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
@@ -33,8 +34,11 @@ const LIMITS = {
   },
   skillsFileCount: 200,
   skillsBytes: 2_097_152, // 2 MiB
+  optionalPacksFileCount: 32,
+  optionalPacksBytes: 524_288, // 512 KiB
 }
 const SKILL_DIRS = ['skills', 'skills-zh']
+const OPTIONAL_PACKS_DIR = 'skills-packs'
 
 const USAGE = `usage: node packages/flowdeck/scripts/inspect-gate.mjs [--plugin-dir <path>] [--root <repo-root>]
        node packages/flowdeck/scripts/inspect-gate.mjs --json-file <path> --plugin-dir <path>
@@ -176,6 +180,32 @@ function buildChecks(result, pluginDir) {
   )
   checks.push(
     check('skills/ + skills-zh/ bytes', plain ? `${skills.bytes} B` : 'unknown', `<= ${LIMITS.skillsBytes} B`, plain && skills.bytes <= LIMITS.skillsBytes, skillsNote),
+  )
+  const packs = { files: 0, bytes: 0, problems: [] }
+  const packsRoot = path.join(pluginDir, OPTIONAL_PACKS_DIR)
+  let packsExist = false
+  try {
+    const st = lstatSync(packsRoot)
+    if (st.isSymbolicLink()) {
+      packs.problems.push(`non-regular entry ${OPTIONAL_PACKS_DIR}`)
+    } else if (st.isDirectory()) {
+      packsExist = true
+    } else {
+      packs.problems.push(`non-regular entry ${OPTIONAL_PACKS_DIR}`)
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      packs.problems.push(`cannot read ${OPTIONAL_PACKS_DIR}/ (${err.code || err.message})`)
+    }
+  }
+  if (packsExist) walkSkills(packsRoot, OPTIONAL_PACKS_DIR, packs)
+  const packsPlain = packs.problems.length === 0
+  const packsNote = packsPlain ? undefined : packs.problems.map((p) => `  ${p}`).join('\n')
+  checks.push(
+    check('skills-packs/ files', packsPlain ? String(packs.files) : 'unknown', `<= ${LIMITS.optionalPacksFileCount}`, packsPlain && packs.files <= LIMITS.optionalPacksFileCount, packsNote),
+  )
+  checks.push(
+    check('skills-packs/ bytes', packsPlain ? `${packs.bytes} B` : 'unknown', `<= ${LIMITS.optionalPacksBytes} B`, packsPlain && packs.bytes <= LIMITS.optionalPacksBytes, packsNote),
   )
   return checks
 }

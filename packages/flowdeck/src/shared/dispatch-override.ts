@@ -7,7 +7,13 @@
  */
 
 import { FLOWDECK_WS_PREF_PREFIX } from './pref-keys.js'
-import type { DeliveryMode, LaunchSurface, WorkspaceIsolation } from './config-schema.js'
+import {
+  isLeanCodingLevel,
+  type DeliveryMode,
+  type LaunchSurface,
+  type LeanCodingLevel,
+  type WorkspaceIsolation,
+} from './config-schema.js'
 
 export const DISPATCH_OVERRIDE_PREF_PREFIX = FLOWDECK_WS_PREF_PREFIX
 export const DISPATCH_OVERRIDE_LRU_CAP = 64
@@ -20,6 +26,8 @@ export type DispatchEffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export interface WorkspaceDispatchOverride {
   workspacePath: string
   smartRouting?: boolean
+  leanCoding?: boolean
+  leanCodingLevel?: LeanCodingLevel
   deliveryMode?: DispatchDefaultMode
   /** Alias retained for callers reading legacy `defaultMode`. */
   defaultMode?: DispatchDefaultMode
@@ -35,6 +43,8 @@ export interface WorkspaceDispatchOverride {
 
 export interface WorkspaceDispatchOverridePatch {
   smartRouting?: boolean | null
+  leanCoding?: boolean | null
+  leanCodingLevel?: LeanCodingLevel | null | ''
   deliveryMode?: DispatchDefaultMode | null | ''
   defaultMode?: DispatchDefaultMode | null | ''
   workspaceIsolation?: DispatchWorkspaceIsolation | null | ''
@@ -76,6 +86,8 @@ export function hasManagedDispatchOverrideFields(override: Partial<WorkspaceDisp
   if (!override) return false
   return (
     override.smartRouting !== undefined
+    || override.leanCoding !== undefined
+    || override.leanCodingLevel !== undefined
     || override.deliveryMode !== undefined
     || override.defaultMode !== undefined
     || override.workspaceIsolation !== undefined
@@ -108,6 +120,8 @@ export function parseWorkspaceDispatchOverride(raw: unknown): WorkspaceDispatchO
     : 0
   const out: WorkspaceDispatchOverride = { workspacePath, updatedAt }
   if (typeof rec.smartRouting === 'boolean') out.smartRouting = rec.smartRouting
+  if (typeof rec.leanCoding === 'boolean') out.leanCoding = rec.leanCoding
+  if (isLeanCodingLevel(rec.leanCodingLevel)) out.leanCodingLevel = rec.leanCodingLevel
   const rawMode = rec.deliveryMode ?? rec.defaultMode
   if (isDispatchMode(rawMode)) {
     out.deliveryMode = rawMode
@@ -136,6 +150,8 @@ export function serializeWorkspaceDispatchOverride(override: WorkspaceDispatchOv
   const clean: WorkspaceDispatchOverride = {
     workspacePath: override.workspacePath.trim(),
     ...(typeof override.smartRouting === 'boolean' ? { smartRouting: override.smartRouting } : {}),
+    ...(typeof override.leanCoding === 'boolean' ? { leanCoding: override.leanCoding } : {}),
+    ...(isLeanCodingLevel(override.leanCodingLevel) ? { leanCodingLevel: override.leanCodingLevel } : {}),
     ...(mode ? { deliveryMode: mode } : {}),
     ...(isWorkspaceIsolation(override.workspaceIsolation) ? { workspaceIsolation: override.workspaceIsolation } : {}),
     ...(agent ? { agent } : {}),
@@ -168,6 +184,19 @@ export function mergeWorkspaceDispatchOverride(
     if (typeof prev?.smartRouting === 'boolean') next.smartRouting = prev.smartRouting
   } else if (typeof p.smartRouting === 'boolean') {
     next.smartRouting = p.smartRouting
+  }
+
+  if (p.leanCoding === undefined) {
+    if (typeof prev?.leanCoding === 'boolean') next.leanCoding = prev.leanCoding
+  } else if (typeof p.leanCoding === 'boolean') {
+    next.leanCoding = p.leanCoding
+  }
+
+  if (p.leanCodingLevel === undefined) {
+    if (isLeanCodingLevel(prev?.leanCodingLevel)) next.leanCodingLevel = prev.leanCodingLevel
+  } else if (p.leanCodingLevel !== null && p.leanCodingLevel !== '') {
+    if (isLeanCodingLevel(p.leanCodingLevel)) next.leanCodingLevel = p.leanCodingLevel
+    else if (isLeanCodingLevel(prev?.leanCodingLevel)) next.leanCodingLevel = prev.leanCodingLevel
   }
 
   const patchMode = p.deliveryMode !== undefined ? p.deliveryMode : p.defaultMode

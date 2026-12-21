@@ -16,6 +16,95 @@ export type WorkspaceIsolation = 'current' | 'new-child'
 export type WorktreeMode = WorkspaceIsolation
 export type OverflowPolicy = 'spillover' | 'serial'
 export type EffortLevel = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type LeanCodingLevel = 'off' | 'lite' | 'full' | 'ultra'
+export type ActiveLeanCodingLevel = 'lite' | 'full' | 'ultra'
+
+export interface FlowDeckLeanCodingConfig {
+  defaultLevel?: LeanCodingLevel
+  bandBridge?: boolean
+}
+
+export type ObservationCoverageState = 'observed' | 'partial' | 'unobserved'
+
+export type ObservationCoverageReason =
+  | 'local_git_and_hook'
+  | 'git_only_no_test_hook'
+  | 'diff_truncated'
+  | 'non_git_workspace'
+  | 'remote_host_skipped'
+  | 'module_disabled'
+  | 'external_claude_band_only'
+
+export type CodeHygieneTestState = 'none' | 'pass' | 'fail' | 'stale'
+
+export interface CodeHygieneDanglingCaller {
+  symbol: string
+  file: string
+  line: number
+}
+
+export interface ExternalBandSummary {
+  sourceLabel: 'External Ponytail Ledger (Claude Code only)'
+  projectKey: string
+  costUsd: number | null
+  tokensTotal: number | null
+  tokensOutput: number | null
+  agentMinutes: number | null
+  twelveWeekSummary: {
+    sessions: number
+    activeWeeks: number
+  }
+  boardHtmlPath: string | null
+}
+
+export interface CodeHygieneSnapshot {
+  workspacePath: string
+  computedAt: number
+  level: LeanCodingLevel
+  coverage: {
+    state: ObservationCoverageState
+    reasons: ObservationCoverageReason[]
+    gitObserved: boolean
+    testsObserved: boolean
+    externalBandObserved: boolean
+  }
+  reuse: {
+    reusePct: number | null
+    reused: number | null
+    created: number | null
+  }
+  callers: {
+    openCount: number | null
+    locations: CodeHygieneDanglingCaller[]
+  }
+  tests: {
+    state: CodeHygieneTestState | null
+    passed?: number
+    failed?: number
+    updatedAt?: number
+  }
+  debt: {
+    shortcutCount: number | null
+    noTriggerCount: number | null
+  }
+  externalBand?: ExternalBandSummary | null
+}
+
+export interface ExternalPonytailCoexistenceStatus {
+  detected: boolean
+  unmanagedSkills: string[]
+  claudeHooksDetected: boolean
+  bandDirDetected: boolean
+  bandDirPath: string | null
+  checkedAt: number
+}
+
+export type LeanCodingRulesStatus =
+  | 'present'
+  | 'absent'
+  | 'outdated'
+  | 'stale_disabled'
+  | 'malformed'
 
 export interface FallbackHop {
   agent: string
@@ -60,7 +149,9 @@ export interface FlowDeckConfigV1 {
   version: 1
   modules: {
     smartRouting: boolean
+    leanCoding?: boolean
   }
+  leanCoding?: FlowDeckLeanCodingConfig
   dispatch: {
     agent: string
     model: string
@@ -89,6 +180,8 @@ export interface FlowDeckConfigV1 {
 export interface WorkspaceDispatchPresetV1 {
   workspacePath: string
   smartRouting?: boolean
+  leanCoding?: boolean
+  leanCodingLevel?: LeanCodingLevel
   agent?: string
   model?: string
   effort?: string
@@ -364,6 +457,7 @@ export interface DemandPlanRequest {
   coordinatorAgent?: string
   coordinatorModel?: string
   coordinatorEffort?: string
+  leanCodingLevel?: LeanCodingLevel
 }
 
 export interface DemandPlannedTaskSummary {
@@ -395,6 +489,7 @@ export interface DemandPlanResult {
   status: 'planned' | 'cycle_detected' | 'fail_closed_remote' | 'invalid_input' | 'failed'
   executionPath: 'path_a' | 'path_b'
   smartRoutingEffective: boolean
+  effectiveLeanLevel?: LeanCodingLevel
   hostKind: HostKind
   planId?: string
   planDir?: string
@@ -618,6 +713,7 @@ export interface DeliverSendRequest {
   effort?: EffortLevel
   track?: TrackId
   roleKey?: string
+  leanCodingLevel?: LeanCodingLevel
   chatRef?: string
   now?: boolean
   issueUrl?: string
@@ -962,6 +1058,76 @@ export interface FlowDeckRoutingUpdatedEvent {
 export interface FlowDeckMigrationUpdatedEvent {
   coexistence: LegacyCoexistenceStatus
   at: number
+}
+
+export interface FlowDeckHygieneChangedEvent {
+  workspacePath: string
+  snapshot: CodeHygieneSnapshot
+}
+
+export interface HygieneGetRequest {
+  cwd?: string
+  workspaceId?: string
+}
+
+export interface HygieneGetResult {
+  ok: boolean
+  enabled: boolean
+  level: LeanCodingLevel
+  snapshot: CodeHygieneSnapshot
+  coexistence: ExternalPonytailCoexistenceStatus
+  bandDirDetected: boolean
+}
+
+export interface HygieneRefreshRequest {
+  cwd?: string
+  workspaceId?: string
+}
+
+export type HygieneRefreshResult = HygieneGetResult
+
+export interface LeanCodingRulesStatusRequest {
+  cwd?: string
+  workspacePath?: string
+}
+
+export interface LeanCodingRulesStatusResult {
+  ok: boolean
+  status: LeanCodingRulesStatus
+  filePath?: string
+  blockLevel?: ActiveLeanCodingLevel | null
+  effectiveLevel: LeanCodingLevel
+  effectiveEnabled: boolean
+  message?: string
+}
+
+export interface LeanCodingRulesSyncRequest {
+  cwd?: string
+  workspacePath?: string
+}
+
+export interface LeanCodingRulesSyncResult {
+  ok: boolean
+  status: LeanCodingRulesStatus
+  filePath?: string
+  blockLevel?: ActiveLeanCodingLevel | null
+  effectiveLevel: LeanCodingLevel
+  effectiveEnabled: boolean
+  changed?: boolean
+  message?: string
+}
+
+export interface LeanCodingRulesRemoveRequest {
+  cwd?: string
+  workspacePath?: string
+}
+
+export interface LeanCodingRulesRemoveResult {
+  ok: boolean
+  status: LeanCodingRulesStatus
+  filePath?: string
+  removed?: boolean
+  message?: string
 }
 
 export type NavigationIntentView =

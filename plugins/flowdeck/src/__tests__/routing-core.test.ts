@@ -27,6 +27,8 @@ import {
   normalizeFlowDeckConfigV1,
   planTaskDag,
   resolveDispatchConfig,
+  resolveEffectiveLeanCoding,
+  resolveEffectiveLeanCodingLevel,
   suggestDefaultTracksFromCatalog,
   validateFlowDeckConfigV1,
   type RoleMatchCandidate,
@@ -1004,5 +1006,106 @@ describe('routing-core: concurrency-tracker, dag-planner, workspace-manifest & p
     }
     assert.equal(buildConcurrencyReport(raw, cfgOff).byAgent.claude.active, 1)
     assert.equal(buildConcurrencyReport(raw, cfgOn).byAgent.claude.active, 3)
+  })
+
+  it('defaults modules.leanCoding to false, preserves leanCoding config across toggles, and enforces 4-level level resolution (P1)', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'flowdeck-p1-cfg-'))
+    try {
+      // 1. Legacy v1.0 JSON omitting leanCoding fields loads cleanly with opt-in defaults
+      await fs.writeFile(
+        path.join(tmpDir, 'config.json'),
+        JSON.stringify({
+          version: 1,
+          modules: { smartRouting: true },
+          dispatch: {
+            agent: 'claude',
+            model: '',
+            effort: '',
+            launchSurface: 'auto',
+            deliveryMode: 'auto',
+            workspaceIsolation: 'current',
+          },
+          routing: createDefaultFlowDeckConfigV1().routing,
+          prompts: { fallbackMode: 'always-include', sources: [] },
+        }),
+        'utf8',
+      )
+      const store = createConfigStore({ dataDir: tmpDir })
+      const loaded = await store.load()
+      assert.equal(loaded.version, 1)
+      assert.equal(loaded.modules.leanCoding, false)
+      assert.equal(loaded.leanCoding?.defaultLevel, 'full')
+      assert.equal(loaded.leanCoding?.bandBridge, false)
+
+      // 2. Patch enable + ultra + bandBridge, then disable -> lossless preservation
+      const enabled = await store.patch({
+        modules: { leanCoding: true },
+        leanCoding: { defaultLevel: 'ultra', bandBridge: true },
+      })
+      assert.equal(enabled.ok, true)
+      const disabled = await store.patch({ modules: { leanCoding: false } })
+      assert.equal(disabled.ok, true)
+      if (disabled.ok) {
+        assert.equal(disabled.config.modules.leanCoding, false)
+        assert.equal(disabled.config.leanCoding?.defaultLevel, 'ultra')
+        assert.equal(disabled.config.leanCoding?.bandBridge, true)
+      }
+
+      // 3. Invalid leanCoding values are rejected cleanly
+      const bad = await store.patch({ leanCoding: { defaultLevel: 'turbo' } })
+      assert.equal(bad.ok, false)
+
+      // 4. 4-level deterministic precedence: Module Gate > One-off > Workspace Preset > Global Default
+      const cfgOff = normalizeFlowDeckConfigV1({
+        modules: { leanCoding: false },
+        leanCoding: { defaultLevel: 'ultra', bandBridge: true },
+      })
+      assert.deepEqual(resolveEffectiveLeanCoding(cfgOff, null), { enabled: false, scope: 'global' })
+      const offRes = resolveEffectiveLeanCodingLevel({
+        config: cfgOff,
+        workspacePreset: null,
+        oneOffLevel: 'lite',
+      })
+      assert.equal(offRes.enabled, false)
+      assert.equal(offRes.level, 'off')
+      assert.equal(offRes.levelSource, 'module-disabled')
+      assert.equal(offRes.bandBridge, false)
+
+      // Workspace override enables Lean Coding even when global is false
+      const wsEnabled = {
+        workspacePath: '/tmp/repo',
+        leanCoding: true,
+        leanCodingLevel: 'lite' as const,
+        updatedAt: 1,
+      }
+      const wsRes = resolveEffectiveLeanCodingLevel({
+        config: cfgOff,
+        workspacePreset: wsEnabled,
+      })
+      assert.equal(wsRes.enabled, true)
+      assert.equal(wsRes.enabledScope, 'workspace')
+      assert.equal(wsRes.level, 'lite')
+      assert.equal(wsRes.levelSource, 'workspace-override')
+      assert.equal(wsRes.bandBridge, true)
+
+      // One-off overrides workspace preset
+      const oneOffRes = resolveEffectiveLeanCodingLevel({
+        config: cfgOff,
+        workspacePreset: wsEnabled,
+        oneOffLevel: 'full',
+      })
+      assert.equal(oneOffRes.level, 'full')
+      assert.equal(oneOffRes.levelSource, 'one-off')
+
+      // Global default applies when neither one-off nor workspace sets level
+      const globalDefaultRes = resolveEffectiveLeanCodingLevel({
+        config: cfgOff,
+        workspacePreset: { workspacePath: '/tmp/repo', leanCoding: true, updatedAt: 1 },
+      })
+      assert.equal(globalDefaultRes.level, 'ultra')
+      assert.equal(globalDefaultRes.levelSource, 'global-default')
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
   })
 })

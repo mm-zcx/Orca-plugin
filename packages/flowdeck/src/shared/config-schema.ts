@@ -5,6 +5,22 @@
  * Migration, MCP server, and Panel UI.
  */
 
+import {
+  DEFAULT_LEAN_CODING_LEVEL,
+  isLeanCodingLevel,
+  LEAN_CODING_LEVELS,
+  type FlowDeckLeanCodingConfig,
+  type LeanCodingLevel,
+} from './lean-coding-types.js'
+
+export {
+  DEFAULT_LEAN_CODING_LEVEL,
+  isLeanCodingLevel,
+  LEAN_CODING_LEVELS,
+  type FlowDeckLeanCodingConfig,
+  type LeanCodingLevel,
+}
+
 export const FLOWDECK_CONFIG_VERSION = 1 as const
 
 export type LaunchSurface = 'auto' | 'chat' | 'terminal'
@@ -64,6 +80,8 @@ export interface PromptSource {
 export interface FlowDeckModulesConfig {
   /** Single master switch for 3-track routing, 4-hop failover, concurrency spillover, cooldowns & Role Roster. */
   smartRouting: boolean
+  /** Opt-in toggle for Lean Coding Module (L1–L4 Ponytail integration, defaults to false, ADR-0011). */
+  leanCoding?: boolean
 }
 
 export interface FlowDeckDispatchConfig {
@@ -97,6 +115,7 @@ export interface FlowDeckPromptsConfig {
 export interface FlowDeckConfigV1 {
   version: 1
   modules: FlowDeckModulesConfig
+  leanCoding?: FlowDeckLeanCodingConfig
   dispatch: FlowDeckDispatchConfig
   routing: FlowDeckRoutingConfig
   prompts: FlowDeckPromptsConfig
@@ -105,6 +124,8 @@ export interface FlowDeckConfigV1 {
 export interface WorkspaceDispatchPresetV1 {
   workspacePath: string
   smartRouting?: boolean
+  leanCoding?: boolean
+  leanCodingLevel?: LeanCodingLevel
   agent?: string
   model?: string
   effort?: string
@@ -131,6 +152,11 @@ export function createDefaultFlowDeckConfigV1(): FlowDeckConfigV1 {
     version: FLOWDECK_CONFIG_VERSION,
     modules: {
       smartRouting: true,
+      leanCoding: false,
+    },
+    leanCoding: {
+      defaultLevel: DEFAULT_LEAN_CODING_LEVEL,
+      bandBridge: false,
     },
     dispatch: {
       agent: '',
@@ -273,6 +299,7 @@ export function normalizeFlowDeckConfigV1(raw: unknown): FlowDeckConfigV1 {
   if (!isPlainObject(raw)) return def
 
   const modulesRaw = isPlainObject(raw.modules) ? raw.modules : {}
+  const leanCodingRaw = isPlainObject(raw.leanCoding) ? raw.leanCoding : {}
   const dispatchRaw = isPlainObject(raw.dispatch) ? raw.dispatch : {}
   const routingRaw = isPlainObject(raw.routing) ? raw.routing : {}
   const tracksRaw = isPlainObject(routingRaw.tracks) ? routingRaw.tracks : {}
@@ -330,6 +357,13 @@ export function normalizeFlowDeckConfigV1(raw: unknown): FlowDeckConfigV1 {
     version: FLOWDECK_CONFIG_VERSION,
     modules: {
       smartRouting: modulesRaw.smartRouting === false ? false : true,
+      leanCoding: modulesRaw.leanCoding === true,
+    },
+    leanCoding: {
+      defaultLevel: isLeanCodingLevel(leanCodingRaw.defaultLevel)
+        ? leanCodingRaw.defaultLevel
+        : DEFAULT_LEAN_CODING_LEVEL,
+      bandBridge: leanCodingRaw.bandBridge === true,
     },
     dispatch: {
       agent: trimString(dispatchRaw.agent),
@@ -375,6 +409,20 @@ export function validateFlowDeckConfigV1(raw: unknown): string[] {
   }
   if (!isPlainObject(raw.modules) || typeof raw.modules.smartRouting !== 'boolean') {
     errors.push('modules.smartRouting must be a boolean')
+  } else if (raw.modules.leanCoding !== undefined && typeof raw.modules.leanCoding !== 'boolean') {
+    errors.push('modules.leanCoding must be a boolean when provided')
+  }
+  if (raw.leanCoding !== undefined) {
+    if (!isPlainObject(raw.leanCoding)) {
+      errors.push('leanCoding must be an object when provided')
+    } else {
+      if (raw.leanCoding.defaultLevel !== undefined && !isLeanCodingLevel(raw.leanCoding.defaultLevel)) {
+        errors.push('leanCoding.defaultLevel must be off | lite | full | ultra')
+      }
+      if (raw.leanCoding.bandBridge !== undefined && typeof raw.leanCoding.bandBridge !== 'boolean') {
+        errors.push('leanCoding.bandBridge must be a boolean')
+      }
+    }
   }
   if (!isPlainObject(raw.dispatch)) {
     errors.push('dispatch must be an object')

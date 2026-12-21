@@ -103,10 +103,21 @@ import type {
   FlowDeckConfigSetRequest,
   FlowDeckConfigSetResult,
   FlowDeckFocusChangedEvent,
+  FlowDeckHygieneChangedEvent,
   FlowDeckMigrationStatusData,
   FlowDeckMigrationUpdatedEvent,
   FlowDeckNoticeEvent,
   FlowDeckRoutingUpdatedEvent,
+  HygieneGetRequest,
+  HygieneGetResult,
+  HygieneRefreshRequest,
+  HygieneRefreshResult,
+  LeanCodingRulesRemoveRequest,
+  LeanCodingRulesRemoveResult,
+  LeanCodingRulesStatusRequest,
+  LeanCodingRulesStatusResult,
+  LeanCodingRulesSyncRequest,
+  LeanCodingRulesSyncResult,
   MaybeChunkedInput,
   MaybeChunkedOutput,
   MigrationDismissCoexistenceResult,
@@ -264,8 +275,15 @@ declare module 'orca' {
 
     // Rules Opt-In, Legacy Migration & Coexistence RPCs
     'flowdeck.rules.optIn':                 { input: RulesOptInRequest;                                  output: RulesOptInResult }
+    'flowdeck.rules.leanCoding.status':     { input: LeanCodingRulesStatusRequest | undefined;           output: LeanCodingRulesStatusResult }
+    'flowdeck.rules.leanCoding.sync':       { input: LeanCodingRulesSyncRequest | undefined;             output: LeanCodingRulesSyncResult }
+    'flowdeck.rules.leanCoding.remove':     { input: LeanCodingRulesRemoveRequest | undefined;           output: LeanCodingRulesRemoveResult }
     'flowdeck.migration.status':            { input: undefined;                                          output: FlowDeckMigrationStatusData }
     'flowdeck.migration.dismissCoexistence':{ input: undefined;                                          output: MigrationDismissCoexistenceResult }
+
+    // Lean Coding L4 Code Hygiene RPCs (ADR-0013)
+    'flowdeck.hygiene.get':                 { input: HygieneGetRequest | undefined;                      output: HygieneGetResult }
+    'flowdeck.hygiene.refresh':             { input: HygieneRefreshRequest | undefined;                  output: HygieneRefreshResult }
 
     // Navigation Intent & Bidirectional Chunking RPCs
     'flowdeck.intent.ack':                  { input: NavigationIntentAckRequest;                         output: NavigationIntentAckResult }
@@ -282,5 +300,6 @@ declare module 'orca' {
     'flowdeck.workroute.changed':           WorkRouteSnapshotData
     'flowdeck.routing.updated':             FlowDeckRoutingUpdatedEvent
     'flowdeck.migration.updated':           FlowDeckMigrationUpdatedEvent
+    'flowdeck.hygiene.changed':             FlowDeckHygieneChangedEvent
   }
 }

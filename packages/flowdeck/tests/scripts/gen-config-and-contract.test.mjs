@@ -218,3 +218,40 @@ test('shared api-contract/index.ts enforces canonical flowdeck_* tools and write
   assert.equal(out.normNew, 'flowdeck_issue_patch')
   assert.equal(out.toEngine, 'deck_issue_create')
 })
+
+test('shared v1.1 Lean Coding types, optional pack metadata, dispatch override & additive budgets stay aligned', () => {
+  const out = runNodeWithTs(`
+    const cfg = await import('./src/shared/config-schema.ts');
+    const disp = await import('./src/shared/dispatch-override.ts');
+    const packs = await import('./src/shared/optional-skill-packs.ts');
+    const budgets = await import('./src/shared/token-budgets.ts');
+    const def = cfg.createDefaultFlowDeckConfigV1();
+    const merged = disp.mergeWorkspaceDispatchOverride(null, '/tmp/ws', { leanCoding: true, leanCodingLevel: 'ultra' }, 100);
+    const parsed = disp.parseWorkspaceDispatchOverride(disp.serializeWorkspaceDispatchOverride(merged));
+    process.stdout.write(JSON.stringify({
+      defaultLeanCoding: def.modules.leanCoding,
+      defaultLevel: def.leanCoding.defaultLevel,
+      defaultBandBridge: def.leanCoding.bandBridge,
+      parsed,
+      packId: packs.PONYTAIL_OPTIONAL_SKILL_PACK.id,
+      included: packs.PONYTAIL_INCLUDED_SKILLS,
+      excluded: packs.PONYTAIL_EXCLUDED_SKILLS,
+      agentsLeanMax: budgets.AGENTS_LEAN_CODING_MAX_CHARS,
+      writerCap: budgets.LEAN_CODING_BRIEF_MAX_BYTES_WRITER,
+      reviewerCap: budgets.LEAN_CODING_BRIEF_MAX_BYTES_REVIEWER,
+      archUltraCap: budgets.LEAN_CODING_BRIEF_MAX_BYTES_ARCHITECT_ULTRA,
+    }));
+  `)
+  assert.equal(out.defaultLeanCoding, false)
+  assert.equal(out.defaultLevel, 'full')
+  assert.equal(out.defaultBandBridge, false)
+  assert.equal(out.parsed.leanCoding, true)
+  assert.equal(out.parsed.leanCodingLevel, 'ultra')
+  assert.equal(out.packId, 'ponytail')
+  assert.deepEqual(out.included, ['ponytail', 'ponytail-review', 'ponytail-audit', 'ponytail-debt'])
+  assert.deepEqual(out.excluded, ['ponytail-task-to-pr', 'ponytail-gain', 'ponytail-help'])
+  assert.equal(out.agentsLeanMax, 900)
+  assert.equal(out.writerCap, 600)
+  assert.equal(out.reviewerCap, 250)
+  assert.equal(out.archUltraCap, 200)
+})

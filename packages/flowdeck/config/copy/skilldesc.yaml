@@ -38,6 +38,10 @@ zh:
   skilldesc.to-questionnaire: 把答不上来的决定整理成问卷请人填
   skilldesc.wait-what: 用大白话重讲上一段没听懂的内容
   skilldesc.writing-for-agents: 写给 agent 看的文档写法
+  skilldesc.ponytail: 精简编码纪律：用最少必要代码完成改动并保持校验与测试
+  skilldesc.ponytail-review: 六维生产风险与跨调用点回归精简审查（与 code-review 互补）
+  skilldesc.ponytail-audit: 代码库生产隐患、安全、并发、热点与死代码只读审计
+  skilldesc.ponytail-debt: "扫描 shortcut: 技术债注释并标出缺少复审触发条件的条目"
 en:
   skilldesc.ask-matt: "Skill router: ask it when unsure which skill to use"
   skilldesc.setup-matt-pocock-skills: "Repo bootstrap: issue tracker / labels / doc paths"
@@ -66,3 +70,7 @@ en:
   skilldesc.to-questionnaire: Turn an unanswerable decision into a fill-in questionnaire
   skilldesc.wait-what: Rephrase the last message in plain language
   skilldesc.writing-for-agents: How to write docs that agents read
+  skilldesc.ponytail: "Lean coding discipline: minimal necessary code while keeping validations and tests"
+  skilldesc.ponytail-review: "Six-dimension production-risk and cross-caller minimalism review (complements code-review)"
+  skilldesc.ponytail-audit: "Read-only codebase audit for production bugs, security, concurrency, hotspots, and dead code"
+  skilldesc.ponytail-debt: "Scan shortcut: debt comments and flag entries missing revisit triggers"
