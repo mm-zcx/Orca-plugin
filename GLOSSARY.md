@@ -29,7 +29,7 @@ Passive, zero-file-edit awareness of active agent sessions, tool activity, and t
 _Avoid_: Auto-hook, background tracking
 
 **Explicit Rule Opt-in**:
-User-initiated writing, migration, or removal of a bounded, idempotent workflow rules block in workspace instructions (such as `AGENTS.md`) so manually typed agent conversations also follow plugin conventions without silent repository edits.
+User-initiated writing, migration, synchronization, or removal of bounded, idempotent rule blocks (such as FlowDeck workflow rules or optional Lean Coding discipline rules) in workspace instructions (`AGENTS.md`) so manually typed agent conversations follow plugin conventions without silent repository edits.
 _Avoid_: Auto-AGENTS injection, silent rules
 
 ### Sessions
@@ -263,6 +263,10 @@ _Avoid_: 团队模式, 路由子插件, 角色开关, 自动派发模式
 **Lean Coding Module (精简编码模块)**:
 The opt-in toggleable module (disabled by default, with optional per-workspace override) that brings minimal-code engineering discipline, its Optional Skill Pack, and lightweight code-hygiene capabilities to Orca FlowDeck while imposing zero context overhead when disabled.
 _Avoid_: Ponytail 模块, 少写代码插件, 极简模式开关
+
+**Lean Coding Level (精简编码档位)**:
+The active intensity tier (`off`, `lite`, `full`, or `ultra`) governing minimal-code discipline within an enabled Lean Coding Module, resolved deterministically from One-off Dispatch, Workspace Dispatch Preset, and Unified Config global default without mutating disk state on ad-hoc chat commands.
+_Avoid_: ponytail mode flag, .ponytail-active, 会话模式文件
 
 **Unified Config (统一配置真源)**:
 The single plugin-owned configuration document that holds module switches (Smart Routing, Lean Coding), Global Defaults, routing policies, and Role Roster sources, eliminating split-brain settings across host settings and separate plugin configs.
