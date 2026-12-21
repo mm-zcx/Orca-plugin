@@ -18,6 +18,7 @@ import type {
   AgentSyncStrategy,
   AgentSyncSummary,
   CleanLegacySkillManifestsResult,
+  FlowDeckConfigV1,
   HermesConfigState,
   InstalledSkillLocation,
   LegacyCoexistenceStatus,
@@ -31,6 +32,7 @@ import type {
   SkillsInstallResult,
   SkillsTargetInfo,
   SkillsTargetsData,
+  WorkspaceDispatchPresetV1,
 } from '../orca-types.ts'
 import { atomicWriteJson, ensureDir, getErrnoCode, isENOENT } from './atomic-fs.ts'
 import {
@@ -54,6 +56,20 @@ export const SKILL_LANG_DIRS: Readonly<Record<SkillLang, string>> = Object.freez
   en: 'skills',
   zh: 'skills-zh',
 })
+export const OPTIONAL_SKILL_PACKS_DIR = 'skills-packs'
+export const PONYTAIL_PACK_ID = 'ponytail' as const
+export const PONYTAIL_PACK_DEFAULT_VERSION = 'v5.4.0'
+export const PONYTAIL_INCLUDED_SKILL_NAMES: readonly string[] = Object.freeze([
+  'ponytail',
+  'ponytail-review',
+  'ponytail-audit',
+  'ponytail-debt',
+])
+export const PONYTAIL_EXCLUDED_SKILL_NAMES: readonly string[] = Object.freeze([
+  'ponytail-task-to-pr',
+  'ponytail-gain',
+  'ponytail-help',
+])
 
 export const SKILL_LANG_PREF_KEY = 'flowdeck:skill-lang'
 export const LEGACY_SKILL_LANG_PREF_KEY = 'matt-deck:skill-lang'
@@ -220,11 +236,83 @@ export interface SkillProjectionOptions {
   lockOptions?: SkillsLockOptions
 }
 
+export type SkillOwnership = 'bundled' | 'user-opted-in' | 'optional-pack'
+
+export interface ExtendedManagedSkillEntry extends Omit<ManagedSkillEntry, 'ownership'> {
+  ownership?: SkillOwnership
+  packId?: string
+}
+
+export interface ExtendedManagedSkillsManifest extends Omit<ManagedSkillsManifest, 'skills'> {
+  skills: Record<string, ExtendedManagedSkillEntry>
+}
+
+export interface OptionalSkillPackCatalog {
+  packId: string
+  version: string
+  names: string[]
+  roots: Record<SkillLang, string>
+  skills: Record<SkillLang, Record<string, BundledSkillInfo>>
+}
+
+export interface OptionalSkillPackDocResult {
+  packId: string
+  skillName: string
+  en?: string
+  zh?: string
+  path?: string
+  pathZh?: string
+}
+
+export type WorkspacePresetLeanCodingLike = Pick<WorkspaceDispatchPresetV1, 'leanCoding'>
+export type WorkspacePresetsCollection =
+  | Iterable<WorkspacePresetLeanCodingLike | null | undefined>
+  | Readonly<Record<string, WorkspacePresetLeanCodingLike | null | undefined>>
+  | null
+  | undefined
+
+export interface SyncOptionalSkillPacksOptions extends SkillProjectionOptions {
+  packId?: string
+  shouldProject?: boolean
+  config?: Pick<FlowDeckConfigV1, 'modules'> | null
+  workspacePresets?: WorkspacePresetsCollection
+  lang?: SkillLang
+  installedAgents?: readonly string[]
+  background?: boolean
+  coexistence?: LegacyCoexistenceStatus | null
+  faultInjection?: InstallFaultInjection
+  now?: () => Date
+}
+
+export interface SyncOptionalSkillPacksResult {
+  ok: boolean
+  packId: string
+  projected: boolean
+  lang: SkillLang
+  copiedSkills: string[]
+  updatedSkills: string[]
+  skippedSkills: string[]
+  skippedUnmanaged: string[]
+  symlinkBlockedSkills: string[]
+  removedSkills: string[]
+  removedSymlinks: string[]
+  preservedUserModified: string[]
+  syncedAgents: AgentSyncReportItem[]
+  failed: Array<{ skill: string; reason: string }>
+  skippedDueToCoexistence?: boolean
+}
+
 export interface InstallSkillsOptions extends SkillProjectionOptions {
   installedAgents?: readonly string[]
   background?: boolean
   coexistence?: LegacyCoexistenceStatus | null
   retireLegacy?: boolean
+  optionalPacks?: {
+    packId?: string
+    shouldProject?: boolean
+    config?: Pick<FlowDeckConfigV1, 'modules'> | null
+    workspacePresets?: WorkspacePresetsCollection
+  }
   faultInjection?: InstallFaultInjection
 }
 
@@ -280,7 +368,7 @@ export interface MergeLegacySkillManifestsResult {
   mergedSkillCount: number
   preservedUserEdits: string[]
   manifestPath: string
-  manifest: ManagedSkillsManifest | null
+  manifest: ExtendedManagedSkillsManifest | null
 }
 
 export interface RetiredSkillActionItem {
@@ -328,6 +416,7 @@ export interface CleanLegacyManifestsOptions {
 
 export interface ExtendedSkillsInstallResult extends SkillsInstallResult {
   skippedDueToCoexistence?: boolean
+  optionalPacksSync?: SyncOptionalSkillPacksResult
 }
 
 type EntryKind = 'missing' | 'real-dir' | 'managed-symlink' | 'unmanaged-symlink' | 'non-dir'
@@ -873,7 +962,7 @@ export async function inspectSkillEntryKind(
   return 'non-dir'
 }
 
-export function parseFlowDeckSkillsManifest(raw: unknown): ManagedSkillsManifest | null {
+export function parseFlowDeckSkillsManifest(raw: unknown): ExtendedManagedSkillsManifest | null {
   const record = asRecord(raw)
   if (record.schemaVersion !== FLOWDECK_MANIFEST_SCHEMA_VERSION) return null
   const pluginVersion = typeof record.pluginVersion === 'string' ? record.pluginVersion : DEFAULT_PLUGIN_VERSION
@@ -881,17 +970,24 @@ export function parseFlowDeckSkillsManifest(raw: unknown): ManagedSkillsManifest
   const updatedAt = typeof record.updatedAt === 'string' ? record.updatedAt : new Date().toISOString()
   const lang: SkillLang = isSkillLang(record.lang) ? record.lang : 'en'
 
-  const skills: Record<string, ManagedSkillEntry> = {}
+  const skills: Record<string, ExtendedManagedSkillEntry> = {}
   for (const [name, value] of Object.entries(asRecord(record.skills))) {
     if (!isValidSkillName(name)) continue
     const entry = asRecord(value)
     if (typeof entry.treeSha256 !== 'string' || !entry.treeSha256) continue
-    const item: ManagedSkillEntry = {
+    const item: ExtendedManagedSkillEntry = {
       treeSha256: entry.treeSha256,
       fileCount: Number.isInteger(entry.fileCount) ? (entry.fileCount as number) : 1,
     }
-    if (entry.ownership === 'bundled' || entry.ownership === 'user-opted-in') {
+    if (
+      entry.ownership === 'bundled'
+      || entry.ownership === 'user-opted-in'
+      || entry.ownership === 'optional-pack'
+    ) {
       item.ownership = entry.ownership
+    }
+    if (typeof entry.packId === 'string' && isValidSkillName(entry.packId)) {
+      item.packId = entry.packId
     }
     if (typeof entry.version === 'string' && entry.version) item.version = entry.version
     if (isSkillLang(entry.lang)) item.lang = entry.lang
@@ -936,7 +1032,7 @@ export function parseFlowDeckSkillsManifest(raw: unknown): ManagedSkillsManifest
   }
 }
 
-export async function readFlowDeckSkillsManifest(targetDir: string): Promise<ManagedSkillsManifest | null> {
+export async function readFlowDeckSkillsManifest(targetDir: string): Promise<ExtendedManagedSkillsManifest | null> {
   const manifestPath = path.join(targetDir, FLOWDECK_SKILLS_MANIFEST_FILE)
   try {
     const text = await fs.readFile(manifestPath, 'utf8')
@@ -1119,7 +1215,7 @@ export async function mergeLegacySkillManifests(
     canonicalRoot,
     async () => {
       const existing = await readFlowDeckSkillsManifest(canonicalRoot)
-      const skills: Record<string, ManagedSkillEntry> = { ...(existing?.skills ?? {}) }
+      const skills: Record<string, ExtendedManagedSkillEntry> = { ...(existing?.skills ?? {}) }
 
       if (deckManifest) {
         for (const [name, entry] of Object.entries(deckManifest.skills)) {
@@ -1167,7 +1263,7 @@ export async function mergeLegacySkillManifests(
       let projections = mergeProjectionObjects(existing?.projections, deckManifest?.projections)
       projections = mergeProjectionObjects(projections, tarManifest?.projections)
 
-      const mergedManifest: ManagedSkillsManifest = {
+      const mergedManifest: ExtendedManagedSkillsManifest = {
         schemaVersion: FLOWDECK_MANIFEST_SCHEMA_VERSION,
         pluginVersion: existing?.pluginVersion || opts.pluginVersion || DEFAULT_PLUGIN_VERSION,
         skillsVersion: existing?.skillsVersion || deckManifest?.skillsVersion || opts.skillsVersion || '',
@@ -1375,7 +1471,7 @@ async function createManagedProjectionEntry(
 function isKnownUnmodifiedRetiredSkill(
   skillName: string,
   treeSha256: string,
-  flowdeckManifest: ManagedSkillsManifest | null,
+  flowdeckManifest: ExtendedManagedSkillsManifest | ManagedSkillsManifest | null,
   tarManifest: ParsedLegacyTarManifest | null,
 ): boolean {
   const known = KNOWN_RETIRED_SKILL_HASHES[skillName]
@@ -1653,12 +1749,12 @@ export async function retireLegacySkills(
 
       // Prune retired skill keys from `.flowdeck-skills.json` if it exists.
       if (flowdeckManifest && removedFromManifest.size > 0) {
-        const nextSkills: Record<string, ManagedSkillEntry> = {}
+        const nextSkills: Record<string, ExtendedManagedSkillEntry> = {}
         for (const [k, v] of Object.entries(flowdeckManifest.skills)) {
           if (!removedFromManifest.has(k)) nextSkills[k] = v
         }
         const nextProjections = mergeProjectionObjects(flowdeckManifest.projections, undefined, removedFromManifest)
-        const updatedManifest: ManagedSkillsManifest = {
+        const updatedManifest: ExtendedManagedSkillsManifest = {
           ...flowdeckManifest,
           pluginVersion: opts.pluginVersion || flowdeckManifest.pluginVersion,
           updatedAt: new Date().toISOString(),
@@ -1712,11 +1808,11 @@ function blockedState(): SkillState {
 export async function evaluateSkillState(
   name: string,
   skillsDir: string,
-  manifest: ManagedSkillsManifest | null,
+  manifest: ExtendedManagedSkillsManifest | ManagedSkillsManifest | null,
   catalog: BundledCatalog,
   requestedLang?: SkillLang,
   canonicalRoot?: string | null,
-  canonicalManifest?: ManagedSkillsManifest | null,
+  canonicalManifest?: ExtendedManagedSkillsManifest | ManagedSkillsManifest | null,
 ): Promise<SkillState> {
   const destDir = path.join(skillsDir, name)
   const dest = await lstatOrNull(destDir)
@@ -2026,7 +2122,7 @@ async function inspectAgentSyncSummary(
   profile: AgentSyncProfile,
   canonicalRoot: string,
   catalog: BundledCatalog,
-  canonicalManifest: ManagedSkillsManifest | null,
+  canonicalManifest: ExtendedManagedSkillsManifest | ManagedSkillsManifest | null,
   realHomeDir: string,
   requestedLang?: SkillLang,
   env: NodeJS.ProcessEnv = process.env,
@@ -2468,7 +2564,7 @@ export async function installSkills(
 
       const effectiveCanonicalManifest = targetDir === canonicalRoot ? manifest : canonicalManifest
       let lang: SkillLang = req.lang ?? manifest?.lang ?? 'en'
-      const written: Array<{ name: string; entry: ManagedSkillEntry }> = []
+      const written: Array<{ name: string; entry: ExtendedManagedSkillEntry }> = []
       const syncEligibleNames: string[] = []
 
       for (const name of names) {
@@ -2668,7 +2764,7 @@ export async function installSkills(
 
       result.lang = lang
       if (written.length > 0 || (projections && Object.keys(projections).length > 0)) {
-        const nextSkills: Record<string, ManagedSkillEntry> = {}
+        const nextSkills: Record<string, ExtendedManagedSkillEntry> = {}
         const replaced = new Set(written.map((w) => w.name))
         for (const [k, v] of Object.entries(manifest?.skills ?? {})) {
           if (replaced.has(k)) continue
@@ -2677,7 +2773,7 @@ export async function installSkills(
         for (const item of written) nextSkills[item.name] = item.entry
 
         const mergedProjections = mergeProjectionObjects(manifest?.projections, projections)
-        const nextManifest: ManagedSkillsManifest = {
+        const nextManifest: ExtendedManagedSkillsManifest = {
           schemaVersion: FLOWDECK_MANIFEST_SCHEMA_VERSION,
           pluginVersion: opts.pluginVersion ?? DEFAULT_PLUGIN_VERSION,
           skillsVersion: catalog.version,
@@ -2718,5 +2814,671 @@ export async function installSkills(
     }
   }
 
+  if (req.targetId === 'global-shared' && opts.optionalPacks) {
+    const packRes = await syncOptionalSkillPacks({
+      realHomeDir: home,
+      pluginRoot: opts.pluginRoot,
+      pluginVersion: opts.pluginVersion,
+      env,
+      packId: opts.optionalPacks.packId,
+      shouldProject: opts.optionalPacks.shouldProject,
+      config: opts.optionalPacks.config,
+      workspacePresets: opts.optionalPacks.workspacePresets,
+      lang: installResult.lang,
+      installedAgents: req.syncAgents ?? opts.installedAgents,
+      background: opts.background,
+      coexistence: opts.coexistence,
+      extraReservedNames: opts.extraReservedNames,
+      lockOptions: opts.lockOptions,
+      faultInjection: opts.faultInjection,
+    })
+    installResult.optionalPacksSync = packRes
+    if (!packRes.ok) {
+      installResult.failed.push(...packRes.failed)
+      installResult.ok = false
+    }
+  }
+
   return installResult
+}
+
+// ---------------------------------------------------------------------------
+// Optional Skill Packs: Trigger, Catalog, Doc Reader & Hash-Safe Projection (ADR-0011)
+// ---------------------------------------------------------------------------
+
+function iterateWorkspacePresets(
+  workspacePresets?: WorkspacePresetsCollection,
+): WorkspacePresetLeanCodingLike[] {
+  if (!workspacePresets) return []
+  const out: WorkspacePresetLeanCodingLike[] = []
+  if (typeof (workspacePresets as Iterable<unknown>)[Symbol.iterator] === 'function') {
+    for (const item of workspacePresets as Iterable<WorkspacePresetLeanCodingLike | null | undefined>) {
+      if (item && typeof item === 'object') out.push(item)
+    }
+    return out
+  }
+  if (typeof workspacePresets === 'object') {
+    for (const val of Object.values(workspacePresets as Record<string, WorkspacePresetLeanCodingLike | null | undefined>)) {
+      if (val && typeof val === 'object') out.push(val)
+    }
+  }
+  return out
+}
+
+/**
+ * Single-workspace effective switch for an optional skill pack (ADR-0011 §1).
+ * `effectiveLeanCoding(W) = workspacePreset(W)?.leanCoding ?? config.modules.leanCoding ?? false`.
+ */
+export function isOptionalPackEffectiveForWorkspace(
+  packId: string,
+  config?: Pick<FlowDeckConfigV1, 'modules'> | null,
+  workspacePreset?: WorkspacePresetLeanCodingLike | null,
+): boolean {
+  if (packId === PONYTAIL_PACK_ID) {
+    if (typeof workspacePreset?.leanCoding === 'boolean') return workspacePreset.leanCoding
+    return config?.modules?.leanCoding === true
+  }
+  return false
+}
+
+/**
+ * Global Canonical Skill Root projection trigger (ADR-0011 §3.2):
+ * For `'ponytail'`: `config.modules.leanCoding === true || workspacePresets.some(p => p.leanCoding === true)`.
+ */
+export function shouldProjectOptionalPack(
+  packId: string,
+  config?: Pick<FlowDeckConfigV1, 'modules'> | null,
+  workspacePresets?: WorkspacePresetsCollection,
+): boolean {
+  if (packId !== PONYTAIL_PACK_ID) return false
+  if (config?.modules?.leanCoding === true) return true
+  for (const preset of iterateWorkspacePresets(workspacePresets)) {
+    if (preset.leanCoding === true) return true
+  }
+  return false
+}
+
+/** Convenience trigger for the Ponytail Optional Skill Pack. */
+export function shouldProjectPonytailPack(
+  config?: Pick<FlowDeckConfigV1, 'modules'> | null,
+  workspacePresets?: WorkspacePresetsCollection,
+): boolean {
+  return shouldProjectOptionalPack(PONYTAIL_PACK_ID, config, workspacePresets)
+}
+
+const optionalPackCatalogCache = new Map<string, Promise<OptionalSkillPackCatalog>>()
+
+export function loadOptionalSkillPackCatalog(
+  pluginRoot: string,
+  packId: string = PONYTAIL_PACK_ID,
+): Promise<OptionalSkillPackCatalog> {
+  if (!isValidSkillName(packId)) {
+    return Promise.reject(new SkillProjectionError(`invalid optional pack id: ${JSON.stringify(packId)}`, 'INVALID_PARAMS'))
+  }
+  const resolved = path.resolve(pluginRoot)
+  const key = `${resolved}::${packId}`
+  let pending = optionalPackCatalogCache.get(key)
+  if (!pending) {
+    pending = buildOptionalSkillPackCatalog(resolved, packId)
+    optionalPackCatalogCache.set(key, pending)
+    pending.catch(() => optionalPackCatalogCache.delete(key))
+  }
+  return pending
+}
+
+async function buildOptionalSkillPackCatalog(
+  pluginRoot: string,
+  packId: string,
+): Promise<OptionalSkillPackCatalog> {
+  const packRoot = path.join(pluginRoot, OPTIONAL_SKILL_PACKS_DIR, packId)
+  const roots: Record<SkillLang, string> = {
+    en: path.join(packRoot, 'en'),
+    zh: path.join(packRoot, 'zh'),
+  }
+  const version = packId === PONYTAIL_PACK_ID ? PONYTAIL_PACK_DEFAULT_VERSION : 'v0.0.0'
+  const names = new Set<string>()
+  const skills: Record<SkillLang, Record<string, BundledSkillInfo>> = { en: {}, zh: {} }
+
+  for (const lang of SKILL_LANGS) {
+    if (!(await isRealDirectory(roots[lang]))) continue
+    const entries = await fs.readdir(roots[lang], { withFileTypes: true })
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !isValidSkillName(entry.name)) continue
+      const dir = path.join(roots[lang], entry.name)
+      const skillFile = path.join(dir, SKILL_FILE)
+      if (!(await isRegularFile(skillFile))) continue
+      const [hashed, mdText] = await Promise.all([hashTree(dir), fs.readFile(skillFile, 'utf8')])
+      skills[lang][entry.name] = {
+        fileCount: hashed.fileCount,
+        sha256: hashed.treeSha256,
+        files: hashed.files,
+        disableModelInvocation: parseDisableModelInvocation(mdText),
+      }
+      names.add(entry.name)
+    }
+  }
+
+  return { packId, version, names: [...names].sort(compareText), roots, skills }
+}
+
+/**
+ * Read-only bilingual doc reader for Optional Skill Packs (consumed by `skills.readDoc` in P5).
+ * Enforces strict path containment and rejects symlinks.
+ */
+export async function readOptionalSkillPackDoc(
+  pluginRoot: string,
+  packId: string,
+  skillName: string,
+  lang: 'en' | 'zh' | 'both' = 'both',
+): Promise<OptionalSkillPackDocResult | null> {
+  if (!isValidSkillName(packId) || !isValidSkillName(skillName)) return null
+  const packRoot = path.resolve(pluginRoot, OPTIONAL_SKILL_PACKS_DIR, packId)
+  const enFile = path.join(packRoot, 'en', skillName, SKILL_FILE)
+  const zhFile = path.join(packRoot, 'zh', skillName, SKILL_FILE)
+  assertInside(packRoot, enFile)
+  assertInside(packRoot, zhFile)
+
+  let enText: string | undefined
+  let zhText: string | undefined
+  let enPath: string | undefined
+  let zhPath: string | undefined
+
+  if (lang === 'en' || lang === 'both') {
+    if (await isRegularFile(enFile)) {
+      enText = await fs.readFile(enFile, 'utf8')
+      enPath = enFile
+    }
+  }
+  if (lang === 'zh' || lang === 'both') {
+    if (await isRegularFile(zhFile)) {
+      zhText = await fs.readFile(zhFile, 'utf8')
+      zhPath = zhFile
+    }
+  }
+
+  if (enText === undefined && zhText === undefined) return null
+  return {
+    packId,
+    skillName,
+    ...(enText !== undefined ? { en: enText, path: enPath } : {}),
+    ...(zhText !== undefined ? { zh: zhText, pathZh: zhPath } : {}),
+  }
+}
+
+async function computeCrlfTreeSha256(root: string): Promise<string | null> {
+  try {
+    const layout = await scanTree(root)
+    const hash = crypto.createHash('sha256')
+    for (const rel of layout.files) {
+      const raw = await fs.readFile(toAbs(root, rel))
+      const text = raw.toString('utf8').replace(/\r\n/g, '\n').replace(/\n/g, '\r\n')
+      hash.update(rel, 'utf8')
+      hash.update('\0')
+      hash.update(Buffer.from(text, 'utf8'))
+      hash.update('\0')
+    }
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+async function isUnmodifiedOptionalPackCopy(
+  name: string,
+  actualSha256: string,
+  trackedEntry: ExtendedManagedSkillEntry | undefined,
+  packCatalog: OptionalSkillPackCatalog,
+): Promise<boolean> {
+  if (trackedEntry && actualSha256 === trackedEntry.treeSha256) return true
+  if (packCatalog.skills.en[name]?.sha256 === actualSha256) return true
+  if (packCatalog.skills.zh[name]?.sha256 === actualSha256) return true
+  // Also tolerate CRLF line-ending normalization of unmodified bundled pack skills
+  for (const lang of SKILL_LANGS) {
+    if (!packCatalog.skills[lang][name]) continue
+    const crlfSha = await computeCrlfTreeSha256(path.join(packCatalog.roots[lang], name))
+    if (crlfSha && crlfSha === actualSha256) return true
+  }
+  return false
+}
+
+/**
+ * Projects or hash-safely cleans up an Optional Skill Pack (e.g. `ponytail`) in global
+ * `~/.agents/skills/` and installed symlink-based agent directories under `.flowdeck-skills.lock`:
+ *
+ * - When `shouldProject === true`:
+ *   - Copies bundled pack skills into `~/.agents/skills/`, records `ownership: 'optional-pack'`,
+ *     `packId`, `version`, `lang`, `treeSha256` in `.flowdeck-skills.json`, and creates Managed Symlinks.
+ *   - NEVER overwrites an unmanaged external directory/symlink (not tracked in `.flowdeck-skills.json`),
+ *     recording it in `skippedUnmanaged`.
+ *   - NEVER overwrites a user-modified tracked copy, recording it in `preservedUserModified`.
+ * - When `shouldProject === false`:
+ *   - Runs SHA-256 `hashTree` guard over entries tracked with `packId === packId`:
+ *     - Unmodified managed directories + their Managed Symlinks are removed cleanly.
+ *     - User-modified copies are preserved 100% untouched (returned in `preservedUserModified`)
+ *       and removed from FlowDeck ownership tracking.
+ *     - Unmanaged external copies are never touched.
+ */
+export async function syncOptionalSkillPacks(
+  opts: SyncOptionalSkillPacksOptions,
+): Promise<SyncOptionalSkillPacksResult> {
+  const packId = opts.packId ?? PONYTAIL_PACK_ID
+  if (!isValidSkillName(packId)) {
+    throw new SkillProjectionError(`invalid optional pack id: ${JSON.stringify(packId)}`, 'INVALID_PARAMS')
+  }
+
+  const home = path.resolve(opts.realHomeDir)
+  const env = opts.env ?? process.env
+  const canonicalRoot = canonicalSkillRootFor(home)
+  const shouldProject =
+    typeof opts.shouldProject === 'boolean'
+      ? opts.shouldProject
+      : shouldProjectOptionalPack(packId, opts.config, opts.workspacePresets)
+
+  if (opts.background && opts.coexistence && shouldPauseBackgroundSkillSync(opts.coexistence)) {
+    return {
+      ok: true,
+      packId,
+      projected: shouldProject,
+      lang: opts.lang ?? 'en',
+      copiedSkills: [],
+      updatedSkills: [],
+      skippedSkills: [],
+      skippedUnmanaged: [],
+      symlinkBlockedSkills: [],
+      removedSkills: [],
+      removedSymlinks: [],
+      preservedUserModified: [],
+      syncedAgents: [],
+      failed: [],
+      skippedDueToCoexistence: true,
+    }
+  }
+
+  return withSkillsWriteLock(
+    canonicalRoot,
+    async (): Promise<SyncOptionalSkillPacksResult> => {
+      const [packCatalog, manifest] = await Promise.all([
+        loadOptionalSkillPackCatalog(opts.pluginRoot, packId),
+        readFlowDeckSkillsManifest(canonicalRoot),
+      ])
+      const lang: SkillLang = opts.lang ?? manifest?.lang ?? 'en'
+
+      const result: SyncOptionalSkillPacksResult = {
+        ok: true,
+        packId,
+        projected: shouldProject,
+        lang,
+        copiedSkills: [],
+        updatedSkills: [],
+        skippedSkills: [],
+        skippedUnmanaged: [],
+        symlinkBlockedSkills: [],
+        removedSkills: [],
+        removedSymlinks: [],
+        preservedUserModified: [],
+        syncedAgents: [],
+        failed: [],
+      }
+
+      if (shouldProject) {
+        try {
+          await assertNoSymlinkComponents(home, canonicalRoot)
+          await ensureDir(canonicalRoot)
+        } catch (err) {
+          for (const name of packCatalog.names) {
+            result.failed.push({ skill: name, reason: describeError(err) })
+          }
+          result.ok = false
+          return result
+        }
+
+        const written: Array<{ name: string; entry: ExtendedManagedSkillEntry }> = []
+        const syncEligibleNames: string[] = []
+
+        for (const name of packCatalog.names) {
+          if (isOrcaReservedSkillName(name, opts.extraReservedNames)) {
+            result.failed.push({ skill: name, reason: `refusing to write Orca reserved skill: ${name}` })
+            continue
+          }
+          const bundled = packCatalog.skills[lang][name] ?? packCatalog.skills.en[name]
+          const effectiveLang: SkillLang = packCatalog.skills[lang][name] ? lang : 'en'
+          if (!bundled) continue
+          const sourceDir = path.join(packCatalog.roots[effectiveLang], name)
+          const destDir = path.join(canonicalRoot, name)
+          assertInside(canonicalRoot, destDir)
+
+          try {
+            const existing = await lstatOrNull(destDir)
+            const trackedEntry = manifest?.skills[name]
+            const isTrackedForPack =
+              trackedEntry !== undefined
+              && (trackedEntry.packId === packId || trackedEntry.ownership === 'optional-pack')
+
+            if (existing) {
+              if (existing.isSymbolicLink()) {
+                result.skippedUnmanaged.push(name)
+                continue
+              }
+              if (!existing.isDirectory()) {
+                result.symlinkBlockedSkills.push(name)
+                continue
+              }
+              if (!trackedEntry || !isTrackedForPack) {
+                // Unmanaged external installation (or owned by another source): NEVER clobber!
+                result.skippedUnmanaged.push(name)
+                continue
+              }
+
+              let current: TreeHash
+              try {
+                current = await hashTree(destDir)
+              } catch {
+                result.preservedUserModified.push(name)
+                continue
+              }
+
+              if (current.treeSha256 === bundled.sha256) {
+                result.skippedSkills.push(name)
+                syncEligibleNames.push(name)
+                continue
+              }
+
+              const unmodified = await isUnmodifiedOptionalPackCopy(name, current.treeSha256, trackedEntry, packCatalog)
+              if (!unmodified) {
+                result.preservedUserModified.push(name)
+                continue
+              }
+
+              await installOneSkill(name, sourceDir, canonicalRoot, true, opts.faultInjection)
+              written.push({
+                name,
+                entry: {
+                  treeSha256: bundled.sha256,
+                  fileCount: bundled.fileCount,
+                  ownership: 'optional-pack',
+                  packId,
+                  version: packCatalog.version,
+                  lang: effectiveLang,
+                },
+              })
+              result.updatedSkills.push(name)
+              syncEligibleNames.push(name)
+              continue
+            }
+
+            // Missing on disk -> fresh install
+            await installOneSkill(name, sourceDir, canonicalRoot, false, opts.faultInjection)
+            written.push({
+              name,
+              entry: {
+                treeSha256: bundled.sha256,
+                fileCount: bundled.fileCount,
+                ownership: 'optional-pack',
+                packId,
+                version: packCatalog.version,
+                lang: effectiveLang,
+              },
+            })
+            result.copiedSkills.push(name)
+            syncEligibleNames.push(name)
+          } catch (err) {
+            result.failed.push({ skill: name, reason: describeError(err) })
+          }
+        }
+
+        // Create Managed Symlinks for installed symlink-based agents (never clobber unmanaged external copies)
+        const nextProjections: Record<string, ManagedSkillProjectionEntry> = {}
+        if (syncEligibleNames.length > 0) {
+          const profiles = resolveUniqueAgentProfiles(opts.installedAgents, home, env)
+          for (const profile of profiles) {
+            const report: AgentSyncReportItem = {
+              agentId: profile.agentId,
+              strategy: profile.strategy,
+              targetDir: profile.targetDir,
+              linkedSkills: [],
+              migratedSkills: [],
+              skippedSkills: [],
+              conflictSkills: [],
+              symlinkBlockedSkills: [],
+              failed: [],
+            }
+
+            if (profile.strategy !== 'symlink') {
+              report.skippedSkills.push(...syncEligibleNames)
+              result.syncedAgents.push(report)
+              continue
+            }
+
+            try {
+              const checkRoot = isInsideOrEqual(home, profile.targetDir) ? home : path.dirname(profile.targetDir)
+              await assertNoSymlinkComponents(checkRoot, profile.targetDir)
+              await ensureDir(profile.targetDir)
+            } catch (err) {
+              const reason = describeError(err)
+              for (const name of syncEligibleNames) {
+                report.failed.push({ skill: name, reason })
+                result.failed.push({ skill: `${profile.agentId}:${name}`, reason })
+              }
+              result.syncedAgents.push(report)
+              continue
+            }
+
+            let observedMode: SkillProjectionMode = 'link'
+            const projectedSkills: string[] = []
+            for (const name of syncEligibleNames) {
+              const canonicalSkillDir = path.join(canonicalRoot, name)
+              if (!(await isRegularFile(path.join(canonicalSkillDir, SKILL_FILE)))) continue
+              const destDir = path.join(profile.targetDir, name)
+              try {
+                const kind = await inspectSkillEntryKind(destDir, canonicalSkillDir)
+                if (kind === 'managed-symlink') {
+                  report.skippedSkills.push(name)
+                  projectedSkills.push(name)
+                  continue
+                }
+                if (kind === 'missing') {
+                  const { mode } = await createManagedProjectionEntry(
+                    canonicalSkillDir,
+                    profile.targetDir,
+                    name,
+                    opts.faultInjection,
+                  )
+                  observedMode = mode
+                  report.linkedSkills.push(name)
+                  projectedSkills.push(name)
+                  continue
+                }
+                if (kind === 'real-dir') {
+                  // Unmanaged external directory inside agent dir: never silently overwrite
+                  report.conflictSkills.push(name)
+                  continue
+                }
+                report.symlinkBlockedSkills.push(name)
+                if (!result.symlinkBlockedSkills.includes(name)) result.symlinkBlockedSkills.push(name)
+              } catch (err) {
+                const reason = describeError(err)
+                report.failed.push({ skill: name, reason })
+                result.failed.push({ skill: `${profile.agentId}:${name}`, reason })
+              }
+            }
+
+            report.mode = observedMode
+            result.syncedAgents.push(report)
+            if (projectedSkills.length > 0) {
+              nextProjections[profile.groupKey] = {
+                dir: profile.targetDir,
+                mode: observedMode,
+                skills: [...new Set(projectedSkills)].sort(compareText),
+                updatedAt: new Date().toISOString(),
+              }
+            }
+          }
+        }
+
+        if (written.length > 0 || Object.keys(nextProjections).length > 0) {
+          const nextSkills: Record<string, ExtendedManagedSkillEntry> = {}
+          const replaced = new Set(written.map((w) => w.name))
+          for (const [k, v] of Object.entries(manifest?.skills ?? {})) {
+            if (replaced.has(k)) continue
+            if (await lstatOrNull(path.join(canonicalRoot, k))) nextSkills[k] = v
+          }
+          for (const item of written) nextSkills[item.name] = item.entry
+
+          const mergedProjections = mergeProjectionObjects(manifest?.projections, nextProjections)
+          const nextManifest: ExtendedManagedSkillsManifest = {
+            schemaVersion: FLOWDECK_MANIFEST_SCHEMA_VERSION,
+            pluginVersion: opts.pluginVersion ?? manifest?.pluginVersion ?? DEFAULT_PLUGIN_VERSION,
+            skillsVersion: manifest?.skillsVersion ?? '',
+            lang: manifest?.lang ?? lang,
+            updatedAt: new Date().toISOString(),
+            skills: Object.fromEntries(Object.entries(nextSkills).sort(([a], [b]) => compareText(a, b))),
+            ...(Object.keys(mergedProjections).length > 0 ? { projections: mergedProjections } : {}),
+          }
+          await atomicWriteJson(path.join(canonicalRoot, FLOWDECK_SKILLS_MANIFEST_FILE), nextManifest, {
+            spaces: 2,
+            fileMode: 0o600,
+            dirMode: 0o700,
+          })
+        }
+
+        result.ok = result.failed.length === 0
+        return result
+      }
+
+      // shouldProject === false -> Hash-safe cleanup of tracked packId entries only
+      if (!manifest) return result
+
+      const trackedNames = Object.entries(manifest.skills)
+        .filter(([, entry]) => entry.packId === packId)
+        .map(([name]) => name)
+        .sort(compareText)
+
+      if (trackedNames.length === 0) return result
+
+      const defaultAgents =
+        opts.installedAgents && opts.installedAgents.length > 0
+          ? opts.installedAgents
+          : ['claude', 'antigravity']
+      const profiles = resolveUniqueAgentProfiles(defaultAgents, home, env)
+
+      const candidateDirs = new Map<string, { groupKey: string; targetDir: string }>()
+      for (const p of profiles) {
+        if (p.strategy === 'symlink') {
+          candidateDirs.set(normalizePathForCompare(p.targetDir), { groupKey: p.groupKey, targetDir: p.targetDir })
+        }
+      }
+      for (const [groupKey, proj] of Object.entries(manifest.projections ?? {})) {
+        const key = normalizePathForCompare(proj.dir)
+        if (!candidateDirs.has(key)) candidateDirs.set(key, { groupKey, targetDir: proj.dir })
+      }
+
+      const removedFromManifest = new Set<string>()
+      const removedFromProjections = new Set<string>()
+
+      for (const name of trackedNames) {
+        if (isOrcaReservedSkillName(name, opts.extraReservedNames)) continue
+        const entry = manifest.skills[name]
+        const canonicalSkillDir = path.join(canonicalRoot, name)
+        assertInside(canonicalRoot, canonicalSkillDir)
+        const st = await lstatOrNull(canonicalSkillDir)
+
+        if (!st) {
+          // Canonical dir already absent: sweep dangling managed symlinks only
+          for (const { targetDir } of candidateDirs.values()) {
+            const destDir = path.join(targetDir, name)
+            const dst = await lstatOrNull(destDir)
+            if (dst?.isSymbolicLink() && (await isDanglingManagedRetiredSymlink(destDir, canonicalSkillDir))) {
+              await fs.unlink(destDir).catch(() => {})
+              result.removedSymlinks.push(destDir)
+            }
+          }
+          removedFromManifest.add(name)
+          removedFromProjections.add(name)
+          continue
+        }
+
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          result.symlinkBlockedSkills.push(name)
+          continue
+        }
+
+        let hashed: TreeHash
+        try {
+          hashed = await hashTree(canonicalSkillDir)
+        } catch {
+          result.preservedUserModified.push(name)
+          removedFromManifest.add(name)
+          continue
+        }
+
+        const unmodified = await isUnmodifiedOptionalPackCopy(name, hashed.treeSha256, entry, packCatalog)
+        if (!unmodified) {
+          // User-modified copy: preserve files and symlinks 100% untouched, release FlowDeck ownership tracking
+          result.preservedUserModified.push(name)
+          removedFromManifest.add(name)
+          continue
+        }
+
+        // Collect verified Managed Symlinks BEFORE removing canonicalSkillDir
+        const managedSymlinksToUnlink: string[] = []
+        const agentRealDirsToCheck: string[] = []
+        for (const { targetDir } of candidateDirs.values()) {
+          const destDir = path.join(targetDir, name)
+          const kind = await inspectSkillEntryKind(destDir, canonicalSkillDir)
+          if (kind === 'managed-symlink') {
+            managedSymlinksToUnlink.push(destDir)
+          } else if (kind === 'real-dir') {
+            agentRealDirsToCheck.push(destDir)
+          }
+        }
+
+        try {
+          for (const linkPath of managedSymlinksToUnlink) {
+            await fs.unlink(linkPath).catch(() => {})
+            result.removedSymlinks.push(linkPath)
+          }
+          for (const agentDir of agentRealDirsToCheck) {
+            try {
+              const agentHash = await hashTree(agentDir)
+              if (await isUnmodifiedOptionalPackCopy(name, agentHash.treeSha256, entry, packCatalog)) {
+                await fs.rm(agentDir, { recursive: true, force: true })
+              }
+            } catch {
+              // Preserve modified or unreadable agent copy
+            }
+          }
+          await fs.rm(canonicalSkillDir, { recursive: true, force: true })
+          result.removedSkills.push(name)
+          removedFromManifest.add(name)
+          removedFromProjections.add(name)
+        } catch (err) {
+          result.failed.push({ skill: name, reason: describeError(err) })
+        }
+      }
+
+      if (removedFromManifest.size > 0) {
+        const nextSkills: Record<string, ExtendedManagedSkillEntry> = {}
+        for (const [k, v] of Object.entries(manifest.skills)) {
+          if (!removedFromManifest.has(k)) nextSkills[k] = v
+        }
+        const nextProjections = mergeProjectionObjects(manifest.projections, undefined, removedFromProjections)
+        const updatedManifest: ExtendedManagedSkillsManifest = {
+          ...manifest,
+          pluginVersion: opts.pluginVersion ?? manifest.pluginVersion,
+          updatedAt: new Date().toISOString(),
+          skills: nextSkills,
+          ...(Object.keys(nextProjections).length > 0 ? { projections: nextProjections } : {}),
+        }
+        await atomicWriteJson(path.join(canonicalRoot, FLOWDECK_SKILLS_MANIFEST_FILE), updatedManifest, {
+          spaces: 2,
+          fileMode: 0o600,
+          dirMode: 0o700,
+        })
+      }
+
+      result.ok = result.failed.length === 0
+      return result
+    },
+    opts.lockOptions,
+  )
 }
