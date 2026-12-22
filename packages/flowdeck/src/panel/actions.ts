@@ -73,6 +73,17 @@ export interface FlowDeckPanelActions {
   launchMapCoordinator(): void
 
   // WorkRoute & Orchestration & L4 Code Hygiene
+  syncRuntimeFromWorker(
+    cwd?: string,
+    opts?: {
+      readonly orchestration?: boolean
+      readonly reconcile?: boolean
+      readonly clearFirst?: boolean
+      readonly reason?: string
+    },
+  ): Promise<void>
+  retryWorkRouteSync(): void
+  takeOverTicket(ticketKey: string, origin: 'board' | 'map-v2' | 'detail' | 'workroute'): void
   setWorkRouteFilter(filter: WorkRouteFilterId): void
   toggleWorkRouteStrip(): void
   toggleHygieneStrip(): void
@@ -80,11 +91,28 @@ export interface FlowDeckPanelActions {
   resolveGate(gateId: string, runId: string, optionText: string): void
   focusTicketSession(ticketKey: string, terminalId?: string, workspaceId?: string): void
   resumeTicketSession(ticketKey: string, workspaceId?: string): void
+  reopenTicketWorkspace(ticketKey: string, workspaceId?: string): void
+  reopenTicketNewSession(ticketKey: string, workspaceId?: string): void
+  dismissTicketRecord(ticketKey: string): void
+  releaseTicketRecord(ticketKey: string): void
   openPrChecks(workspaceId?: string): void
   readOrchestrationWorker(dispatchId: string): void
   stopOrchestrationWorker(dispatchId: string): void
   releaseOrchestrationWorker(dispatchId: string): void
   closeWorkerPreview(): void
+  toggleWorkRouteMenu(key: string): void
+  closeWorkRouteMenu(): void
+  requestConfirmDanger(req: {
+    readonly kind: 'stop-worker' | 'dismiss-ticket'
+    readonly targetId: string
+    readonly title: string
+    readonly detail: string
+  }): void
+  cancelConfirmDanger(): void
+  confirmPendingDanger(): void
+  toggleFinishedTickets(): void
+  toggleLegacyRuns(): void
+  clearLocatedTarget(): void
 
   // Routing, Cooldowns, Concurrency & Role Roster
   toggleMasterSmartRouting(): void

@@ -15,13 +15,19 @@ export function PrimaryTabs(props: {
   readonly actions: FlowDeckPanelActions
 }): VNode {
   const { state, summary, actions } = props
-  const { pendingGates, blocked, waiting, totalActive } = summary.counts
+  const { pendingGates, blocked, waiting, working, totalAttention } = summary.counts
   const badgeTone = (pendingGates > 0 || blocked > 0)
     ? 'is-danger'
     : (waiting > 0 ? 'is-warning' : 'is-working')
   const dotTone = (pendingGates > 0 || blocked > 0)
     ? 'is-danger'
     : (waiting > 0 ? 'is-warning' : 'is-info')
+  const tooltipParts: string[] = []
+  if (pendingGates > 0) tooltipParts.push(`待裁决 ${pendingGates}`)
+  if (blocked > 0) tooltipParts.push(`阻塞 ${blocked}`)
+  if (waiting > 0) tooltipParts.push(`待输入 ${waiting}`)
+  if (working > 0) tooltipParts.push(`运行中 ${working}`)
+  const workRouteTitle = tooltipParts.length > 0 ? tooltipParts.join(' · ') : '运行态'
 
   return h(
     'div',
@@ -64,15 +70,16 @@ export function PrimaryTabs(props: {
           'aria-selected': state.ui.activeTab === 'workroute' ? 'true' : 'false',
           'data-view': 'workroute',
           'data-testid': 'tab-workroute',
+          title: workRouteTitle,
           onClick: () => actions.switchTab('workroute'),
         },
         '运行态',
-        totalActive > 0
+        totalAttention > 0
           ? h(
               'span',
               { className: `fd-tab-badge ${badgeTone}`, 'data-testid': 'workroute-tab-badge' },
               h('span', { className: `fd-status-dot ${dotTone}` }),
-              String(totalActive),
+              String(totalAttention),
             )
           : null,
       ),

@@ -12,10 +12,13 @@ import { previewContextFromState, type FlowDeckPanelState } from '../store.ts'
 import type { FlowDeckPanelActions } from '../actions.ts'
 import {
   getEffectiveSmartRouting,
-  isActiveWorkRouteTicket,
   resolveSingleTicketDispatch,
   TRACK_META,
 } from '../domain/routing-preview.ts'
+import {
+  getTicketRuntimeVisual,
+  resolveTakeoverTarget,
+} from '../domain/work-route-takeover.ts'
 import { Icon } from '../components/Icons.ts'
 import { CoexistenceBanner, OnboardingCard } from '../components/Banners.ts'
 
@@ -74,9 +77,6 @@ export function BoardView(props: {
       || (t.labels || []).some((l) => l.toLowerCase().includes(q))
     )
   })
-  const liveMap = new Map(
-    state.workroute.tickets.filter(isActiveWorkRouteTicket).map((w) => [w.key, w]),
-  )
   const isRefreshing = Boolean(state.board.refreshing)
 
   return h(
@@ -241,10 +241,9 @@ export function BoardView(props: {
               { className: 'fd-card-grid', 'data-testid': 'board-card-grid' },
               list.map((t) => {
                 const plan = resolveSingleTicketDispatch(ctx, t)
-                const live = t.state === 'closed' ? undefined : liveMap.get(t.key)
+                const runtimeVisual = t.state === 'closed' ? null : getTicketRuntimeVisual(t.key, state.workroute)
+                const takeover = t.state === 'closed' ? null : resolveTakeoverTarget(t.key, state.workroute)
                 const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null
-                const liveTone = live?.state === 'blocked' ? 'danger' : (live?.state === 'waiting' ? 'warning' : 'info')
-                const liveLabel = live?.state === 'blocked' ? '阻塞' : (live?.state === 'waiting' ? '待输入' : '运行中')
                 const isBusy = Boolean(state.ui.dispatchBusyTickets[t.key])
 
                 const anomalies: AnomalyPill[] = []
@@ -273,12 +272,12 @@ export function BoardView(props: {
                     'div',
                     { className: 'fd-card-head' },
                     h('span', { className: 'fd-key' }, `#${t.key}`),
-                    live
+                    runtimeVisual
                       ? h(
                           'span',
-                          { className: `fd-pill is-${liveTone}` },
-                          h('span', { className: `fd-status-dot is-${liveTone}` }),
-                          liveLabel,
+                          { className: `fd-pill is-${runtimeVisual.tone}` },
+                          h('span', { className: `fd-status-dot is-${runtimeVisual.tone}${runtimeVisual.pulse ? ' is-pulse' : ''}` }),
+                          runtimeVisual.label,
                         )
                       : (t.state === 'closed'
                           ? h('span', { className: 'fd-pill is-muted' }, '已关闭')
@@ -337,15 +336,16 @@ export function BoardView(props: {
                       },
                       '详情',
                     ),
-                    live
+                    takeover
                       ? h(
                           'button',
                           {
                             type: 'button',
                             className: 'fd-btn is-sm is-flex',
-                            onClick: () => actions.switchTab('workroute'),
+                            'data-testid': `board-takeover-${t.key}`,
+                            onClick: () => actions.takeOverTicket(t.key, 'board'),
                           },
-                          '接管',
+                          takeover.verb,
                         )
                       : [
                           h(

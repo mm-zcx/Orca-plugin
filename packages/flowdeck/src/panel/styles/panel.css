@@ -1630,11 +1630,27 @@ textarea {
   margin-bottom: 4px;
 }
 
-/* Locate highlight animation for Takeover (Slice 4 ready) */
-.fd-is-located {
+/* Locate highlight animation for Takeover (U4) */
+.fd-is-located,
+.is-located {
   outline: 2px solid var(--orca-ring, var(--fd-primary));
   outline-offset: 0;
   animation: fd-locate 2.4s ease-out forwards;
+}
+
+.fd-wr-sync-bar {
+  padding: 0 2px;
+}
+
+.fd-card-menu-anchor {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.fd-card-menu {
+  right: 0;
+  top: calc(100% + 4px);
+  max-width: calc(100vw - 24px);
 }
 
 @keyframes fd-locate {
@@ -1952,7 +1968,8 @@ textarea {
   }
   .fd-skeleton-line,
   .fd-status-dot.is-pulse,
-  .fd-is-located {
+  .fd-is-located,
+  .is-located {
     animation: none !important;
   }
 }

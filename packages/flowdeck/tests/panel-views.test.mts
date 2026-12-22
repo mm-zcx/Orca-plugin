@@ -169,9 +169,19 @@ test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2
   assert.ok(textOfVNode(findByTestId(tree, 'dispatch-banner-failover')).includes('Q4=A'))
 })
 
-test('WorkRoute P0a > P0b tie-break, dual-granularity cooldown recover, 2-step manual break, Role Roster & Onboarding', () => {
+test('WorkRoute P0a > P0b tie-break, dual-granularity cooldown recover, 2-step manual break, Role Roster & Onboarding', async () => {
   const store = createFlowDeckStore(createPresetState('failover_spillover'))
-  const actions = createPanelActions(store, null)
+  const mockRpc = {
+    isConnected: true,
+    request: async () => ({ ok: true, data: {} }),
+    invoke: async (route: string) => {
+      if (route === 'flowdeck.orchestration.steer') {
+        return { ok: true, status: 'sent', runId: 'run_105_w3' }
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+  const actions = createPanelActions(store, mockRpc)
 
   let tree = renderApp(store, actions)
   const sbWork = findByTestId(tree, 'sb-flowdeck-work')
@@ -179,8 +189,28 @@ test('WorkRoute P0a > P0b tie-break, dual-granularity cooldown recover, 2-step m
   assert.ok(String(sbWork?.props.title).includes('Decision Gate'))
   assert.ok(String(sbWork?.props.title).includes('活跃冷却'))
 
-  // Resolve Gate -> status bar immediately drops to P0b Cooldown
+  // Steer returns sent -> Gate stays pending (awaiting Coordinator Chat confirmation), P0a remains until snapshot confirms
   triggerEvent(findByTestId(tree, 'resolve-gate-gate_112-0'), 'onClick')
+  await new Promise((r) => setTimeout(r, 15))
+  tree = renderApp(store, actions)
+  assert.ok(textOfVNode(findByTestId(tree, 'gate-card-gate_112')).includes('待 Coordinator Chat 确认'))
+  assert.ok(String(findByTestId(tree, 'sb-flowdeck-work')?.props.className).includes('is-p0a'))
+
+  // Confirming orchestration snapshot clears Gate -> status bar immediately drops to P0b Cooldown
+  store.applyOrchestrationSnapshot({
+    at: Date.now() + 1000,
+    available: true,
+    runs: [{
+      runId: 'run_105_w3',
+      objective: 'Map #105 合并架构 Wave 3',
+      tasks: [],
+      workers: [],
+      gates: [{ id: 'gate_112', taskId: '112', runId: 'run_105_w3', status: 'resolved', question: 'Resolved' }],
+      counts: { totalTasks: 3, completedTasks: 1, failedTasks: 0, activeWorkers: 2, pendingGates: 0 },
+    }],
+    totalActiveWorkers: 2,
+    totalPendingGates: 0,
+  })
   tree = renderApp(store, actions)
   const sbWorkAfter = findByTestId(tree, 'sb-flowdeck-work')
   assert.ok(String(sbWorkAfter?.props.className).includes('is-p0b'))

@@ -237,7 +237,10 @@ export interface PanelWorkRouteItem {
   readonly terminalId?: string
   readonly workspaceId?: string
   readonly chatRef?: string
+  readonly chatTitle?: string
   readonly resumable?: boolean
+  readonly releasable?: boolean
+  readonly orchestrationRunId?: string
   readonly presence?: 'live' | 'exited' | 'worktree-only' | 'worktree-deleted'
 }
 
