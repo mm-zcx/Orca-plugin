@@ -17,6 +17,7 @@ import {
   PANEL_FORBIDDEN_LITERALS,
   assertNoForbiddenLiterals,
   assertPanelBundleGates,
+  assertSingleSourceHostTokens,
 } from './lib/gates.mjs'
 
 const WORKSPACE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -211,7 +212,8 @@ export async function buildPanel() {
   const js = appJs.text
   const indexHtml = renderIndexHtml()
 
-  assertPanelBundleGates({ html: indexHtml, js, css })
+  const gateReport = assertPanelBundleGates({ html: indexHtml, js, css })
+  const fixtureReport = assertSingleSourceHostTokens()
   assertNoForbiddenLiterals(js, 'panel/app.js', [...FORBIDDEN_LITERALS, ...PANEL_FORBIDDEN_LITERALS])
 
   const sizes = [
@@ -230,7 +232,12 @@ export async function buildPanel() {
   for (const file of sizes) writeFileSync(path.join(PANEL_DIR, file.name), file.text)
   nodeCheck(path.join(PANEL_DIR, 'app.js'))
 
-  console.log('[build:panel] gates passed: node --check, classic IIFE, zero React, host --orca-* CSS vars, zero CDN/hardcoded hex/T1-T4/forbidden glyphs')
+  console.log(
+    `[build:panel] gates passed: node --check, classic IIFE, zero React, ${gateReport.requiredHostVars} required --orca-* vars, `
+    + `${gateReport.fdTokens.referencedCount} defined --fd-* refs, WCAG AA semantic contrast (>=4.5:1 light/dark), `
+    + `host-tokens@${fixtureReport.version} (${fixtureReport.tokenCount} vars, ${fixtureReport.consumersChecked.length} harness), `
+    + 'zero CDN/hardcoded hex/T1-T4/forbidden glyphs',
+  )
   for (const file of sizes) {
     console.log(`[build:panel] ${rel(path.join(PANEL_DIR, file.name))} (${file.bytes} B, ${(file.bytes / 1024).toFixed(1)} KiB / ${(file.limit / 1024).toFixed(0)} KiB)`)
   }

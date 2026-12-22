@@ -18,6 +18,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { ORCA_HOST_TOKENS_VERSION, renderHostTokensCss } from './fixtures/host-tokens.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..')
@@ -51,58 +52,9 @@ function renderHarnessHtml() {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Orca FlowDeck Panel 114-Cell Verification Harness</title>
+  <title>Orca FlowDeck Panel Verification Harness (Orca ${ORCA_HOST_TOKENS_VERSION})</title>
   <style>
-    :root, :root[data-theme="light"] {
-      color-scheme: light;
-      --orca-background: #ffffff;
-      --orca-foreground: #1f2328;
-      --orca-card: #f6f8fa;
-      --orca-card-foreground: #1f2328;
-      --orca-popover: #ffffff;
-      --orca-popover-foreground: #1f2328;
-      --orca-primary: #0969da;
-      --orca-primary-foreground: #ffffff;
-      --orca-secondary: #eef1f4;
-      --orca-secondary-foreground: #1f2328;
-      --orca-muted: #f3f4f6;
-      --orca-muted-foreground: #59636e;
-      --orca-accent: #e7ebef;
-      --orca-accent-foreground: #1f2328;
-      --orca-destructive: #cf222e;
-      --orca-destructive-foreground: #ffffff;
-      --orca-border: #d0d7de;
-      --orca-input: #d0d7de;
-      --orca-ring: #0969da;
-      --orca-radius: 8px;
-      --orca-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --orca-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
-    :root[data-theme="dark"] {
-      color-scheme: dark;
-      --orca-background: #0d1117;
-      --orca-foreground: #e6edf3;
-      --orca-card: #161b22;
-      --orca-card-foreground: #e6edf3;
-      --orca-popover: #1c2128;
-      --orca-popover-foreground: #e6edf3;
-      --orca-primary: #2f81f7;
-      --orca-primary-foreground: #ffffff;
-      --orca-secondary: #21262d;
-      --orca-secondary-foreground: #e6edf3;
-      --orca-muted: #161b22;
-      --orca-muted-foreground: #8b949e;
-      --orca-accent: #262c36;
-      --orca-accent-foreground: #e6edf3;
-      --orca-destructive: #f85149;
-      --orca-destructive-foreground: #ffffff;
-      --orca-border: #30363d;
-      --orca-input: #30363d;
-      --orca-ring: #2f81f7;
-      --orca-radius: 8px;
-      --orca-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --orca-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
+${renderHostTokensCss()}
     body {
       margin: 0;
       padding: 16px;
@@ -155,6 +107,22 @@ function renderHarnessHtml() {
           }
           if (route === 'flowdeck.rules.leanCoding.remove') {
             return { ok: true, status: 'absent', removed: true };
+          }
+          if (route === 'flowdeck.orchestration.launch') {
+            return {
+              ok: true,
+              status: 'launched',
+              chatTitle: 'Coordinator · failover_spillover',
+              failoverDisclosure: {
+                switched: true,
+                from: { agent: 'claude' },
+                to: { agent: 'codex' },
+                reasonSummary: '主领队冷却，自动切备用 (Q4=A)',
+              },
+            };
+          }
+          if (route === 'flowdeck.orchestration.snapshot') {
+            return { available: true, runs: [], pendingGates: [], fetchedAt: new Date().toISOString() };
           }
           return { ok: true };
         },
@@ -281,7 +249,7 @@ async function run() {
     await cdp.send('Runtime.enable')
     await cdp.send('Page.enable')
     await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: 600,
+      width: 820,
       height: 860,
       deviceScaleFactor: 2,
       mobile: false,
@@ -572,7 +540,7 @@ async function run() {
       && mapPreviewText.includes('只读清单'),
       'Expected full Map deterministic pre-computation details',
     )
-    await evalJs(`document.querySelector('[data-testid="launch-coordinator-btn"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    await evalJs(`(async () => { document.querySelector('[data-testid="launch-coordinator-btn"]').click(); await new Promise((r) => setTimeout(r, 40)); window.__FLOWDECK_PANEL__.flush(); })()`)
     assert(await evalJs(`document.querySelector('[data-testid="fd-panel-shell"]').dataset.activeTab === 'workroute'`), 'Launching Coordinator must navigate to WorkRoute')
     assert(await evalJs(`document.querySelector('[data-testid="dispatch-banner-failover"]').textContent.includes('Q4=A')`), 'Coordinator hop switch must disclose Q4=A failover')
 
@@ -675,6 +643,57 @@ async function run() {
     assert(bandText.includes('外部 Ponytail 账本（仅 Claude Code）') && bandText.includes('External Ponytail Ledger (Claude Code only)'), 'Expected explicit Claude-only Band Bridge label')
     assert(bandText.includes('$12.40 · 1.8M tok · 42m') && bandText.includes('复制 board.html 路径') && bandText.includes('绝不写入 CSV'), 'Expected Band metrics, copy button, and non-write caveat')
 
+    // 7. U1 Responsive Card Grid (.fd-card-grid) verification:
+    //    - 280 / 320 / 380px: strictly 1 column & 0px horizontal overflow
+    //    - >= 720px: multi-column card wall & same-row bottom action bar alignment
+    const cardGridResults = {}
+    await evalJs(`(() => {
+      const main = document.querySelector('[data-testid="fd-main"]');
+      const probe = document.createElement('div');
+      probe.className = 'fd-card-grid';
+      probe.setAttribute('data-testid', 'u1-card-grid-probe');
+      probe.innerHTML = [
+        '<div class="fd-card"><div class="fd-card-head"><span class="fd-key">#145</span><span class="fd-pill is-info">进行中</span></div><div class="fd-card-title fd-ws-normal">短标题</div><div class="fd-card-actions"><button class="fd-btn">详情</button></div></div>',
+        '<div class="fd-card"><div class="fd-card-head"><span class="fd-key">#146</span><span class="fd-pill is-warning">待处理</span></div><div class="fd-card-title fd-ws-normal">这是一条故意写得很长的多行工单标题用来检验同行卡片底栏是否严格对齐</div><div class="fd-card-actions"><button class="fd-btn">详情</button></div></div>',
+        '<div class="fd-card"><div class="fd-card-head"><span class="fd-key">#147</span><span class="fd-pill is-success">已完成</span></div><div class="fd-card-title fd-ws-normal">中等长度标题测试第三列排布</div><div class="fd-card-actions"><button class="fd-btn">详情</button></div></div>',
+      ].join('');
+      main.prepend(probe);
+    })()`)
+
+    for (const w of [280, 320, 380, 720]) {
+      await evalJs(`document.querySelector('[data-testid="orca-pane"]').style.width = '${w}px';`)
+      await new Promise((r) => setTimeout(r, 25))
+      const res = await evalJs(`(() => {
+        const pane = document.querySelector('[data-testid="orca-pane"]');
+        const grid = document.querySelector('[data-testid="u1-card-grid-probe"]');
+        const cards = Array.from(grid.querySelectorAll(':scope > .fd-card'));
+        const rects = cards.map((c) => {
+          const cr = c.getBoundingClientRect();
+          const ar = c.querySelector('.fd-card-actions').getBoundingClientRect();
+          return { left: Math.round(cr.left), top: Math.round(cr.top), right: Math.round(cr.right), actionBottom: Math.round(ar.bottom) };
+        });
+        const uniqueLefts = new Set(rects.map((r) => r.left)).size;
+        const row0 = rects.filter((r) => Math.abs(r.top - rects[0].top) <= 2);
+        const maxFooterDelta = row0.length > 1
+          ? Math.max(...row0.map((r) => r.actionBottom)) - Math.min(...row0.map((r) => r.actionBottom))
+          : 0;
+        const paneRect = pane.getBoundingClientRect();
+        const overflow = Math.max(0, Math.round(grid.scrollWidth - grid.clientWidth), ...rects.map((r) => Math.round(r.right - paneRect.right)));
+        return { width: ${w}, cardCount: cards.length, columns: uniqueLefts, row0Count: row0.length, maxFooterDelta, overflow };
+      })()`)
+      cardGridResults[w] = res
+      assert(res.cardCount === 3, `Expected 3 probe cards at ${w}px: ${JSON.stringify(res)}`)
+      assert(res.overflow <= 1, `Card grid horizontal overflow at ${w}px: ${JSON.stringify(res)}`)
+      if (w <= 380) {
+        assert(res.columns === 1, `Card grid must be single-column at ${w}px: ${JSON.stringify(res)}`)
+      } else {
+        assert(res.columns >= 2, `Card grid must be multi-column at ${w}px: ${JSON.stringify(res)}`)
+        assert(res.maxFooterDelta <= 1, `Card grid row action footers must align at ${w}px: ${JSON.stringify(res)}`)
+      }
+    }
+    await evalJs(`document.querySelector('[data-testid="u1-card-grid-probe"]')?.remove();`)
+    await setWidth(320)
+
     // Optional screenshot export (--shots <dir>) for 320px dark & 320px light expanded WorkRoute Code Hygiene + Band Bridge
     const shotsIdx = process.argv.indexOf('--shots')
     const capturedScreenshots = []
@@ -718,10 +737,12 @@ async function run() {
       consoleErrors: 0,
       pageErrors: 0,
       runtimeChecks: {
+        hostTokensVersion: ORCA_HOST_TOKENS_VERSION,
         realIndexBooted: true,
         svgNamespaceVerified: svgCheck.count,
         intentAckWithin300ms: true,
         keyedFocusPreserved: true,
+        cardGridResults,
       },
       screenshots: capturedScreenshots,
     }, null, 2))
