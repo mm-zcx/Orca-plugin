@@ -150,6 +150,14 @@ _Avoid_: 特例, 除外, 豁免
 A proposed change to DOM structure rather than to styling. It enters an implementation ticket only after a prototype triptych and the maintainer's confirmation.
 _Avoid_: 结构改动（指已确认的）, 布局方案, 重排
 
+**Surface Tier (表面层级)**:
+The five-level elevation system for FlowDeck panels — panel base, primary card, recessed trough, inset group, and floating overlay — each defining one deterministic background, border, shadow, and radius rule so adjacent levels never stack hard borders.
+_Avoid_: 柔和化层级, 四层柔和表面, tonal elevation
+
+**Harness–Host Token Drift (台架与宿主错位)**:
+A discrepancy between the CSS host variables injected by a verification harness and the real Orca host values, causing a build to pass harness checks while looking off in the live host.
+_Avoid_: 假令牌, 令牌错位
+
 ### Multi-agent switching and shared skills
 
 **Effective Agent (生效 Agent)**:
@@ -197,6 +205,10 @@ _Avoid_: 宿主配置副本, 本机设置, settings.yaml 默认
 **One-off Dispatch (单次派发)**:
 A per-action choice of agent, Surface, or target made for a single dispatch that never mutates the Workspace Dispatch Preset or Global Default.
 _Avoid_: 临时覆写, 单票覆盖, 一次性设置
+
+**Takeover (接管)**:
+A per-ticket action from Board, Map, or Ticket Detail that brings the person directly to that ticket's active Terminal Session, Chat Session workspace, pending Decision Gate, or resumable session based on object type.
+_Avoid_: 聚焦会话, 跳转运行态
 
 ### Role routing
 
