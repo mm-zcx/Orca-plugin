@@ -1,12 +1,15 @@
 /**
  * packages/flowdeck/src/panel/views/MapView.ts
  *
- * Primary Tab 2: Restored Map V2 narrow-sidebar view:
- *   - Container selector bar: `进行中 / 已完成归档` segmented switch + container dropdown + refresh
- *   - Compact Profile Header: kind/key badge, completion progress bar, status filter pills,
- *     0-Token precompute savings, orchestration CTA, view container archive & copy URL
- *   - Wave-grouped child ticket wall: real topological DAG waves (`W1..Wn`), blocker chips
- *     (clickable to jump to blocker detail), labels, WorkRoute live pill, detail & dispatch actions
+ * Primary Tab 2: Restored Map V2 narrow-sidebar & wide-pane Card-Wall view:
+ *   - Container selector bar: `进行中 / 已归档` segmented switch + container dropdown + busy-aware refresh
+ *   - Compact Profile Header: kind/key badge, completion progress bar, recessed status filter segbar,
+ *     wrapping `.fd-pills` metrics row (never clipped), single solid primary orchestration CTA
+ *     (disabled with explicit reason on archived or all-closed containers per B7)
+ *   - Independent Card-Style Child-Ticket Wall (`.fd-card-grid`) directly on Tier 1 base:
+ *     ZERO outer `.fd-wave-box` nesting frames and ZERO flat list rows; multiple waves separated
+ *     only by lightweight `.fd-wave-heading` dividers.
+ *   - Strictly separated loading skeleton (3 `.fd-skeleton-card`), error danger Callout, and empty state (`FD-SC6`).
  */
 import { Fragment, h, type VNode } from '../ui-runtime.ts'
 import {
@@ -27,6 +30,23 @@ import { Icon } from '../components/Icons.ts'
 
 type TicketStatusKind = 'done' | 'blocked' | 'ready'
 
+interface AnomalyPill {
+  readonly key: string
+  readonly tone: 'danger' | 'warning'
+  readonly text: string
+  readonly title?: string
+}
+
+function renderSegCount(count: number): VNode {
+  return h(
+    'span',
+    { className: 'fd-seg-count' },
+    h('span', { className: 'fd-seg-paren' }, '('),
+    String(count),
+    h('span', { className: 'fd-seg-paren' }, ')'),
+  )
+}
+
 function classifyChildStatus(
   ticket: PanelTicket,
   siblingStateByKey: ReadonlyMap<string, string>,
@@ -40,6 +60,22 @@ function classifyChildStatus(
     return { kind: 'blocked', openBlockers, allBlockers }
   }
   return { kind: 'ready', openBlockers: [], allBlockers }
+}
+
+function renderMapSkeletonCards(): VNode {
+  return h(
+    'div',
+    { key: 'map-loading', className: 'fd-card-grid', 'aria-busy': 'true', 'data-testid': 'map-loading-card' },
+    [0, 1, 2].map((idx) =>
+      h(
+        'div',
+        { key: `map-skel-${idx}`, className: 'fd-skeleton-card' },
+        h('span', { className: 'fd-skeleton-line', style: { width: '40%' } }),
+        h('span', { className: 'fd-skeleton-line', style: { width: '90%' } }),
+        h('span', { className: 'fd-skeleton-line', style: { width: '62%' } }),
+      ),
+    ),
+  )
 }
 
 export function MapView(props: {
@@ -89,9 +125,11 @@ export function MapView(props: {
     else readyCount += 1
   }
 
+  // B7: Orchestration preview strictly considers open tickets only (zero fallback to closed tickets)
   const openTickets = mapTickets.filter((t) => t.state !== 'closed')
-  const previewSource = openTickets.length > 0 ? openTickets : mapTickets
-  const preview = precomputeMapOrchestration(ctx, previewSource, mapState.overrides)
+  const preview = openTickets.length > 0
+    ? precomputeMapOrchestration(ctx, openTickets, mapState.overrides)
+    : null
 
   const statusFilter: MapTicketStatusFilter = mapState.statusFilter || 'all'
   const filteredTickets = mapTickets.filter((t) => {
@@ -100,30 +138,40 @@ export function MapView(props: {
     return st?.kind === statusFilter
   })
 
-  // Group filtered tickets by wave (W1, W2, ...)
   const waveNumbers = Array.from(new Set(filteredTickets.map((t) => t.wave || 1))).sort((a, b) => a - b)
   const totalWaves = Math.max(
     1,
-    new Set(mapTickets.map((t) => t.wave || 1)).size || preview.metrics.waveCount || 1,
+    new Set(mapTickets.map((t) => t.wave || 1)).size || preview?.metrics.waveCount || 1,
   )
   const donePct = mapTickets.length > 0 ? Math.round((doneCount / mapTickets.length) * 100) : 0
   const isSpec = mapState.mapKind === 'spec'
   const isArchived = mapState.mapState === 'closed'
   const kindLabel = isSpec ? '规格' : 'Map'
 
+  const canOrchestrate = !isArchived && openTickets.length > 0
+  const orchDisabledReason = isArchived
+    ? '当前容器已归档，无法发起新编排'
+    : (mapTickets.length > 0 && openTickets.length === 0
+        ? `当前容器全部 ${mapTickets.length} 张子票均已关闭，无可编排工单`
+        : (mapTickets.length === 0 ? '暂无可编排子票' : null))
+
   const renderTicketCard = (t: PanelTicket): VNode => {
     const plan = resolveSingleTicketDispatch(ctx, t)
     const live = t.state === 'closed' ? undefined : liveMap.get(t.key)
     const stInfo = statusByKey.get(t.key) || { kind: 'ready' as const, openBlockers: [], allBlockers: [] }
-    const subText = smart && plan.trackInfo && plan.roleMatch
-      ? `${TRACK_META[plan.trackInfo.track].short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}`
+    const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null
+    const isBusy = Boolean(state.ui.dispatchBusyTickets[t.key])
+
+    const subText = smart && trackMeta && plan.roleMatch
+      ? `${trackMeta.short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}`
       : `默认 · ${plan.selectedAgent}`
 
     const statusBadge = live
       ? h(
           'span',
-          { className: `fd-pill is-${live.state === 'blocked' ? 'danger' : 'info'}` },
-          live.state === 'blocked' ? '阻塞' : '运行中',
+          { className: `fd-pill is-${live.state === 'blocked' ? 'danger' : (live.state === 'waiting' ? 'warning' : 'info')}` },
+          h('span', { className: `fd-status-dot is-${live.state === 'blocked' ? 'danger' : (live.state === 'waiting' ? 'warning' : 'info')}` }),
+          live.state === 'blocked' ? '阻塞' : (live.state === 'waiting' ? '待输入' : '运行中'),
         )
       : (stInfo.kind === 'done'
           ? h('span', { className: 'fd-pill is-muted' }, '已完成')
@@ -131,30 +179,32 @@ export function MapView(props: {
               ? h('span', { className: 'fd-pill is-warning' }, '已阻塞')
               : h('span', { className: 'fd-pill is-success' }, '可开始')))
 
-    const visibleLabels = (t.labels || []).slice(0, 3)
+    const anomalies: AnomalyPill[] = []
+    if (smart && t.state !== 'closed') {
+      if (plan.decision === 'degraded_all_cooled') {
+        anomalies.push({ key: 'cooled', tone: 'danger', text: '全冷却拦截' })
+      } else if (plan.hopIndex > 0) {
+        anomalies.push({ key: 'hop', tone: 'warning', text: `切备${plan.hopIndex} · ${plan.selectedAgent}` })
+      }
+      if (plan.autoEscalateWT) {
+        anomalies.push({
+          key: 'wt',
+          tone: 'warning',
+          text: 'WT 避撞',
+          title: `检测到 #${plan.collisionTicket} 运行中，自动升格 Worktree 避撞`,
+        })
+      }
+    }
+    const shownAnomalies = anomalies.slice(0, 2)
+    const overflowCount = anomalies.length - shownAnomalies.length
 
     return h(
-      'div',
+      'article',
       { key: t.key, className: 'fd-card', 'data-testid': `map-ticket-${t.key}` },
       h(
         'div',
-        { className: 'fd-row-between' },
-        h(
-          'div',
-          { className: 'fd-row fd-flex-1' },
-          h('span', { className: 'fd-key' }, `#${t.key}`),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'fd-link-title',
-              title: t.title,
-              'data-testid': `map-ticket-title-${t.key}`,
-              onClick: () => actions.openTicketDetail(t.key, 'map-v2'),
-            },
-            t.title,
-          ),
-        ),
+        { className: 'fd-card-head' },
+        h('span', { className: 'fd-key' }, `#${t.key}`),
         h(
           'div',
           { className: 'fd-row fd-no-shrink' },
@@ -162,11 +212,20 @@ export function MapView(props: {
           h('span', { className: 'fd-pill is-muted' }, `W${t.wave || 1}`),
         ),
       ),
-      visibleLabels.length > 0 || stInfo.allBlockers.length > 0
+      h(
+        'div',
+        { className: 'fd-card-meta' },
+        h('span', { className: `fd-status-dot is-${smart && trackMeta ? trackMeta.tone : 'info'}` }),
+        h('span', { className: 'fd-card-meta-text', title: subText }, subText),
+      ),
+      shownAnomalies.length > 0 || stInfo.allBlockers.length > 0
         ? h(
             'div',
-            { className: 'fd-wrap' },
-            ...visibleLabels.map((lbl) => h('span', { key: `lbl-${lbl}`, className: 'fd-pill is-muted' }, lbl)),
+            { className: 'fd-pills' },
+            ...shownAnomalies.map((a) =>
+              h('span', { key: a.key, className: `fd-pill is-${a.tone}`, title: a.title }, a.text),
+            ),
+            overflowCount > 0 ? h('span', { className: 'fd-pill is-muted' }, `+${overflowCount}`) : null,
             ...stInfo.allBlockers.map((depKey) => {
               const depClosed = siblingStateByKey.get(depKey) === 'closed'
               return h(
@@ -185,42 +244,50 @@ export function MapView(props: {
           )
         : null,
       h(
+        'button',
+        {
+          type: 'button',
+          className: 'fd-link-title is-card-title',
+          title: t.title,
+          'data-testid': `map-ticket-title-${t.key}`,
+          onClick: () => actions.openTicketDetail(t.key, 'map-v2'),
+        },
+        t.title,
+      ),
+      h(
         'div',
-        { className: 'fd-row-between' },
-        h('span', { className: 'fd-muted fd-ellipsis' }, subText),
+        { className: 'fd-card-actions' },
         h(
-          'div',
-          { className: 'fd-row fd-no-shrink' },
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'fd-btn is-xs is-ghost',
-              'data-testid': `map-ticket-detail-${t.key}`,
-              onClick: () => actions.openTicketDetail(t.key, 'map-v2'),
-            },
-            '详情',
-          ),
-          live
-            ? h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'fd-btn is-sm',
-                  onClick: () => actions.switchTab('workroute'),
-                },
-                '接管',
-              )
-            : h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'fd-btn is-sm',
-                  onClick: () => actions.openConfirmDispatch(t.key),
-                },
-                '单票派发',
-              ),
+          'button',
+          {
+            type: 'button',
+            className: 'fd-btn is-sm is-ghost',
+            'data-testid': `map-ticket-detail-${t.key}`,
+            onClick: () => actions.openTicketDetail(t.key, 'map-v2'),
+          },
+          '详情',
         ),
+        live
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'fd-btn is-sm is-flex',
+                onClick: () => actions.switchTab('workroute'),
+              },
+              '接管',
+            )
+          : h(
+              'button',
+              {
+                type: 'button',
+                className: 'fd-btn is-sm is-flex',
+                disabled: isBusy,
+                'data-testid': `map-dispatch-${t.key}`,
+                onClick: () => actions.openConfirmDispatch(t.key),
+              },
+              isBusy ? '派发中…' : '单票派发',
+            ),
       ),
     )
   }
@@ -246,7 +313,8 @@ export function MapView(props: {
                   'data-testid': 'map-v2-tab-active',
                   onClick: () => actions.setMapArchiveMode('active'),
                 },
-                `进行中 (${activeContainers.length})`,
+                '进行中 ',
+                renderSegCount(activeContainers.length),
               ),
               h(
                 'button',
@@ -256,7 +324,8 @@ export function MapView(props: {
                   'data-testid': 'map-v2-tab-archived',
                   onClick: () => actions.setMapArchiveMode('archived'),
                 },
-                `已归档 (${archivedContainers.length})`,
+                '已归档 ',
+                renderSegCount(archivedContainers.length),
               ),
             ),
             h(
@@ -300,7 +369,8 @@ export function MapView(props: {
     noContainerInCurrentTab
       ? h(
           'section',
-          { className: 'fd-card', 'data-testid': 'map-empty-state' },
+          { className: 'fd-card fd-empty-state', 'data-testid': 'map-empty-state' },
+          h(Icon, { name: 'layers' }),
           h(
             'div',
             { className: 'fd-card-title' },
@@ -315,7 +385,7 @@ export function MapView(props: {
           ),
           h(
             'div',
-            { className: 'fd-wrap' },
+            { className: 'fd-wrap fd-mt-4' },
             mapState.archiveMode === 'active' && archivedContainers.length > 0
               ? h(
                   'button',
@@ -376,54 +446,64 @@ export function MapView(props: {
                   ),
                   h(
                     'div',
-                    { className: 'fd-wrap', 'data-testid': 'map-status-filters' },
+                    { className: 'fd-segbar', role: 'group', 'aria-label': '子票状态筛选', 'data-testid': 'map-status-filters' },
                     h(
                       'button',
                       {
                         type: 'button',
-                        className: `fd-btn is-xs ${statusFilter === 'all' ? 'is-primary' : 'is-ghost'}`,
+                        className: `fd-seg ${statusFilter === 'all' ? 'is-active' : ''}`,
                         'data-testid': 'map-filter-all',
                         onClick: () => actions.setMapStatusFilter('all'),
                       },
-                      `全部 (${mapTickets.length})`,
+                      '全部 ',
+                      renderSegCount(mapTickets.length),
                     ),
                     h(
                       'button',
                       {
                         type: 'button',
-                        className: `fd-btn is-xs ${statusFilter === 'ready' ? 'is-primary' : 'is-ghost'}`,
+                        className: `fd-seg ${statusFilter === 'ready' ? 'is-active' : ''}`,
                         'data-testid': 'map-filter-ready',
                         onClick: () => actions.setMapStatusFilter('ready'),
                       },
-                      `可开始 (${readyCount})`,
+                      h('span', { className: 'fd-seg-full' }, '可开始'),
+                      h('span', { className: 'fd-seg-short' }, '可开'),
+                      ' ',
+                      renderSegCount(readyCount),
                     ),
                     h(
                       'button',
                       {
                         type: 'button',
-                        className: `fd-btn is-xs ${statusFilter === 'blocked' ? 'is-primary' : 'is-ghost'}`,
+                        className: `fd-seg ${statusFilter === 'blocked' ? 'is-active' : ''}`,
                         'data-testid': 'map-filter-blocked',
                         onClick: () => actions.setMapStatusFilter('blocked'),
                       },
-                      `已阻塞 (${blockedCount})`,
+                      h('span', { className: 'fd-seg-full' }, '已阻塞'),
+                      h('span', { className: 'fd-seg-short' }, '阻塞'),
+                      ' ',
+                      renderSegCount(blockedCount),
                     ),
                     h(
                       'button',
                       {
                         type: 'button',
-                        className: `fd-btn is-xs ${statusFilter === 'done' ? 'is-primary' : 'is-ghost'}`,
+                        className: `fd-seg ${statusFilter === 'done' ? 'is-active' : ''}`,
                         'data-testid': 'map-filter-done',
                         onClick: () => actions.setMapStatusFilter('done'),
                       },
-                      `已完成 (${doneCount})`,
+                      h('span', { className: 'fd-seg-full' }, '已完成'),
+                      h('span', { className: 'fd-seg-short' }, '完成'),
+                      ' ',
+                      renderSegCount(doneCount),
                     ),
                   ),
                 )
               : null,
-            smart && previewSource.length > 0
+            smart && preview
               ? h(
                   'div',
-                  { className: 'fd-wrap' },
+                  { className: 'fd-pills', 'data-testid': 'map-metrics-pills' },
                   h('span', { className: 'fd-pill is-success' }, `0 路由 MCP · 省 ${preview.metrics.savedPct}% 领队 Token`),
                   preview.metrics.cooldownAvoidCount > 0
                     ? h('span', { className: 'fd-pill is-warning' }, `冷却避险 ${preview.metrics.cooldownAvoidCount}`)
@@ -443,9 +523,10 @@ export function MapView(props: {
                 'button',
                 {
                   type: 'button',
-                  className: 'fd-btn is-primary is-flex is-lg',
+                  className: 'fd-btn is-primary is-flex is-md',
                   'data-testid': 'open-map-orch-btn',
-                  disabled: mapTickets.length === 0,
+                  disabled: !canOrchestrate,
+                  title: orchDisabledReason || undefined,
                   onClick: () => actions.openMapOrchestration(),
                 },
                 h(Icon, { name: 'zap', size: 'sm' }),
@@ -456,7 +537,7 @@ export function MapView(props: {
                     'button',
                     {
                       type: 'button',
-                      className: 'fd-btn is-lg fd-no-shrink',
+                      className: 'fd-btn is-md fd-no-shrink',
                       'data-testid': 'map-v2-open-archive-btn',
                       onClick: () => actions.openTicketDetail(mapState.mapKey, 'map-v2'),
                     },
@@ -468,7 +549,7 @@ export function MapView(props: {
                     'button',
                     {
                       type: 'button',
-                      className: 'fd-btn is-lg is-ghost fd-no-shrink',
+                      className: 'fd-btn is-md is-ghost fd-no-shrink',
                       'data-testid': 'map-v2-copy-url-btn',
                       title: mapState.mapUrl,
                       onClick: () => actions.copyText(mapState.mapUrl!, '地图链接'),
@@ -477,14 +558,17 @@ export function MapView(props: {
                   )
                 : null,
             ),
+            !canOrchestrate && orchDisabledReason
+              ? h('div', { className: 'fd-muted', 'data-testid': 'map-orch-disabled-reason' }, orchDisabledReason)
+              : null,
           ),
           mapState.error
             ? h(
                 'div',
-                { key: 'map-error', className: 'fd-callout is-warning', 'data-testid': 'map-v2-error' },
+                { key: 'map-error', className: 'fd-callout is-danger', 'data-testid': 'map-v2-error' },
                 h(
                   'div',
-                  { className: 'fd-row-between' },
+                  { className: 'fd-callout-head' },
                   h('span', null, `子票同步异常：${mapState.error}`),
                   h(
                     'button',
@@ -500,62 +584,75 @@ export function MapView(props: {
               )
             : null,
           mapState.loading && mapTickets.length === 0
-            ? h(
-                'div',
-                { key: 'map-loading', className: 'fd-card', 'data-testid': 'map-loading-card' },
-                h('div', { className: 'fd-card-title' }, '正在加载该容器的子票与依赖波次…'),
-              )
+            ? renderMapSkeletonCards()
             : (filteredTickets.length === 0
-                ? h(
-                    'div',
-                    { key: 'map-empty', className: 'fd-card', 'data-testid': 'map-empty-state' },
-                    h(
-                      'div',
-                      { className: 'fd-row-between' },
-                      h(
-                        'div',
-                        { className: 'fd-card-title' },
-                        mapTickets.length === 0 ? '该容器暂无关联子票' : '当前筛选条件下无匹配子票',
-                      ),
-                      mapState.containers.length === 0
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'fd-btn is-sm is-ghost',
-                              'data-testid': 'map-refresh-btn',
-                              disabled: mapState.loading || mapState.syncingLive,
-                              onClick: () => actions.refreshMapDetail(),
-                            },
-                            h(Icon, { name: 'refresh', size: 'sm' }),
-                            mapState.loading || mapState.syncingLive ? ' 同步中' : ' 刷新',
-                          )
-                        : null,
-                    ),
-                    h(
-                      'div',
-                      { className: 'fd-card-sub' },
-                      mapTickets.length === 0
-                        ? '可在上方下拉框切换其他地图/规格，或点击「刷新」从远端同步子票。'
-                        : '可切回「全部」查看该容器的完整子票列表。',
-                    ),
-                  )
+                ? (!mapState.error
+                    ? h(
+                        'section',
+                        { key: 'map-empty', className: 'fd-card fd-empty-state', 'data-testid': 'map-empty-state' },
+                        h(Icon, { name: 'layers' }),
+                        h(
+                          'div',
+                          { className: 'fd-card-title' },
+                          mapTickets.length === 0 ? '该容器暂无关联子票' : '当前筛选条件下无匹配子票',
+                        ),
+                        h(
+                          'div',
+                          { className: 'fd-card-sub' },
+                          mapTickets.length === 0
+                            ? '可在上方下拉框切换其他地图/规格，或点击「刷新」从远端同步子票。'
+                            : '可切回「全部」查看该容器的完整子票列表。',
+                        ),
+                        mapTickets.length > 0 && statusFilter !== 'all'
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'fd-btn is-sm fd-mt-4',
+                                onClick: () => actions.setMapStatusFilter('all'),
+                              },
+                              '查看全部子票',
+                            )
+                          : (mapState.containers.length === 0
+                              ? h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'fd-btn is-sm fd-mt-4',
+                                    'data-testid': 'map-refresh-btn',
+                                    disabled: mapState.loading || mapState.syncingLive,
+                                    onClick: () => actions.refreshMapDetail(),
+                                  },
+                                  h(Icon, { name: 'refresh', size: 'sm' }),
+                                  mapState.loading || mapState.syncingLive ? ' 同步中' : ' 刷新',
+                                )
+                              : null),
+                      )
+                    : null)
                 : (waveNumbers.length > 1
                     ? waveNumbers.map((wn) => {
                         const waveItems = filteredTickets.filter((t) => (t.wave || 1) === wn)
                         return h(
                           'section',
-                          { key: `wave-${wn}`, className: 'fd-wave-box', 'data-testid': `map-wave-group-${wn}` },
+                          { key: `wave-${wn}`, className: 'fd-wave-group', 'data-testid': `map-wave-group-${wn}` },
                           h(
                             'div',
-                            { className: 'fd-row-between' },
-                            h('span', { className: 'fd-card-title' }, `波次 W${wn}`),
-                            h('span', { className: 'fd-muted' }, `${waveItems.length} 张子票`),
+                            { className: 'fd-wave-heading' },
+                            h('span', null, `波次 W${wn}`),
+                            h('span', null, `${waveItems.length} 张子票`),
                           ),
-                          ...waveItems.map(renderTicketCard),
+                          h(
+                            'div',
+                            { className: 'fd-card-grid', 'data-testid': `map-wave-grid-${wn}` },
+                            ...waveItems.map(renderTicketCard),
+                          ),
                         )
                       })
-                    : filteredTickets.map(renderTicketCard))),
+                    : h(
+                        'div',
+                        { key: 'map-grid', className: 'fd-card-grid', 'data-testid': 'map-card-grid' },
+                        ...filteredTickets.map(renderTicketCard),
+                      ))),
         ],
   )
 }

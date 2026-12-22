@@ -28,6 +28,8 @@ export function NewDemandView(props: {
   const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive)
   const ctx = previewContextFromState(state)
   const form = state.ui.demandForm
+  const formError = state.ui.demandFormError
+  const isSubmitting = state.ui.busyAction === 'submit-demand'
   const fakeTicket = {
     key: 'NEW',
     title: form.title || '未命名需求',
@@ -52,6 +54,7 @@ export function NewDemandView(props: {
           type: 'button',
           className: 'fd-icon-btn',
           'data-testid': 'subview-back-btn',
+          disabled: isSubmitting,
           onClick: () => actions.closeSubview(),
         },
         h(Icon, { name: 'arrowLeft' }),
@@ -61,6 +64,14 @@ export function NewDemandView(props: {
     h(
       'div',
       { className: 'fd-main', 'data-testid': 'fd-main' },
+      formError
+        ? h(
+            'div',
+            { className: 'fd-callout is-danger', 'data-testid': 'demand-form-error' },
+            h('div', { className: 'fd-callout-head' }, h('span', null, '创建工单失败')),
+            h('div', null, formError),
+          )
+        : null,
       h(
         'div',
         { className: 'fd-field' },
@@ -69,6 +80,7 @@ export function NewDemandView(props: {
           className: 'fd-input',
           type: 'text',
           'data-testid': 'demand-title-input',
+          disabled: isSubmitting,
           value: form.title,
           onInput: (ev: Event) => actions.setDemandField('title', (ev.target as HTMLInputElement).value),
         }),
@@ -80,6 +92,7 @@ export function NewDemandView(props: {
         h('textarea', {
           className: 'fd-textarea',
           'data-testid': 'demand-body-input',
+          disabled: isSubmitting,
           value: form.body,
           onInput: (ev: Event) => actions.setDemandField('body', (ev.target as HTMLTextAreaElement).value),
         }),
@@ -202,7 +215,13 @@ export function NewDemandView(props: {
       { className: 'fd-sticky-actions' },
       h(
         'button',
-        { type: 'button', className: 'fd-btn is-lg', onClick: () => actions.closeSubview() },
+        {
+          type: 'button',
+          className: 'fd-btn is-lg',
+          'data-testid': 'demand-cancel-btn',
+          disabled: isSubmitting,
+          onClick: () => actions.closeSubview(),
+        },
         '取消',
       ),
       h(
@@ -211,10 +230,11 @@ export function NewDemandView(props: {
           type: 'button',
           className: 'fd-btn is-primary is-lg is-flex',
           'data-testid': 'submit-demand-btn',
+          disabled: isSubmitting,
           onClick: () => actions.submitDemand(),
         },
         h(Icon, { name: 'play', size: 'sm' }),
-        smart ? ' 提交并自动分配' : ' 提交并派发',
+        isSubmitting ? ' 正在创建并派发…' : (smart ? ' 创建并自动分配' : ' 创建并派发'),
       ),
     ),
   )

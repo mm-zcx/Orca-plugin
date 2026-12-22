@@ -16,7 +16,6 @@ import {
   TRACK_META,
 } from '../domain/routing-preview.ts'
 import { Icon } from '../components/Icons.ts'
-import { DispatchBanner } from '../components/Banners.ts'
 
 export function MapOrchestrationView(props: {
   readonly state: FlowDeckPanelState
@@ -27,9 +26,19 @@ export function MapOrchestrationView(props: {
   const mapTickets = state.map.containers.length > 0
     ? state.map.tickets
     : (state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets)
+  // B7: strictly filter open tickets; never fall back to closed tickets
   const openMapTickets = mapTickets.filter((t) => t.state !== 'closed')
-  const previewTickets = openMapTickets.length > 0 ? openMapTickets : mapTickets
-  const preview = precomputeMapOrchestration(ctx, previewTickets, state.map.overrides)
+  const closedCount = mapTickets.length - openMapTickets.length
+  const isArchived = state.map.mapState === 'closed'
+  const canLaunch = !isArchived && openMapTickets.length > 0
+  const disabledReason = isArchived
+    ? '当前容器已归档，无法启动编排领队。'
+    : (openMapTickets.length === 0
+        ? (closedCount > 0
+            ? `已排除 ${closedCount} 张已关闭子票，当前无未关闭子票可编排。`
+            : '当前容器暂无可编排子票。')
+        : null)
+  const preview = precomputeMapOrchestration(ctx, openMapTickets, state.map.overrides)
   const agents = Object.values(getAgentDescriptors(state.routing.catalog))
   const m = preview.metrics
   const isLaunching = state.ui.busyAction === 'launch-coordinator'
@@ -46,6 +55,7 @@ export function MapOrchestrationView(props: {
           type: 'button',
           className: 'fd-icon-btn',
           'data-testid': 'subview-back-btn',
+          disabled: isLaunching,
           onClick: () => actions.closeSubview(),
         },
         h(Icon, { name: 'arrowLeft' }),
@@ -59,7 +69,14 @@ export function MapOrchestrationView(props: {
     h(
       'div',
       { className: 'fd-main', 'data-testid': 'fd-main' },
-      h(DispatchBanner, { state, actions }),
+      !canLaunch && disabledReason
+        ? h(
+            'div',
+            { className: 'fd-callout is-warning', 'data-testid': 'map-orch-disabled-callout' },
+            h('div', { className: 'fd-callout-head' }, h('span', null, '编排入口已禁用')),
+            h('div', null, disabledReason),
+          )
+        : null,
       h(
         'section',
         { className: 'fd-card', 'data-testid': 'map-precompute-summary' },
@@ -71,9 +88,12 @@ export function MapOrchestrationView(props: {
         ),
         h(
           'div',
-          { className: 'fd-wrap' },
+          { className: 'fd-pills' },
           h('span', { className: 'fd-pill is-info' }, `领队载荷 34.9k → ${(m.unifiedChars / 1000).toFixed(1)}k 字 (-${m.savedPct}%)`),
           h('span', { className: 'fd-pill is-muted' }, `约省 ~${(m.savedTokens / 1000).toFixed(1)}k tok`),
+          closedCount > 0
+            ? h('span', { className: 'fd-pill is-muted', 'data-testid': 'map-orch-excluded-closed' }, `已排除 ${closedCount} 张已关闭子票`)
+            : null,
         ),
         h(
           'div',
@@ -201,7 +221,7 @@ export function MapOrchestrationView(props: {
       { className: 'fd-sticky-actions' },
       h(
         'button',
-        { type: 'button', className: 'fd-btn is-lg', onClick: () => actions.closeSubview() },
+        { type: 'button', className: 'fd-btn is-lg', disabled: isLaunching, onClick: () => actions.closeSubview() },
         '取消',
       ),
       h(
@@ -210,7 +230,8 @@ export function MapOrchestrationView(props: {
           type: 'button',
           className: 'fd-btn is-primary is-lg is-flex',
           'data-testid': 'launch-coordinator-btn',
-          disabled: isLaunching,
+          disabled: isLaunching || !canLaunch,
+          title: disabledReason || undefined,
           onClick: () => actions.launchMapCoordinator(),
         },
         h(Icon, { name: 'play', size: 'sm' }),

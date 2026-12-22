@@ -112,6 +112,7 @@ export function Popovers(props: {
     const wsLeanLevelVal = state.workspace.preset.leanCodingLevel || 'inherit'
     const globalLeanLevel = state.routing.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL
     const agents = Object.values(getAgentDescriptors(state.routing.catalog))
+    const saving = state.ui.presetSaving
     return h(
       'div',
       { className: 'fd-popover', role: 'dialog', 'data-testid': 'preset-popover' },
@@ -120,9 +121,14 @@ export function Popovers(props: {
         { className: 'fd-row-between' },
         h('span', { className: 'fd-card-title' }, `本仓派发预设 · ${state.workspace.name}`),
         h(
-          'button',
-          { type: 'button', className: 'fd-btn is-ghost is-sm', onClick: () => actions.closePopover() },
-          h(Icon, { name: 'x', size: 'sm' }),
+          'div',
+          { className: 'fd-row fd-no-shrink' },
+          saving ? h('span', { className: 'fd-muted', 'data-testid': 'preset-saving-indicator' }, '保存中…') : null,
+          h(
+            'button',
+            { type: 'button', className: 'fd-btn is-ghost is-sm', onClick: () => actions.closePopover() },
+            h(Icon, { name: 'x', size: 'sm' }),
+          ),
         ),
       ),
       h(
@@ -135,6 +141,7 @@ export function Popovers(props: {
             className: 'fd-select',
             'data-testid': 'ws-preset-smart-select',
             value: wsSmartVal,
+            disabled: saving,
             onChange: (ev: Event) =>
               actions.updateWorkspaceSmartRouting((ev.target as HTMLSelectElement).value as 'inherit' | 'true' | 'false'),
           },
@@ -153,6 +160,7 @@ export function Popovers(props: {
             className: 'fd-select',
             'data-testid': 'ws-preset-agent-select',
             value: state.workspace.preset.agent || '',
+            disabled: saving,
             onChange: (ev: Event) => actions.updateWorkspaceAgent((ev.target as HTMLSelectElement).value),
           },
           h('option', { value: '' }, `跟随全局 (${state.routing.config.dispatch.agent || 'claude'})`),
@@ -170,6 +178,7 @@ export function Popovers(props: {
             className: 'fd-select',
             'data-testid': 'ws-preset-lean-select',
             value: wsLeanVal,
+            disabled: saving,
             onChange: (ev: Event) =>
               actions.updateWorkspaceLeanCoding((ev.target as HTMLSelectElement).value as 'inherit' | 'true' | 'false'),
           },
@@ -189,6 +198,7 @@ export function Popovers(props: {
                 className: 'fd-select',
                 'data-testid': 'ws-preset-lean-level-select',
                 value: wsLeanLevelVal,
+                disabled: saving,
                 onChange: (ev: Event) =>
                   actions.updateWorkspaceLeanCodingLevel(
                     (ev.target as HTMLSelectElement).value as 'inherit' | LeanCodingLevel,

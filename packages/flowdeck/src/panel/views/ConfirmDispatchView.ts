@@ -30,11 +30,65 @@ export function ConfirmDispatchView(props: {
 }): VNode {
   const { state, actions } = props
   const draft = state.ui.confirmDraft
-  const ticket = state.board.tickets.find((t) => t.key === draft.ticketKey)
-    || state.map.tickets.find((t) => t.key === draft.ticketKey)
-    || state.board.tickets[0]
-    || state.map.tickets[0]
-    || { key: draft.ticketKey || '108', title: '待派发工单' }
+  const found = draft.ticketKey
+    ? (state.board.tickets.find((t) => t.key === draft.ticketKey)
+      || state.map.tickets.find((t) => t.key === draft.ticketKey))
+    : undefined
+  const ticket = found || (
+    draft.ticketKey && draft.ticketTitle
+      ? { key: draft.ticketKey, title: draft.ticketTitle, body: draft.ticketBody, labels: [] as string[] }
+      : null
+  )
+  const isSubmitting = state.ui.busyAction === 'confirm-dispatch'
+
+  if (!ticket) {
+    return h(
+      Fragment,
+      null,
+      h(
+        'div',
+        { className: 'fd-subview-header' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'fd-icon-btn',
+            'data-testid': 'subview-back-btn',
+            disabled: isSubmitting,
+            onClick: () => actions.closeSubview(),
+          },
+          h(Icon, { name: 'arrowLeft' }),
+        ),
+        h('span', { className: 'fd-subview-title' }, '确认派发'),
+      ),
+      h(
+        'div',
+        { className: 'fd-main', 'data-testid': 'fd-main' },
+        h(
+          'div',
+          { className: 'fd-callout is-danger', 'data-testid': 'confirm-missing-ticket-callout' },
+          h('div', { className: 'fd-callout-head' }, h('span', null, '目标工单缺失')),
+          h(
+            'div',
+            null,
+            draft.ticketKey
+              ? `未在当前工作区找到工单 #${draft.ticketKey}，已禁用派发以避免误派其他工单。`
+              : '未指定待派发工单，请返回列表重新选择。',
+          ),
+        ),
+      ),
+      h(
+        'div',
+        { className: 'fd-sticky-actions' },
+        h(
+          'button',
+          { type: 'button', className: 'fd-btn is-lg is-flex', onClick: () => actions.closeSubview() },
+          '返回',
+        ),
+      ),
+    )
+  }
+
   const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset)
   const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset)
   const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive)
@@ -46,6 +100,7 @@ export function ConfirmDispatchView(props: {
     isolation: draft.isolation,
     roleKey: draft.roleKey || undefined,
   })
+  const selectedAgent = draft.agentOverride || plan.selectedAgent
   const wsLean = resolveEffectiveLeanCodingLevel(state.routing.config, state.workspace.preset)
   const effectiveLeanResolved = resolveEffectiveLeanCodingLevel(
     state.routing.config,
@@ -67,6 +122,7 @@ export function ConfirmDispatchView(props: {
           type: 'button',
           className: 'fd-icon-btn',
           'data-testid': 'subview-back-btn',
+          disabled: isSubmitting,
           onClick: () => actions.closeSubview(),
         },
         h(Icon, { name: 'arrowLeft' }),
@@ -280,7 +336,13 @@ export function ConfirmDispatchView(props: {
       { className: 'fd-sticky-actions' },
       h(
         'button',
-        { type: 'button', className: 'fd-btn is-lg', onClick: () => actions.closeSubview() },
+        {
+          type: 'button',
+          className: 'fd-btn is-lg',
+          'data-testid': 'confirm-dispatch-cancel-btn',
+          disabled: isSubmitting,
+          onClick: () => actions.closeSubview(),
+        },
         '取消',
       ),
       h(
@@ -289,10 +351,11 @@ export function ConfirmDispatchView(props: {
           type: 'button',
           className: 'fd-btn is-primary is-lg is-flex',
           'data-testid': 'confirm-dispatch-submit-btn',
+          disabled: isSubmitting,
           onClick: () => actions.submitConfirmDispatch(),
         },
         h(Icon, { name: 'play', size: 'sm' }),
-        ` 确认派发 (${plan.selectedAgent})`,
+        isSubmitting ? ' 正在派发…' : ` 确认派发 (${selectedAgent})`,
       ),
     ),
   )

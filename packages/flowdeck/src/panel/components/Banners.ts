@@ -168,7 +168,8 @@ export function DispatchBanner(props: {
   const { state, actions } = props
   const b = state.ui.dispatchBanner
   if (!b) return null
-  const firstTicketKey = state.board.tickets[0]?.key || '108'
+  const targetTicketKey = b.ticketKey || ''
+  const isRetrying = Boolean(targetTicketKey && state.ui.dispatchBusyTickets[targetTicketKey])
 
   return h(
     'div',
@@ -182,6 +183,7 @@ export function DispatchBanner(props: {
         {
           type: 'button',
           className: 'fd-btn is-ghost is-sm',
+          'aria-label': '关闭提示',
           onClick: () => actions.dismissDispatchBanner(),
         },
         h(Icon, { name: 'x', size: 'sm' }),
@@ -197,11 +199,18 @@ export function DispatchBanner(props: {
             { type: 'button', className: 'fd-btn is-sm', onClick: () => actions.openEnvSection('routing') },
             '去恢复冷却',
           ),
-          h(
-            'button',
-            { type: 'button', className: 'fd-btn is-sm', onClick: () => actions.openConfirmDispatch(firstTicketKey) },
-            '打开确认派发选路',
-          ),
+          targetTicketKey
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'fd-btn is-sm',
+                  'data-testid': 'dispatch-banner-open-confirm-btn',
+                  onClick: () => actions.openConfirmDispatch(targetTicketKey),
+                },
+                '打开确认派发选路',
+              )
+            : null,
         )
       : null,
     b.kind === 'uncertain'
@@ -210,13 +219,63 @@ export function DispatchBanner(props: {
           { className: 'fd-wrap' },
           h(
             'button',
-            { type: 'button', className: 'fd-btn is-sm', onClick: () => actions.switchTab('workroute') },
+            {
+              type: 'button',
+              className: 'fd-btn is-sm',
+              'data-testid': 'dispatch-banner-check-active-btn',
+              onClick: () => actions.switchTab('workroute'),
+            },
             '检查活跃会话',
           ),
           h(
             'button',
             { type: 'button', className: 'fd-btn is-sm', onClick: () => actions.dismissDispatchBanner() },
             '我已人工核查',
+          ),
+        )
+      : null,
+    b.kind === 'created_undispatched' && targetTicketKey
+      ? h(
+          'div',
+          { className: 'fd-wrap' },
+          b.retryPayload
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'fd-btn is-sm',
+                  disabled: isRetrying,
+                  'data-testid': 'dispatch-banner-retry-dispatch-btn',
+                  onClick: () => actions.retryCreatedDemandDispatch(targetTicketKey),
+                },
+                isRetrying ? '正在重试派发…' : '重试派发',
+              )
+            : null,
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fd-btn is-sm is-ghost',
+              'data-testid': 'dispatch-banner-view-ticket-btn',
+              onClick: () => actions.openTicketDetail(targetTicketKey, 'board'),
+            },
+            '查看工单',
+          ),
+        )
+      : null,
+    b.showWorkRouteAction && b.kind !== 'uncertain' && b.kind !== 'created_undispatched'
+      ? h(
+          'div',
+          { className: 'fd-wrap' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fd-btn is-sm',
+              'data-testid': 'dispatch-banner-view-workroute-btn',
+              onClick: () => actions.switchTab('workroute'),
+            },
+            '查看运行态',
           ),
         )
       : null,

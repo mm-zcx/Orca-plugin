@@ -1,9 +1,11 @@
 /**
  * packages/flowdeck/src/panel/views/BoardView.ts
  *
- * Primary Tab 1: Ticket Board with search, New Demand CTA, CoexistenceBanner,
- * OnboardingCard, DispatchBanner, and keyed ticket cards showing 0-Token track/role/hop/WT collision badges
- * (degrading cleanly to pure single-agent cards when `smartRouting === false`).
+ * Primary Tab 1: Responsive Card-Wall Ticket Board with:
+ *   - Search toolbar + single solid primary CTA (`新建需求`)
+ *   - Always-mounted Tier 3 recessed segmented filter (`FD-SC3`, `<340px` parenless counts, `<300px` `待派` compact label) + busy-aware Refresh button
+ *   - Strictly separated loading skeleton (3 `.fd-skeleton-card`, 0px top shift), error danger Callout, empty state (`FD-SC6`)
+ *   - Independent primary cards in `.fd-card-grid` with `FD-SC8` single-line meta + max 2 anomaly pills (+N overflow) and per-ticket dispatch busy guards
  */
 import { Fragment, h, type VNode } from '../ui-runtime.ts'
 import { previewContextFromState, type FlowDeckPanelState } from '../store.ts'
@@ -15,7 +17,40 @@ import {
   TRACK_META,
 } from '../domain/routing-preview.ts'
 import { Icon } from '../components/Icons.ts'
-import { CoexistenceBanner, DispatchBanner, OnboardingCard } from '../components/Banners.ts'
+import { CoexistenceBanner, OnboardingCard } from '../components/Banners.ts'
+
+interface AnomalyPill {
+  readonly key: string
+  readonly tone: 'danger' | 'warning'
+  readonly text: string
+  readonly title?: string
+}
+
+function renderSegCount(count: number): VNode {
+  return h(
+    'span',
+    { className: 'fd-seg-count' },
+    h('span', { className: 'fd-seg-paren' }, '('),
+    String(count),
+    h('span', { className: 'fd-seg-paren' }, ')'),
+  )
+}
+
+function renderSkeletonCards(): VNode {
+  return h(
+    'div',
+    { className: 'fd-card-grid', 'aria-busy': 'true', 'data-testid': 'board-loading-skeleton' },
+    [0, 1, 2].map((idx) =>
+      h(
+        'div',
+        { key: `board-skel-${idx}`, className: 'fd-skeleton-card', 'data-testid': `board-skeleton-card-${idx}` },
+        h('span', { className: 'fd-skeleton-line', style: { width: '36%' } }),
+        h('span', { className: 'fd-skeleton-line', style: { width: '88%' } }),
+        h('span', { className: 'fd-skeleton-line', style: { width: '64%' } }),
+      ),
+    ),
+  )
+}
 
 export function BoardView(props: {
   readonly state: FlowDeckPanelState
@@ -42,6 +77,7 @@ export function BoardView(props: {
   const liveMap = new Map(
     state.workroute.tickets.filter(isActiveWorkRouteTicket).map((w) => [w.key, w]),
   )
+  const isRefreshing = Boolean(state.board.refreshing)
 
   return h(
     Fragment,
@@ -74,234 +110,273 @@ export function BoardView(props: {
         ' 新建需求',
       ),
     ),
-    allTickets.length > 0
-      ? h(
-          'div',
-          { className: 'fd-row-between', 'data-testid': 'board-filter-bar' },
-          closedCount > 0
-            ? h(
-                'div',
-                { className: 'fd-wrap' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `fd-btn is-xs ${stateFilter === 'open' ? 'is-primary' : 'is-ghost'}`,
-                    'data-testid': 'board-filter-open',
-                    onClick: () => actions.setBoardStateFilter('open'),
-                  },
-                  `未关闭 (${openCount})`,
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `fd-btn is-xs ${stateFilter === 'closed' ? 'is-primary' : 'is-ghost'}`,
-                    'data-testid': 'board-filter-closed',
-                    onClick: () => actions.setBoardStateFilter('closed'),
-                  },
-                  `已关闭 (${closedCount})`,
-                ),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `fd-btn is-xs ${stateFilter === 'all' ? 'is-primary' : 'is-ghost'}`,
-                    'data-testid': 'board-filter-all',
-                    onClick: () => actions.setBoardStateFilter('all'),
-                  },
-                  `全部 (${allTickets.length})`,
-                ),
-              )
-            : h('span', { className: 'fd-muted' }, `未关闭 (${openCount})`),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'fd-btn is-xs is-ghost fd-no-shrink',
-              'data-testid': 'board-refresh-btn',
-              title: '强制刷新当前工作区工单快照',
-              onClick: () => actions.refreshSnapshot(),
-            },
-            h(Icon, { name: 'refresh', size: 'sm' }),
-            ' 刷新',
-          ),
-        )
-      : null,
+    h(
+      'div',
+      { className: 'fd-row-between', 'data-testid': 'board-filter-bar' },
+      h(
+        'div',
+        { className: 'fd-segbar fd-flex-1', role: 'group', 'aria-label': '工单状态筛选' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `fd-seg ${stateFilter === 'open' ? 'is-active' : ''}`,
+            'data-testid': 'board-filter-open',
+            onClick: () => actions.setBoardStateFilter('open'),
+          },
+          h('span', { className: 'fd-seg-full' }, '待派发'),
+          h('span', { className: 'fd-seg-short' }, '待派'),
+          ' ',
+          renderSegCount(openCount),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `fd-seg ${stateFilter === 'closed' ? 'is-active' : ''}`,
+            'data-testid': 'board-filter-closed',
+            onClick: () => actions.setBoardStateFilter('closed'),
+          },
+          h('span', { className: 'fd-seg-full' }, '已关闭'),
+          h('span', { className: 'fd-seg-short' }, '已关'),
+          ' ',
+          renderSegCount(closedCount),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: `fd-seg ${stateFilter === 'all' ? 'is-active' : ''}`,
+            'data-testid': 'board-filter-all',
+            onClick: () => actions.setBoardStateFilter('all'),
+          },
+          '全部 ',
+          renderSegCount(allTickets.length),
+        ),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'fd-btn is-sm is-ghost fd-no-shrink',
+          'data-testid': 'board-refresh-btn',
+          disabled: isRefreshing,
+          title: '强制刷新当前工作区工单快照',
+          onClick: () => actions.refreshSnapshot(),
+        },
+        h(Icon, { name: 'refresh', size: 'sm' }),
+        isRefreshing ? ' 刷新中' : ' 刷新',
+      ),
+    ),
     h(CoexistenceBanner, { state, actions }),
     h(OnboardingCard, { state, actions }),
-    h(DispatchBanner, { state, actions }),
-    list.length === 0
+    state.board.error
       ? h(
           'div',
-          { className: 'fd-card', 'data-testid': 'board-empty-state' },
+          { className: 'fd-callout is-danger', 'data-testid': 'board-error-callout' },
           h(
             'div',
-            { className: 'fd-row-between' },
+            { className: 'fd-callout-head' },
+            h('span', null, '工单快照加载异常'),
             h(
-              'div',
-              { className: 'fd-card-title' },
-              state.board.loading
-                ? '正在加载工单…'
-                : (state.board.error
-                    ? '工单快照加载异常'
-                    : (stateFilter === 'open' && !q && closedCount > 0 ? '暂无未关闭工单' : '暂无匹配工单')),
+              'button',
+              {
+                type: 'button',
+                className: 'fd-btn is-xs',
+                'data-testid': 'board-retry-btn',
+                disabled: isRefreshing,
+                onClick: () => actions.refreshSnapshot(),
+              },
+              '重试',
             ),
-            !state.board.loading
-              ? h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'fd-btn is-sm is-ghost',
-                    'data-testid': 'board-refresh-btn',
-                    onClick: () => actions.refreshSnapshot(),
-                  },
-                  h(Icon, { name: 'refresh', size: 'sm' }),
-                  ' 刷新',
-                )
-              : null,
           ),
-          h(
-            'div',
-            { className: 'fd-card-sub' },
-            state.board.error
-              ? state.board.error
-              : (stateFilter === 'open' && !q && closedCount > 0
-                  ? `当前工作区的 ${closedCount} 张工单均已关闭，可切到「已关闭」查看历史记录或新建需求。`
-                  : '点击右上角「新建需求」即可提交并自动分配解决。'),
-          ),
-          stateFilter === 'open' && !q && closedCount > 0 && !state.board.loading && !state.board.error
-            ? h(
-                'div',
-                { className: 'fd-wrap' },
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'fd-btn is-sm',
-                    'data-testid': 'board-view-closed-btn',
-                    onClick: () => actions.setBoardStateFilter('closed'),
-                  },
-                  `查看已关闭 (${closedCount})`,
-                ),
-              )
-            : null,
+          h('div', null, state.board.error),
         )
-      : list.map((t) => {
-          const plan = resolveSingleTicketDispatch(ctx, t)
-          const live = t.state === 'closed' ? undefined : liveMap.get(t.key)
-          const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null
-          const liveTone = live?.state === 'blocked' ? 'danger' : (live?.state === 'waiting' ? 'warning' : 'info')
-          const liveLabel = live?.state === 'blocked' ? '阻塞' : (live?.state === 'waiting' ? '待输入' : '运行中')
-          return h(
-            'article',
-            { key: t.key, className: 'fd-card', 'data-testid': `ticket-card-${t.key}` },
-            h(
-              'div',
-              { className: 'fd-row-between' },
-              h(
-                'div',
-                { className: 'fd-row fd-flex-1' },
-                h('span', { className: 'fd-key' }, `#${t.key}`),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'fd-link-title',
-                    title: t.title,
-                    onClick: () => actions.openTicketDetail(t.key, 'board'),
-                  },
-                  t.title,
-                ),
-              ),
-              live
-                ? h(
-                    'span',
-                    { className: `fd-pill is-${liveTone}` },
-                    h('span', { className: `fd-status-dot is-${liveTone}` }),
-                    liveLabel,
-                  )
-                : (t.state === 'closed'
-                    ? h('span', { className: 'fd-pill is-muted' }, '已关闭')
-                    : null),
-            ),
-            smart && trackMeta && plan.roleMatch
+      : null,
+    state.board.loading && allTickets.length === 0
+      ? renderSkeletonCards()
+      : (list.length === 0
+          ? (!state.board.error
               ? h(
-                  'div',
-                  { className: 'fd-wrap', 'data-testid': `ticket-smart-meta-${t.key}` },
-                  h('span', { className: `fd-pill is-${trackMeta.tone}` }, trackMeta.short),
-                  h('span', { className: 'fd-pill is-muted', title: plan.roleMatch.matchSource }, plan.roleMatch.role.name),
+                  'section',
+                  { className: 'fd-card fd-empty-state', 'data-testid': 'board-empty-state' },
+                  h(Icon, { name: q ? 'search' : 'layers' }),
                   h(
-                    'span',
-                    {
-                      className: `fd-pill is-${plan.decision === 'degraded_all_cooled' ? 'danger' : (plan.hopIndex > 0 ? 'warning' : 'info')}`,
-                    },
-                    plan.decision === 'degraded_all_cooled'
-                      ? '全冷却拦截'
-                      : (plan.hopIndex > 0 ? `切备${plan.hopIndex} · ${plan.selectedAgent}` : plan.selectedAgent),
+                    'div',
+                    { className: 'fd-card-title' },
+                    stateFilter === 'open' && !q && closedCount > 0 ? '暂无未关闭工单' : '暂无匹配工单',
                   ),
-                  plan.autoEscalateWT
+                  h(
+                    'div',
+                    { className: 'fd-card-sub' },
+                    stateFilter === 'open' && !q && closedCount > 0
+                      ? `当前工作区的 ${closedCount} 张工单均已关闭，可切到「已关闭」查看历史记录或新建需求。`
+                      : '点击右上角「新建需求」即可创建工单并派发解决。',
+                  ),
+                  stateFilter === 'open' && !q && closedCount > 0
                     ? h(
-                        'span',
+                        'button',
                         {
-                          className: 'fd-pill is-warning',
-                          title: `检测到 #${plan.collisionTicket} 运行中，自动升格 Worktree 避撞`,
+                          type: 'button',
+                          className: 'fd-btn is-sm fd-mt-4',
+                          'data-testid': 'board-view-closed-btn',
+                          onClick: () => actions.setBoardStateFilter('closed'),
                         },
-                        'WT 避撞',
+                        `查看已关闭 (${closedCount})`,
+                      )
+                    : h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'fd-btn is-sm fd-mt-4',
+                          onClick: () => actions.refreshSnapshot(),
+                        },
+                        h(Icon, { name: 'refresh', size: 'sm' }),
+                        ' 刷新快照',
+                      ),
+                )
+              : null)
+          : h(
+              'div',
+              { className: 'fd-card-grid', 'data-testid': 'board-card-grid' },
+              list.map((t) => {
+                const plan = resolveSingleTicketDispatch(ctx, t)
+                const live = t.state === 'closed' ? undefined : liveMap.get(t.key)
+                const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null
+                const liveTone = live?.state === 'blocked' ? 'danger' : (live?.state === 'waiting' ? 'warning' : 'info')
+                const liveLabel = live?.state === 'blocked' ? '阻塞' : (live?.state === 'waiting' ? '待输入' : '运行中')
+                const isBusy = Boolean(state.ui.dispatchBusyTickets[t.key])
+
+                const anomalies: AnomalyPill[] = []
+                if (smart) {
+                  if (plan.decision === 'degraded_all_cooled') {
+                    anomalies.push({ key: 'cooled', tone: 'danger', text: '全冷却拦截' })
+                  } else if (plan.hopIndex > 0) {
+                    anomalies.push({ key: 'hop', tone: 'warning', text: `切备${plan.hopIndex} · ${plan.selectedAgent}` })
+                  }
+                  if (plan.autoEscalateWT) {
+                    anomalies.push({
+                      key: 'wt',
+                      tone: 'warning',
+                      text: 'WT 避撞',
+                      title: `检测到 #${plan.collisionTicket} 运行中，自动升格 Worktree 避撞`,
+                    })
+                  }
+                }
+                const shownAnomalies = anomalies.slice(0, 2)
+                const overflowCount = anomalies.length - shownAnomalies.length
+
+                return h(
+                  'article',
+                  { key: t.key, className: 'fd-card', 'data-testid': `ticket-card-${t.key}` },
+                  h(
+                    'div',
+                    { className: 'fd-card-head' },
+                    h('span', { className: 'fd-key' }, `#${t.key}`),
+                    live
+                      ? h(
+                          'span',
+                          { className: `fd-pill is-${liveTone}` },
+                          h('span', { className: `fd-status-dot is-${liveTone}` }),
+                          liveLabel,
+                        )
+                      : (t.state === 'closed'
+                          ? h('span', { className: 'fd-pill is-muted' }, '已关闭')
+                          : null),
+                  ),
+                  smart && trackMeta && plan.roleMatch
+                    ? h(
+                        'div',
+                        { className: 'fd-card-meta', 'data-testid': `ticket-smart-meta-${t.key}` },
+                        h('span', { className: `fd-status-dot is-${trackMeta.tone}` }),
+                        h(
+                          'span',
+                          { className: 'fd-card-meta-text', title: `${trackMeta.short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}` },
+                          `${trackMeta.short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}`,
+                        ),
+                      )
+                    : h(
+                        'div',
+                        { className: 'fd-card-meta' },
+                        h('span', { className: 'fd-status-dot is-info' }),
+                        h('span', { className: 'fd-card-meta-text' }, `纯净直跑 · ${plan.selectedAgent}`),
+                      ),
+                  shownAnomalies.length > 0
+                    ? h(
+                        'div',
+                        { className: 'fd-pills', 'data-testid': `ticket-anomalies-${t.key}` },
+                        ...shownAnomalies.map((a) =>
+                          h('span', { key: a.key, className: `fd-pill is-${a.tone}`, title: a.title }, a.text),
+                        ),
+                        overflowCount > 0
+                          ? h('span', { className: 'fd-pill is-muted' }, `+${overflowCount}`)
+                          : null,
                       )
                     : null,
-                )
-              : h(
-                  'div',
-                  { className: 'fd-card-sub' },
-                  '纯净直跑 · 默认 Agent: ',
-                  h('span', { className: 'fd-code-chip' }, plan.selectedAgent),
-                ),
-            h(
-              'div',
-              { className: 'fd-row-between' },
-              h('span', { className: 'fd-muted fd-ellipsis' }, smart ? plan.pathLabel : '单 Agent 工作流'),
-              h(
-                'div',
-                { className: 'fd-row fd-no-shrink' },
-                live
-                  ? h(
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'fd-link-title is-card-title',
+                      title: t.title,
+                      'data-testid': `ticket-title-${t.key}`,
+                      onClick: () => actions.openTicketDetail(t.key, 'board'),
+                    },
+                    t.title,
+                  ),
+                  h(
+                    'div',
+                    { className: 'fd-card-actions' },
+                    h(
                       'button',
                       {
                         type: 'button',
-                        className: 'fd-btn is-sm',
-                        onClick: () => actions.switchTab('workroute'),
+                        className: 'fd-btn is-sm is-ghost',
+                        'data-testid': `ticket-detail-${t.key}`,
+                        onClick: () => actions.openTicketDetail(t.key, 'board'),
                       },
-                      '接管',
-                    )
-                  : [
-                      h(
-                        'button',
-                        {
-                          key: 'quick',
-                          type: 'button',
-                          className: 'fd-btn is-sm is-primary',
-                          'data-testid': `quick-dispatch-${t.key}`,
-                          onClick: () => actions.quickDispatch(t.key),
-                        },
-                        h(Icon, { name: 'play', size: 'sm' }),
-                        smart ? ' 自动派发' : ' 派发',
-                      ),
-                      h(
-                        'button',
-                        {
-                          key: 'confirm',
-                          type: 'button',
-                          className: 'fd-btn is-sm',
-                          'data-testid': `confirm-dispatch-${t.key}`,
-                          onClick: () => actions.openConfirmDispatch(t.key),
-                        },
-                        '覆盖',
-                      ),
-                    ],
-              ),
-            ),
-          )
-        }),
+                      '详情',
+                    ),
+                    live
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'fd-btn is-sm is-flex',
+                            onClick: () => actions.switchTab('workroute'),
+                          },
+                          '接管',
+                        )
+                      : [
+                          h(
+                            'button',
+                            {
+                              key: 'quick',
+                              type: 'button',
+                              className: 'fd-btn is-sm is-flex',
+                              disabled: isBusy,
+                              'data-testid': `quick-dispatch-${t.key}`,
+                              onClick: () => actions.quickDispatch(t.key),
+                            },
+                            h(Icon, { name: 'play', size: 'sm' }),
+                            isBusy ? ' 派发中…' : (smart ? ' 自动派发' : ' 派发'),
+                          ),
+                          h(
+                            'button',
+                            {
+                              key: 'confirm',
+                              type: 'button',
+                              className: 'fd-btn is-sm fd-no-shrink',
+                              disabled: isBusy,
+                              'data-testid': `confirm-dispatch-${t.key}`,
+                              onClick: () => actions.openConfirmDispatch(t.key),
+                            },
+                            '覆盖',
+                          ),
+                        ],
+                  ),
+                )
+              }),
+            )),
   )
 }

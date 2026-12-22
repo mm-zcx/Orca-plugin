@@ -108,6 +108,36 @@ ${renderHostTokensCss()}
           if (route === 'flowdeck.rules.leanCoding.remove') {
             return { ok: true, status: 'absent', removed: true };
           }
+          if (route === 'flowdeck.tickets.create') {
+            return {
+              ok: true,
+              data: {
+                key: '201',
+                ticket: { key: '201', title: (input && input.title) || '新建需求' },
+              },
+            };
+          }
+          if (route === 'flowdeck.demand.dispatch') {
+            return {
+              ok: true,
+              status: 'dispatched',
+              failoverDisclosure: {
+                switched: true,
+                from: { agent: 'claude' },
+                to: { agent: 'dsh' },
+                reasonSummary: 'claude 冷却，自动切备用 dsh',
+              },
+            };
+          }
+          if (route === 'flowdeck.deliver.send') {
+            return { ok: true, status: 'sent', mode: 'launch' };
+          }
+          if (route === 'flowdeck.workspace.preset.get') {
+            return { ok: true, cwd: (input && input.cwd) || '/workspace/Orca-plugin', prefKey: 'flowdeck:ws:test', preset: null };
+          }
+          if (route === 'flowdeck.workspace.preset.set') {
+            return { ok: true, cwd: (input && input.cwd) || '/workspace/Orca-plugin', prefKey: 'flowdeck:ws:test', preset: (input && input.patch) || null, deleted: false };
+          }
           if (route === 'flowdeck.orchestration.launch') {
             return {
               ok: true,
@@ -520,14 +550,14 @@ async function run() {
     await evalJs(`window.__FLOWDECK_PANEL__.actions.openNewDemand(); window.__FLOWDECK_PANEL__.flush();`)
     const demandText = await evalJs(`document.querySelector('[data-testid="demand-auto-preview"]').textContent`)
     assert(demandText.includes('0 LLM Token') && demandText.includes('Q2=A') && demandText.includes('Ticket Worktree'), 'Expected 0-token preview + Q2=A collision Worktree escalation')
-    await evalJs(`document.querySelector('[data-testid="submit-demand-btn"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    await evalJs(`(async () => { document.querySelector('[data-testid="submit-demand-btn"]').click(); await new Promise((r) => setTimeout(r, 40)); window.__FLOWDECK_PANEL__.flush(); })()`)
     assert(await evalJs(`document.querySelector('[data-testid="dispatch-banner-failover"]') !== null`), 'Expected honest failover banner')
 
     await evalJs(`window.__FLOWDECK_PANEL__.actions.openConfirmDispatch('108'); window.__FLOWDECK_PANEL__.flush();`)
     const paneText = await evalJs(`document.querySelector('[data-testid="orca-pane"]').textContent`)
     assert(!/\bT[1-4][a-c]?\b/.test(paneText), 'Must not expose internal transport codes')
     await evalJs(`document.querySelector('[data-testid="confirm-hop-2"]').click(); window.__FLOWDECK_PANEL__.flush();`)
-    await evalJs(`document.querySelector('[data-testid="confirm-dispatch-submit-btn"]').click(); window.__FLOWDECK_PANEL__.flush();`)
+    await evalJs(`(async () => { document.querySelector('[data-testid="confirm-dispatch-submit-btn"]').click(); await new Promise((r) => setTimeout(r, 40)); window.__FLOWDECK_PANEL__.flush(); })()`)
     assert(await evalJs(`document.querySelector('[data-testid="dispatch-banner-manual"]') !== null`), 'Expected manual override confirmation banner')
 
     await evalJs(`window.__FLOWDECK_PANEL__.actions.openMapOrchestration(); window.__FLOWDECK_PANEL__.flush();`)
