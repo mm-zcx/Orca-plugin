@@ -1038,7 +1038,7 @@ textarea {
 
 .fd-textarea {
   resize: vertical;
-  min-height: 72px;
+  min-height: 96px;
   padding: 6px 10px;
   line-height: 1.5;
 }
@@ -1414,7 +1414,13 @@ textarea {
 
 .fd-hop-row.is-selected {
   background: var(--fd-accent);
-  color: var(--fd-link);
+  color: var(--fd-accent-fg);
+  box-shadow: inset 2px 0 0 var(--fd-info-accent);
+}
+
+.fd-hop-row .fd-pill,
+.fd-hop-row strong.fd-mono {
+  flex-shrink: 0;
 }
 
 .fd-hop-row.is-cooled,
