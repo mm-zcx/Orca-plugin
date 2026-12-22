@@ -226,6 +226,7 @@ function buildIpcHandlers(
   onDeckToolMutated?: (info: { tool: string; cwd: string }) => void,
   onWorkRouteMutated?: (info: { cwd: string; tool: string }) => void,
   isDisposed: () => boolean = () => false,
+  stderrWrite: (line: string) => void = (line) => process.stderr.write(line),
 ) {
   return {
     health: () => assembly.runtime,
@@ -255,9 +256,20 @@ function buildIpcHandlers(
         if (isWriteDeckTool(canonicalTool)) {
           if (canonicalCwd) {
             try {
-              await assembly.snapshotOps?.handleRefresh({ cwd: canonicalCwd, force: true, reason: 'write' })
-            } catch {
-              // 次生刷新异常不掩盖已成功执行的写工具回包
+              const refRes = (await assembly.snapshotOps?.handleRefresh({
+                cwd: canonicalCwd,
+                force: true,
+                reason: 'write',
+              })) as { ok?: boolean; error?: string } | null | undefined
+              if (refRes && refRes.ok === false) {
+                stderrWrite(
+                  `[flowdeck] post-write snapshot refresh failed (${canonicalTool}): ${refRes.error || 'unknown'}\n`,
+                )
+              }
+            } catch (err) {
+              stderrWrite(
+                `[flowdeck] post-write snapshot refresh error (${canonicalTool}): ${err instanceof Error ? err.message : String(err)}\n`,
+              )
             }
             try {
               onDeckToolMutated?.({ tool: canonicalTool, cwd: canonicalCwd })
@@ -457,6 +469,7 @@ export async function createDeckCoreRuntime(options: CreateDeckCoreOptions): Pro
     options.onDeckToolMutated,
     options.onWorkRouteMutated,
     () => disposed,
+    stderrWrite,
   )
 
   let ipcServer: InternalIpcServer | null = null

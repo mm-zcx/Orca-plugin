@@ -74,44 +74,46 @@ export function BoardView(props: {
         ' 新建需求',
       ),
     ),
-    closedCount > 0
+    allTickets.length > 0
       ? h(
           'div',
           { className: 'fd-row-between', 'data-testid': 'board-filter-bar' },
-          h(
-            'div',
-            { className: 'fd-wrap' },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `fd-btn is-xs ${stateFilter === 'open' ? 'is-primary' : 'is-ghost'}`,
-                'data-testid': 'board-filter-open',
-                onClick: () => actions.setBoardStateFilter('open'),
-              },
-              `未关闭 (${openCount})`,
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `fd-btn is-xs ${stateFilter === 'closed' ? 'is-primary' : 'is-ghost'}`,
-                'data-testid': 'board-filter-closed',
-                onClick: () => actions.setBoardStateFilter('closed'),
-              },
-              `已关闭 (${closedCount})`,
-            ),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `fd-btn is-xs ${stateFilter === 'all' ? 'is-primary' : 'is-ghost'}`,
-                'data-testid': 'board-filter-all',
-                onClick: () => actions.setBoardStateFilter('all'),
-              },
-              `全部 (${allTickets.length})`,
-            ),
-          ),
+          closedCount > 0
+            ? h(
+                'div',
+                { className: 'fd-wrap' },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: `fd-btn is-xs ${stateFilter === 'open' ? 'is-primary' : 'is-ghost'}`,
+                    'data-testid': 'board-filter-open',
+                    onClick: () => actions.setBoardStateFilter('open'),
+                  },
+                  `未关闭 (${openCount})`,
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: `fd-btn is-xs ${stateFilter === 'closed' ? 'is-primary' : 'is-ghost'}`,
+                    'data-testid': 'board-filter-closed',
+                    onClick: () => actions.setBoardStateFilter('closed'),
+                  },
+                  `已关闭 (${closedCount})`,
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: `fd-btn is-xs ${stateFilter === 'all' ? 'is-primary' : 'is-ghost'}`,
+                    'data-testid': 'board-filter-all',
+                    onClick: () => actions.setBoardStateFilter('all'),
+                  },
+                  `全部 (${allTickets.length})`,
+                ),
+              )
+            : h('span', { className: 'fd-muted' }, `未关闭 (${openCount})`),
           h(
             'button',
             {

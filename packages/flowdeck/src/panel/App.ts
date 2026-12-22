@@ -117,8 +117,12 @@ export function createPanelActions(
       || null
     const key = container?.key || st.map.mapKey
     const containerId = container?.id || st.map.selectedContainerId || key
-    if (!rpc?.isConnected || !cwd || !key) {
-      if (opts?.notify) pushAutoToast('已刷新地图视图', 'info')
+    if (!rpc?.isConnected) {
+      if (opts?.notify) pushAutoToast('离线预览模式，无需同步远端地图', 'info')
+      return
+    }
+    if (!cwd || !key) {
+      store.setSlice('map', { loading: false, syncingLive: false })
       return
     }
     const seq = ++mapDetailReqSeq
@@ -178,26 +182,48 @@ export function createPanelActions(
 
   const syncBoardSnapshotFromWorker = (
     cwd: string,
-    opts?: { refreshFirst?: boolean },
+    opts?: { refreshFirst?: boolean; backgroundRefresh?: boolean; notify?: boolean },
   ): void => {
     if (!rpc?.isConnected || !cwd) return
     store.setSlice('board', { loading: true, error: null })
     const run = async (): Promise<void> => {
       if (opts?.refreshFirst) {
-        await rpc.request('flowdeck.snapshot.refresh', { cwd, force: true, reason: 'manual' }).catch(() => null)
+        const refreshRes = await rpc.request('flowdeck.snapshot.refresh', { cwd, force: true, reason: 'manual' })
+        if (!refreshRes.ok) {
+          const msg = refreshRes.error?.message || '刷新远端工单快照失败'
+          store.applySnapshotError(msg)
+          if (opts?.notify) pushAutoToast(`刷新快照失败：${msg}`, 'danger')
+          return
+        }
       }
       const res = await rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd })
       if (res.ok && res.data) {
         store.applySnapshotRead(res.data)
         loadSelectedMapDetail()
+        if (opts?.notify) pushAutoToast('已刷新当前工作区与并发快照', 'success')
       } else if (!res.ok) {
-        store.applySnapshotError(res.error.message)
+        const msg = res.error?.message || '读取工单快照失败'
+        store.applySnapshotError(msg)
+        if (opts?.notify) pushAutoToast(`读取快照失败：${msg}`, 'danger')
       } else {
         store.setSlice('board', { loading: false })
+        if (opts?.notify) pushAutoToast('读取快照返回空数据，请稍后重试', 'warning')
+      }
+      if (opts?.backgroundRefresh && !opts?.refreshFirst) {
+        const bgRefresh = await rpc.request('flowdeck.snapshot.refresh', { cwd, force: true, reason: 'focus' }).catch(() => null)
+        if (bgRefresh?.ok && store.getState().workspace.path === cwd) {
+          const fresh = await rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd }).catch(() => null)
+          if (fresh?.ok && fresh.data && store.getState().workspace.path === cwd) {
+            store.applySnapshotRead(fresh.data)
+            loadSelectedMapDetail()
+          }
+        }
       }
     }
-    void run().catch(() => {
-      store.applySnapshotError('读取工单快照失败，请稍后重试')
+    void run().catch((err) => {
+      const msg = err instanceof Error && err.message ? err.message : '读取工单快照失败，请稍后重试'
+      store.applySnapshotError(msg)
+      if (opts?.notify) pushAutoToast(`刷新快照失败：${msg}`, 'danger')
     })
   }
 
@@ -354,20 +380,25 @@ export function createPanelActions(
         pinned: true,
       })
       store.setSlice('ui', { popover: null })
-      syncBoardSnapshotFromWorker(cwd)
+      syncBoardSnapshotFromWorker(cwd, { backgroundRefresh: true })
     },
 
     refreshSnapshot() {
       const cwd = store.getState().workspace.path
       store.setSlice('ui', { popover: null })
-      if (rpc?.isConnected) {
-        syncBoardSnapshotFromWorker(cwd, { refreshFirst: true })
-        void rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd, forceRefresh: true })
-          .then((h) => { if (h?.ok) store.applyRoutingHealth(h) })
-          .catch(() => {})
-        syncRosterFromWorker({ forceReload: true })
+      if (!rpc?.isConnected) {
+        pushAutoToast('离线预览模式，无法从远端刷新快照', 'info')
+        return
       }
-      pushAutoToast('已刷新当前工作区与并发快照', 'success')
+      if (!cwd) {
+        pushAutoToast('当前未选中本地工作区，无法刷新快照', 'warning')
+        return
+      }
+      syncBoardSnapshotFromWorker(cwd, { refreshFirst: true, notify: true })
+      void rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd, forceRefresh: true })
+        .then((h) => { if (h?.ok) store.applyRoutingHealth(h) })
+        .catch(() => {})
+      syncRosterFromWorker({ forceReload: true })
     },
 
     dismissCoexistence() {
@@ -730,7 +761,52 @@ export function createPanelActions(
     },
 
     refreshMapDetail() {
-      loadSelectedMapDetail({ forceLiveOnly: true, notify: true })
+      if (!rpc?.isConnected) {
+        pushAutoToast('离线预览模式，无需同步远端地图', 'info')
+        return
+      }
+      const cwd = store.getState().workspace.path
+      if (!cwd) {
+        pushAutoToast('当前未选中本地工作区，无法刷新地图', 'warning')
+        return
+      }
+      store.setSlice('map', (prev) => ({
+        ...prev,
+        loading: prev.containers.length === 0 || prev.tickets.length === 0,
+        syncingLive: true,
+        error: null,
+      }))
+      const run = async (): Promise<void> => {
+        const refreshRes = await rpc.request('flowdeck.snapshot.refresh', { cwd, force: true, reason: 'manual' })
+        if (!refreshRes.ok) {
+          const msg = refreshRes.error?.message || '刷新远端地图列表失败'
+          store.setSlice('map', { loading: false, syncingLive: false, error: msg })
+          pushAutoToast(`刷新地图失败：${msg}`, 'danger')
+          return
+        }
+        const readRes = await rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd })
+        if (!readRes.ok || !readRes.data) {
+          const msg = (!readRes.ok && readRes.error?.message) || '读取地图快照失败'
+          store.setSlice('map', { loading: false, syncingLive: false, error: msg })
+          pushAutoToast(`读取地图快照失败：${msg}`, 'danger')
+          return
+        }
+        store.applySnapshotRead(readRes.data)
+        const afterMap = store.getState().map
+        if (afterMap.mapKey) {
+          loadSelectedMapDetail({ forceLiveOnly: true, notify: true })
+          return
+        }
+        store.setSlice('map', { loading: false, syncingLive: false, error: null })
+        const activeCount = afterMap.containers.filter((c) => c.state !== 'closed').length
+        const archivedCount = afterMap.containers.length - activeCount
+        pushAutoToast(`已同步远端地图列表（进行中 ${activeCount} · 已归档 ${archivedCount}）`, 'success')
+      }
+      void run().catch((err) => {
+        const msg = err instanceof Error && err.message ? err.message : '刷新地图列表失败，请稍后重试'
+        store.setSlice('map', { loading: false, syncingLive: false, error: msg })
+        pushAutoToast(`刷新地图失败：${msg}`, 'danger')
+      })
     },
 
     openTicketDetail(ticketKey: string, sourceTab) {

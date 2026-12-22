@@ -109,6 +109,44 @@ async function hydrateSelectedMapDetail(
   }
 }
 
+const BACKGROUND_REFRESH_COOLDOWN_MS = 10_000
+const bgRefreshInFlight = new Set<string>()
+const bgRefreshLastAt = new Map<string, number>()
+
+async function triggerBackgroundSnapshotRefresh(
+  store: FlowDeckStore,
+  rpc: ReturnType<typeof createFlowDeckRpcClient>,
+  cwd: string,
+  reason: 'startup' | 'focus',
+  opts?: { readonly bypassCooldown?: boolean },
+): Promise<void> {
+  if (!rpc.isConnected || !cwd) return
+  const now = Date.now()
+  if (bgRefreshInFlight.has(cwd)) return
+  if (!opts?.bypassCooldown) {
+    const lastAt = bgRefreshLastAt.get(cwd) ?? 0
+    if (now - lastAt < BACKGROUND_REFRESH_COOLDOWN_MS) return
+  }
+  bgRefreshInFlight.add(cwd)
+  bgRefreshLastAt.set(cwd, now)
+  try {
+    const refreshRes = await rpc.request<{ cwd?: string; rev?: number }>('flowdeck.snapshot.refresh', {
+      cwd,
+      force: true,
+      reason,
+    }).catch(() => null)
+    if (!refreshRes?.ok) return
+    if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return
+    const readRes = await rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd }).catch(() => null)
+    if (!readRes?.ok || !readRes.data) return
+    if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return
+    store.applySnapshotRead(readRes.data)
+    void hydrateSelectedMapDetail(store, rpc, cwd)
+  } finally {
+    bgRefreshInFlight.delete(cwd)
+  }
+}
+
 async function hydrateFromWorker(
   store: FlowDeckStore,
   rpc: ReturnType<typeof createFlowDeckRpcClient>,
@@ -148,6 +186,8 @@ async function hydrateFromWorker(
         if (snapRes?.ok && snapRes.data) {
           void hydrateSelectedMapDetail(store, rpc, cwd)
         }
+        // Stale-while-revalidate: first paint replays local SQLite immediately, then refresh remote in background
+        void triggerBackgroundSnapshotRefresh(store, rpc, cwd, 'startup', { bypassCooldown: true })
       } else {
         const rosterRes = await rosterPromise
         store.batch(() => {
@@ -259,6 +299,7 @@ function mountPanel(): void {
         } else if (res && !res.ok) {
           store.applySnapshotError(res.error.message)
         }
+        void triggerBackgroundSnapshotRefresh(store, rpc, cwd, 'focus')
       }).catch(() => {})
       void rpc.invoke<HygieneGetResult>('flowdeck.hygiene.get', { cwd }).then((res) => {
         if (res?.ok) store.applyHygieneResult(res)

@@ -4386,10 +4386,10 @@
           " 新建需求"
         )
       ),
-      closedCount > 0 ? h(
+      allTickets.length > 0 ? h(
         "div",
         { className: "fd-row-between", "data-testid": "board-filter-bar" },
-        h(
+        closedCount > 0 ? h(
           "div",
           { className: "fd-wrap" },
           h(
@@ -4422,7 +4422,7 @@
             },
             `全部 (${allTickets.length})`
           )
-        ),
+        ) : h("span", { className: "fd-muted" }, `未关闭 (${openCount})`),
         h(
           "button",
           {
@@ -5003,8 +5003,24 @@
           { key: "map-empty", className: "fd-card", "data-testid": "map-empty-state" },
           h(
             "div",
-            { className: "fd-card-title" },
-            mapTickets.length === 0 ? "该容器暂无关联子票" : "当前筛选条件下无匹配子票"
+            { className: "fd-row-between" },
+            h(
+              "div",
+              { className: "fd-card-title" },
+              mapTickets.length === 0 ? "该容器暂无关联子票" : "当前筛选条件下无匹配子票"
+            ),
+            mapState.containers.length === 0 ? h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-sm is-ghost",
+                "data-testid": "map-refresh-btn",
+                disabled: mapState.loading || mapState.syncingLive,
+                onClick: () => actions.refreshMapDetail()
+              },
+              h(Icon, { name: "refresh", size: "sm" }),
+              mapState.loading || mapState.syncingLive ? " 同步中" : " 刷新"
+            ) : null
           ),
           h(
             "div",
@@ -7615,8 +7631,12 @@
       const container = st.map.containers.find((c) => c.id === st.map.selectedContainerId) || st.map.containers.find((c) => c.key === st.map.mapKey) || null;
       const key = container?.key || st.map.mapKey;
       const containerId = container?.id || st.map.selectedContainerId || key;
-      if (!rpc?.isConnected || !cwd || !key) {
-        if (opts?.notify) pushAutoToast("已刷新地图视图", "info");
+      if (!rpc?.isConnected) {
+        if (opts?.notify) pushAutoToast("离线预览模式，无需同步远端地图", "info");
+        return;
+      }
+      if (!cwd || !key) {
+        store.setSlice("map", { loading: false, syncingLive: false });
         return;
       }
       const seq = ++mapDetailReqSeq;
@@ -7677,20 +7697,42 @@
       store.setSlice("board", { loading: true, error: null });
       const run = async () => {
         if (opts?.refreshFirst) {
-          await rpc.request("flowdeck.snapshot.refresh", { cwd, force: true, reason: "manual" }).catch(() => null);
+          const refreshRes = await rpc.request("flowdeck.snapshot.refresh", { cwd, force: true, reason: "manual" });
+          if (!refreshRes.ok) {
+            const msg = refreshRes.error?.message || "刷新远端工单快照失败";
+            store.applySnapshotError(msg);
+            if (opts?.notify) pushAutoToast(`刷新快照失败：${msg}`, "danger");
+            return;
+          }
         }
         const res = await rpc.request("flowdeck.snapshot.read", { cwd });
         if (res.ok && res.data) {
           store.applySnapshotRead(res.data);
           loadSelectedMapDetail();
+          if (opts?.notify) pushAutoToast("已刷新当前工作区与并发快照", "success");
         } else if (!res.ok) {
-          store.applySnapshotError(res.error.message);
+          const msg = res.error?.message || "读取工单快照失败";
+          store.applySnapshotError(msg);
+          if (opts?.notify) pushAutoToast(`读取快照失败：${msg}`, "danger");
         } else {
           store.setSlice("board", { loading: false });
+          if (opts?.notify) pushAutoToast("读取快照返回空数据，请稍后重试", "warning");
+        }
+        if (opts?.backgroundRefresh && !opts?.refreshFirst) {
+          const bgRefresh = await rpc.request("flowdeck.snapshot.refresh", { cwd, force: true, reason: "focus" }).catch(() => null);
+          if (bgRefresh?.ok && store.getState().workspace.path === cwd) {
+            const fresh = await rpc.request("flowdeck.snapshot.read", { cwd }).catch(() => null);
+            if (fresh?.ok && fresh.data && store.getState().workspace.path === cwd) {
+              store.applySnapshotRead(fresh.data);
+              loadSelectedMapDetail();
+            }
+          }
         }
       };
-      void run().catch(() => {
-        store.applySnapshotError("读取工单快照失败，请稍后重试");
+      void run().catch((err) => {
+        const msg = err instanceof Error && err.message ? err.message : "读取工单快照失败，请稍后重试";
+        store.applySnapshotError(msg);
+        if (opts?.notify) pushAutoToast(`刷新快照失败：${msg}`, "danger");
       });
     };
     const syncRosterFromWorker = (opts) => {
@@ -7831,20 +7873,25 @@
           pinned: true
         });
         store.setSlice("ui", { popover: null });
-        syncBoardSnapshotFromWorker(cwd);
+        syncBoardSnapshotFromWorker(cwd, { backgroundRefresh: true });
       },
       refreshSnapshot() {
         const cwd = store.getState().workspace.path;
         store.setSlice("ui", { popover: null });
-        if (rpc?.isConnected) {
-          syncBoardSnapshotFromWorker(cwd, { refreshFirst: true });
-          void rpc.invoke("flowdeck.routing.health", { cwd, forceRefresh: true }).then((h2) => {
-            if (h2?.ok) store.applyRoutingHealth(h2);
-          }).catch(() => {
-          });
-          syncRosterFromWorker({ forceReload: true });
+        if (!rpc?.isConnected) {
+          pushAutoToast("离线预览模式，无法从远端刷新快照", "info");
+          return;
         }
-        pushAutoToast("已刷新当前工作区与并发快照", "success");
+        if (!cwd) {
+          pushAutoToast("当前未选中本地工作区，无法刷新快照", "warning");
+          return;
+        }
+        syncBoardSnapshotFromWorker(cwd, { refreshFirst: true, notify: true });
+        void rpc.invoke("flowdeck.routing.health", { cwd, forceRefresh: true }).then((h2) => {
+          if (h2?.ok) store.applyRoutingHealth(h2);
+        }).catch(() => {
+        });
+        syncRosterFromWorker({ forceReload: true });
       },
       dismissCoexistence() {
         store.setSlice("workspace", (prev) => ({
@@ -8189,7 +8236,52 @@
         store.setSlice("map", { statusFilter: filter });
       },
       refreshMapDetail() {
-        loadSelectedMapDetail({ forceLiveOnly: true, notify: true });
+        if (!rpc?.isConnected) {
+          pushAutoToast("离线预览模式，无需同步远端地图", "info");
+          return;
+        }
+        const cwd = store.getState().workspace.path;
+        if (!cwd) {
+          pushAutoToast("当前未选中本地工作区，无法刷新地图", "warning");
+          return;
+        }
+        store.setSlice("map", (prev) => ({
+          ...prev,
+          loading: prev.containers.length === 0 || prev.tickets.length === 0,
+          syncingLive: true,
+          error: null
+        }));
+        const run = async () => {
+          const refreshRes = await rpc.request("flowdeck.snapshot.refresh", { cwd, force: true, reason: "manual" });
+          if (!refreshRes.ok) {
+            const msg = refreshRes.error?.message || "刷新远端地图列表失败";
+            store.setSlice("map", { loading: false, syncingLive: false, error: msg });
+            pushAutoToast(`刷新地图失败：${msg}`, "danger");
+            return;
+          }
+          const readRes = await rpc.request("flowdeck.snapshot.read", { cwd });
+          if (!readRes.ok || !readRes.data) {
+            const msg = !readRes.ok && readRes.error?.message || "读取地图快照失败";
+            store.setSlice("map", { loading: false, syncingLive: false, error: msg });
+            pushAutoToast(`读取地图快照失败：${msg}`, "danger");
+            return;
+          }
+          store.applySnapshotRead(readRes.data);
+          const afterMap = store.getState().map;
+          if (afterMap.mapKey) {
+            loadSelectedMapDetail({ forceLiveOnly: true, notify: true });
+            return;
+          }
+          store.setSlice("map", { loading: false, syncingLive: false, error: null });
+          const activeCount = afterMap.containers.filter((c) => c.state !== "closed").length;
+          const archivedCount = afterMap.containers.length - activeCount;
+          pushAutoToast(`已同步远端地图列表（进行中 ${activeCount} · 已归档 ${archivedCount}）`, "success");
+        };
+        void run().catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : "刷新地图列表失败，请稍后重试";
+          store.setSlice("map", { loading: false, syncingLive: false, error: msg });
+          pushAutoToast(`刷新地图失败：${msg}`, "danger");
+        });
       },
       openTicketDetail(ticketKey, sourceTab) {
         const st = store.getState();
@@ -9056,6 +9148,36 @@
       store.setSlice("map", { loading: false, syncingLive: false });
     }
   }
+  var BACKGROUND_REFRESH_COOLDOWN_MS = 1e4;
+  var bgRefreshInFlight = /* @__PURE__ */ new Set();
+  var bgRefreshLastAt = /* @__PURE__ */ new Map();
+  async function triggerBackgroundSnapshotRefresh(store, rpc, cwd, reason, opts) {
+    if (!rpc.isConnected || !cwd) return;
+    const now = Date.now();
+    if (bgRefreshInFlight.has(cwd)) return;
+    if (!opts?.bypassCooldown) {
+      const lastAt = bgRefreshLastAt.get(cwd) ?? 0;
+      if (now - lastAt < BACKGROUND_REFRESH_COOLDOWN_MS) return;
+    }
+    bgRefreshInFlight.add(cwd);
+    bgRefreshLastAt.set(cwd, now);
+    try {
+      const refreshRes = await rpc.request("flowdeck.snapshot.refresh", {
+        cwd,
+        force: true,
+        reason
+      }).catch(() => null);
+      if (!refreshRes?.ok) return;
+      if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return;
+      const readRes = await rpc.request("flowdeck.snapshot.read", { cwd }).catch(() => null);
+      if (!readRes?.ok || !readRes.data) return;
+      if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return;
+      store.applySnapshotRead(readRes.data);
+      void hydrateSelectedMapDetail(store, rpc, cwd);
+    } finally {
+      bgRefreshInFlight.delete(cwd);
+    }
+  }
   async function hydrateFromWorker(store, rpc) {
     if (!rpc.isConnected) return;
     try {
@@ -9092,6 +9214,7 @@
           if (snapRes?.ok && snapRes.data) {
             void hydrateSelectedMapDetail(store, rpc, cwd);
           }
+          void triggerBackgroundSnapshotRefresh(store, rpc, cwd, "startup", { bypassCooldown: true });
         } else {
           const rosterRes = await rosterPromise;
           store.batch(() => {
@@ -9198,6 +9321,7 @@
           } else if (res && !res.ok) {
             store.applySnapshotError(res.error.message);
           }
+          void triggerBackgroundSnapshotRefresh(store, rpc, cwd, "focus");
         }).catch(() => {
         });
         void rpc.invoke("flowdeck.hygiene.get", { cwd }).then((res) => {

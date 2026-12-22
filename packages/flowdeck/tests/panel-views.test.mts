@@ -532,3 +532,191 @@ test('Board never labels closed or exited/stale workroute tickets as 运行中 o
   assert.ok(textOfVNode(findByTestId(wrTree, 'wr-ticket-121')).includes('已结束'))
   assert.ok(textOfVNode(findByTestId(wrTree, 'wr-ticket-201')).includes('已过期'))
 })
+
+test('#143: Map refresh in empty active-container state fetches remote snapshot, reveals new map & loads children', async () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  store.setSlice('workspace', { path: '/tmp/repo', name: 'Orca-plugin' })
+
+  // Seed stale snapshot with only 1 archived map (#121), so active containers = 0
+  store.applySnapshotRead({
+    cwd: '/tmp/repo',
+    backendId: 'github',
+    rev: 1,
+    updatedAt: Date.now() - 3600_000,
+    snapshot: {
+      issues: [{ key: '121', type: 'map', title: '旧地图', state: 'closed' }],
+      maps: [{ key: '121', type: 'map', title: '旧地图', state: 'closed' }],
+    },
+  })
+
+  const calls: Array<{ route: string; payload: unknown }> = []
+  let refreshed = false
+  const mockRpc = {
+    isConnected: true,
+    request: async (route: string, payload?: unknown) => {
+      calls.push({ route, payload })
+      if (route === 'flowdeck.snapshot.refresh') {
+        refreshed = true
+        return { ok: true, data: { cwd: '/tmp/repo', accepted: true, rev: 2 } }
+      }
+      if (route === 'flowdeck.snapshot.read') {
+        return {
+          ok: true,
+          data: {
+            cwd: '/tmp/repo',
+            backendId: 'github',
+            rev: refreshed ? 2 : 1,
+            updatedAt: Date.now(),
+            snapshot: {
+              issues: refreshed
+                ? [
+                    { key: '136', type: 'map', title: '新规划地图', state: 'open', labels: [{ name: 'wayfinder:map' }] },
+                    { key: '138', title: '裁决 Workbench 动线', state: 'open', parentKey: '136' },
+                    { key: '121', type: 'map', title: '旧地图', state: 'closed' },
+                  ]
+                : [{ key: '121', type: 'map', title: '旧地图', state: 'closed' }],
+              maps: refreshed
+                ? [
+                    { key: '136', type: 'map', title: '新规划地图', state: 'open', labels: [{ name: 'wayfinder:map' }] },
+                    { key: '121', type: 'map', title: '旧地图', state: 'closed' },
+                  ]
+                : [{ key: '121', type: 'map', title: '旧地图', state: 'closed' }],
+            },
+          },
+        }
+      }
+      if (route === 'flowdeck.tickets.mapDetail') {
+        return {
+          ok: true,
+          data: {
+            map: { key: '136', type: 'map', title: '新规划地图', state: 'open' },
+            children: [
+              { key: '138', title: '裁决 Workbench 动线', state: 'open', labels: [{ name: 'wayfinder:grilling' }] },
+            ],
+            feedMeta: { source: 'live' },
+          },
+        }
+      }
+      return { ok: true, data: {} }
+    },
+    invoke: async () => ({ ok: true }),
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  actions.switchTab('map-v2')
+  let tree = renderApp(store, actions)
+  assert.equal(store.getState().map.mapKey, '', 'initial active map selection is empty')
+  assert.ok(findByTestId(tree, 'map-empty-state'))
+
+  const mapRefreshBtn = findByTestId(tree, 'map-refresh-btn')
+  assert.ok(mapRefreshBtn, 'map-refresh-btn must be available even when active containers are empty')
+  triggerEvent(mapRefreshBtn, 'onClick')
+  await new Promise((r) => setTimeout(r, 25))
+
+  assert.equal(calls[0]?.route, 'flowdeck.snapshot.refresh')
+  assert.equal(calls[1]?.route, 'flowdeck.snapshot.read')
+  assert.ok(calls.some((c) => c.route === 'flowdeck.tickets.mapDetail'))
+  assert.equal(store.getState().map.mapKey, '136')
+  assert.equal(store.getState().map.tickets.length, 1)
+  assert.equal(store.getState().map.tickets[0]?.key, '138')
+  assert.ok(store.getState().board.tickets.some((t) => t.key === '136'))
+})
+
+test('#143: Board & Map refresh report real errors honestly and never emit fake success toasts', async () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  store.setSlice('workspace', { path: '/tmp/repo', name: 'Orca-plugin' })
+
+  const mockRpc = {
+    isConnected: true,
+    request: async (route: string) => {
+      if (route === 'flowdeck.snapshot.refresh') {
+        return { ok: false, error: { code: 'network', message: 'GitHub TLS handshake timeout' } }
+      }
+      return { ok: true, data: {} }
+    },
+    invoke: async () => ({ ok: true }),
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+
+  // Board refresh failure -> no premature success toast, surfaces danger toast & board.error
+  actions.refreshSnapshot()
+  assert.equal(
+    store.getState().ui.toasts.some((t) => t.tone === 'success'),
+    false,
+    'refreshSnapshot must not emit synchronous fake success toast before RPC finishes',
+  )
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(store.getState().board.error, 'GitHub TLS handshake timeout')
+  assert.ok(
+    store.getState().ui.toasts.some((t) => t.tone === 'danger' && t.message.includes('GitHub TLS handshake timeout')),
+    'board refresh failure must emit danger toast with error reason',
+  )
+
+  // Map refresh failure -> surfaces map.error & danger toast, never fake success
+  actions.switchTab('map-v2')
+  actions.refreshMapDetail()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(store.getState().map.error, 'GitHub TLS handshake timeout')
+  assert.equal(store.getState().map.syncingLive, false)
+  assert.equal(
+    store.getState().ui.toasts.some((t) => t.message.includes('已刷新地图视图')),
+    false,
+    'map refresh failure must never emit fake success toast',
+  )
+})
+
+test('#143: selectWorkspace replays local snapshot and runs stale-while-revalidate background refresh', async () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  store.setSlice('workspace', {
+    path: '/tmp/old-repo',
+    name: 'old-repo',
+    workspaces: [
+      { id: 'ws-1', name: 'old-repo', path: '/tmp/old-repo', branch: 'main', kind: 'folder', projectId: 'p1' },
+      { id: 'ws-2', name: 'Orca-plugin', path: '/tmp/new-repo', branch: 'main', kind: 'folder', projectId: 'p2' },
+    ],
+  })
+
+  let readCount = 0
+  const calls: string[] = []
+  const mockRpc = {
+    isConnected: true,
+    request: async (route: string) => {
+      calls.push(route)
+      if (route === 'flowdeck.snapshot.read') {
+        readCount += 1
+        return {
+          ok: true,
+          data: {
+            cwd: '/tmp/new-repo',
+            backendId: 'github',
+            rev: readCount,
+            updatedAt: Date.now(),
+            snapshot: {
+              issues: readCount === 1
+                ? []
+                : [{ key: '136', type: 'map', title: '新规划地图', state: 'open' }],
+              maps: readCount === 1
+                ? []
+                : [{ key: '136', type: 'map', title: '新规划地图', state: 'open' }],
+            },
+          },
+        }
+      }
+      if (route === 'flowdeck.snapshot.refresh') {
+        return { ok: true, data: { cwd: '/tmp/new-repo', accepted: true, rev: 2 } }
+      }
+      return { ok: true, data: {} }
+    },
+    invoke: async () => ({ ok: true }),
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  actions.selectWorkspace('/tmp/new-repo')
+  await new Promise((r) => setTimeout(r, 25))
+
+  assert.ok(calls.includes('flowdeck.snapshot.refresh'), 'selectWorkspace must trigger background remote refresh')
+  assert.equal(readCount, 2, 'must replay local snapshot first and then re-read after background refresh')
+  assert.equal(store.getState().map.mapKey, '136')
+  assert.ok(store.getState().board.tickets.some((t) => t.key === '136'))
+})

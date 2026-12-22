@@ -560,6 +560,29 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     stderrWrite: (line) => log(`[core] ${line.trimEnd()}`),
     onDeckToolMutated: ({ cwd }) => {
       workspaceSync.notifyChanged(cwd, 0, ['snapshot'])
+      // Keep sibling worktree / main-repo snapshot buckets in the same projectId synchronized
+      const workspaces = workspaceSync.getWorkspaces()
+      const normCwd = path.resolve(cwd)
+      const originWs = workspaces.find((w) => w.path === cwd || path.resolve(w.path) === normCwd)
+      if (originWs?.projectId) {
+        const siblings = workspaces.filter(
+          (w) => w.projectId === originWs.projectId && w.path !== originWs.path && path.resolve(w.path) !== normCwd,
+        )
+        for (const sib of siblings) {
+          void runtime.services.snapshot
+            .refresh({ cwd: sib.path, force: true, reason: 'write' })
+            .then((res) => {
+              if (res.ok) {
+                workspaceSync.notifyChanged(sib.path, res.data.rev, ['snapshot'])
+              } else {
+                log(`[flowdeck] sibling snapshot refresh failed (${sib.path}): ${res.error.message}`)
+              }
+            })
+            .catch((err) => {
+              log(`[flowdeck] sibling snapshot refresh error (${sib.path}): ${err instanceof Error ? err.message : String(err)}`)
+            })
+        }
+      }
       void refreshStatusBar()
     },
     onWorkRouteMutated: (info) => onWorkRouteMutatedRef(info),

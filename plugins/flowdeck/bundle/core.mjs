@@ -72389,7 +72389,7 @@ function summarizeSnapshotOpenCounts(snapshot) {
 function createWorkerSessionId() {
   return "orca-worker:" + process.pid + "-" + randomBytes2(4).toString("hex");
 }
-function buildIpcHandlers(assembly, services, workerSessionId, onDeckToolMutated, onWorkRouteMutated, isDisposed = () => false) {
+function buildIpcHandlers(assembly, services, workerSessionId, onDeckToolMutated, onWorkRouteMutated, isDisposed = () => false, stderrWrite = (line) => process.stderr.write(line)) {
   return {
     health: () => assembly.runtime,
     async deckExec(req) {
@@ -72412,8 +72412,22 @@ function buildIpcHandlers(assembly, services, workerSessionId, onDeckToolMutated
         if (isWriteDeckTool(canonicalTool)) {
           if (canonicalCwd) {
             try {
-              await assembly.snapshotOps?.handleRefresh({ cwd: canonicalCwd, force: true, reason: "write" });
-            } catch {
+              const refRes = await assembly.snapshotOps?.handleRefresh({
+                cwd: canonicalCwd,
+                force: true,
+                reason: "write"
+              });
+              if (refRes && refRes.ok === false) {
+                stderrWrite(
+                  `[flowdeck] post-write snapshot refresh failed (${canonicalTool}): ${refRes.error || "unknown"}
+`
+                );
+              }
+            } catch (err) {
+              stderrWrite(
+                `[flowdeck] post-write snapshot refresh error (${canonicalTool}): ${err instanceof Error ? err.message : String(err)}
+`
+              );
             }
             try {
               onDeckToolMutated?.({ tool: canonicalTool, cwd: canonicalCwd });
@@ -72589,7 +72603,8 @@ async function createDeckCoreRuntime(options) {
     createWorkerSessionId(),
     options.onDeckToolMutated,
     options.onWorkRouteMutated,
-    () => disposed
+    () => disposed,
+    stderrWrite
   );
   let ipcServer = null;
   if (options.disableIpc !== true) {

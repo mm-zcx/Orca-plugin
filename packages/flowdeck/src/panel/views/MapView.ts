@@ -511,8 +511,26 @@ export function MapView(props: {
                     { key: 'map-empty', className: 'fd-card', 'data-testid': 'map-empty-state' },
                     h(
                       'div',
-                      { className: 'fd-card-title' },
-                      mapTickets.length === 0 ? '该容器暂无关联子票' : '当前筛选条件下无匹配子票',
+                      { className: 'fd-row-between' },
+                      h(
+                        'div',
+                        { className: 'fd-card-title' },
+                        mapTickets.length === 0 ? '该容器暂无关联子票' : '当前筛选条件下无匹配子票',
+                      ),
+                      mapState.containers.length === 0
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'fd-btn is-sm is-ghost',
+                              'data-testid': 'map-refresh-btn',
+                              disabled: mapState.loading || mapState.syncingLive,
+                              onClick: () => actions.refreshMapDetail(),
+                            },
+                            h(Icon, { name: 'refresh', size: 'sm' }),
+                            mapState.loading || mapState.syncingLive ? ' 同步中' : ' 刷新',
+                          )
+                        : null,
                     ),
                     h(
                       'div',
