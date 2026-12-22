@@ -17,8 +17,8 @@
       "releases": [
         {
           "version": "1.1.0",
-          "commit": "826922afd08ee81962c5d07978b7f524401740a0",
-          "contentHash": "1a5e83942a2a49196e605028d070d24f6cbc4c1d953f87ffdea83ad8cb6ae68f",
+          "commit": "2710490e1fa1a5d5ca6c49c10f3bc7886d387a0d",
+          "contentHash": "a85e0fb7f499253c694e3436936f90a14dcbac234959446da638594b2438b543",
           "execution": "trusted-worker",
           "minimumOrca": "1.4.314",
           "name": "Orca FlowDeck",
