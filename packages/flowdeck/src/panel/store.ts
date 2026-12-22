@@ -65,13 +65,49 @@ export type BoardStateFilter = 'all' | 'open' | 'closed'
 export type MapArchiveMode = 'active' | 'archived'
 export type MapTicketStatusFilter = 'all' | 'ready' | 'blocked' | 'done'
 
-export type PanelSubview =
-  | null
-  | { readonly kind: 'env-settings'; readonly section: EnvSectionId }
-  | { readonly kind: 'new-demand' }
-  | { readonly kind: 'confirm-dispatch'; readonly ticketKey: string }
-  | { readonly kind: 'map-orchestration' }
-  | { readonly kind: 'ticket-detail'; readonly ticketKey: string }
+export type PanelSubviewItem =
+  | { readonly kind: 'env-settings'; readonly section: EnvSectionId; readonly sourceTab?: PrimaryTabId }
+  | { readonly kind: 'new-demand'; readonly sourceTab?: PrimaryTabId }
+  | { readonly kind: 'confirm-dispatch'; readonly ticketKey: string; readonly sourceTab?: PrimaryTabId }
+  | { readonly kind: 'map-orchestration'; readonly sourceTab?: PrimaryTabId }
+  | { readonly kind: 'ticket-detail'; readonly ticketKey: string; readonly sourceTab?: PrimaryTabId }
+
+export type PanelSubview = null | PanelSubviewItem
+
+export const MAX_TICKET_DETAIL_DEPTH = 3
+
+export function pushTicketDetailToStack(
+  stack: readonly PanelSubviewItem[],
+  ticketKey: string,
+  sourceTab: PrimaryTabId,
+): {
+  readonly stack: readonly PanelSubviewItem[]
+  readonly truncated: boolean
+  readonly replacedTop: boolean
+} {
+  const existingIdx = stack.findIndex((item) => item.kind === 'ticket-detail' && item.ticketKey === ticketKey)
+  if (existingIdx !== -1) {
+    return {
+      stack: stack.slice(0, existingIdx + 1),
+      truncated: true,
+      replacedTop: false,
+    }
+  }
+  const detailCount = stack.filter((item) => item.kind === 'ticket-detail').length
+  const nextItem: PanelSubviewItem = { kind: 'ticket-detail', ticketKey, sourceTab }
+  if (detailCount >= MAX_TICKET_DETAIL_DEPTH && stack.length > 0 && stack[stack.length - 1]!.kind === 'ticket-detail') {
+    return {
+      stack: [...stack.slice(0, -1), nextItem],
+      truncated: false,
+      replacedTop: true,
+    }
+  }
+  return {
+    stack: [...stack, nextItem],
+    truncated: false,
+    replacedTop: false,
+  }
+}
 
 export interface PanelMapContainer {
   readonly id: string
@@ -110,11 +146,23 @@ export interface QuickSkillEntry {
   readonly tone: 'info' | 'warning' | 'purple' | 'success'
 }
 
+export interface DispatchRetryPayload {
+  readonly ticketKey: string
+  readonly title: string
+  readonly body: string
+  readonly track?: TrackId
+  readonly roleKey?: string
+  readonly isolation?: WorkspaceIsolation
+}
+
 export interface DispatchBannerState {
   readonly tone: 'info' | 'warning' | 'danger' | 'success'
-  readonly kind: 'failover' | 'manual' | 'all_cooled' | 'uncertain' | 'dispatched' | 'info'
+  readonly kind: 'failover' | 'manual' | 'all_cooled' | 'uncertain' | 'dispatched' | 'created_undispatched' | 'info'
   readonly title: string
   readonly detail: string
+  readonly ticketKey?: string
+  readonly showWorkRouteAction?: boolean
+  readonly retryPayload?: DispatchRetryPayload
 }
 
 export interface PanelToast {
@@ -162,6 +210,7 @@ export interface BoardSlice {
   readonly query: string
   readonly stateFilter: BoardStateFilter
   readonly loading: boolean
+  readonly refreshing?: boolean
   readonly rev: number
   readonly error: string | null
 }
@@ -231,6 +280,8 @@ export interface DemandFormState {
 
 export interface ConfirmDraftState {
   readonly ticketKey: string
+  readonly ticketTitle?: string
+  readonly ticketBody?: string
   readonly hopIndex: number | null
   readonly agentOverride: string
   readonly surface: 'auto' | 'chat' | 'terminal'
@@ -244,11 +295,16 @@ export interface UiSlice {
   readonly locale: LocaleMode
   readonly activeTab: PrimaryTabId
   readonly subview: PanelSubview
+  readonly subviewStack: readonly PanelSubviewItem[]
   readonly popover: PopoverId
   readonly demandForm: DemandFormState
+  readonly demandFormError: string | null
   readonly confirmDraft: ConfirmDraftState
   readonly ticketDetail: TicketDetailState | null
+  readonly ticketDetailCache: Readonly<Record<string, TicketDetailState>>
   readonly dispatchBanner: DispatchBannerState | null
+  readonly dispatchBusyTickets: Readonly<Record<string, boolean>>
+  readonly presetSaving: boolean
   readonly toasts: readonly PanelToast[]
   readonly now: number
   readonly booted: boolean
@@ -816,6 +872,7 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       locale: 'zh',
       activeTab,
       subview,
+      subviewStack: subview ? [{ ...subview, sourceTab: activeTab }] : [],
       popover: null,
       demandForm: {
         title: '新增统一插件双粒度冷却防误触熔断条',
@@ -824,6 +881,7 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
         roleOverride: '',
         isolationOverride: '',
       },
+      demandFormError: null,
       confirmDraft: {
         ticketKey: '108',
         hopIndex: null,
@@ -834,7 +892,10 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
         leanCodingLevel: '',
       },
       ticketDetail: null,
+      ticketDetailCache: {},
       dispatchBanner,
+      dispatchBusyTickets: {},
+      presetSaving: false,
       toasts: [],
       now,
       booted: true,
@@ -1252,10 +1313,27 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
 
     setSlice(slice, updater) {
       const prev = current[slice]
-      const nextSlice = typeof updater === 'function'
+      let nextSlice = typeof updater === 'function'
         ? (updater as (p: typeof prev) => typeof prev)(prev)
         : { ...prev, ...updater }
       if (nextSlice === prev) return
+      if (slice === 'ui') {
+        const prevUi = prev as UiSlice
+        const uiNext = nextSlice as UiSlice
+        const stackChanged = uiNext.subviewStack !== prevUi.subviewStack
+        const subviewChanged = uiNext.subview !== prevUi.subview
+        if (stackChanged) {
+          const top = uiNext.subviewStack[uiNext.subviewStack.length - 1] ?? null
+          if (uiNext.subview !== top) {
+            nextSlice = { ...uiNext, subview: top } as unknown as typeof nextSlice
+          }
+        } else if (subviewChanged) {
+          const nextStack = uiNext.subview
+            ? [{ ...uiNext.subview, sourceTab: uiNext.subview.sourceTab || uiNext.activeTab }]
+            : []
+          nextSlice = { ...uiNext, subviewStack: nextStack } as unknown as typeof nextSlice
+        }
+      }
       current = { ...current, [slice]: nextSlice }
       emit()
     },
@@ -1307,6 +1385,10 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
     },
 
     applySnapshotRead(data: SnapshotReadData) {
+      if (!data?.snapshot || typeof data.snapshot !== 'object') {
+        store.setSlice('board', { loading: false, refreshing: false })
+        return
+      }
       const parsed = extractBoardAndMapFromSnapshot(data, current.map)
       store.batch(() => {
         if (typeof data.backendId === 'string' && data.backendId.trim()) {
@@ -1316,6 +1398,7 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
           ...prev,
           tickets: parsed.tickets,
           loading: false,
+          refreshing: false,
           rev: typeof data.rev === 'number' && Number.isFinite(data.rev) ? data.rev : prev.rev,
           error: null,
         }))
@@ -1346,6 +1429,7 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
       store.setSlice('board', (prev) => ({
         ...prev,
         loading: false,
+        refreshing: false,
         error: message || '读取工单快照失败',
       }))
     },
@@ -1399,37 +1483,43 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
       const prev = current.ui.ticketDetail
       const ticketKey = mapped?.key || prev?.ticketKey || ''
       if (!ticketKey) return
+      const cachedPrev = current.ui.ticketDetailCache[ticketKey] || (prev?.ticketKey === ticketKey ? prev : null)
       const commentsRaw = Array.isArray(raw.comments) ? raw.comments : []
       const commentsCount = typeof raw.commentCount === 'number' && Number.isFinite(raw.commentCount)
         ? raw.commentCount
         : commentsRaw.length
-      store.setSlice('ui', {
-        ticketDetail: {
-          ticketKey,
-          title: mapped?.title || prev?.title || `#${ticketKey}`,
-          state: mapped ? (mapped.state === 'closed' ? 'closed' : 'open') : (prev?.state || 'open'),
-          body: typeof raw.body === 'string' ? raw.body : (prev?.body || ''),
-          url: mapped?.url || prev?.url,
-          labels: mapped?.labels?.length ? mapped.labels : (prev?.labels || []),
-          blockedBy: normalizeTicketDetailBlockers(raw.blockedBy ?? raw.deps),
-          commentsCount,
-          loading: false,
-          error: null,
-          sourceTab: prev?.sourceTab || 'map-v2',
-        },
-      })
+      const nextDetail: TicketDetailState = {
+        ticketKey,
+        title: mapped?.title || cachedPrev?.title || `#${ticketKey}`,
+        state: mapped ? (mapped.state === 'closed' ? 'closed' : 'open') : (cachedPrev?.state || 'open'),
+        body: typeof raw.body === 'string' ? raw.body : (cachedPrev?.body || ''),
+        url: mapped?.url || cachedPrev?.url,
+        labels: mapped?.labels?.length ? mapped.labels : (cachedPrev?.labels || []),
+        blockedBy: normalizeTicketDetailBlockers(raw.blockedBy ?? raw.deps),
+        commentsCount,
+        loading: false,
+        error: null,
+        sourceTab: cachedPrev?.sourceTab || 'map-v2',
+      }
+      store.setSlice('ui', (uiPrev) => ({
+        ...uiPrev,
+        ticketDetailCache: { ...uiPrev.ticketDetailCache, [ticketKey]: nextDetail },
+        ticketDetail: uiPrev.ticketDetail?.ticketKey === ticketKey ? nextDetail : uiPrev.ticketDetail,
+      }))
     },
 
     applyTicketDetailError(message: string) {
       const prev = current.ui.ticketDetail
       if (!prev) return
-      store.setSlice('ui', {
-        ticketDetail: {
-          ...prev,
-          loading: false,
-          error: message || '读取工单详情失败',
-        },
-      })
+      const errDetail: TicketDetailState = {
+        ...prev,
+        loading: false,
+        error: message || '读取工单详情失败',
+      }
+      store.setSlice('ui', (uiPrev) => ({
+        ...uiPrev,
+        ticketDetail: errDetail,
+      }))
     },
 
     applyRoutingHealth(health: RoutingHealthResult) {
@@ -1548,45 +1638,54 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
 
     applyNavigationIntent(intent: NavigationIntent) {
       const smart = getEffectiveSmartRouting(current.routing.config, current.workspace.preset)
+      const sourceTab = current.ui.activeTab
       store.batch(() => {
         store.setSlice('ui', { popover: null })
         switch (intent.view) {
           case 'board':
-            store.setSlice('ui', { subview: null, activeTab: 'board' })
+            store.setSlice('ui', { subviewStack: [], subview: null, activeTab: 'board' })
             break
           case 'map':
-            store.setSlice('ui', { subview: null, activeTab: 'map-v2' })
+            store.setSlice('ui', { subviewStack: [], subview: null, activeTab: 'map-v2' })
             break
           case 'workroute':
-            store.setSlice('ui', { subview: null, activeTab: 'workroute' })
+            store.setSlice('ui', { subviewStack: [], subview: null, activeTab: 'workroute' })
             store.setSlice('workroute', { filter: 'all' })
             break
           case 'workroute#gates':
-            store.setSlice('ui', { subview: null, activeTab: 'workroute' })
+            store.setSlice('ui', { subviewStack: [], subview: null, activeTab: 'workroute' })
             store.setSlice('workroute', { filter: 'attention' })
             break
           case 'workroute#active':
-            store.setSlice('ui', { subview: null, activeTab: 'workroute' })
+            store.setSlice('ui', { subviewStack: [], subview: null, activeTab: 'workroute' })
             store.setSlice('workroute', { filter: 'all' })
             break
           case 'routing':
-          case 'routing#cooldowns':
-            store.setSlice('ui', {
-              subview: { kind: 'env-settings', section: smart ? 'routing' : 'settings' },
-            })
+          case 'routing#cooldowns': {
+            const next: PanelSubviewItem = { kind: 'env-settings', section: smart ? 'routing' : 'settings', sourceTab }
+            store.setSlice('ui', { subviewStack: [next], subview: next })
             break
-          case 'checks':
-            store.setSlice('ui', { subview: { kind: 'env-settings', section: 'env' } })
+          }
+          case 'checks': {
+            const next: PanelSubviewItem = { kind: 'env-settings', section: 'env', sourceTab }
+            store.setSlice('ui', { subviewStack: [next], subview: next })
             break
-          case 'skills':
-            store.setSlice('ui', { subview: { kind: 'env-settings', section: 'skills' } })
+          }
+          case 'skills': {
+            const next: PanelSubviewItem = { kind: 'env-settings', section: 'skills', sourceTab }
+            store.setSlice('ui', { subviewStack: [next], subview: next })
             break
-          case 'settings':
-            store.setSlice('ui', { subview: { kind: 'env-settings', section: 'settings' } })
+          }
+          case 'settings': {
+            const next: PanelSubviewItem = { kind: 'env-settings', section: 'settings', sourceTab }
+            store.setSlice('ui', { subviewStack: [next], subview: next })
             break
-          case 'new-demand':
-            store.setSlice('ui', { subview: { kind: 'new-demand' } })
+          }
+          case 'new-demand': {
+            const next: PanelSubviewItem = { kind: 'new-demand', sourceTab }
+            store.setSlice('ui', { subviewStack: [next], subview: next })
             break
+          }
           case 'skill-quick-pick':
             store.setSlice('ui', { popover: 'skills' })
             break

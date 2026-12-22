@@ -1344,6 +1344,31 @@
   }
 
   // packages/flowdeck/src/panel/store.ts
+  var MAX_TICKET_DETAIL_DEPTH = 3;
+  function pushTicketDetailToStack(stack, ticketKey, sourceTab) {
+    const existingIdx = stack.findIndex((item) => item.kind === "ticket-detail" && item.ticketKey === ticketKey);
+    if (existingIdx !== -1) {
+      return {
+        stack: stack.slice(0, existingIdx + 1),
+        truncated: true,
+        replacedTop: false
+      };
+    }
+    const detailCount = stack.filter((item) => item.kind === "ticket-detail").length;
+    const nextItem = { kind: "ticket-detail", ticketKey, sourceTab };
+    if (detailCount >= MAX_TICKET_DETAIL_DEPTH && stack.length > 0 && stack[stack.length - 1].kind === "ticket-detail") {
+      return {
+        stack: [...stack.slice(0, -1), nextItem],
+        truncated: false,
+        replacedTop: true
+      };
+    }
+    return {
+      stack: [...stack, nextItem],
+      truncated: false,
+      replacedTop: false
+    };
+  }
   function createDefaultConfig() {
     return {
       version: 1,
@@ -1874,6 +1899,7 @@
         locale: "zh",
         activeTab,
         subview,
+        subviewStack: subview ? [{ ...subview, sourceTab: activeTab }] : [],
         popover: null,
         demandForm: {
           title: "新增统一插件双粒度冷却防误触熔断条",
@@ -1882,6 +1908,7 @@
           roleOverride: "",
           isolationOverride: ""
         },
+        demandFormError: null,
         confirmDraft: {
           ticketKey: "108",
           hopIndex: null,
@@ -1892,7 +1919,10 @@
           leanCodingLevel: ""
         },
         ticketDetail: null,
+        ticketDetailCache: {},
         dispatchBanner,
+        dispatchBusyTickets: {},
+        presetSaving: false,
         toasts: [],
         now,
         booted: true,
@@ -2218,8 +2248,23 @@
       },
       setSlice(slice, updater) {
         const prev = current[slice];
-        const nextSlice = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+        let nextSlice = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
         if (nextSlice === prev) return;
+        if (slice === "ui") {
+          const prevUi = prev;
+          const uiNext = nextSlice;
+          const stackChanged = uiNext.subviewStack !== prevUi.subviewStack;
+          const subviewChanged = uiNext.subview !== prevUi.subview;
+          if (stackChanged) {
+            const top = uiNext.subviewStack[uiNext.subviewStack.length - 1] ?? null;
+            if (uiNext.subview !== top) {
+              nextSlice = { ...uiNext, subview: top };
+            }
+          } else if (subviewChanged) {
+            const nextStack = uiNext.subview ? [{ ...uiNext.subview, sourceTab: uiNext.subview.sourceTab || uiNext.activeTab }] : [];
+            nextSlice = { ...uiNext, subviewStack: nextStack };
+          }
+        }
         current = { ...current, [slice]: nextSlice };
         emit();
       },
@@ -2267,6 +2312,10 @@
         });
       },
       applySnapshotRead(data) {
+        if (!data?.snapshot || typeof data.snapshot !== "object") {
+          store.setSlice("board", { loading: false, refreshing: false });
+          return;
+        }
         const parsed = extractBoardAndMapFromSnapshot(data, current.map);
         store.batch(() => {
           if (typeof data.backendId === "string" && data.backendId.trim()) {
@@ -2276,6 +2325,7 @@
             ...prev,
             tickets: parsed.tickets,
             loading: false,
+            refreshing: false,
             rev: typeof data.rev === "number" && Number.isFinite(data.rev) ? data.rev : prev.rev,
             error: null
           }));
@@ -2303,6 +2353,7 @@
         store.setSlice("board", (prev) => ({
           ...prev,
           loading: false,
+          refreshing: false,
           error: message || "读取工单快照失败"
         }));
       },
@@ -2350,34 +2401,40 @@
         const prev = current.ui.ticketDetail;
         const ticketKey = mapped?.key || prev?.ticketKey || "";
         if (!ticketKey) return;
+        const cachedPrev = current.ui.ticketDetailCache[ticketKey] || (prev?.ticketKey === ticketKey ? prev : null);
         const commentsRaw = Array.isArray(raw.comments) ? raw.comments : [];
         const commentsCount = typeof raw.commentCount === "number" && Number.isFinite(raw.commentCount) ? raw.commentCount : commentsRaw.length;
-        store.setSlice("ui", {
-          ticketDetail: {
-            ticketKey,
-            title: mapped?.title || prev?.title || `#${ticketKey}`,
-            state: mapped ? mapped.state === "closed" ? "closed" : "open" : prev?.state || "open",
-            body: typeof raw.body === "string" ? raw.body : prev?.body || "",
-            url: mapped?.url || prev?.url,
-            labels: mapped?.labels?.length ? mapped.labels : prev?.labels || [],
-            blockedBy: normalizeTicketDetailBlockers(raw.blockedBy ?? raw.deps),
-            commentsCount,
-            loading: false,
-            error: null,
-            sourceTab: prev?.sourceTab || "map-v2"
-          }
-        });
+        const nextDetail = {
+          ticketKey,
+          title: mapped?.title || cachedPrev?.title || `#${ticketKey}`,
+          state: mapped ? mapped.state === "closed" ? "closed" : "open" : cachedPrev?.state || "open",
+          body: typeof raw.body === "string" ? raw.body : cachedPrev?.body || "",
+          url: mapped?.url || cachedPrev?.url,
+          labels: mapped?.labels?.length ? mapped.labels : cachedPrev?.labels || [],
+          blockedBy: normalizeTicketDetailBlockers(raw.blockedBy ?? raw.deps),
+          commentsCount,
+          loading: false,
+          error: null,
+          sourceTab: cachedPrev?.sourceTab || "map-v2"
+        };
+        store.setSlice("ui", (uiPrev) => ({
+          ...uiPrev,
+          ticketDetailCache: { ...uiPrev.ticketDetailCache, [ticketKey]: nextDetail },
+          ticketDetail: uiPrev.ticketDetail?.ticketKey === ticketKey ? nextDetail : uiPrev.ticketDetail
+        }));
       },
       applyTicketDetailError(message) {
         const prev = current.ui.ticketDetail;
         if (!prev) return;
-        store.setSlice("ui", {
-          ticketDetail: {
-            ...prev,
-            loading: false,
-            error: message || "读取工单详情失败"
-          }
-        });
+        const errDetail = {
+          ...prev,
+          loading: false,
+          error: message || "读取工单详情失败"
+        };
+        store.setSlice("ui", (uiPrev) => ({
+          ...uiPrev,
+          ticketDetail: errDetail
+        }));
       },
       applyRoutingHealth(health) {
         store.batch(() => {
@@ -2483,45 +2540,54 @@
       },
       applyNavigationIntent(intent) {
         const smart = getEffectiveSmartRouting(current.routing.config, current.workspace.preset);
+        const sourceTab = current.ui.activeTab;
         store.batch(() => {
           store.setSlice("ui", { popover: null });
           switch (intent.view) {
             case "board":
-              store.setSlice("ui", { subview: null, activeTab: "board" });
+              store.setSlice("ui", { subviewStack: [], subview: null, activeTab: "board" });
               break;
             case "map":
-              store.setSlice("ui", { subview: null, activeTab: "map-v2" });
+              store.setSlice("ui", { subviewStack: [], subview: null, activeTab: "map-v2" });
               break;
             case "workroute":
-              store.setSlice("ui", { subview: null, activeTab: "workroute" });
+              store.setSlice("ui", { subviewStack: [], subview: null, activeTab: "workroute" });
               store.setSlice("workroute", { filter: "all" });
               break;
             case "workroute#gates":
-              store.setSlice("ui", { subview: null, activeTab: "workroute" });
+              store.setSlice("ui", { subviewStack: [], subview: null, activeTab: "workroute" });
               store.setSlice("workroute", { filter: "attention" });
               break;
             case "workroute#active":
-              store.setSlice("ui", { subview: null, activeTab: "workroute" });
+              store.setSlice("ui", { subviewStack: [], subview: null, activeTab: "workroute" });
               store.setSlice("workroute", { filter: "all" });
               break;
             case "routing":
-            case "routing#cooldowns":
-              store.setSlice("ui", {
-                subview: { kind: "env-settings", section: smart ? "routing" : "settings" }
-              });
+            case "routing#cooldowns": {
+              const next = { kind: "env-settings", section: smart ? "routing" : "settings", sourceTab };
+              store.setSlice("ui", { subviewStack: [next], subview: next });
               break;
-            case "checks":
-              store.setSlice("ui", { subview: { kind: "env-settings", section: "env" } });
+            }
+            case "checks": {
+              const next = { kind: "env-settings", section: "env", sourceTab };
+              store.setSlice("ui", { subviewStack: [next], subview: next });
               break;
-            case "skills":
-              store.setSlice("ui", { subview: { kind: "env-settings", section: "skills" } });
+            }
+            case "skills": {
+              const next = { kind: "env-settings", section: "skills", sourceTab };
+              store.setSlice("ui", { subviewStack: [next], subview: next });
               break;
-            case "settings":
-              store.setSlice("ui", { subview: { kind: "env-settings", section: "settings" } });
+            }
+            case "settings": {
+              const next = { kind: "env-settings", section: "settings", sourceTab };
+              store.setSlice("ui", { subviewStack: [next], subview: next });
               break;
-            case "new-demand":
-              store.setSlice("ui", { subview: { kind: "new-demand" } });
+            }
+            case "new-demand": {
+              const next = { kind: "new-demand", sourceTab };
+              store.setSlice("ui", { subviewStack: [next], subview: next });
               break;
+            }
             case "skill-quick-pick":
               store.setSlice("ui", { popover: "skills" });
               break;
@@ -3903,6 +3969,7 @@
       const wsLeanLevelVal = state.workspace.preset.leanCodingLevel || "inherit";
       const globalLeanLevel = state.routing.config.leanCoding?.defaultLevel || DEFAULT_LEAN_CODING_LEVEL;
       const agents = Object.values(getAgentDescriptors(state.routing.catalog));
+      const saving = state.ui.presetSaving;
       return h(
         "div",
         { className: "fd-popover", role: "dialog", "data-testid": "preset-popover" },
@@ -3911,9 +3978,14 @@
           { className: "fd-row-between" },
           h("span", { className: "fd-card-title" }, `本仓派发预设 · ${state.workspace.name}`),
           h(
-            "button",
-            { type: "button", className: "fd-btn is-ghost is-sm", onClick: () => actions.closePopover() },
-            h(Icon, { name: "x", size: "sm" })
+            "div",
+            { className: "fd-row fd-no-shrink" },
+            saving ? h("span", { className: "fd-muted", "data-testid": "preset-saving-indicator" }, "保存中…") : null,
+            h(
+              "button",
+              { type: "button", className: "fd-btn is-ghost is-sm", onClick: () => actions.closePopover() },
+              h(Icon, { name: "x", size: "sm" })
+            )
           )
         ),
         h(
@@ -3926,6 +3998,7 @@
               className: "fd-select",
               "data-testid": "ws-preset-smart-select",
               value: wsSmartVal,
+              disabled: saving,
               onChange: (ev) => actions.updateWorkspaceSmartRouting(ev.target.value)
             },
             h("option", { value: "inherit" }, `跟随全局 (${state.routing.config.modules.smartRouting ? "已开启" : "已关闭"})`),
@@ -3943,6 +4016,7 @@
               className: "fd-select",
               "data-testid": "ws-preset-agent-select",
               value: state.workspace.preset.agent || "",
+              disabled: saving,
               onChange: (ev) => actions.updateWorkspaceAgent(ev.target.value)
             },
             h("option", { value: "" }, `跟随全局 (${state.routing.config.dispatch.agent || "claude"})`),
@@ -3960,6 +4034,7 @@
               className: "fd-select",
               "data-testid": "ws-preset-lean-select",
               value: wsLeanVal,
+              disabled: saving,
               onChange: (ev) => actions.updateWorkspaceLeanCoding(ev.target.value)
             },
             h("option", { value: "inherit" }, `跟随全局 (${state.routing.config.modules.leanCoding ? "开启" : "关闭"})`),
@@ -3977,6 +4052,7 @@
               className: "fd-select",
               "data-testid": "ws-preset-lean-level-select",
               value: wsLeanLevelVal,
+              disabled: saving,
               onChange: (ev) => actions.updateWorkspaceLeanCodingLevel(
                 ev.target.value
               )
@@ -4320,7 +4396,8 @@
     const { state, actions } = props;
     const b = state.ui.dispatchBanner;
     if (!b) return null;
-    const firstTicketKey = state.board.tickets[0]?.key || "108";
+    const targetTicketKey = b.ticketKey || "";
+    const isRetrying = Boolean(targetTicketKey && state.ui.dispatchBusyTickets[targetTicketKey]);
     return h(
       "div",
       { className: `fd-callout is-${b.tone}`, "data-testid": `dispatch-banner-${b.kind}` },
@@ -4333,6 +4410,7 @@
           {
             type: "button",
             className: "fd-btn is-ghost is-sm",
+            "aria-label": "关闭提示",
             onClick: () => actions.dismissDispatchBanner()
           },
           h(Icon, { name: "x", size: "sm" })
@@ -4347,18 +4425,28 @@
           { type: "button", className: "fd-btn is-sm", onClick: () => actions.openEnvSection("routing") },
           "去恢复冷却"
         ),
-        h(
+        targetTicketKey ? h(
           "button",
-          { type: "button", className: "fd-btn is-sm", onClick: () => actions.openConfirmDispatch(firstTicketKey) },
+          {
+            type: "button",
+            className: "fd-btn is-sm",
+            "data-testid": "dispatch-banner-open-confirm-btn",
+            onClick: () => actions.openConfirmDispatch(targetTicketKey)
+          },
           "打开确认派发选路"
-        )
+        ) : null
       ) : null,
       b.kind === "uncertain" ? h(
         "div",
         { className: "fd-wrap" },
         h(
           "button",
-          { type: "button", className: "fd-btn is-sm", onClick: () => actions.switchTab("workroute") },
+          {
+            type: "button",
+            className: "fd-btn is-sm",
+            "data-testid": "dispatch-banner-check-active-btn",
+            onClick: () => actions.switchTab("workroute")
+          },
           "检查活跃会话"
         ),
         h(
@@ -4366,11 +4454,74 @@
           { type: "button", className: "fd-btn is-sm", onClick: () => actions.dismissDispatchBanner() },
           "我已人工核查"
         )
+      ) : null,
+      b.kind === "created_undispatched" && targetTicketKey ? h(
+        "div",
+        { className: "fd-wrap" },
+        b.retryPayload ? h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-sm",
+            disabled: isRetrying,
+            "data-testid": "dispatch-banner-retry-dispatch-btn",
+            onClick: () => actions.retryCreatedDemandDispatch(targetTicketKey)
+          },
+          isRetrying ? "正在重试派发…" : "重试派发"
+        ) : null,
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-sm is-ghost",
+            "data-testid": "dispatch-banner-view-ticket-btn",
+            onClick: () => actions.openTicketDetail(targetTicketKey, "board")
+          },
+          "查看工单"
+        )
+      ) : null,
+      b.showWorkRouteAction && b.kind !== "uncertain" && b.kind !== "created_undispatched" ? h(
+        "div",
+        { className: "fd-wrap" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-sm",
+            "data-testid": "dispatch-banner-view-workroute-btn",
+            onClick: () => actions.switchTab("workroute")
+          },
+          "查看运行态"
+        )
       ) : null
     );
   }
 
   // packages/flowdeck/src/panel/views/BoardView.ts
+  function renderSegCount(count) {
+    return h(
+      "span",
+      { className: "fd-seg-count" },
+      h("span", { className: "fd-seg-paren" }, "("),
+      String(count),
+      h("span", { className: "fd-seg-paren" }, ")")
+    );
+  }
+  function renderSkeletonCards() {
+    return h(
+      "div",
+      { className: "fd-card-grid", "aria-busy": "true", "data-testid": "board-loading-skeleton" },
+      [0, 1, 2].map(
+        (idx) => h(
+          "div",
+          { key: `board-skel-${idx}`, className: "fd-skeleton-card", "data-testid": `board-skeleton-card-${idx}` },
+          h("span", { className: "fd-skeleton-line", style: { width: "36%" } }),
+          h("span", { className: "fd-skeleton-line", style: { width: "88%" } }),
+          h("span", { className: "fd-skeleton-line", style: { width: "64%" } })
+        )
+      )
+    );
+  }
   function BoardView(props) {
     const { state, actions } = props;
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
@@ -4389,6 +4540,7 @@
     const liveMap = new Map(
       state.workroute.tickets.filter(isActiveWorkRouteTicket).map((w) => [w.key, w])
     );
+    const isRefreshing = Boolean(state.board.refreshing);
     return h(
       Fragment,
       null,
@@ -4420,173 +4572,214 @@
           " 新建需求"
         )
       ),
-      allTickets.length > 0 ? h(
+      h(
         "div",
         { className: "fd-row-between", "data-testid": "board-filter-bar" },
-        closedCount > 0 ? h(
+        h(
           "div",
-          { className: "fd-wrap" },
+          { className: "fd-segbar fd-flex-1", role: "group", "aria-label": "工单状态筛选" },
           h(
             "button",
             {
               type: "button",
-              className: `fd-btn is-xs ${stateFilter === "open" ? "is-primary" : "is-ghost"}`,
+              className: `fd-seg ${stateFilter === "open" ? "is-active" : ""}`,
               "data-testid": "board-filter-open",
               onClick: () => actions.setBoardStateFilter("open")
             },
-            `未关闭 (${openCount})`
+            h("span", { className: "fd-seg-full" }, "待派发"),
+            h("span", { className: "fd-seg-short" }, "待派"),
+            " ",
+            renderSegCount(openCount)
           ),
           h(
             "button",
             {
               type: "button",
-              className: `fd-btn is-xs ${stateFilter === "closed" ? "is-primary" : "is-ghost"}`,
+              className: `fd-seg ${stateFilter === "closed" ? "is-active" : ""}`,
               "data-testid": "board-filter-closed",
               onClick: () => actions.setBoardStateFilter("closed")
             },
-            `已关闭 (${closedCount})`
+            h("span", { className: "fd-seg-full" }, "已关闭"),
+            h("span", { className: "fd-seg-short" }, "已关"),
+            " ",
+            renderSegCount(closedCount)
           ),
           h(
             "button",
             {
               type: "button",
-              className: `fd-btn is-xs ${stateFilter === "all" ? "is-primary" : "is-ghost"}`,
+              className: `fd-seg ${stateFilter === "all" ? "is-active" : ""}`,
               "data-testid": "board-filter-all",
               onClick: () => actions.setBoardStateFilter("all")
             },
-            `全部 (${allTickets.length})`
+            "全部 ",
+            renderSegCount(allTickets.length)
           )
-        ) : h("span", { className: "fd-muted" }, `未关闭 (${openCount})`),
+        ),
         h(
           "button",
           {
             type: "button",
-            className: "fd-btn is-xs is-ghost fd-no-shrink",
+            className: "fd-btn is-sm is-ghost fd-no-shrink",
             "data-testid": "board-refresh-btn",
+            disabled: isRefreshing,
             title: "强制刷新当前工作区工单快照",
             onClick: () => actions.refreshSnapshot()
           },
           h(Icon, { name: "refresh", size: "sm" }),
-          " 刷新"
+          isRefreshing ? " 刷新中" : " 刷新"
         )
-      ) : null,
+      ),
       h(CoexistenceBanner, { state, actions }),
       h(OnboardingCard, { state, actions }),
-      h(DispatchBanner, { state, actions }),
-      list.length === 0 ? h(
+      state.board.error ? h(
         "div",
-        { className: "fd-card", "data-testid": "board-empty-state" },
+        { className: "fd-callout is-danger", "data-testid": "board-error-callout" },
         h(
           "div",
-          { className: "fd-row-between" },
+          { className: "fd-callout-head" },
+          h("span", null, "工单快照加载异常"),
           h(
-            "div",
-            { className: "fd-card-title" },
-            state.board.loading ? "正在加载工单…" : state.board.error ? "工单快照加载异常" : stateFilter === "open" && !q && closedCount > 0 ? "暂无未关闭工单" : "暂无匹配工单"
-          ),
-          !state.board.loading ? h(
             "button",
             {
               type: "button",
-              className: "fd-btn is-sm is-ghost",
-              "data-testid": "board-refresh-btn",
+              className: "fd-btn is-xs",
+              "data-testid": "board-retry-btn",
+              disabled: isRefreshing,
               onClick: () => actions.refreshSnapshot()
             },
-            h(Icon, { name: "refresh", size: "sm" }),
-            " 刷新"
-          ) : null
+            "重试"
+          )
+        ),
+        h("div", null, state.board.error)
+      ) : null,
+      state.board.loading && allTickets.length === 0 ? renderSkeletonCards() : list.length === 0 ? !state.board.error ? h(
+        "section",
+        { className: "fd-card fd-empty-state", "data-testid": "board-empty-state" },
+        h(Icon, { name: q ? "search" : "layers" }),
+        h(
+          "div",
+          { className: "fd-card-title" },
+          stateFilter === "open" && !q && closedCount > 0 ? "暂无未关闭工单" : "暂无匹配工单"
         ),
         h(
           "div",
           { className: "fd-card-sub" },
-          state.board.error ? state.board.error : stateFilter === "open" && !q && closedCount > 0 ? `当前工作区的 ${closedCount} 张工单均已关闭，可切到「已关闭」查看历史记录或新建需求。` : "点击右上角「新建需求」即可提交并自动分配解决。"
+          stateFilter === "open" && !q && closedCount > 0 ? `当前工作区的 ${closedCount} 张工单均已关闭，可切到「已关闭」查看历史记录或新建需求。` : "点击右上角「新建需求」即可创建工单并派发解决。"
         ),
-        stateFilter === "open" && !q && closedCount > 0 && !state.board.loading && !state.board.error ? h(
-          "div",
-          { className: "fd-wrap" },
-          h(
-            "button",
-            {
-              type: "button",
-              className: "fd-btn is-sm",
-              "data-testid": "board-view-closed-btn",
-              onClick: () => actions.setBoardStateFilter("closed")
-            },
-            `查看已关闭 (${closedCount})`
-          )
-        ) : null
-      ) : list.map((t) => {
-        const plan = resolveSingleTicketDispatch(ctx, t);
-        const live = t.state === "closed" ? void 0 : liveMap.get(t.key);
-        const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null;
-        const liveTone = live?.state === "blocked" ? "danger" : live?.state === "waiting" ? "warning" : "info";
-        const liveLabel = live?.state === "blocked" ? "阻塞" : live?.state === "waiting" ? "待输入" : "运行中";
-        return h(
-          "article",
-          { key: t.key, className: "fd-card", "data-testid": `ticket-card-${t.key}` },
-          h(
-            "div",
-            { className: "fd-row-between" },
+        stateFilter === "open" && !q && closedCount > 0 ? h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-sm fd-mt-4",
+            "data-testid": "board-view-closed-btn",
+            onClick: () => actions.setBoardStateFilter("closed")
+          },
+          `查看已关闭 (${closedCount})`
+        ) : h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-sm fd-mt-4",
+            onClick: () => actions.refreshSnapshot()
+          },
+          h(Icon, { name: "refresh", size: "sm" }),
+          " 刷新快照"
+        )
+      ) : null : h(
+        "div",
+        { className: "fd-card-grid", "data-testid": "board-card-grid" },
+        list.map((t) => {
+          const plan = resolveSingleTicketDispatch(ctx, t);
+          const live = t.state === "closed" ? void 0 : liveMap.get(t.key);
+          const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null;
+          const liveTone = live?.state === "blocked" ? "danger" : live?.state === "waiting" ? "warning" : "info";
+          const liveLabel = live?.state === "blocked" ? "阻塞" : live?.state === "waiting" ? "待输入" : "运行中";
+          const isBusy = Boolean(state.ui.dispatchBusyTickets[t.key]);
+          const anomalies = [];
+          if (smart) {
+            if (plan.decision === "degraded_all_cooled") {
+              anomalies.push({ key: "cooled", tone: "danger", text: "全冷却拦截" });
+            } else if (plan.hopIndex > 0) {
+              anomalies.push({ key: "hop", tone: "warning", text: `切备${plan.hopIndex} · ${plan.selectedAgent}` });
+            }
+            if (plan.autoEscalateWT) {
+              anomalies.push({
+                key: "wt",
+                tone: "warning",
+                text: "WT 避撞",
+                title: `检测到 #${plan.collisionTicket} 运行中，自动升格 Worktree 避撞`
+              });
+            }
+          }
+          const shownAnomalies = anomalies.slice(0, 2);
+          const overflowCount = anomalies.length - shownAnomalies.length;
+          return h(
+            "article",
+            { key: t.key, className: "fd-card", "data-testid": `ticket-card-${t.key}` },
             h(
               "div",
-              { className: "fd-row fd-flex-1" },
+              { className: "fd-card-head" },
               h("span", { className: "fd-key" }, `#${t.key}`),
+              live ? h(
+                "span",
+                { className: `fd-pill is-${liveTone}` },
+                h("span", { className: `fd-status-dot is-${liveTone}` }),
+                liveLabel
+              ) : t.state === "closed" ? h("span", { className: "fd-pill is-muted" }, "已关闭") : null
+            ),
+            smart && trackMeta && plan.roleMatch ? h(
+              "div",
+              { className: "fd-card-meta", "data-testid": `ticket-smart-meta-${t.key}` },
+              h("span", { className: `fd-status-dot is-${trackMeta.tone}` }),
+              h(
+                "span",
+                { className: "fd-card-meta-text", title: `${trackMeta.short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}` },
+                `${trackMeta.short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}`
+              )
+            ) : h(
+              "div",
+              { className: "fd-card-meta" },
+              h("span", { className: "fd-status-dot is-info" }),
+              h("span", { className: "fd-card-meta-text" }, `纯净直跑 · ${plan.selectedAgent}`)
+            ),
+            shownAnomalies.length > 0 ? h(
+              "div",
+              { className: "fd-pills", "data-testid": `ticket-anomalies-${t.key}` },
+              ...shownAnomalies.map(
+                (a) => h("span", { key: a.key, className: `fd-pill is-${a.tone}`, title: a.title }, a.text)
+              ),
+              overflowCount > 0 ? h("span", { className: "fd-pill is-muted" }, `+${overflowCount}`) : null
+            ) : null,
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-link-title is-card-title",
+                title: t.title,
+                "data-testid": `ticket-title-${t.key}`,
+                onClick: () => actions.openTicketDetail(t.key, "board")
+              },
+              t.title
+            ),
+            h(
+              "div",
+              { className: "fd-card-actions" },
               h(
                 "button",
                 {
                   type: "button",
-                  className: "fd-link-title",
-                  title: t.title,
+                  className: "fd-btn is-sm is-ghost",
+                  "data-testid": `ticket-detail-${t.key}`,
                   onClick: () => actions.openTicketDetail(t.key, "board")
                 },
-                t.title
-              )
-            ),
-            live ? h(
-              "span",
-              { className: `fd-pill is-${liveTone}` },
-              h("span", { className: `fd-status-dot is-${liveTone}` }),
-              liveLabel
-            ) : t.state === "closed" ? h("span", { className: "fd-pill is-muted" }, "已关闭") : null
-          ),
-          smart && trackMeta && plan.roleMatch ? h(
-            "div",
-            { className: "fd-wrap", "data-testid": `ticket-smart-meta-${t.key}` },
-            h("span", { className: `fd-pill is-${trackMeta.tone}` }, trackMeta.short),
-            h("span", { className: "fd-pill is-muted", title: plan.roleMatch.matchSource }, plan.roleMatch.role.name),
-            h(
-              "span",
-              {
-                className: `fd-pill is-${plan.decision === "degraded_all_cooled" ? "danger" : plan.hopIndex > 0 ? "warning" : "info"}`
-              },
-              plan.decision === "degraded_all_cooled" ? "全冷却拦截" : plan.hopIndex > 0 ? `切备${plan.hopIndex} · ${plan.selectedAgent}` : plan.selectedAgent
-            ),
-            plan.autoEscalateWT ? h(
-              "span",
-              {
-                className: "fd-pill is-warning",
-                title: `检测到 #${plan.collisionTicket} 运行中，自动升格 Worktree 避撞`
-              },
-              "WT 避撞"
-            ) : null
-          ) : h(
-            "div",
-            { className: "fd-card-sub" },
-            "纯净直跑 · 默认 Agent: ",
-            h("span", { className: "fd-code-chip" }, plan.selectedAgent)
-          ),
-          h(
-            "div",
-            { className: "fd-row-between" },
-            h("span", { className: "fd-muted fd-ellipsis" }, smart ? plan.pathLabel : "单 Agent 工作流"),
-            h(
-              "div",
-              { className: "fd-row fd-no-shrink" },
+                "详情"
+              ),
               live ? h(
                 "button",
                 {
                   type: "button",
-                  className: "fd-btn is-sm",
+                  className: "fd-btn is-sm is-flex",
                   onClick: () => actions.switchTab("workroute")
                 },
                 "接管"
@@ -4596,19 +4789,21 @@
                   {
                     key: "quick",
                     type: "button",
-                    className: "fd-btn is-sm is-primary",
+                    className: "fd-btn is-sm is-flex",
+                    disabled: isBusy,
                     "data-testid": `quick-dispatch-${t.key}`,
                     onClick: () => actions.quickDispatch(t.key)
                   },
                   h(Icon, { name: "play", size: "sm" }),
-                  smart ? " 自动派发" : " 派发"
+                  isBusy ? " 派发中…" : smart ? " 自动派发" : " 派发"
                 ),
                 h(
                   "button",
                   {
                     key: "confirm",
                     type: "button",
-                    className: "fd-btn is-sm",
+                    className: "fd-btn is-sm fd-no-shrink",
+                    disabled: isBusy,
                     "data-testid": `confirm-dispatch-${t.key}`,
                     onClick: () => actions.openConfirmDispatch(t.key)
                   },
@@ -4616,13 +4811,22 @@
                 )
               ]
             )
-          )
-        );
-      })
+          );
+        })
+      )
     );
   }
 
   // packages/flowdeck/src/panel/views/MapView.ts
+  function renderSegCount2(count) {
+    return h(
+      "span",
+      { className: "fd-seg-count" },
+      h("span", { className: "fd-seg-paren" }, "("),
+      String(count),
+      h("span", { className: "fd-seg-paren" }, ")")
+    );
+  }
   function classifyChildStatus(ticket, siblingStateByKey) {
     const allBlockers = (ticket.deps || []).filter((d) => d && d !== ticket.key);
     if (ticket.state === "closed") {
@@ -4633,6 +4837,21 @@
       return { kind: "blocked", openBlockers, allBlockers };
     }
     return { kind: "ready", openBlockers: [], allBlockers };
+  }
+  function renderMapSkeletonCards() {
+    return h(
+      "div",
+      { key: "map-loading", className: "fd-card-grid", "aria-busy": "true", "data-testid": "map-loading-card" },
+      [0, 1, 2].map(
+        (idx) => h(
+          "div",
+          { key: `map-skel-${idx}`, className: "fd-skeleton-card" },
+          h("span", { className: "fd-skeleton-line", style: { width: "40%" } }),
+          h("span", { className: "fd-skeleton-line", style: { width: "90%" } }),
+          h("span", { className: "fd-skeleton-line", style: { width: "62%" } })
+        )
+      )
+    );
   }
   function MapView(props) {
     const { state, actions } = props;
@@ -4665,8 +4884,7 @@
       else readyCount += 1;
     }
     const openTickets = mapTickets.filter((t) => t.state !== "closed");
-    const previewSource = openTickets.length > 0 ? openTickets : mapTickets;
-    const preview = precomputeMapOrchestration(ctx, previewSource, mapState.overrides);
+    const preview = openTickets.length > 0 ? precomputeMapOrchestration(ctx, openTickets, mapState.overrides) : null;
     const statusFilter = mapState.statusFilter || "all";
     const filteredTickets = mapTickets.filter((t) => {
       if (statusFilter === "all") return true;
@@ -4676,45 +4894,52 @@
     const waveNumbers = Array.from(new Set(filteredTickets.map((t) => t.wave || 1))).sort((a, b) => a - b);
     const totalWaves = Math.max(
       1,
-      new Set(mapTickets.map((t) => t.wave || 1)).size || preview.metrics.waveCount || 1
+      new Set(mapTickets.map((t) => t.wave || 1)).size || preview?.metrics.waveCount || 1
     );
     const donePct = mapTickets.length > 0 ? Math.round(doneCount / mapTickets.length * 100) : 0;
     const isSpec = mapState.mapKind === "spec";
     const isArchived = mapState.mapState === "closed";
     const kindLabel = isSpec ? "规格" : "Map";
+    const canOrchestrate = !isArchived && openTickets.length > 0;
+    const orchDisabledReason = isArchived ? "当前容器已归档，无法发起新编排" : mapTickets.length > 0 && openTickets.length === 0 ? `当前容器全部 ${mapTickets.length} 张子票均已关闭，无可编排工单` : mapTickets.length === 0 ? "暂无可编排子票" : null;
     const renderTicketCard = (t) => {
       const plan = resolveSingleTicketDispatch(ctx, t);
       const live = t.state === "closed" ? void 0 : liveMap.get(t.key);
       const stInfo = statusByKey.get(t.key) || { kind: "ready", openBlockers: [], allBlockers: [] };
-      const subText = smart && plan.trackInfo && plan.roleMatch ? `${TRACK_META[plan.trackInfo.track].short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}` : `默认 · ${plan.selectedAgent}`;
+      const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null;
+      const isBusy = Boolean(state.ui.dispatchBusyTickets[t.key]);
+      const subText = smart && trackMeta && plan.roleMatch ? `${trackMeta.short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}` : `默认 · ${plan.selectedAgent}`;
       const statusBadge = live ? h(
         "span",
-        { className: `fd-pill is-${live.state === "blocked" ? "danger" : "info"}` },
-        live.state === "blocked" ? "阻塞" : "运行中"
+        { className: `fd-pill is-${live.state === "blocked" ? "danger" : live.state === "waiting" ? "warning" : "info"}` },
+        h("span", { className: `fd-status-dot is-${live.state === "blocked" ? "danger" : live.state === "waiting" ? "warning" : "info"}` }),
+        live.state === "blocked" ? "阻塞" : live.state === "waiting" ? "待输入" : "运行中"
       ) : stInfo.kind === "done" ? h("span", { className: "fd-pill is-muted" }, "已完成") : stInfo.kind === "blocked" ? h("span", { className: "fd-pill is-warning" }, "已阻塞") : h("span", { className: "fd-pill is-success" }, "可开始");
-      const visibleLabels = (t.labels || []).slice(0, 3);
+      const anomalies = [];
+      if (smart && t.state !== "closed") {
+        if (plan.decision === "degraded_all_cooled") {
+          anomalies.push({ key: "cooled", tone: "danger", text: "全冷却拦截" });
+        } else if (plan.hopIndex > 0) {
+          anomalies.push({ key: "hop", tone: "warning", text: `切备${plan.hopIndex} · ${plan.selectedAgent}` });
+        }
+        if (plan.autoEscalateWT) {
+          anomalies.push({
+            key: "wt",
+            tone: "warning",
+            text: "WT 避撞",
+            title: `检测到 #${plan.collisionTicket} 运行中，自动升格 Worktree 避撞`
+          });
+        }
+      }
+      const shownAnomalies = anomalies.slice(0, 2);
+      const overflowCount = anomalies.length - shownAnomalies.length;
       return h(
-        "div",
+        "article",
         { key: t.key, className: "fd-card", "data-testid": `map-ticket-${t.key}` },
         h(
           "div",
-          { className: "fd-row-between" },
-          h(
-            "div",
-            { className: "fd-row fd-flex-1" },
-            h("span", { className: "fd-key" }, `#${t.key}`),
-            h(
-              "button",
-              {
-                type: "button",
-                className: "fd-link-title",
-                title: t.title,
-                "data-testid": `map-ticket-title-${t.key}`,
-                onClick: () => actions.openTicketDetail(t.key, "map-v2")
-              },
-              t.title
-            )
-          ),
+          { className: "fd-card-head" },
+          h("span", { className: "fd-key" }, `#${t.key}`),
           h(
             "div",
             { className: "fd-row fd-no-shrink" },
@@ -4722,10 +4947,19 @@
             h("span", { className: "fd-pill is-muted" }, `W${t.wave || 1}`)
           )
         ),
-        visibleLabels.length > 0 || stInfo.allBlockers.length > 0 ? h(
+        h(
           "div",
-          { className: "fd-wrap" },
-          ...visibleLabels.map((lbl) => h("span", { key: `lbl-${lbl}`, className: "fd-pill is-muted" }, lbl)),
+          { className: "fd-card-meta" },
+          h("span", { className: `fd-status-dot is-${smart && trackMeta ? trackMeta.tone : "info"}` }),
+          h("span", { className: "fd-card-meta-text", title: subText }, subText)
+        ),
+        shownAnomalies.length > 0 || stInfo.allBlockers.length > 0 ? h(
+          "div",
+          { className: "fd-pills" },
+          ...shownAnomalies.map(
+            (a) => h("span", { key: a.key, className: `fd-pill is-${a.tone}`, title: a.title }, a.text)
+          ),
+          overflowCount > 0 ? h("span", { className: "fd-pill is-muted" }, `+${overflowCount}`) : null,
           ...stInfo.allBlockers.map((depKey) => {
             const depClosed = siblingStateByKey.get(depKey) === "closed";
             return h(
@@ -4743,39 +4977,47 @@
           })
         ) : null,
         h(
+          "button",
+          {
+            type: "button",
+            className: "fd-link-title is-card-title",
+            title: t.title,
+            "data-testid": `map-ticket-title-${t.key}`,
+            onClick: () => actions.openTicketDetail(t.key, "map-v2")
+          },
+          t.title
+        ),
+        h(
           "div",
-          { className: "fd-row-between" },
-          h("span", { className: "fd-muted fd-ellipsis" }, subText),
+          { className: "fd-card-actions" },
           h(
-            "div",
-            { className: "fd-row fd-no-shrink" },
-            h(
-              "button",
-              {
-                type: "button",
-                className: "fd-btn is-xs is-ghost",
-                "data-testid": `map-ticket-detail-${t.key}`,
-                onClick: () => actions.openTicketDetail(t.key, "map-v2")
-              },
-              "详情"
-            ),
-            live ? h(
-              "button",
-              {
-                type: "button",
-                className: "fd-btn is-sm",
-                onClick: () => actions.switchTab("workroute")
-              },
-              "接管"
-            ) : h(
-              "button",
-              {
-                type: "button",
-                className: "fd-btn is-sm",
-                onClick: () => actions.openConfirmDispatch(t.key)
-              },
-              "单票派发"
-            )
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm is-ghost",
+              "data-testid": `map-ticket-detail-${t.key}`,
+              onClick: () => actions.openTicketDetail(t.key, "map-v2")
+            },
+            "详情"
+          ),
+          live ? h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm is-flex",
+              onClick: () => actions.switchTab("workroute")
+            },
+            "接管"
+          ) : h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm is-flex",
+              disabled: isBusy,
+              "data-testid": `map-dispatch-${t.key}`,
+              onClick: () => actions.openConfirmDispatch(t.key)
+            },
+            isBusy ? "派发中…" : "单票派发"
           )
         )
       );
@@ -4800,7 +5042,8 @@
                 "data-testid": "map-v2-tab-active",
                 onClick: () => actions.setMapArchiveMode("active")
               },
-              `进行中 (${activeContainers.length})`
+              "进行中 ",
+              renderSegCount2(activeContainers.length)
             ),
             h(
               "button",
@@ -4810,7 +5053,8 @@
                 "data-testid": "map-v2-tab-archived",
                 onClick: () => actions.setMapArchiveMode("archived")
               },
-              `已归档 (${archivedContainers.length})`
+              "已归档 ",
+              renderSegCount2(archivedContainers.length)
             )
           ),
           h(
@@ -4850,7 +5094,8 @@
       ) : null,
       noContainerInCurrentTab ? h(
         "section",
-        { className: "fd-card", "data-testid": "map-empty-state" },
+        { className: "fd-card fd-empty-state", "data-testid": "map-empty-state" },
+        h(Icon, { name: "layers" }),
         h(
           "div",
           { className: "fd-card-title" },
@@ -4863,7 +5108,7 @@
         ),
         h(
           "div",
-          { className: "fd-wrap" },
+          { className: "fd-wrap fd-mt-4" },
           mapState.archiveMode === "active" && archivedContainers.length > 0 ? h(
             "button",
             {
@@ -4920,52 +5165,62 @@
             ),
             h(
               "div",
-              { className: "fd-wrap", "data-testid": "map-status-filters" },
+              { className: "fd-segbar", role: "group", "aria-label": "子票状态筛选", "data-testid": "map-status-filters" },
               h(
                 "button",
                 {
                   type: "button",
-                  className: `fd-btn is-xs ${statusFilter === "all" ? "is-primary" : "is-ghost"}`,
+                  className: `fd-seg ${statusFilter === "all" ? "is-active" : ""}`,
                   "data-testid": "map-filter-all",
                   onClick: () => actions.setMapStatusFilter("all")
                 },
-                `全部 (${mapTickets.length})`
+                "全部 ",
+                renderSegCount2(mapTickets.length)
               ),
               h(
                 "button",
                 {
                   type: "button",
-                  className: `fd-btn is-xs ${statusFilter === "ready" ? "is-primary" : "is-ghost"}`,
+                  className: `fd-seg ${statusFilter === "ready" ? "is-active" : ""}`,
                   "data-testid": "map-filter-ready",
                   onClick: () => actions.setMapStatusFilter("ready")
                 },
-                `可开始 (${readyCount})`
+                h("span", { className: "fd-seg-full" }, "可开始"),
+                h("span", { className: "fd-seg-short" }, "可开"),
+                " ",
+                renderSegCount2(readyCount)
               ),
               h(
                 "button",
                 {
                   type: "button",
-                  className: `fd-btn is-xs ${statusFilter === "blocked" ? "is-primary" : "is-ghost"}`,
+                  className: `fd-seg ${statusFilter === "blocked" ? "is-active" : ""}`,
                   "data-testid": "map-filter-blocked",
                   onClick: () => actions.setMapStatusFilter("blocked")
                 },
-                `已阻塞 (${blockedCount})`
+                h("span", { className: "fd-seg-full" }, "已阻塞"),
+                h("span", { className: "fd-seg-short" }, "阻塞"),
+                " ",
+                renderSegCount2(blockedCount)
               ),
               h(
                 "button",
                 {
                   type: "button",
-                  className: `fd-btn is-xs ${statusFilter === "done" ? "is-primary" : "is-ghost"}`,
+                  className: `fd-seg ${statusFilter === "done" ? "is-active" : ""}`,
                   "data-testid": "map-filter-done",
                   onClick: () => actions.setMapStatusFilter("done")
                 },
-                `已完成 (${doneCount})`
+                h("span", { className: "fd-seg-full" }, "已完成"),
+                h("span", { className: "fd-seg-short" }, "完成"),
+                " ",
+                renderSegCount2(doneCount)
               )
             )
           ) : null,
-          smart && previewSource.length > 0 ? h(
+          smart && preview ? h(
             "div",
-            { className: "fd-wrap" },
+            { className: "fd-pills", "data-testid": "map-metrics-pills" },
             h("span", { className: "fd-pill is-success" }, `0 路由 MCP · 省 ${preview.metrics.savedPct}% 领队 Token`),
             preview.metrics.cooldownAvoidCount > 0 ? h("span", { className: "fd-pill is-warning" }, `冷却避险 ${preview.metrics.cooldownAvoidCount}`) : null,
             preview.metrics.spilloverCount > 0 ? h("span", { className: "fd-pill is-warning" }, `并发溢出 ${preview.metrics.spilloverCount}`) : null,
@@ -4978,9 +5233,10 @@
               "button",
               {
                 type: "button",
-                className: "fd-btn is-primary is-flex is-lg",
+                className: "fd-btn is-primary is-flex is-md",
                 "data-testid": "open-map-orch-btn",
-                disabled: mapTickets.length === 0,
+                disabled: !canOrchestrate,
+                title: orchDisabledReason || void 0,
                 onClick: () => actions.openMapOrchestration()
               },
               h(Icon, { name: "zap", size: "sm" }),
@@ -4990,7 +5246,7 @@
               "button",
               {
                 type: "button",
-                className: "fd-btn is-lg fd-no-shrink",
+                className: "fd-btn is-md fd-no-shrink",
                 "data-testid": "map-v2-open-archive-btn",
                 onClick: () => actions.openTicketDetail(mapState.mapKey, "map-v2")
               },
@@ -5000,21 +5256,22 @@
               "button",
               {
                 type: "button",
-                className: "fd-btn is-lg is-ghost fd-no-shrink",
+                className: "fd-btn is-md is-ghost fd-no-shrink",
                 "data-testid": "map-v2-copy-url-btn",
                 title: mapState.mapUrl,
                 onClick: () => actions.copyText(mapState.mapUrl, "地图链接")
               },
               h(Icon, { name: "externalLink", size: "sm" })
             ) : null
-          )
+          ),
+          !canOrchestrate && orchDisabledReason ? h("div", { className: "fd-muted", "data-testid": "map-orch-disabled-reason" }, orchDisabledReason) : null
         ),
         mapState.error ? h(
           "div",
-          { key: "map-error", className: "fd-callout is-warning", "data-testid": "map-v2-error" },
+          { key: "map-error", className: "fd-callout is-danger", "data-testid": "map-v2-error" },
           h(
             "div",
-            { className: "fd-row-between" },
+            { className: "fd-callout-head" },
             h("span", null, `子票同步异常：${mapState.error}`),
             h(
               "button",
@@ -5028,53 +5285,62 @@
             )
           )
         ) : null,
-        mapState.loading && mapTickets.length === 0 ? h(
-          "div",
-          { key: "map-loading", className: "fd-card", "data-testid": "map-loading-card" },
-          h("div", { className: "fd-card-title" }, "正在加载该容器的子票与依赖波次…")
-        ) : filteredTickets.length === 0 ? h(
-          "div",
-          { key: "map-empty", className: "fd-card", "data-testid": "map-empty-state" },
+        mapState.loading && mapTickets.length === 0 ? renderMapSkeletonCards() : filteredTickets.length === 0 ? !mapState.error ? h(
+          "section",
+          { key: "map-empty", className: "fd-card fd-empty-state", "data-testid": "map-empty-state" },
+          h(Icon, { name: "layers" }),
           h(
             "div",
-            { className: "fd-row-between" },
-            h(
-              "div",
-              { className: "fd-card-title" },
-              mapTickets.length === 0 ? "该容器暂无关联子票" : "当前筛选条件下无匹配子票"
-            ),
-            mapState.containers.length === 0 ? h(
-              "button",
-              {
-                type: "button",
-                className: "fd-btn is-sm is-ghost",
-                "data-testid": "map-refresh-btn",
-                disabled: mapState.loading || mapState.syncingLive,
-                onClick: () => actions.refreshMapDetail()
-              },
-              h(Icon, { name: "refresh", size: "sm" }),
-              mapState.loading || mapState.syncingLive ? " 同步中" : " 刷新"
-            ) : null
+            { className: "fd-card-title" },
+            mapTickets.length === 0 ? "该容器暂无关联子票" : "当前筛选条件下无匹配子票"
           ),
           h(
             "div",
             { className: "fd-card-sub" },
             mapTickets.length === 0 ? "可在上方下拉框切换其他地图/规格，或点击「刷新」从远端同步子票。" : "可切回「全部」查看该容器的完整子票列表。"
-          )
-        ) : waveNumbers.length > 1 ? waveNumbers.map((wn) => {
+          ),
+          mapTickets.length > 0 && statusFilter !== "all" ? h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm fd-mt-4",
+              onClick: () => actions.setMapStatusFilter("all")
+            },
+            "查看全部子票"
+          ) : mapState.containers.length === 0 ? h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm fd-mt-4",
+              "data-testid": "map-refresh-btn",
+              disabled: mapState.loading || mapState.syncingLive,
+              onClick: () => actions.refreshMapDetail()
+            },
+            h(Icon, { name: "refresh", size: "sm" }),
+            mapState.loading || mapState.syncingLive ? " 同步中" : " 刷新"
+          ) : null
+        ) : null : waveNumbers.length > 1 ? waveNumbers.map((wn) => {
           const waveItems = filteredTickets.filter((t) => (t.wave || 1) === wn);
           return h(
             "section",
-            { key: `wave-${wn}`, className: "fd-wave-box", "data-testid": `map-wave-group-${wn}` },
+            { key: `wave-${wn}`, className: "fd-wave-group", "data-testid": `map-wave-group-${wn}` },
             h(
               "div",
-              { className: "fd-row-between" },
-              h("span", { className: "fd-card-title" }, `波次 W${wn}`),
-              h("span", { className: "fd-muted" }, `${waveItems.length} 张子票`)
+              { className: "fd-wave-heading" },
+              h("span", null, `波次 W${wn}`),
+              h("span", null, `${waveItems.length} 张子票`)
             ),
-            ...waveItems.map(renderTicketCard)
+            h(
+              "div",
+              { className: "fd-card-grid", "data-testid": `map-wave-grid-${wn}` },
+              ...waveItems.map(renderTicketCard)
+            )
           );
-        }) : filteredTickets.map(renderTicketCard)
+        }) : h(
+          "div",
+          { key: "map-grid", className: "fd-card-grid", "data-testid": "map-card-grid" },
+          ...filteredTickets.map(renderTicketCard)
+        )
       ]
     );
   }
@@ -5692,7 +5958,6 @@
         state.workroute.stripExpanded ? h(WaterlineCooldownPanel, { prefix: "wr", state, actions }) : null
       ) : null,
       h(CodeHygieneStrip, { state, actions }),
-      h(DispatchBanner, { state, actions }),
       showGates && pendingGates.length > 0 ? pendingGates.map(
         (g) => h(
           "section",
@@ -5873,6 +6138,8 @@
     const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive);
     const ctx = previewContextFromState(state);
     const form = state.ui.demandForm;
+    const formError = state.ui.demandFormError;
+    const isSubmitting = state.ui.busyAction === "submit-demand";
     const fakeTicket = {
       key: "NEW",
       title: form.title || "未命名需求",
@@ -5896,6 +6163,7 @@
             type: "button",
             className: "fd-icon-btn",
             "data-testid": "subview-back-btn",
+            disabled: isSubmitting,
             onClick: () => actions.closeSubview()
           },
           h(Icon, { name: "arrowLeft" })
@@ -5905,6 +6173,12 @@
       h(
         "div",
         { className: "fd-main", "data-testid": "fd-main" },
+        formError ? h(
+          "div",
+          { className: "fd-callout is-danger", "data-testid": "demand-form-error" },
+          h("div", { className: "fd-callout-head" }, h("span", null, "创建工单失败")),
+          h("div", null, formError)
+        ) : null,
         h(
           "div",
           { className: "fd-field" },
@@ -5913,6 +6187,7 @@
             className: "fd-input",
             type: "text",
             "data-testid": "demand-title-input",
+            disabled: isSubmitting,
             value: form.title,
             onInput: (ev) => actions.setDemandField("title", ev.target.value)
           })
@@ -5924,6 +6199,7 @@
           h("textarea", {
             className: "fd-textarea",
             "data-testid": "demand-body-input",
+            disabled: isSubmitting,
             value: form.body,
             onInput: (ev) => actions.setDemandField("body", ev.target.value)
           })
@@ -6038,7 +6314,13 @@
         { className: "fd-sticky-actions" },
         h(
           "button",
-          { type: "button", className: "fd-btn is-lg", onClick: () => actions.closeSubview() },
+          {
+            type: "button",
+            className: "fd-btn is-lg",
+            "data-testid": "demand-cancel-btn",
+            disabled: isSubmitting,
+            onClick: () => actions.closeSubview()
+          },
           "取消"
         ),
         h(
@@ -6047,10 +6329,11 @@
             type: "button",
             className: "fd-btn is-primary is-lg is-flex",
             "data-testid": "submit-demand-btn",
+            disabled: isSubmitting,
             onClick: () => actions.submitDemand()
           },
           h(Icon, { name: "play", size: "sm" }),
-          smart ? " 提交并自动分配" : " 提交并派发"
+          isSubmitting ? " 正在创建并派发…" : smart ? " 创建并自动分配" : " 创建并派发"
         )
       )
     );
@@ -6060,7 +6343,54 @@
   function ConfirmDispatchView(props) {
     const { state, actions } = props;
     const draft = state.ui.confirmDraft;
-    const ticket = state.board.tickets.find((t) => t.key === draft.ticketKey) || state.map.tickets.find((t) => t.key === draft.ticketKey) || state.board.tickets[0] || state.map.tickets[0] || { key: draft.ticketKey || "108", title: "待派发工单" };
+    const found = draft.ticketKey ? state.board.tickets.find((t) => t.key === draft.ticketKey) || state.map.tickets.find((t) => t.key === draft.ticketKey) : void 0;
+    const ticket = found || (draft.ticketKey && draft.ticketTitle ? { key: draft.ticketKey, title: draft.ticketTitle, body: draft.ticketBody, labels: [] } : null);
+    const isSubmitting = state.ui.busyAction === "confirm-dispatch";
+    if (!ticket) {
+      return h(
+        Fragment,
+        null,
+        h(
+          "div",
+          { className: "fd-subview-header" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-icon-btn",
+              "data-testid": "subview-back-btn",
+              disabled: isSubmitting,
+              onClick: () => actions.closeSubview()
+            },
+            h(Icon, { name: "arrowLeft" })
+          ),
+          h("span", { className: "fd-subview-title" }, "确认派发")
+        ),
+        h(
+          "div",
+          { className: "fd-main", "data-testid": "fd-main" },
+          h(
+            "div",
+            { className: "fd-callout is-danger", "data-testid": "confirm-missing-ticket-callout" },
+            h("div", { className: "fd-callout-head" }, h("span", null, "目标工单缺失")),
+            h(
+              "div",
+              null,
+              draft.ticketKey ? `未在当前工作区找到工单 #${draft.ticketKey}，已禁用派发以避免误派其他工单。` : "未指定待派发工单，请返回列表重新选择。"
+            )
+          )
+        ),
+        h(
+          "div",
+          { className: "fd-sticky-actions" },
+          h(
+            "button",
+            { type: "button", className: "fd-btn is-lg is-flex", onClick: () => actions.closeSubview() },
+            "返回"
+          )
+        )
+      );
+    }
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
     const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
     const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive);
@@ -6072,6 +6402,7 @@
       isolation: draft.isolation,
       roleKey: draft.roleKey || void 0
     });
+    const selectedAgent = draft.agentOverride || plan.selectedAgent;
     const wsLean = resolveEffectiveLeanCodingLevel(state.routing.config, state.workspace.preset);
     const effectiveLeanResolved = resolveEffectiveLeanCodingLevel(
       state.routing.config,
@@ -6092,6 +6423,7 @@
             type: "button",
             className: "fd-icon-btn",
             "data-testid": "subview-back-btn",
+            disabled: isSubmitting,
             onClick: () => actions.closeSubview()
           },
           h(Icon, { name: "arrowLeft" })
@@ -6285,7 +6617,13 @@
         { className: "fd-sticky-actions" },
         h(
           "button",
-          { type: "button", className: "fd-btn is-lg", onClick: () => actions.closeSubview() },
+          {
+            type: "button",
+            className: "fd-btn is-lg",
+            "data-testid": "confirm-dispatch-cancel-btn",
+            disabled: isSubmitting,
+            onClick: () => actions.closeSubview()
+          },
           "取消"
         ),
         h(
@@ -6294,10 +6632,11 @@
             type: "button",
             className: "fd-btn is-primary is-lg is-flex",
             "data-testid": "confirm-dispatch-submit-btn",
+            disabled: isSubmitting,
             onClick: () => actions.submitConfirmDispatch()
           },
           h(Icon, { name: "play", size: "sm" }),
-          ` 确认派发 (${plan.selectedAgent})`
+          isSubmitting ? " 正在派发…" : ` 确认派发 (${selectedAgent})`
         )
       )
     );
@@ -6309,8 +6648,11 @@
     const ctx = previewContextFromState(state);
     const mapTickets = state.map.containers.length > 0 ? state.map.tickets : state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets;
     const openMapTickets = mapTickets.filter((t) => t.state !== "closed");
-    const previewTickets = openMapTickets.length > 0 ? openMapTickets : mapTickets;
-    const preview = precomputeMapOrchestration(ctx, previewTickets, state.map.overrides);
+    const closedCount = mapTickets.length - openMapTickets.length;
+    const isArchived = state.map.mapState === "closed";
+    const canLaunch = !isArchived && openMapTickets.length > 0;
+    const disabledReason = isArchived ? "当前容器已归档，无法启动编排领队。" : openMapTickets.length === 0 ? closedCount > 0 ? `已排除 ${closedCount} 张已关闭子票，当前无未关闭子票可编排。` : "当前容器暂无可编排子票。" : null;
+    const preview = precomputeMapOrchestration(ctx, openMapTickets, state.map.overrides);
     const agents = Object.values(getAgentDescriptors(state.routing.catalog));
     const m = preview.metrics;
     const isLaunching = state.ui.busyAction === "launch-coordinator";
@@ -6326,6 +6668,7 @@
             type: "button",
             className: "fd-icon-btn",
             "data-testid": "subview-back-btn",
+            disabled: isLaunching,
             onClick: () => actions.closeSubview()
           },
           h(Icon, { name: "arrowLeft" })
@@ -6339,7 +6682,12 @@
       h(
         "div",
         { className: "fd-main", "data-testid": "fd-main" },
-        h(DispatchBanner, { state, actions }),
+        !canLaunch && disabledReason ? h(
+          "div",
+          { className: "fd-callout is-warning", "data-testid": "map-orch-disabled-callout" },
+          h("div", { className: "fd-callout-head" }, h("span", null, "编排入口已禁用")),
+          h("div", null, disabledReason)
+        ) : null,
         h(
           "section",
           { className: "fd-card", "data-testid": "map-precompute-summary" },
@@ -6351,9 +6699,10 @@
           ),
           h(
             "div",
-            { className: "fd-wrap" },
+            { className: "fd-pills" },
             h("span", { className: "fd-pill is-info" }, `领队载荷 34.9k → ${(m.unifiedChars / 1e3).toFixed(1)}k 字 (-${m.savedPct}%)`),
-            h("span", { className: "fd-pill is-muted" }, `约省 ~${(m.savedTokens / 1e3).toFixed(1)}k tok`)
+            h("span", { className: "fd-pill is-muted" }, `约省 ~${(m.savedTokens / 1e3).toFixed(1)}k tok`),
+            closedCount > 0 ? h("span", { className: "fd-pill is-muted", "data-testid": "map-orch-excluded-closed" }, `已排除 ${closedCount} 张已关闭子票`) : null
           ),
           h(
             "div",
@@ -6466,7 +6815,7 @@
         { className: "fd-sticky-actions" },
         h(
           "button",
-          { type: "button", className: "fd-btn is-lg", onClick: () => actions.closeSubview() },
+          { type: "button", className: "fd-btn is-lg", disabled: isLaunching, onClick: () => actions.closeSubview() },
           "取消"
         ),
         h(
@@ -6475,7 +6824,8 @@
             type: "button",
             className: "fd-btn is-primary is-lg is-flex",
             "data-testid": "launch-coordinator-btn",
-            disabled: isLaunching,
+            disabled: isLaunching || !canLaunch,
+            title: disabledReason || void 0,
             onClick: () => actions.launchMapCoordinator()
           },
           h(Icon, { name: "play", size: "sm" }),
@@ -6486,10 +6836,141 @@
   }
 
   // packages/flowdeck/src/panel/views/TicketDetailView.ts
+  function renderInlineTokens(text, onLinkClick) {
+    const out = [];
+    const re = /`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"')]+)/g;
+    let lastIndex = 0;
+    let match;
+    let idx = 0;
+    while ((match = re.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        out.push(text.slice(lastIndex, match.index));
+      }
+      if (match[1] !== void 0) {
+        out.push(h("code", { key: `ic-${idx++}` }, match[1]));
+      } else if (match[2] !== void 0 && match[3] !== void 0) {
+        const url = match[3];
+        out.push(
+          h(
+            "a",
+            {
+              key: `lk-${idx++}`,
+              href: url,
+              className: "fd-doc-link",
+              rel: "noopener noreferrer",
+              title: url,
+              onClick: (ev) => {
+                ev.preventDefault();
+                onLinkClick(url);
+              }
+            },
+            match[2]
+          )
+        );
+      } else if (match[4] !== void 0) {
+        const url = match[4];
+        out.push(
+          h(
+            "a",
+            {
+              key: `bl-${idx++}`,
+              href: url,
+              className: "fd-doc-link",
+              rel: "noopener noreferrer",
+              title: url,
+              onClick: (ev) => {
+                ev.preventDefault();
+                onLinkClick(url);
+              }
+            },
+            url
+          )
+        );
+      }
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < text.length) {
+      out.push(text.slice(lastIndex));
+    }
+    return out;
+  }
+  function renderStructuredTicketBody(raw, onLinkClick) {
+    const normalized = raw.replace(/\r\n?/g, "\n");
+    if (!normalized.trim()) {
+      return [h("p", { key: "empty", className: "fd-muted" }, "（暂无正文内容）")];
+    }
+    const lines = normalized.split("\n");
+    const blocks = [];
+    let i = 0;
+    let blockKey = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+      if (trimmed.startsWith("```")) {
+        const codeLines = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        blocks.push(
+          h("pre", { key: `pre-${blockKey++}` }, h("code", null, codeLines.join("\n")))
+        );
+        continue;
+      }
+      const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+      if (headingMatch) {
+        const tag = headingMatch[1].length === 1 ? "h1" : headingMatch[1].length === 2 ? "h2" : "h3";
+        blocks.push(
+          h(tag, { key: `h-${blockKey++}` }, ...renderInlineTokens(headingMatch[2].trim(), onLinkClick))
+        );
+        i += 1;
+        continue;
+      }
+      if (/^\s*[-*]\s+/.test(line)) {
+        const items = [];
+        let itemIdx = 0;
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          const text = lines[i].replace(/^\s*[-*]\s+/, "");
+          items.push(h("li", { key: `uli-${itemIdx++}` }, ...renderInlineTokens(text, onLinkClick)));
+          i += 1;
+        }
+        blocks.push(h("ul", { key: `ul-${blockKey++}` }, ...items));
+        continue;
+      }
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const items = [];
+        let itemIdx = 0;
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          const text = lines[i].replace(/^\s*\d+\.\s+/, "");
+          items.push(h("li", { key: `oli-${itemIdx++}` }, ...renderInlineTokens(text, onLinkClick)));
+          i += 1;
+        }
+        blocks.push(h("ol", { key: `ol-${blockKey++}` }, ...items));
+        continue;
+      }
+      const paraLines = [trimmed];
+      i += 1;
+      while (i < lines.length && lines[i].trim() !== "" && !lines[i].trim().startsWith("```") && !/^#{1,3}\s+/.test(lines[i].trim()) && !/^\s*[-*]\s+/.test(lines[i]) && !/^\s*\d+\.\s+/.test(lines[i])) {
+        paraLines.push(lines[i].trim());
+        i += 1;
+      }
+      blocks.push(
+        h("p", { key: `p-${blockKey++}` }, ...renderInlineTokens(paraLines.join(" "), onLinkClick))
+      );
+    }
+    return blocks;
+  }
   function TicketDetailView(props) {
     const { state, actions } = props;
     const detail = state.ui.ticketDetail;
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
+    const detailDepth = state.ui.subviewStack.filter((s) => s.kind === "ticket-detail").length;
     if (!detail) {
       return h(
         Fragment,
@@ -6512,12 +6993,13 @@
         h(
           "div",
           { className: "fd-main", "data-testid": "fd-main" },
-          h("div", { className: "fd-card" }, h("div", { className: "fd-muted" }, "未选择工单"))
+          h("div", { className: "fd-card fd-empty-state" }, h("div", { className: "fd-muted" }, "未选择工单"))
         )
       );
     }
     const live = detail.state === "closed" ? void 0 : state.workroute.tickets.find((w) => w.key === detail.ticketKey && isActiveWorkRouteTicket(w));
     const isClosed = detail.state === "closed";
+    const isBusy = Boolean(state.ui.dispatchBusyTickets[detail.ticketKey]);
     return h(
       Fragment,
       null,
@@ -6530,11 +7012,17 @@
             type: "button",
             className: "fd-icon-btn",
             "data-testid": "subview-back-btn",
+            title: detailDepth > 1 ? "返回上一张工单详情" : "返回列表",
             onClick: () => actions.closeSubview()
           },
           h(Icon, { name: "arrowLeft" })
         ),
         h("span", { className: "fd-subview-title" }, `#${detail.ticketKey} · 工单详情`),
+        detailDepth > 1 ? h(
+          "span",
+          { className: "fd-pill is-muted fd-no-shrink", "data-testid": "ticket-detail-depth" },
+          `第 ${detailDepth}/${MAX_TICKET_DETAIL_DEPTH} 层`
+        ) : null,
         detail.url ? h(
           "button",
           {
@@ -6572,14 +7060,14 @@
           h("div", { className: "fd-card-title fd-ws-normal" }, detail.title),
           detail.labels.length > 0 ? h(
             "div",
-            { className: "fd-wrap" },
+            { className: "fd-pills" },
             detail.labels.map(
               (lbl) => h("span", { key: lbl, className: "fd-pill is-muted" }, lbl)
             )
           ) : null,
           detail.blockedBy.length > 0 ? h(
             "div",
-            { className: "fd-wrap", "data-testid": "ticket-detail-blockers" },
+            { className: "fd-pills", "data-testid": "ticket-detail-blockers" },
             h("span", { className: "fd-muted" }, "前置依赖："),
             detail.blockedBy.map(
               (b) => h(
@@ -6588,6 +7076,7 @@
                   key: b.key,
                   type: "button",
                   className: `fd-btn is-xs ${b.state === "closed" ? "is-ghost" : ""}`,
+                  "data-testid": `ticket-detail-blocker-${b.key}`,
                   title: b.title || `查看 #${b.key}`,
                   onClick: () => actions.openTicketDetail(b.key, detail.sourceTab)
                 },
@@ -6599,8 +7088,22 @@
         ),
         detail.error ? h(
           "div",
-          { className: "fd-callout is-warning", "data-testid": "ticket-detail-error" },
-          h("div", { className: "fd-callout-head" }, h("span", null, "读取正文失败")),
+          { className: "fd-callout is-danger", "data-testid": "ticket-detail-error" },
+          h(
+            "div",
+            { className: "fd-callout-head" },
+            h("span", null, "读取正文失败"),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs",
+                "data-testid": "ticket-detail-retry-btn",
+                onClick: () => actions.refreshTicketDetail()
+              },
+              "重试"
+            )
+          ),
           h("div", null, detail.error)
         ) : null,
         h(
@@ -6610,12 +7113,18 @@
             "div",
             { className: "fd-row-between" },
             h("span", { className: "fd-card-title" }, "正文与规格描述"),
-            detail.loading ? h("span", { className: "fd-muted" }, "加载中…") : null
+            detail.loading ? h("span", { className: "fd-muted" }, "同步中…") : null
           ),
-          h(
-            "pre",
-            { className: "fd-detail-body", "data-testid": "ticket-detail-body" },
-            detail.loading && !detail.body ? "正在拉取工单正文…" : detail.body.trim() || "（暂无正文内容）"
+          detail.loading && !detail.body ? h(
+            "div",
+            { className: "fd-field", "aria-busy": "true", "data-testid": "ticket-detail-skeleton" },
+            h("span", { className: "fd-skeleton-line", style: { width: "55%" } }),
+            h("span", { className: "fd-skeleton-line", style: { width: "92%" } }),
+            h("span", { className: "fd-skeleton-line", style: { width: "78%" } })
+          ) : h(
+            "div",
+            { className: "fd-doc", "data-testid": "ticket-detail-body" },
+            ...renderStructuredTicketBody(detail.body, (url) => actions.copyText(url, "链接"))
           )
         )
       ),
@@ -6627,10 +7136,7 @@
           {
             type: "button",
             className: "fd-btn is-primary is-flex",
-            onClick: () => {
-              actions.closeSubview();
-              actions.switchTab("workroute");
-            }
+            onClick: () => actions.switchTab("workroute")
           },
           "前往运行态接管"
         ) : [
@@ -6640,11 +7146,12 @@
               key: "quick",
               type: "button",
               className: "fd-btn is-primary is-flex",
+              disabled: isBusy,
               "data-testid": "ticket-detail-dispatch-btn",
               onClick: () => actions.quickDispatch(detail.ticketKey)
             },
             h(Icon, { name: "play", size: "sm" }),
-            smart ? " 自动派发" : " 派发"
+            isBusy ? " 派发中…" : smart ? " 自动派发" : " 派发"
           ),
           h(
             "button",
@@ -6652,6 +7159,8 @@
               key: "confirm",
               type: "button",
               className: "fd-btn",
+              disabled: isBusy,
+              "data-testid": "ticket-detail-confirm-btn",
               onClick: () => actions.openConfirmDispatch(detail.ticketKey)
             },
             "覆盖参数"
@@ -7633,13 +8142,126 @@
   function createPanelActions(store, rpc) {
     const pushAutoToast = (msg, tone = "info") => {
       const id = store.pushToast(msg, tone);
+      if (tone === "danger") return;
+      const ttlMs = tone === "warning" ? 6e3 : 3200;
       if (typeof setTimeout === "function") {
-        const t = setTimeout(() => store.removeToast(id), 3200);
+        const t = setTimeout(() => store.removeToast(id), ttlMs);
         if (typeof t === "object" && t && "unref" in t && typeof t.unref === "function") {
           ;
           t.unref();
         }
       }
+    };
+    const isTimeoutLikeError = (err) => {
+      if (err instanceof FlowDeckRpcError && err.code === "timeout") return true;
+      if (err && typeof err === "object") {
+        const rec = err;
+        if (rec.code === "timeout") return true;
+        if (typeof rec.message === "string" && /timeout|timed out|超时/i.test(rec.message)) return true;
+      }
+      return false;
+    };
+    const refreshRuntimeSnapshots = async (cwd) => {
+      if (!rpc?.isConnected || !cwd) return;
+      const [orchSnap, wrSnap] = await Promise.all([
+        rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null),
+        rpc.invoke("flowdeck.workroute.snapshot", { cwd }).catch(() => null)
+      ]);
+      if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return;
+      store.batch(() => {
+        if (orchSnap) store.applyOrchestrationSnapshot(orchSnap);
+        if (wrSnap) store.applyWorkRouteSnapshot(wrSnap);
+      });
+    };
+    const syncWorkspacePresetFromWorker = (cwd) => {
+      if (!rpc?.isConnected || !cwd) return;
+      void rpc.invoke("flowdeck.workspace.preset.get", { cwd }).then((res) => {
+        if (!res?.ok) return;
+        if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return;
+        store.setSlice("workspace", { preset: res.preset ? { ...res.preset } : {} });
+        recomputeLocalLeanRulesDrift();
+      }).catch(() => {
+      });
+    };
+    const applyLocalPresetPatch = (prev, patch) => {
+      const next = { ...prev };
+      if ("smartRouting" in patch) {
+        if (patch.smartRouting === null || patch.smartRouting === void 0) delete next.smartRouting;
+        else next.smartRouting = patch.smartRouting;
+      }
+      if ("agent" in patch) {
+        const cleaned = typeof patch.agent === "string" ? patch.agent.trim() : "";
+        if (!cleaned) delete next.agent;
+        else next.agent = cleaned;
+      }
+      if ("leanCoding" in patch) {
+        if (patch.leanCoding === null || patch.leanCoding === void 0) delete next.leanCoding;
+        else next.leanCoding = patch.leanCoding;
+      }
+      if ("leanCodingLevel" in patch) {
+        if (!patch.leanCodingLevel) delete next.leanCodingLevel;
+        else next.leanCodingLevel = patch.leanCodingLevel;
+      }
+      return next;
+    };
+    const saveWorkspacePresetPatch = (patch, opts) => {
+      const st = store.getState();
+      const cwd = st.workspace.path;
+      const prevPreset = st.workspace.preset;
+      const optimisticPreset = applyLocalPresetPatch(prevPreset, patch);
+      if (!rpc?.isConnected) {
+        store.setSlice("workspace", { preset: optimisticPreset });
+        if (opts?.syncLean) recomputeLocalLeanRulesDrift();
+        return;
+      }
+      if (!cwd) {
+        pushAutoToast("当前未选中工作区，无法保存预设", "danger");
+        return;
+      }
+      store.batch(() => {
+        store.setSlice("workspace", { preset: optimisticPreset });
+        store.setSlice("ui", { presetSaving: true });
+        if (opts?.syncLean) recomputeLocalLeanRulesDrift();
+      });
+      const run = async () => {
+        try {
+          const res = await rpc.invoke("flowdeck.workspace.preset.set", {
+            cwd,
+            patch
+          });
+          if (store.getState().workspace.path && store.getState().workspace.path !== cwd) {
+            store.setSlice("ui", { presetSaving: false });
+            return;
+          }
+          if (res?.ok) {
+            store.batch(() => {
+              store.setSlice("workspace", { preset: res.preset && !res.deleted ? { ...res.preset } : {} });
+              store.setSlice("ui", { presetSaving: false });
+              if (opts?.syncLean) recomputeLocalLeanRulesDrift();
+            });
+            if (opts?.syncLean) syncLeanStatusFromWorker();
+          } else {
+            const reason = res?.error || "写入工作区预设失败";
+            store.batch(() => {
+              store.setSlice("workspace", { preset: prevPreset });
+              store.setSlice("ui", { presetSaving: false });
+              if (opts?.syncLean) recomputeLocalLeanRulesDrift();
+            });
+            pushAutoToast(`保存工作区预设失败：${reason}`, "danger");
+          }
+        } catch (err) {
+          const reason = err instanceof Error && err.message ? err.message : "写入工作区预设异常";
+          store.batch(() => {
+            if (!store.getState().workspace.path || store.getState().workspace.path === cwd) {
+              store.setSlice("workspace", { preset: prevPreset });
+              if (opts?.syncLean) recomputeLocalLeanRulesDrift();
+            }
+            store.setSlice("ui", { presetSaving: false });
+          });
+          pushAutoToast(`保存工作区预设失败：${reason}`, "danger");
+        }
+      };
+      void run();
     };
     const persistConfigPatch = (patch) => {
       if (!rpc?.isConnected) return;
@@ -7733,7 +8355,12 @@
     };
     const syncBoardSnapshotFromWorker = (cwd, opts) => {
       if (!rpc?.isConnected || !cwd) return;
-      store.setSlice("board", { loading: true, error: null });
+      store.setSlice("board", (prev) => ({
+        ...prev,
+        loading: prev.tickets.length === 0 || opts?.refreshFirst === true,
+        refreshing: opts?.refreshFirst === true ? true : prev.refreshing,
+        error: null
+      }));
       const run = async () => {
         if (opts?.refreshFirst) {
           const refreshRes = await rpc.request("flowdeck.snapshot.refresh", { cwd, force: true, reason: "manual" });
@@ -7754,7 +8381,7 @@
           store.applySnapshotError(msg);
           if (opts?.notify) pushAutoToast(`读取快照失败：${msg}`, "danger");
         } else {
-          store.setSlice("board", { loading: false });
+          store.setSlice("board", { loading: false, refreshing: false });
           if (opts?.notify) pushAutoToast("读取快照返回空数据，请稍后重试", "warning");
         }
         if (opts?.backgroundRefresh && !opts?.refreshFirst) {
@@ -7821,9 +8448,218 @@
         }
       });
     };
+    const buildInitialTicketDetail = (ticketKey, sourceTab, loading) => {
+      const st = store.getState();
+      const known = findTicketByKey(ticketKey);
+      const container = st.map.containers.find((c) => c.key === ticketKey) || null;
+      const initBlockers = (known?.deps || []).map((depKey) => {
+        const depKnown = findTicketByKey(depKey);
+        return { key: depKey, title: depKnown?.title, state: depKnown?.state };
+      });
+      return {
+        ticketKey,
+        title: known?.title || container?.title || `#${ticketKey}`,
+        state: (known?.state || container?.state) === "closed" ? "closed" : "open",
+        body: known?.body || "",
+        url: known?.url || container?.url,
+        labels: known?.labels || container?.labels || [],
+        blockedBy: initBlockers,
+        commentsCount: 0,
+        loading,
+        error: null,
+        sourceTab
+      };
+    };
+    const fetchTicketDetailFromWorker = (ticketKey, opts) => {
+      const cwd = store.getState().workspace.path;
+      if (!rpc?.isConnected || !cwd) return;
+      const seq = ++ticketDetailReqSeq;
+      void rpc.request("flowdeck.tickets.detail", { cwd, key: ticketKey }).then((res) => {
+        if (res?.ok && res.data) {
+          store.applyTicketDetail(res.data);
+        } else if (seq === ticketDetailReqSeq && res && !res.ok && !opts?.background) {
+          store.applyTicketDetailError(res.error.message);
+        }
+      }).catch(() => {
+        if (seq === ticketDetailReqSeq && !opts?.background) {
+          store.applyTicketDetailError("读取工单详情失败，请稍后重试");
+        }
+      });
+    };
+    const createEmptyConfirmDraft = (ticketKey = "", extra) => ({
+      ticketKey,
+      ...extra?.title ? { ticketTitle: extra.title } : {},
+      ...extra?.body !== void 0 ? { ticketBody: extra.body } : {},
+      hopIndex: null,
+      agentOverride: "",
+      surface: "auto",
+      isolation: "current",
+      roleKey: "",
+      leanCodingLevel: ""
+    });
+    const pushConfirmDispatchSubview = (ticketKey, extra) => {
+      const st = store.getState();
+      const sourceTab = st.ui.activeTab;
+      const nextItem = { kind: "confirm-dispatch", ticketKey, sourceTab };
+      const baseStack = st.ui.subviewStack.length > 0 && st.ui.subviewStack[st.ui.subviewStack.length - 1].kind === "confirm-dispatch" ? st.ui.subviewStack.slice(0, -1) : st.ui.subviewStack;
+      const nextStack = [...baseStack, nextItem];
+      store.setSlice("ui", (prev) => ({
+        ...prev,
+        popover: null,
+        confirmDraft: createEmptyConfirmDraft(ticketKey, extra),
+        subviewStack: nextStack,
+        subview: nextItem
+      }));
+    };
+    const setTicketDispatchBusy = (ticketKey, busy) => {
+      store.setSlice("ui", (prev) => {
+        const next = { ...prev.dispatchBusyTickets };
+        if (busy) next[ticketKey] = true;
+        else delete next[ticketKey];
+        return { ...prev, dispatchBusyTickets: next };
+      });
+    };
+    const dispatchCreatedDemand = async (payload, opts) => {
+      const cwd = store.getState().workspace.path;
+      if (!rpc?.isConnected || !cwd) {
+        store.setSlice("ui", {
+          busyAction: null,
+          dispatchBanner: {
+            tone: "warning",
+            kind: "created_undispatched",
+            ticketKey: payload.ticketKey,
+            retryPayload: payload,
+            title: `工单 #${payload.ticketKey} 已创建未派发`,
+            detail: "插件后台未连接，请稍后重试派发或查看工单。"
+          }
+        });
+        return;
+      }
+      setTicketDispatchBusy(payload.ticketKey, true);
+      let res = null;
+      let timedOut = false;
+      let errMsg = "";
+      try {
+        res = await rpc.invoke("flowdeck.demand.dispatch", {
+          cwd,
+          objective: payload.title,
+          tickets: [{
+            ticketKey: payload.ticketKey,
+            title: payload.title,
+            body: payload.body,
+            ...payload.track ? { track: payload.track } : {},
+            ...payload.roleKey ? { roleKey: payload.roleKey } : {},
+            ...payload.isolation ? { workspaceIsolation: payload.isolation } : {}
+          }],
+          autoFocus: true
+        });
+      } catch (err) {
+        timedOut = isTimeoutLikeError(err);
+        errMsg = err instanceof Error && err.message ? err.message : "派发请求异常";
+      } finally {
+        setTicketDispatchBusy(payload.ticketKey, false);
+        if (opts.fromNewDemand) {
+          store.setSlice("ui", { busyAction: null });
+        }
+      }
+      const status = res?.status || "";
+      if (res?.ok && (status === "dispatched" || status === "launched" || status === "sent" || status === "typed")) {
+        await refreshRuntimeSnapshots(cwd);
+        const isLiveNow = store.getState().workroute.tickets.some(
+          (w) => w.key === payload.ticketKey && isActiveWorkRouteTicket(w)
+        );
+        const switched = Boolean(res.failoverDisclosure?.switched);
+        const selectedAgent = res.failoverDisclosure?.to.agent || "";
+        store.setSlice("ui", {
+          subviewStack: [],
+          subview: null,
+          activeTab: "board",
+          demandFormError: null,
+          dispatchBanner: switched && res.failoverDisclosure ? {
+            tone: "warning",
+            kind: "failover",
+            ticketKey: payload.ticketKey,
+            showWorkRouteAction: true,
+            title: `需求 #${payload.ticketKey} 已切备用 (${res.failoverDisclosure.from.agent} → ${selectedAgent}) · ${isLiveNow ? "已启动" : "已受理，等待会话出现"}`,
+            detail: res.failoverDisclosure.reasonSummary || res.message || "已切换备用路由受理派发。"
+          } : {
+            tone: isLiveNow ? "success" : "info",
+            kind: "dispatched",
+            ticketKey: payload.ticketKey,
+            showWorkRouteAction: true,
+            title: isLiveNow ? `需求 #${payload.ticketKey} 已派发` : `需求 #${payload.ticketKey} 已受理，等待会话出现`,
+            detail: res.message || "已交由 Worker 发起会话，待运行态快照出现后更新。"
+          }
+        });
+        pushAutoToast(
+          `需求 #${payload.ticketKey} 已受理`,
+          switched ? "warning" : "success"
+        );
+        syncBoardSnapshotFromWorker(cwd);
+        return;
+      }
+      if (res?.requiresConfirmation || status === "requires_confirmation" || status === "confirm_required" || status === "setup_decision_needed") {
+        store.batch(() => {
+          store.setSlice("ui", {
+            subviewStack: [],
+            subview: null,
+            activeTab: "board",
+            demandFormError: null,
+            dispatchBanner: null
+          });
+          pushConfirmDispatchSubview(payload.ticketKey, { title: payload.title, body: payload.body });
+        });
+        pushAutoToast(res?.message || `工单 #${payload.ticketKey} 已创建，请确认派发参数`, "info");
+        syncBoardSnapshotFromWorker(cwd);
+        return;
+      }
+      if (res?.uncertain || status === "uncertain_halted" || timedOut) {
+        store.setSlice("ui", {
+          subviewStack: [],
+          subview: null,
+          activeTab: "board",
+          demandFormError: null,
+          dispatchBanner: {
+            tone: "danger",
+            kind: "uncertain",
+            ticketKey: payload.ticketKey,
+            showWorkRouteAction: true,
+            title: `工单 #${payload.ticketKey} 派发结果未知 · 禁止自动切备用`,
+            detail: res?.message || errMsg || "收到 outcome_unknown 或 RPC 超时，请前往运行态核实活跃会话后再决定是否重试。"
+          }
+        });
+        pushAutoToast(`#${payload.ticketKey} 派发结果未知，请前往运行态核实`, "danger");
+        void refreshRuntimeSnapshots(cwd);
+        syncBoardSnapshotFromWorker(cwd);
+        return;
+      }
+      const failReason = res?.message || errMsg || "派发未能启动，请检查 Agent 或重试派发";
+      store.setSlice("ui", {
+        subviewStack: [],
+        subview: null,
+        activeTab: "board",
+        demandFormError: null,
+        dispatchBanner: {
+          tone: "warning",
+          kind: "created_undispatched",
+          ticketKey: payload.ticketKey,
+          retryPayload: payload,
+          title: `工单 #${payload.ticketKey} 已创建未派发`,
+          detail: failReason
+        }
+      });
+      pushAutoToast(`工单 #${payload.ticketKey} 已创建但派发失败：${failReason}`, "warning");
+      syncBoardSnapshotFromWorker(cwd);
+    };
     const actions = {
       switchTab(tab) {
-        store.setSlice("ui", { activeTab: tab, subview: null, popover: null });
+        store.setSlice("ui", {
+          activeTab: tab,
+          subviewStack: [],
+          subview: null,
+          popover: null,
+          demandFormError: null
+        });
         const st = store.getState();
         if (tab === "map-v2") {
           if (rpc?.isConnected && st.map.containers.length > 0 && st.map.tickets.length === 0 && !st.map.loading) {
@@ -7846,61 +8682,102 @@
       toggleEnvSettings() {
         const st = store.getState();
         if (st.ui.subview?.kind === "env-settings") {
-          store.setSlice("ui", { subview: null, popover: null });
+          actions.closeSubview();
           return;
         }
         const smart = getEffectiveSmartRouting(st.routing.config, st.workspace.preset);
         const hasCd = st.routing.cooldowns.some((c) => c.expiresAt === null || c.expiresAt > st.ui.now);
+        const next = {
+          kind: "env-settings",
+          section: smart && hasCd ? "routing" : "env",
+          sourceTab: st.ui.activeTab
+        };
         store.setSlice("ui", {
           popover: null,
-          subview: { kind: "env-settings", section: smart && hasCd ? "routing" : "env" }
+          subviewStack: [next],
+          subview: next
         });
       },
       openEnvSection(section) {
         const st = store.getState();
         const smart = getEffectiveSmartRouting(st.routing.config, st.workspace.preset);
+        const next = {
+          kind: "env-settings",
+          section: !smart && section === "routing" ? "settings" : section,
+          sourceTab: st.ui.activeTab
+        };
+        const baseStack = st.ui.subviewStack.length > 0 && st.ui.subviewStack[st.ui.subviewStack.length - 1].kind === "env-settings" ? st.ui.subviewStack.slice(0, -1) : [];
         store.setSlice("ui", {
           popover: null,
-          subview: { kind: "env-settings", section: !smart && section === "routing" ? "settings" : section }
+          subviewStack: [...baseStack, next],
+          subview: next
         });
       },
       closeSubview() {
-        store.setSlice("ui", { subview: null });
+        const st = store.getState();
+        const top = st.ui.subview;
+        if (!top) return;
+        if (top.kind === "confirm-dispatch" && st.ui.busyAction === "confirm-dispatch") return;
+        if (top.kind === "new-demand" && st.ui.busyAction === "submit-demand") return;
+        const nextStack = st.ui.subviewStack.slice(0, -1);
+        const nextTop = nextStack[nextStack.length - 1] ?? null;
+        store.batch(() => {
+          store.setSlice("ui", (prev) => ({
+            ...prev,
+            subviewStack: nextStack,
+            subview: nextTop,
+            ...top.kind === "confirm-dispatch" ? { confirmDraft: createEmptyConfirmDraft() } : {},
+            ...top.kind === "new-demand" ? { demandFormError: null } : {}
+          }));
+          if (nextTop?.kind === "ticket-detail") {
+            const cached = store.getState().ui.ticketDetailCache[nextTop.ticketKey];
+            const fallbackTab = nextTop.sourceTab === "board" ? "board" : "map-v2";
+            if (cached) {
+              store.setSlice("ui", { ticketDetail: { ...cached, loading: false, error: null } });
+              fetchTicketDetailFromWorker(nextTop.ticketKey, { background: true });
+            } else {
+              store.setSlice("ui", {
+                ticketDetail: buildInitialTicketDetail(nextTop.ticketKey, fallbackTab, Boolean(rpc?.isConnected))
+              });
+              fetchTicketDetailFromWorker(nextTop.ticketKey, { background: false });
+            }
+          }
+        });
       },
       openNewDemand() {
-        store.setSlice("ui", { popover: null, subview: { kind: "new-demand" } });
+        const st = store.getState();
+        const next = { kind: "new-demand", sourceTab: st.ui.activeTab };
+        store.setSlice("ui", {
+          popover: null,
+          demandFormError: null,
+          subviewStack: [next],
+          subview: next
+        });
       },
       openConfirmDispatch(ticketKey) {
-        store.setSlice("ui", (prev) => ({
-          ...prev,
-          popover: null,
-          confirmDraft: {
-            ticketKey,
-            hopIndex: null,
-            agentOverride: "",
-            surface: "auto",
-            isolation: "current",
-            roleKey: "",
-            leanCodingLevel: ""
-          },
-          subview: { kind: "confirm-dispatch", ticketKey }
-        }));
+        pushConfirmDispatchSubview(ticketKey);
       },
       openMapOrchestration() {
-        store.setSlice("ui", { popover: null, subview: { kind: "map-orchestration" } });
+        const st = store.getState();
+        const next = { kind: "map-orchestration", sourceTab: st.ui.activeTab };
+        store.setSlice("ui", {
+          popover: null,
+          subviewStack: [next],
+          subview: next
+        });
       },
       openStatusTarget(target) {
         store.setSlice("ui", { popover: null });
         if (target === "workroute#gates") {
-          store.setSlice("ui", { subview: null, activeTab: "workroute" });
+          store.setSlice("ui", { subviewStack: [], subview: null, activeTab: "workroute" });
           store.setSlice("workroute", { filter: "attention" });
         } else if (target === "workroute#active") {
-          store.setSlice("ui", { subview: null, activeTab: "workroute" });
+          store.setSlice("ui", { subviewStack: [], subview: null, activeTab: "workroute" });
           store.setSlice("workroute", { filter: "all" });
         } else if (target === "routing#cooldowns") {
           actions.openEnvSection("routing");
         } else {
-          store.setSlice("ui", { subview: null, activeTab: "board" });
+          store.setSlice("ui", { subviewStack: [], subview: null, activeTab: "board" });
         }
       },
       toggleWorkspacePin() {
@@ -7911,13 +8788,23 @@
       },
       selectWorkspace(cwd) {
         const ws = store.getState().workspace.workspaces.find((w) => w.path === cwd);
-        store.setSlice("workspace", {
-          path: cwd,
-          name: ws?.name || cwd.split("/").filter(Boolean).pop() || cwd,
-          pinned: true
+        store.batch(() => {
+          store.setSlice("workspace", {
+            path: cwd,
+            name: ws?.name || cwd.split("/").filter(Boolean).pop() || cwd,
+            pinned: true
+          });
+          store.setSlice("ui", {
+            popover: null,
+            subviewStack: [],
+            subview: null,
+            ticketDetail: null,
+            ticketDetailCache: {},
+            demandFormError: null
+          });
         });
-        store.setSlice("ui", { popover: null });
         syncBoardSnapshotFromWorker(cwd, { backgroundRefresh: true });
+        syncWorkspacePresetFromWorker(cwd);
       },
       refreshSnapshot() {
         const cwd = store.getState().workspace.path;
@@ -7930,6 +8817,7 @@
           pushAutoToast("当前未选中本地工作区，无法刷新快照", "warning");
           return;
         }
+        if (store.getState().board.refreshing) return;
         syncBoardSnapshotFromWorker(cwd, { refreshFirst: true, notify: true });
         void rpc.invoke("flowdeck.routing.health", { cwd, forceRefresh: true }).then((h2) => {
           if (h2?.ok) store.applyRoutingHealth(h2);
@@ -7965,56 +8853,22 @@
         }
       },
       updateWorkspaceSmartRouting(value) {
-        const nextVal = value === "inherit" ? void 0 : value === "true";
-        store.setSlice("workspace", (prev) => ({
-          ...prev,
-          preset: { ...prev.preset, smartRouting: nextVal }
-        }));
-        if (rpc?.isConnected) {
-          void rpc.request("flowdeck.prefs.set", {
-            key: `flowdeck:ws:${store.getState().workspace.name}`,
-            value: { ...store.getState().workspace.preset, smartRouting: nextVal }
-          }).catch(() => {
-          });
-        }
+        saveWorkspacePresetPatch({ smartRouting: value === "inherit" ? null : value === "true" });
       },
       updateWorkspaceAgent(agent) {
-        store.setSlice("workspace", (prev) => ({
-          ...prev,
-          preset: { ...prev.preset, agent }
-        }));
+        saveWorkspacePresetPatch({ agent: agent.trim() ? agent.trim() : null });
       },
       updateWorkspaceLeanCoding(value) {
-        const nextVal = value === "inherit" ? void 0 : value === "true";
-        store.setSlice("workspace", (prev) => ({
-          ...prev,
-          preset: { ...prev.preset, leanCoding: nextVal }
-        }));
-        recomputeLocalLeanRulesDrift();
-        if (rpc?.isConnected) {
-          void rpc.request("flowdeck.prefs.set", {
-            key: `flowdeck:ws:${store.getState().workspace.name}`,
-            value: JSON.stringify({ ...store.getState().workspace.preset, leanCoding: nextVal })
-          }).catch(() => {
-          });
-          syncLeanStatusFromWorker();
-        }
+        saveWorkspacePresetPatch(
+          { leanCoding: value === "inherit" ? null : value === "true" },
+          { syncLean: true }
+        );
       },
       updateWorkspaceLeanCodingLevel(value) {
-        const nextVal = value === "inherit" ? void 0 : value;
-        store.setSlice("workspace", (prev) => ({
-          ...prev,
-          preset: { ...prev.preset, leanCodingLevel: nextVal }
-        }));
-        recomputeLocalLeanRulesDrift();
-        if (rpc?.isConnected) {
-          void rpc.request("flowdeck.prefs.set", {
-            key: `flowdeck:ws:${store.getState().workspace.name}`,
-            value: JSON.stringify({ ...store.getState().workspace.preset, leanCodingLevel: nextVal })
-          }).catch(() => {
-          });
-          syncLeanStatusFromWorker();
-        }
+        saveWorkspacePresetPatch(
+          { leanCodingLevel: value === "inherit" ? null : value },
+          { syncLean: true }
+        );
       },
       setBoardQuery(query) {
         store.setSlice("board", { query });
@@ -8024,167 +8878,215 @@
       },
       quickDispatch(ticketKey) {
         const st = store.getState();
+        if (st.ui.dispatchBusyTickets[ticketKey]) return;
         const ticket = findTicketByKey(ticketKey);
-        if (!ticket) return;
+        if (!ticket) {
+          pushAutoToast(`未找到工单 #${ticketKey}，已中止派发`, "danger");
+          return;
+        }
         const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket);
         if (plan.decision === "degraded_all_cooled") {
           store.setSlice("ui", {
             dispatchBanner: {
               tone: "danger",
               kind: "all_cooled",
+              ticketKey: ticket.key,
               title: "全部备用跳均在冷却 · 严禁自动盲派",
               detail: `#${ticketKey} 的 4 跳候选全部处于冷却，请手动恢复冷却或在确认派发中选择其他 Agent。`
             }
           });
           return;
         }
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.demand.dispatch", {
-            cwd: st.workspace.path,
-            objective: ticket.title,
-            tickets: [{ ticketKey: ticket.key, title: ticket.title, body: ticket.body, labels: [...ticket.labels || []] }],
-            autoFocus: true
-          }).then((res) => {
-            if (res?.uncertain || res?.status === "uncertain_halted") {
-              store.setSlice("ui", {
-                dispatchBanner: {
-                  tone: "danger",
-                  kind: "uncertain",
-                  title: "uncertain 硬停 · 禁止自动切备用且禁止写入冷却",
-                  detail: res.message || "收到 outcome_unknown，请先核查活跃会话再决定是否重试。"
-                }
-              });
+        if (!rpc?.isConnected) {
+          store.setSlice("ui", {
+            dispatchBanner: {
+              tone: "danger",
+              kind: "info",
+              ticketKey: ticket.key,
+              title: `无法派发 #${ticketKey}：插件后台未连接`,
+              detail: "当前处于离线模式，未修改本地运行态。"
             }
-          }).catch(() => {
           });
+          pushAutoToast(`无法派发 #${ticketKey}：插件后台未连接`, "danger");
+          return;
         }
-        store.batch(() => {
-          store.setSlice("workroute", (prev) => ({
-            ...prev,
-            tickets: [
-              {
-                key: ticket.key,
-                title: ticket.title,
-                state: "working",
-                live: true,
-                agent: plan.selectedAgent,
-                surface: plan.surface === "terminal" ? "Terminal" : "Chat",
-                branch: plan.isolation === "new-child" ? `ticket-${ticket.key}-auto` : "current",
-                pr: null,
-                updated: "刚刚"
-              },
-              ...prev.tickets.filter((w) => w.key !== ticket.key)
-            ]
-          }));
-          store.setSlice("routing", (prev) => {
-            const cur = prev.concurrency[plan.selectedAgent];
-            if (!cur) return prev;
-            return {
-              ...prev,
-              concurrency: {
-                ...prev.concurrency,
-                [plan.selectedAgent]: { ...cur, working: cur.working + 1 }
-              }
-            };
-          });
-          if (plan.hopIndex > 0 && plan.chain) {
+        const cwd = st.workspace.path;
+        if (!cwd) {
+          pushAutoToast("当前未选中本地工作区，无法派发", "danger");
+          return;
+        }
+        setTicketDispatchBusy(ticketKey, true);
+        const run = async () => {
+          let res = null;
+          let timedOut = false;
+          let errMsg = "";
+          try {
+            res = await rpc.invoke("flowdeck.demand.dispatch", {
+              cwd,
+              objective: ticket.title,
+              tickets: [{ ticketKey: ticket.key, title: ticket.title, body: ticket.body, labels: [...ticket.labels || []] }],
+              autoFocus: true
+            });
+          } catch (err) {
+            timedOut = isTimeoutLikeError(err);
+            errMsg = err instanceof Error && err.message ? err.message : "派发请求异常";
+          } finally {
+            setTicketDispatchBusy(ticketKey, false);
+          }
+          const status = res?.status || "";
+          if (res?.ok && (status === "dispatched" || status === "launched" || status === "sent" || status === "typed")) {
+            await refreshRuntimeSnapshots(cwd);
+            const isLiveNow = store.getState().workroute.tickets.some(
+              (w) => w.key === ticketKey && isActiveWorkRouteTicket(w)
+            );
+            const switched = Boolean(res.failoverDisclosure?.switched);
+            const selectedAgent = res.failoverDisclosure?.to.agent || plan.selectedAgent;
             store.setSlice("ui", {
-              dispatchBanner: {
+              dispatchBanner: switched && res.failoverDisclosure ? {
                 tone: "warning",
                 kind: "failover",
-                title: `已自动切换备用：${plan.chain.hops[0].agent} → ${plan.selectedAgent} (备${plan.hopIndex})`,
-                detail: `#${ticketKey} 派发原因：${plan.reason}${plan.autoEscalateWT ? `；检测到 #${plan.collisionTicket} 运行中，已自动升格 Ticket Worktree。` : ""}`
+                ticketKey: ticket.key,
+                showWorkRouteAction: true,
+                title: `已自动切换备用：${res.failoverDisclosure.from.agent} → ${selectedAgent} · ${isLiveNow ? "已启动" : "已受理，等待会话出现"}`,
+                detail: res.failoverDisclosure.reasonSummary || res.message || `#${ticketKey} 已切换备用路由。`
+              } : {
+                tone: isLiveNow ? "success" : "info",
+                kind: "dispatched",
+                ticketKey: ticket.key,
+                showWorkRouteAction: true,
+                title: isLiveNow ? `已派发 #${ticketKey} → ${selectedAgent}` : `已受理 #${ticketKey}，等待会话出现`,
+                detail: res.message || `${plan.smart && plan.roleMatch && plan.trackInfo ? `角色 ${plan.roleMatch.role.name} · 轨道 ${TRACK_META[plan.trackInfo.track].short}` : "纯净单 Agent"}${plan.autoEscalateWT ? " · 已自动升格 Ticket Worktree 避撞" : ""}`
               }
             });
-            pushAutoToast(`FlowDeck · 已切换备用路由 (${plan.selectedAgent})`, "warning");
-          } else {
+            pushAutoToast(
+              isLiveNow ? `已派发 #${ticketKey} 至 ${selectedAgent}` : `已受理 #${ticketKey}，等待会话出现`,
+              switched ? "warning" : "success"
+            );
+            return;
+          }
+          if (res?.requiresConfirmation || status === "requires_confirmation" || status === "confirm_required" || status === "setup_decision_needed") {
+            pushConfirmDispatchSubview(ticket.key);
+            pushAutoToast(res?.message || `#${ticketKey} 需要确认派发参数`, "info");
+            return;
+          }
+          if (res?.uncertain || status === "uncertain_halted" || timedOut) {
             store.setSlice("ui", {
               dispatchBanner: {
-                tone: "success",
-                kind: "dispatched",
-                title: `已派发 #${ticketKey} → ${plan.selectedAgent}`,
-                detail: `${plan.smart && plan.roleMatch && plan.trackInfo ? `角色 ${plan.roleMatch.role.name} · 轨道 ${TRACK_META[plan.trackInfo.track].short}` : "纯净单 Agent"}${plan.autoEscalateWT ? " · 已自动升格 Ticket Worktree 避撞" : ""}`
+                tone: "danger",
+                kind: "uncertain",
+                ticketKey: ticket.key,
+                showWorkRouteAction: true,
+                title: "uncertain 硬停 · 禁止自动切备用且禁止写入冷却",
+                detail: res?.message || errMsg || "收到 outcome_unknown 或超时，请先前往运行态核实活跃会话再决定是否重试。"
               }
             });
-            pushAutoToast(`已派发 #${ticketKey} 至 ${plan.selectedAgent}`, "success");
+            pushAutoToast(`#${ticketKey} 派发结果未知，请前往运行态核实`, "danger");
+            void refreshRuntimeSnapshots(cwd);
+            return;
           }
-        });
+          if (status === "jumped_busy" || status === "jumped_worktree" || status === "orphan_worktree") {
+            store.setSlice("ui", {
+              dispatchBanner: {
+                tone: "info",
+                kind: "info",
+                ticketKey: ticket.key,
+                showWorkRouteAction: true,
+                title: `已跳转至 #${ticketKey} 已有会话或工作区`,
+                detail: res?.message || "检测到已有进行中会话或独立工作区，已直接定位。"
+              }
+            });
+            pushAutoToast(res?.message || `已跳转至 #${ticketKey} 已有会话`, "info");
+            return;
+          }
+          const reason = res?.message || errMsg || "派发失败，请稍后重试";
+          store.setSlice("ui", {
+            dispatchBanner: {
+              tone: "danger",
+              kind: "info",
+              ticketKey: ticket.key,
+              title: `派发 #${ticketKey} 失败`,
+              detail: reason
+            }
+          });
+          pushAutoToast(`派发 #${ticketKey} 失败：${reason}`, "danger");
+        };
+        void run();
       },
       setDemandField(field, value) {
         store.setSlice("ui", (prev) => ({
           ...prev,
+          demandFormError: field === "title" ? null : prev.demandFormError,
           demandForm: { ...prev.demandForm, [field]: value }
         }));
       },
       submitDemand() {
         const st = store.getState();
+        if (st.ui.busyAction === "submit-demand") return;
         const form = st.ui.demandForm;
-        const title = form.title.trim() || "新建自动化需求";
-        const newKey = String(115 + st.board.tickets.length);
-        const newTicket = {
-          key: newKey,
-          title,
-          body: form.body,
-          labels: [],
-          wave: 1,
-          writeTargets: [],
-          readOnly: false
-        };
-        const plan = resolveSingleTicketDispatch(previewContextFromState(st), newTicket, {
-          track: form.trackOverride || void 0,
-          roleKey: form.roleOverride || void 0,
-          isolation: form.isolationOverride || void 0
-        });
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.demand.dispatch", {
-            cwd: st.workspace.path,
-            objective: title,
-            tickets: [{
-              ticketKey: newKey,
+        const title = form.title.trim();
+        if (!title) {
+          store.setSlice("ui", { demandFormError: "请输入需求标题后再提交" });
+          return;
+        }
+        if (!rpc?.isConnected) {
+          store.setSlice("ui", { demandFormError: "插件后台未连接，无法创建真实工单" });
+          pushAutoToast("插件后台未连接，无法创建工单", "danger");
+          return;
+        }
+        const cwd = st.workspace.path;
+        if (!cwd) {
+          store.setSlice("ui", { demandFormError: "当前未选中本地工作区，无法创建工单" });
+          pushAutoToast("当前未选中本地工作区，无法创建工单", "danger");
+          return;
+        }
+        store.setSlice("ui", { busyAction: "submit-demand", demandFormError: null });
+        const run = async () => {
+          let createRes;
+          try {
+            createRes = await rpc.request("flowdeck.tickets.create", {
+              cwd,
+              kind: "issue",
+              title,
+              body: form.body
+            });
+          } catch (err) {
+            const msg = err instanceof Error && err.message ? err.message : "建票请求异常";
+            store.setSlice("ui", { busyAction: null, demandFormError: msg });
+            pushAutoToast(`创建工单失败：${msg}`, "danger");
+            return;
+          }
+          const realKey = createRes.ok && createRes.data?.key != null ? String(createRes.data.key).trim() : "";
+          if (!createRes.ok || !realKey) {
+            const msg = !createRes.ok ? createRes.error?.message || "创建工单失败" : "创建工单返回缺少工单号，已中止派发";
+            store.setSlice("ui", { busyAction: null, demandFormError: msg });
+            pushAutoToast(`创建工单失败：${msg}`, "danger");
+            return;
+          }
+          await dispatchCreatedDemand(
+            {
+              ticketKey: realKey,
               title,
               body: form.body,
               track: form.trackOverride || void 0,
-              roleKey: form.roleOverride || void 0
-            }]
-          }).catch(() => {
-          });
-        }
-        store.batch(() => {
-          store.setSlice("board", (prev) => ({ ...prev, tickets: [newTicket, ...prev.tickets] }));
-          store.setSlice("workroute", (prev) => ({
-            ...prev,
-            tickets: [
-              {
-                key: newKey,
-                title,
-                state: "working",
-                live: true,
-                agent: plan.selectedAgent,
-                surface: "Chat",
-                branch: plan.isolation === "new-child" ? `ticket-${newKey}-demand` : "current",
-                pr: null,
-                updated: "刚刚"
-              },
-              ...prev.tickets
-            ]
-          }));
-          store.setSlice("ui", {
-            subview: null,
-            activeTab: "board",
-            dispatchBanner: {
-              tone: plan.hopIndex > 0 ? "warning" : "success",
-              kind: plan.hopIndex > 0 ? "failover" : "dispatched",
-              title: plan.hopIndex > 0 ? `需求 #${newKey} 已自动切备用 → ${plan.selectedAgent}` : `需求 #${newKey} 已自动分配 → ${plan.selectedAgent}`,
-              detail: `${plan.smart && plan.trackInfo && plan.roleMatch ? `轨道 ${TRACK_META[plan.trackInfo.track].label} · 角色 ${plan.roleMatch.role.name}` : "纯净直跑"}${plan.autoEscalateWT ? " · 已自动升格独立 Ticket Worktree" : ""}`
-            }
-          });
-        });
-        pushAutoToast(`需求 #${newKey} 已自动分配给 ${plan.selectedAgent}`, plan.hopIndex > 0 ? "warning" : "success");
+              roleKey: form.roleOverride || void 0,
+              isolation: form.isolationOverride || void 0
+            },
+            { fromNewDemand: true }
+          );
+        };
+        void run();
+      },
+      retryCreatedDemandDispatch(ticketKey) {
+        const st = store.getState();
+        const payload = st.ui.dispatchBanner?.retryPayload;
+        if (!payload || payload.ticketKey !== ticketKey) return;
+        if (st.ui.dispatchBusyTickets[ticketKey]) return;
+        void dispatchCreatedDemand(payload, { fromNewDemand: false });
       },
       pickConfirmHop(hopIndex) {
         store.setSlice("ui", (prev) => ({
           ...prev,
-          confirmDraft: { ...prev.confirmDraft, hopIndex }
+          confirmDraft: { ...prev.confirmDraft, hopIndex, agentOverride: "" }
         }));
       },
       setConfirmDraft(patch) {
@@ -8195,46 +9097,175 @@
       },
       submitConfirmDispatch() {
         const st = store.getState();
+        if (st.ui.busyAction === "confirm-dispatch") return;
         const draft = st.ui.confirmDraft;
-        const ticket = findTicketByKey(draft.ticketKey) || st.board.tickets[0] || st.map.tickets[0];
-        if (!ticket) return;
+        const found = draft.ticketKey ? findTicketByKey(draft.ticketKey) : null;
+        const ticket = found || (draft.ticketKey && draft.ticketTitle ? { key: draft.ticketKey, title: draft.ticketTitle, body: draft.ticketBody, labels: [] } : null);
+        if (!draft.ticketKey || !ticket) {
+          const msg = draft.ticketKey ? `未找到待派发工单 #${draft.ticketKey}，已中止发送` : "缺少待派发工单号，已中止发送";
+          store.setSlice("ui", {
+            dispatchBanner: {
+              tone: "danger",
+              kind: "info",
+              title: "确认派发失败：目标工单缺失",
+              detail: msg
+            }
+          });
+          pushAutoToast(msg, "danger");
+          return;
+        }
+        if (!rpc?.isConnected) {
+          store.setSlice("ui", {
+            dispatchBanner: {
+              tone: "danger",
+              kind: "info",
+              ticketKey: ticket.key,
+              title: `无法派发 #${ticket.key}：插件后台未连接`,
+              detail: "当前处于离线模式，未修改本地运行态。"
+            }
+          });
+          pushAutoToast(`无法派发 #${ticket.key}：插件后台未连接`, "danger");
+          return;
+        }
+        const cwd = st.workspace.path;
+        if (!cwd) {
+          pushAutoToast("当前未选中本地工作区，无法派发", "danger");
+          return;
+        }
         const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket, {
           hopIndex: draft.hopIndex !== null ? draft.hopIndex : void 0,
+          agent: draft.agentOverride || void 0,
           surface: draft.surface !== "auto" ? draft.surface : void 0,
           isolation: draft.isolation,
           roleKey: draft.roleKey || void 0
         });
+        const effectiveAgent = draft.agentOverride || plan.selectedAgent;
         const effectiveLean = getEffectiveLeanCoding(st.routing.config, st.workspace.preset);
         const resolvedLean = effectiveLean ? resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset, draft.leanCodingLevel || null) : null;
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.deliver.send", {
-            cwd: st.workspace.path,
-            ticketKey: ticket.key,
-            text: ticket.title,
-            agent: plan.selectedAgent,
-            model: plan.selectedModel,
-            surface: plan.surface,
-            roleKey: draft.roleKey || plan.roleMatch?.role.roleKey,
-            ...effectiveLean && draft.leanCodingLevel ? { leanCodingLevel: draft.leanCodingLevel } : {},
-            bypassAutoFailover: true,
-            strategy: plan.isolation === "new-child" ? "ticket-worktree" : "confirm"
-          }).catch(() => {
-          });
-        }
-        store.setSlice("ui", {
-          subview: null,
-          activeTab: "board",
-          dispatchBanner: {
-            tone: "info",
-            kind: "manual",
-            title: `已按手动确认派发 #${ticket.key} → ${plan.selectedAgent}`,
-            detail: `bypassAutoFailover: true · ${plan.isolation === "new-child" ? "独立 Ticket Worktree" : "当前工作区"} · ${plan.surface}${resolvedLean ? ` · leanLevel=${resolvedLean.level}` : ""}`
+        store.setSlice("ui", { busyAction: "confirm-dispatch" });
+        setTicketDispatchBusy(ticket.key, true);
+        const run = async () => {
+          let res = null;
+          let timedOut = false;
+          let errMsg = "";
+          try {
+            res = await rpc.invoke("flowdeck.deliver.send", {
+              cwd,
+              ticketKey: ticket.key,
+              text: ticket.title,
+              agent: effectiveAgent,
+              model: plan.selectedModel,
+              surface: plan.surface,
+              roleKey: draft.roleKey || plan.roleMatch?.role.roleKey,
+              ...effectiveLean && draft.leanCodingLevel ? { leanCodingLevel: draft.leanCodingLevel } : {},
+              bypassAutoFailover: true,
+              strategy: plan.isolation === "new-child" ? "ticket-worktree" : "confirm"
+            });
+          } catch (err) {
+            timedOut = isTimeoutLikeError(err);
+            errMsg = err instanceof Error && err.message ? err.message : "手动确认派发请求异常";
+          } finally {
+            setTicketDispatchBusy(ticket.key, false);
+            store.setSlice("ui", { busyAction: null });
           }
-        });
-        pushAutoToast(`已手动派发 #${ticket.key} (${plan.selectedAgent})`, "success");
+          const status = res?.status || "";
+          if (res?.ok && (status === "sent" || status === "typed" || status === "dispatched" || status === "launched" || !status)) {
+            await refreshRuntimeSnapshots(cwd);
+            const isLiveNow = store.getState().workroute.tickets.some(
+              (w) => w.key === ticket.key && isActiveWorkRouteTicket(w)
+            );
+            const curStack = store.getState().ui.subviewStack;
+            const nextStack = curStack.length > 0 && curStack[curStack.length - 1].kind === "confirm-dispatch" ? curStack.slice(0, -1) : curStack;
+            const nextTop = nextStack[nextStack.length - 1] ?? null;
+            store.setSlice("ui", (prev) => ({
+              ...prev,
+              subviewStack: nextStack,
+              subview: nextTop,
+              confirmDraft: createEmptyConfirmDraft(),
+              dispatchBanner: {
+                tone: isLiveNow ? "success" : "info",
+                kind: "manual",
+                ticketKey: ticket.key,
+                showWorkRouteAction: true,
+                title: isLiveNow ? `已按手动确认派发 #${ticket.key} → ${effectiveAgent}` : `已受理手动派发 #${ticket.key} → ${effectiveAgent}，等待会话出现`,
+                detail: `bypassAutoFailover: true · ${plan.isolation === "new-child" ? "独立 Ticket Worktree" : "当前工作区"} · ${plan.surface}${resolvedLean ? ` · leanLevel=${resolvedLean.level}` : ""}`
+              }
+            }));
+            pushAutoToast(
+              isLiveNow ? `已手动派发 #${ticket.key} (${effectiveAgent})` : `已受理 #${ticket.key}，等待会话出现`,
+              "success"
+            );
+            return;
+          }
+          const deliverDetail = res?.detail || "";
+          if (status === "confirm_required" || status === "setup_decision_needed" || status === "requires_confirmation") {
+            store.setSlice("ui", {
+              dispatchBanner: {
+                tone: "warning",
+                kind: "info",
+                ticketKey: ticket.key,
+                title: `派发 #${ticket.key} 仍需确认`,
+                detail: deliverDetail || "请调整会话形态或隔离参数后重试。"
+              }
+            });
+            pushAutoToast(deliverDetail || "请调整参数后确认派发", "warning");
+            return;
+          }
+          if (res?.uncertain || status === "uncertain_halted" || timedOut) {
+            store.setSlice("ui", {
+              dispatchBanner: {
+                tone: "danger",
+                kind: "uncertain",
+                ticketKey: ticket.key,
+                showWorkRouteAction: true,
+                title: `手动派发 #${ticket.key} 结果未知`,
+                detail: deliverDetail || errMsg || "收到 uncertain_halted 或 RPC 超时，请前往运行态核实活跃会话。"
+              }
+            });
+            pushAutoToast(`#${ticket.key} 派发结果未知，请前往运行态核实`, "danger");
+            void refreshRuntimeSnapshots(cwd);
+            return;
+          }
+          if (status === "jumped_busy" || status === "jumped_worktree" || status === "orphan_worktree") {
+            const curStack = store.getState().ui.subviewStack;
+            const nextStack = curStack.length > 0 && curStack[curStack.length - 1].kind === "confirm-dispatch" ? curStack.slice(0, -1) : curStack;
+            const nextTop = nextStack[nextStack.length - 1] ?? null;
+            store.setSlice("ui", (prev) => ({
+              ...prev,
+              subviewStack: nextStack,
+              subview: nextTop,
+              confirmDraft: createEmptyConfirmDraft(),
+              dispatchBanner: {
+                tone: "info",
+                kind: "info",
+                ticketKey: ticket.key,
+                showWorkRouteAction: true,
+                title: `已跳转至 #${ticket.key} 已有会话或工作区`,
+                detail: deliverDetail || "检测到已有进行中会话或工作区，已直接定位。"
+              }
+            }));
+            pushAutoToast(deliverDetail || `已跳转至 #${ticket.key} 已有会话`, "info");
+            return;
+          }
+          const reason = deliverDetail || errMsg || "手动确认派发失败";
+          store.setSlice("ui", {
+            dispatchBanner: {
+              tone: "danger",
+              kind: "info",
+              ticketKey: ticket.key,
+              title: `手动派发 #${ticket.key} 失败`,
+              detail: reason
+            }
+          });
+          pushAutoToast(`派发 #${ticket.key} 失败：${reason}`, "danger");
+        };
+        void run();
       },
       dismissDispatchBanner() {
         store.setSlice("ui", { dispatchBanner: null });
+      },
+      dismissToast(id) {
+        store.removeToast(id);
       },
       setMapArchiveMode(mode) {
         const st = store.getState();
@@ -8329,46 +9360,30 @@
       },
       openTicketDetail(ticketKey, sourceTab) {
         const st = store.getState();
-        const known = findTicketByKey(ticketKey);
-        const container = st.map.containers.find((c) => c.key === ticketKey) || null;
         const tab = sourceTab || (st.ui.activeTab === "board" ? "board" : "map-v2");
-        const initBlockers = (known?.deps || []).map((depKey) => {
-          const depKnown = findTicketByKey(depKey);
-          return { key: depKey, title: depKnown?.title, state: depKnown?.state };
-        });
-        store.setSlice("ui", {
+        const { stack: nextStack, replacedTop } = pushTicketDetailToStack(st.ui.subviewStack, ticketKey, tab);
+        const cached = st.ui.ticketDetailCache[ticketKey];
+        const nextDetail = cached ? { ...cached, loading: false, error: null } : buildInitialTicketDetail(ticketKey, tab, Boolean(rpc?.isConnected));
+        store.setSlice("ui", (prev) => ({
+          ...prev,
           popover: null,
-          subview: { kind: "ticket-detail", ticketKey },
-          ticketDetail: {
-            ticketKey,
-            title: known?.title || container?.title || `#${ticketKey}`,
-            state: (known?.state || container?.state) === "closed" ? "closed" : "open",
-            body: known?.body || "",
-            url: known?.url || container?.url,
-            labels: known?.labels || container?.labels || [],
-            blockedBy: initBlockers,
-            commentsCount: 0,
-            loading: Boolean(rpc?.isConnected),
-            error: null,
-            sourceTab: tab
-          }
-        });
-        const cwd = st.workspace.path;
-        if (rpc?.isConnected && cwd) {
-          const seq = ++ticketDetailReqSeq;
-          void rpc.request("flowdeck.tickets.detail", { cwd, key: ticketKey }).then((res) => {
-            if (seq !== ticketDetailReqSeq) return;
-            if (res?.ok && res.data) {
-              store.applyTicketDetail(res.data);
-            } else if (res && !res.ok) {
-              store.applyTicketDetailError(res.error.message);
-            }
-          }).catch(() => {
-            if (seq === ticketDetailReqSeq) {
-              store.applyTicketDetailError("读取工单详情失败，请稍后重试");
-            }
-          });
+          subviewStack: nextStack,
+          subview: nextStack[nextStack.length - 1] ?? null,
+          ticketDetail: nextDetail,
+          ticketDetailCache: cached ? prev.ticketDetailCache : { ...prev.ticketDetailCache, [ticketKey]: nextDetail }
+        }));
+        if (replacedTop) {
+          pushAutoToast("已达 3 层详情上限，已替换当前页；返回上级可回到上一张", "info");
         }
+        fetchTicketDetailFromWorker(ticketKey, { background: Boolean(cached) });
+      },
+      refreshTicketDetail() {
+        const detail = store.getState().ui.ticketDetail;
+        if (!detail) return;
+        store.setSlice("ui", {
+          ticketDetail: { ...detail, loading: Boolean(rpc?.isConnected), error: null }
+        });
+        fetchTicketDetailFromWorker(detail.ticketKey, { background: false });
       },
       setMapTicketAgent(ticketKey, agent) {
         store.setSlice("map", (prev) => {
@@ -8380,126 +9395,111 @@
       },
       launchMapCoordinator() {
         const st = store.getState();
+        if (st.map.mapState === "closed") {
+          pushAutoToast("当前容器已归档，无法启动编排领队", "warning");
+          return;
+        }
         const mapTickets = st.map.containers.length > 0 ? st.map.tickets : st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets;
-        const openMapTickets = mapTickets.filter((t) => t.state !== "closed");
-        const targetTickets = openMapTickets.length > 0 ? openMapTickets : mapTickets;
+        const targetTickets = mapTickets.filter((t) => t.state !== "closed");
         if (targetTickets.length === 0) {
-          pushAutoToast("当前地图没有可编排的工单", "warning");
+          pushAutoToast(
+            mapTickets.length > 0 ? "当前容器内所有子票均已关闭，无可编排工单" : "当前地图没有可编排的工单",
+            "warning"
+          );
           return;
         }
         const preview = precomputeMapOrchestration(previewContextFromState(st), targetTickets, st.map.overrides);
-        if (rpc?.isConnected) {
-          if (st.ui.busyAction === "launch-coordinator") return;
-          const cwd = st.workspace.path;
-          if (!cwd) {
-            pushAutoToast("当前未选中本地工作区，无法启动编排领队", "warning");
-            return;
-          }
-          store.setSlice("ui", { busyAction: "launch-coordinator" });
-          pushAutoToast(`正在启动编排领队（${targetTickets.length} 张工单）…`, "info");
-          const targetKeySet = new Set(targetTickets.map((t) => t.key));
-          const payload = {
-            cwd,
-            objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
-            tickets: targetTickets.map((t) => {
-              const overrideAgent = st.map.overrides[t.key]?.agent;
-              return {
-                ticketKey: t.key,
-                title: t.title,
-                deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
-                ...overrideAgent ? { agent: overrideAgent } : {}
-              };
-            })
-          };
-          void rpc.invoke("flowdeck.orchestration.launch", payload).then(async (res) => {
-            store.setSlice("ui", { busyAction: null });
-            if (!res || !res.ok) {
-              const reason = res?.message || "启动编排领队失败，请查看 FlowDeck 日志";
-              const bannerKind = res?.uncertain || res?.status === "uncertain_halted" ? "uncertain" : res?.requiresConfirmation || res?.status === "requires_confirmation" ? "all_cooled" : "info";
-              store.setSlice("ui", {
-                dispatchBanner: {
-                  tone: "danger",
-                  kind: bannerKind,
-                  title: "启动编排领队失败",
-                  detail: reason
-                }
-              });
-              pushAutoToast(`启动编排领队失败：${reason}`, "danger");
-              return;
+        if (!rpc?.isConnected) {
+          store.setSlice("ui", {
+            dispatchBanner: {
+              tone: "danger",
+              kind: "info",
+              title: "无法启动编排领队：插件后台未连接",
+              detail: "已移除离线假运行路径，请连接宿主后台后再启动编排。"
             }
-            const orchSnap = await rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null);
-            store.batch(() => {
-              if (orchSnap) {
-                store.applyOrchestrationSnapshot(orchSnap);
-              }
-              const switched = Boolean(res.failoverDisclosure?.switched);
-              store.setSlice("ui", {
-                subview: null,
-                activeTab: "workroute",
-                dispatchBanner: switched && res.failoverDisclosure ? {
-                  tone: "warning",
-                  kind: "failover",
-                  title: `编排领队已从 ${res.failoverDisclosure.from.agent} 切至 ${res.failoverDisclosure.to.agent} (Q4=A)`,
-                  detail: res.failoverDisclosure.reasonSummary || res.message || "已自动切备用并启动领队会话。"
-                } : {
-                  tone: "success",
-                  kind: "dispatched",
-                  title: `已启动编排领队${res.chatTitle ? ` · ${res.chatTitle}` : ""}`,
-                  detail: res.message || `已加载离线 coordinator-pack.md（${preview.metrics.waveCount} 波次 / ${targetTickets.length} 张票）。`
-                }
-              });
-            });
-            pushAutoToast(
-              res.message || "Coordinator Chat 已启动，进入运行态观测",
-              res.failoverDisclosure?.switched ? "warning" : "success"
-            );
-          }).catch((err) => {
-            const msg = err instanceof Error && err.message ? err.message : "启动编排领队请求异常";
-            store.setSlice("ui", {
-              busyAction: null,
-              dispatchBanner: {
-                tone: "danger",
-                kind: "info",
-                title: "启动编排领队失败",
-                detail: msg
-              }
-            });
-            pushAutoToast(`启动编排领队失败：${msg}`, "danger");
           });
+          pushAutoToast("插件后台未连接，无法启动编排领队", "danger");
           return;
         }
-        store.batch(() => {
-          store.setSlice("workroute", (prev) => ({
-            ...prev,
-            runs: [
-              {
-                id: `run_${st.map.mapKey || "map"}_${String(st.ui.now).slice(-3)}`,
-                title: `Map #${st.map.mapKey || "105"} 自动编排 (${preview.metrics.ticketCount} 票)`,
-                status: "running",
-                coordinator: preview.coordinator.switched ? `${preview.coordinator.hop.agent} (Q4=A 从 claude 切备用)` : preview.coordinator.hop.agent,
-                wavesDone: `0/${preview.metrics.waveCount}`,
-                activeWorkers: preview.waves[0]?.items.length || 1
-              },
-              ...prev.runs
-            ]
-          }));
+        if (st.ui.busyAction === "launch-coordinator") return;
+        const cwd = st.workspace.path;
+        if (!cwd) {
+          pushAutoToast("当前未选中本地工作区，无法启动编排领队", "warning");
+          return;
+        }
+        store.setSlice("ui", { busyAction: "launch-coordinator" });
+        pushAutoToast(`正在启动编排领队（${targetTickets.length} 张未关闭工单）…`, "info");
+        const targetKeySet = new Set(targetTickets.map((t) => t.key));
+        const payload = {
+          cwd,
+          objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
+          tickets: targetTickets.map((t) => {
+            const overrideAgent = st.map.overrides[t.key]?.agent;
+            return {
+              ticketKey: t.key,
+              title: t.title,
+              deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
+              ...overrideAgent ? { agent: overrideAgent } : {}
+            };
+          })
+        };
+        void rpc.invoke("flowdeck.orchestration.launch", payload).then(async (res) => {
+          store.setSlice("ui", { busyAction: null });
+          if (!res || !res.ok) {
+            const reason = res?.message || "启动编排领队失败，请查看 FlowDeck 日志";
+            const bannerKind = res?.uncertain || res?.status === "uncertain_halted" ? "uncertain" : res?.requiresConfirmation || res?.status === "requires_confirmation" ? "all_cooled" : "info";
+            store.setSlice("ui", {
+              dispatchBanner: {
+                tone: "danger",
+                kind: bannerKind,
+                title: "启动编排领队失败",
+                detail: reason
+              }
+            });
+            pushAutoToast(`启动编排领队失败：${reason}`, "danger");
+            return;
+          }
+          const orchSnap = await rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null);
+          store.batch(() => {
+            if (orchSnap) {
+              store.applyOrchestrationSnapshot(orchSnap);
+            }
+            const switched = Boolean(res.failoverDisclosure?.switched);
+            store.setSlice("ui", {
+              subviewStack: [],
+              subview: null,
+              activeTab: "workroute",
+              dispatchBanner: switched && res.failoverDisclosure ? {
+                tone: "warning",
+                kind: "failover",
+                title: `编排领队已从 ${res.failoverDisclosure.from.agent} 切至 ${res.failoverDisclosure.to.agent} (Q4=A)`,
+                detail: res.failoverDisclosure.reasonSummary || res.message || "已自动切备用并启动领队会话。"
+              } : {
+                tone: "success",
+                kind: "dispatched",
+                title: `已启动编排领队${res.chatTitle ? ` · ${res.chatTitle}` : ""}`,
+                detail: res.message || `已加载离线 coordinator-pack.md（${preview.metrics.waveCount} 波次 / ${targetTickets.length} 张票）。`
+              }
+            });
+          });
+          pushAutoToast(
+            res.message || "Coordinator Chat 已启动，进入运行态观测",
+            res.failoverDisclosure?.switched ? "warning" : "success"
+          );
+        }).catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : "启动编排领队请求异常";
           store.setSlice("ui", {
-            subview: null,
-            activeTab: "workroute",
-            dispatchBanner: preview.coordinator.switched ? {
-              tone: "warning",
-              kind: "failover",
-              title: `编排领队已从 claude 切至 ${preview.coordinator.hop.agent} (Q4=A)`,
-              detail: `0 路由 MCP 往返 · 省 ${preview.metrics.savedPct}% 领队上下文；原因：${preview.coordinator.reason}`
-            } : {
-              tone: "success",
-              kind: "dispatched",
-              title: `已启动编排领队 (${preview.coordinator.hop.agent})`,
-              detail: `已加载离线 coordinator-pack.md（${preview.metrics.waveCount} 波次 / ${preview.metrics.ticketCount} 张票 / 0 路由 MCP 往返）。`
+            busyAction: null,
+            dispatchBanner: {
+              tone: "danger",
+              kind: isTimeoutLikeError(err) ? "uncertain" : "info",
+              title: isTimeoutLikeError(err) ? "启动编排领队超时 · 请核实运行态" : "启动编排领队失败",
+              detail: msg
             }
           });
+          pushAutoToast(`启动编排领队失败：${msg}`, "danger");
+          if (isTimeoutLikeError(err)) void refreshRuntimeSnapshots(cwd);
         });
-        pushAutoToast("Coordinator Chat 已启动，进入运行态观测", preview.coordinator.switched ? "warning" : "success");
       },
       setWorkRouteFilter(filter) {
         store.setSlice("workroute", { filter });
@@ -9149,22 +10149,43 @@
       coexistenceDetected: state.workspace.coexistence.legacyDeckInstalled || state.workspace.coexistence.legacyTarInstalled,
       now: state.ui.now
     });
+    const globalBanner = state.ui.dispatchBanner ? h(
+      "div",
+      { key: "global-dispatch-banner", className: "fd-banner-slot", "data-testid": "global-dispatch-banner-slot" },
+      h(DispatchBanner, { state, actions })
+    ) : null;
     const subview = state.ui.subview;
     let body;
     if (subview?.kind === "env-settings") {
-      body = [h(EnvSettingsView, { key: "env-settings", state, actions })];
+      body = [
+        ...globalBanner ? [globalBanner] : [],
+        h(EnvSettingsView, { key: "env-settings", state, actions })
+      ];
     } else if (subview?.kind === "new-demand") {
-      body = [h(NewDemandView, { key: "new-demand", state, actions })];
+      body = [
+        ...globalBanner ? [globalBanner] : [],
+        h(NewDemandView, { key: "new-demand", state, actions })
+      ];
     } else if (subview?.kind === "confirm-dispatch") {
-      body = [h(ConfirmDispatchView, { key: "confirm-dispatch", state, actions })];
+      body = [
+        ...globalBanner ? [globalBanner] : [],
+        h(ConfirmDispatchView, { key: "confirm-dispatch", state, actions })
+      ];
     } else if (subview?.kind === "map-orchestration") {
-      body = [h(MapOrchestrationView, { key: "map-orchestration", state, actions })];
+      body = [
+        ...globalBanner ? [globalBanner] : [],
+        h(MapOrchestrationView, { key: "map-orchestration", state, actions })
+      ];
     } else if (subview?.kind === "ticket-detail") {
-      body = [h(TicketDetailView, { key: "ticket-detail", state, actions })];
+      body = [
+        ...globalBanner ? [globalBanner] : [],
+        h(TicketDetailView, { key: "ticket-detail", state, actions })
+      ];
     } else {
       const mainView = state.ui.activeTab === "board" ? h(BoardView, { key: "board", state, actions }) : state.ui.activeTab === "map-v2" ? h(MapView, { key: "map", state, actions }) : h(WorkRouteView, { key: "workroute", state, summary, actions });
       body = [
         h(PrimaryTabs, { key: "tabs", state, summary, actions }),
+        ...globalBanner ? [globalBanner] : [],
         h("main", { key: "main", className: "fd-main", "data-testid": "fd-main" }, mainView)
       ];
     }
@@ -9210,7 +10231,22 @@
         "div",
         { className: "fd-toast-layer", "data-testid": "toast-layer", "aria-live": "polite" },
         state.ui.toasts.map(
-          (t) => h("div", { key: t.id, className: `fd-toast is-${t.tone}` }, h("span", null, t.message))
+          (t) => h(
+            "div",
+            { key: t.id, className: `fd-toast is-${t.tone}` },
+            h("span", null, t.message),
+            t.tone === "danger" ? h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs is-ghost fd-no-shrink",
+                "aria-label": "关闭提示",
+                "data-testid": `dismiss-toast-${t.id}`,
+                onClick: () => actions.dismissToast(t.id)
+              },
+              h(Icon, { name: "x", size: "sm" })
+            ) : null
+          )
         )
       ) : null
     );
@@ -9308,13 +10344,14 @@
         const cwd = boot.focusedCwd || boot.workspaces?.[0]?.path;
         const rosterPromise = rpc.invoke("flowdeck.roster.search", { limit: 500 }).catch(() => null);
         if (cwd) {
-          const [snapRes, wrSnap, orchSnap, health, hygieneRes, leanRulesRes, rosterRes] = await Promise.all([
+          const [snapRes, wrSnap, orchSnap, health, hygieneRes, leanRulesRes, presetRes, rosterRes] = await Promise.all([
             rpc.request("flowdeck.snapshot.read", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.workroute.snapshot", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.routing.health", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.hygiene.get", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.rules.leanCoding.status", { cwd }).catch(() => null),
+            rpc.invoke("flowdeck.workspace.preset.get", { cwd }).catch(() => null),
             rosterPromise
           ]);
           store.batch(() => {
@@ -9326,6 +10363,7 @@
             if (health?.ok) store.applyRoutingHealth(health);
             if (hygieneRes?.ok) store.applyHygieneResult(hygieneRes);
             if (leanRulesRes?.ok) store.applyLeanRulesStatus(leanRulesRes);
+            if (presetRes?.ok) store.setSlice("workspace", { preset: presetRes.preset ? { ...presetRes.preset } : {} });
             if (rosterRes?.ok) store.applyRosterResult(rosterRes);
           });
           if (snapRes?.ok && snapRes.data) {
@@ -9394,8 +10432,18 @@
     rpc.on("flowdeck.hygiene.changed", (ev) => {
       if (ev) store.applyHygieneChanged(ev);
     });
+    const rereadWorkspacePreset = (cwd) => {
+      if (!cwd) return;
+      void rpc.invoke("flowdeck.workspace.preset.get", { cwd }).then((res) => {
+        if (!res?.ok) return;
+        if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return;
+        store.setSlice("workspace", { preset: res.preset ? { ...res.preset } : {} });
+      }).catch(() => {
+      });
+    };
     rpc.on("flowdeck.routing.updated", () => {
       const cwd = store.getState().workspace.path;
+      rereadWorkspacePreset(cwd);
       void rpc.invoke("flowdeck.routing.health", { cwd }).then((h2) => {
         if (h2?.ok) store.applyRoutingHealth(h2);
       }).catch(() => {
@@ -9425,12 +10473,23 @@
     });
     rpc.on("flowdeck.focus.changed", (ev) => {
       if (ev?.cwd) {
+        const prevPath = store.getState().workspace.path;
+        const isPinned = store.getState().workspace.pinned;
         store.setSlice("workspace", (prev) => ({
           ...prev,
           path: prev.pinned ? prev.path : ev.cwd,
           name: prev.pinned ? prev.name : ev.cwd.split("/").filter(Boolean).pop() || prev.name
         }));
         const cwd = store.getState().workspace.path;
+        if (!isPinned && prevPath && prevPath !== cwd) {
+          store.setSlice("ui", {
+            subviewStack: [],
+            subview: null,
+            ticketDetail: null,
+            ticketDetailCache: {}
+          });
+        }
+        rereadWorkspacePreset(cwd);
         void rpc.request("flowdeck.snapshot.read", { cwd }).then((res) => {
           if (res?.ok && res.data) {
             store.applySnapshotRead(res.data);

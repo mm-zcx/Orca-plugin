@@ -15,7 +15,6 @@ import type { FlowDeckPanelState } from '../store.ts'
 import type { FlowDeckPanelActions } from '../actions.ts'
 import { getEffectiveSmartRouting, type StatusBarSummary } from '../domain/routing-preview.ts'
 import { Icon } from '../components/Icons.ts'
-import { DispatchBanner } from '../components/Banners.ts'
 import { WaterlineCooldownPanel } from '../components/WaterlineCooldownPanel.ts'
 import { CodeHygieneStrip } from '../components/CodeHygieneStrip.ts'
 
@@ -126,7 +125,6 @@ export function WorkRouteView(props: {
         )
       : null,
     h(CodeHygieneStrip, { state, actions }),
-    h(DispatchBanner, { state, actions }),
     showGates && pendingGates.length > 0
       ? pendingGates.map((g) =>
           h(

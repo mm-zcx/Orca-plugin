@@ -49,6 +49,7 @@ export interface FlowDeckPanelActions {
   quickDispatch(ticketKey: string): void
   setDemandField(field: 'title' | 'body' | 'trackOverride' | 'roleOverride' | 'isolationOverride', value: string): void
   submitDemand(): void
+  retryCreatedDemandDispatch(ticketKey: string): void
   pickConfirmHop(hopIndex: number): void
   setConfirmDraft(patch: {
     surface?: 'auto' | 'chat' | 'terminal'
@@ -59,6 +60,7 @@ export interface FlowDeckPanelActions {
   }): void
   submitConfirmDispatch(): void
   dismissDispatchBanner(): void
+  dismissToast(id: string): void
 
   // Map V2 & orchestration & ticket detail
   setMapArchiveMode(mode: MapArchiveMode): void
@@ -66,6 +68,7 @@ export interface FlowDeckPanelActions {
   setMapStatusFilter(filter: MapTicketStatusFilter): void
   refreshMapDetail(): void
   openTicketDetail(ticketKey: string, sourceTab?: 'board' | 'map-v2'): void
+  refreshTicketDetail(): void
   setMapTicketAgent(ticketKey: string, agent: string): void
   launchMapCoordinator(): void
 

@@ -69,9 +69,62 @@ test('6-slice store and Primary 3-Tab shell enforce lossless smartRouting OFF (3
   assert.deepEqual(store.getState().routing.config.routing.tracks.deep, deepBefore)
 })
 
-test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2=A, Q4=A, and zero T1-T4', () => {
+test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2=A, Q4=A, and zero T1-T4', async () => {
   const store = createFlowDeckStore(createPresetState('failover_spillover'))
-  const actions = createPanelActions(store, null)
+  const mockRpc = {
+    isConnected: true,
+    request: async (route: string, payload?: unknown) => {
+      if (route === 'flowdeck.tickets.create') {
+        const req = payload as { title?: string }
+        return { ok: true, data: { key: '201', ticket: { key: '201', title: req?.title || '需求' } } }
+      }
+      return { ok: true, data: {} }
+    },
+    invoke: async (route: string) => {
+      if (route === 'flowdeck.demand.dispatch') {
+        return {
+          ok: true,
+          status: 'dispatched',
+          failoverDisclosure: {
+            switched: true,
+            stage: 'preflight',
+            from: { agent: 'claude', model: 'claude-sonnet-4-6', effort: 'high' },
+            to: { agent: 'dsh', model: 'deepseek-v3', effort: 'medium', hopIndex: 1, surface: 'chat' },
+            reasonCode: 'cooled_agent',
+            reasonSummary: 'claude 冷却，自动切备用 dsh',
+            skippedHops: [],
+          },
+        }
+      }
+      if (route === 'flowdeck.deliver.send') {
+        return { ok: true, status: 'sent', mode: 'launch' }
+      }
+      if (route === 'flowdeck.orchestration.launch') {
+        return {
+          ok: true,
+          status: 'launched',
+          chatTitle: 'Coordinator · Map #105',
+          failoverDisclosure: {
+            switched: true,
+            stage: 'preflight',
+            from: { agent: 'claude', model: 'claude-sonnet-4-6', effort: 'high' },
+            to: { agent: 'dsh', model: 'deepseek-v3', effort: 'medium', hopIndex: 1, surface: 'chat' },
+            reasonCode: 'cooled_agent',
+            reasonSummary: '主领队冷却，自动切备用 (Q4=A)',
+            skippedHops: [],
+          },
+        }
+      }
+      if (route === 'flowdeck.orchestration.snapshot') {
+        return { available: true, runs: [], pendingGates: [], fetchedAt: new Date().toISOString() }
+      }
+      if (route === 'flowdeck.workroute.snapshot') {
+        return { tickets: [], updatedAt: Date.now() }
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+  const actions = createPanelActions(store, mockRpc)
 
   // NewDemandView
   actions.openNewDemand()
@@ -81,6 +134,7 @@ test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2
   assert.ok(demandPreview.includes('Q2=A'))
   assert.ok(demandPreview.includes('Ticket Worktree'))
   triggerEvent(findByTestId(tree, 'submit-demand-btn'), 'onClick')
+  await new Promise((r) => setTimeout(r, 20))
   tree = renderApp(store, actions)
   assert.ok(findByTestId(tree, 'dispatch-banner-failover'), 'submitting demand under failover must show honest failover banner')
 
@@ -92,6 +146,7 @@ test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2
   triggerEvent(findByTestId(tree, 'confirm-hop-2'), 'onClick')
   tree = renderApp(store, actions)
   triggerEvent(findByTestId(tree, 'confirm-dispatch-submit-btn'), 'onClick')
+  await new Promise((r) => setTimeout(r, 20))
   tree = renderApp(store, actions)
   assert.ok(findByTestId(tree, 'dispatch-banner-manual'))
   assert.ok(textOfVNode(findByTestId(tree, 'dispatch-banner-manual')).includes('bypassAutoFailover: true'))
@@ -108,6 +163,7 @@ test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2
 
   // Launch Coordinator -> switches to WorkRoute with Q4=A failover banner
   triggerEvent(findByTestId(tree, 'launch-coordinator-btn'), 'onClick')
+  await new Promise((r) => setTimeout(r, 20))
   tree = renderApp(store, actions)
   assert.equal(findByTestId(tree, 'fd-panel-shell')?.props['data-active-tab'], 'workroute')
   assert.ok(textOfVNode(findByTestId(tree, 'dispatch-banner-failover')).includes('Q4=A'))

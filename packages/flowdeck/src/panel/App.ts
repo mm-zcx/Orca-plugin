@@ -7,19 +7,24 @@
 import { h, type VNode } from './ui-runtime.ts'
 import {
   previewContextFromState,
+  pushTicketDetailToStack,
+  type DispatchRetryPayload,
   type EnvSectionId,
   type FlowDeckPanelState,
   type FlowDeckStore,
+  type PanelSubviewItem,
   type PopoverId,
   type PrimaryTabId,
+  type TicketDetailState,
   type WorkRouteFilterId,
 } from './store.ts'
 import type { FlowDeckPanelActions } from './actions.ts'
-import type { FlowDeckRpcClient } from './rpc/client.ts'
+import { FlowDeckRpcError, type FlowDeckRpcClient } from './rpc/client.ts'
 import {
   computeStatusBarSummary,
   getAgentDescriptors,
   getEffectiveSmartRouting,
+  isActiveWorkRouteTicket,
   precomputeMapOrchestration,
   resolveSingleTicketDispatch,
   TRACK_META,
@@ -27,6 +32,8 @@ import {
 import { TopBar } from './components/TopBar.ts'
 import { PrimaryTabs } from './components/PrimaryTabs.ts'
 import { Popovers } from './components/Popovers.ts'
+import { DispatchBanner } from './components/Banners.ts'
+import { Icon } from './components/Icons.ts'
 import { BoardView } from './views/BoardView.ts'
 import { MapView } from './views/MapView.ts'
 import { WorkRouteView } from './views/WorkRouteView.ts'
@@ -38,6 +45,7 @@ import { EnvSettingsView } from './views/EnvSettingsView.ts'
 import type {
   ActiveLeanCodingLevel,
   CooldownEntry,
+  DeliverSendResult,
   DemandDispatchResult,
   HygieneGetResult,
   HygieneRefreshResult,
@@ -52,11 +60,17 @@ import type {
   RoutingAutoRecommendResult,
   RoutingHealthResult,
   TrackId,
+  WorkRouteSnapshotData,
+  WorkspaceDispatchPresetPatch,
+  WorkspaceDispatchPresetV1,
   WorkspaceIsolation,
+  WorkspacePresetGetResult,
+  WorkspacePresetSetResult,
 } from '../../../../plugins/flowdeck/src/orca-types.ts'
 import type {
   SkillsReadDocData,
   SnapshotReadData,
+  TicketsCreateData,
   TicketsDetailData,
   TicketsMapDetailData,
 } from '../shared/api-contract/index.ts'
@@ -73,12 +87,141 @@ export function createPanelActions(
 ): FlowDeckPanelActions {
   const pushAutoToast = (msg: string, tone: 'info' | 'warning' | 'danger' | 'success' = 'info'): void => {
     const id = store.pushToast(msg, tone)
+    // Spec §0: success/info auto-dismiss at 3.2s, warning at 6s, danger persists with close button.
+    if (tone === 'danger') return
+    const ttlMs = tone === 'warning' ? 6000 : 3200
     if (typeof setTimeout === 'function') {
-      const t = setTimeout(() => store.removeToast(id), 3200)
+      const t = setTimeout(() => store.removeToast(id), ttlMs)
       if (typeof t === 'object' && t && 'unref' in t && typeof (t as { unref?: () => void }).unref === 'function') {
         ;(t as { unref: () => void }).unref()
       }
     }
+  }
+
+  const isTimeoutLikeError = (err: unknown): boolean => {
+    if (err instanceof FlowDeckRpcError && err.code === 'timeout') return true
+    if (err && typeof err === 'object') {
+      const rec = err as { code?: unknown; message?: unknown }
+      if (rec.code === 'timeout') return true
+      if (typeof rec.message === 'string' && /timeout|timed out|超时/i.test(rec.message)) return true
+    }
+    return false
+  }
+
+  const refreshRuntimeSnapshots = async (cwd: string): Promise<void> => {
+    if (!rpc?.isConnected || !cwd) return
+    const [orchSnap, wrSnap] = await Promise.all([
+      rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd }).catch(() => null),
+      rpc.invoke<WorkRouteSnapshotData>('flowdeck.workroute.snapshot', { cwd }).catch(() => null),
+    ])
+    if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return
+    store.batch(() => {
+      if (orchSnap) store.applyOrchestrationSnapshot(orchSnap)
+      if (wrSnap) store.applyWorkRouteSnapshot(wrSnap)
+    })
+  }
+
+  const syncWorkspacePresetFromWorker = (cwd: string): void => {
+    if (!rpc?.isConnected || !cwd) return
+    void rpc.invoke<WorkspacePresetGetResult>('flowdeck.workspace.preset.get', { cwd })
+      .then((res) => {
+        if (!res?.ok) return
+        if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return
+        store.setSlice('workspace', { preset: res.preset ? { ...res.preset } : {} })
+        recomputeLocalLeanRulesDrift()
+      })
+      .catch(() => {})
+  }
+
+  const applyLocalPresetPatch = (
+    prev: Partial<WorkspaceDispatchPresetV1>,
+    patch: WorkspaceDispatchPresetPatch,
+  ): Partial<WorkspaceDispatchPresetV1> => {
+    const next: Record<string, unknown> = { ...prev }
+    if ('smartRouting' in patch) {
+      if (patch.smartRouting === null || patch.smartRouting === undefined) delete next.smartRouting
+      else next.smartRouting = patch.smartRouting
+    }
+    if ('agent' in patch) {
+      const cleaned = typeof patch.agent === 'string' ? patch.agent.trim() : ''
+      if (!cleaned) delete next.agent
+      else next.agent = cleaned
+    }
+    if ('leanCoding' in patch) {
+      if (patch.leanCoding === null || patch.leanCoding === undefined) delete next.leanCoding
+      else next.leanCoding = patch.leanCoding
+    }
+    if ('leanCodingLevel' in patch) {
+      if (!patch.leanCodingLevel) delete next.leanCodingLevel
+      else next.leanCodingLevel = patch.leanCodingLevel
+    }
+    return next as Partial<WorkspaceDispatchPresetV1>
+  }
+
+  const saveWorkspacePresetPatch = (
+    patch: WorkspaceDispatchPresetPatch,
+    opts?: { readonly syncLean?: boolean },
+  ): void => {
+    const st = store.getState()
+    const cwd = st.workspace.path
+    const prevPreset = st.workspace.preset
+    const optimisticPreset = applyLocalPresetPatch(prevPreset, patch)
+
+    if (!rpc?.isConnected) {
+      store.setSlice('workspace', { preset: optimisticPreset })
+      if (opts?.syncLean) recomputeLocalLeanRulesDrift()
+      return
+    }
+    if (!cwd) {
+      pushAutoToast('当前未选中工作区，无法保存预设', 'danger')
+      return
+    }
+
+    store.batch(() => {
+      store.setSlice('workspace', { preset: optimisticPreset })
+      store.setSlice('ui', { presetSaving: true })
+      if (opts?.syncLean) recomputeLocalLeanRulesDrift()
+    })
+
+    const run = async (): Promise<void> => {
+      try {
+        const res = await rpc.invoke<WorkspacePresetSetResult>('flowdeck.workspace.preset.set', {
+          cwd,
+          patch,
+        })
+        if (store.getState().workspace.path && store.getState().workspace.path !== cwd) {
+          store.setSlice('ui', { presetSaving: false })
+          return
+        }
+        if (res?.ok) {
+          store.batch(() => {
+            store.setSlice('workspace', { preset: res.preset && !res.deleted ? { ...res.preset } : {} })
+            store.setSlice('ui', { presetSaving: false })
+            if (opts?.syncLean) recomputeLocalLeanRulesDrift()
+          })
+          if (opts?.syncLean) syncLeanStatusFromWorker()
+        } else {
+          const reason = res?.error || '写入工作区预设失败'
+          store.batch(() => {
+            store.setSlice('workspace', { preset: prevPreset })
+            store.setSlice('ui', { presetSaving: false })
+            if (opts?.syncLean) recomputeLocalLeanRulesDrift()
+          })
+          pushAutoToast(`保存工作区预设失败：${reason}`, 'danger')
+        }
+      } catch (err) {
+        const reason = err instanceof Error && err.message ? err.message : '写入工作区预设异常'
+        store.batch(() => {
+          if (!store.getState().workspace.path || store.getState().workspace.path === cwd) {
+            store.setSlice('workspace', { preset: prevPreset })
+            if (opts?.syncLean) recomputeLocalLeanRulesDrift()
+          }
+          store.setSlice('ui', { presetSaving: false })
+        })
+        pushAutoToast(`保存工作区预设失败：${reason}`, 'danger')
+      }
+    }
+    void run()
   }
 
   const persistConfigPatch = (patch: Record<string, unknown>): void => {
@@ -186,7 +329,12 @@ export function createPanelActions(
     opts?: { refreshFirst?: boolean; backgroundRefresh?: boolean; notify?: boolean },
   ): void => {
     if (!rpc?.isConnected || !cwd) return
-    store.setSlice('board', { loading: true, error: null })
+    store.setSlice('board', (prev) => ({
+      ...prev,
+      loading: prev.tickets.length === 0 || opts?.refreshFirst === true,
+      refreshing: opts?.refreshFirst === true ? true : prev.refreshing,
+      error: null,
+    }))
     const run = async (): Promise<void> => {
       if (opts?.refreshFirst) {
         const refreshRes = await rpc.request('flowdeck.snapshot.refresh', { cwd, force: true, reason: 'manual' })
@@ -207,7 +355,7 @@ export function createPanelActions(
         store.applySnapshotError(msg)
         if (opts?.notify) pushAutoToast(`读取快照失败：${msg}`, 'danger')
       } else {
-        store.setSlice('board', { loading: false })
+        store.setSlice('board', { loading: false, refreshing: false })
         if (opts?.notify) pushAutoToast('读取快照返回空数据，请稍后重试', 'warning')
       }
       if (opts?.backgroundRefresh && !opts?.refreshFirst) {
@@ -279,9 +427,257 @@ export function createPanelActions(
     })
   }
 
+  const buildInitialTicketDetail = (
+    ticketKey: string,
+    sourceTab: 'board' | 'map-v2',
+    loading: boolean,
+  ): TicketDetailState => {
+    const st = store.getState()
+    const known = findTicketByKey(ticketKey)
+    const container = st.map.containers.find((c) => c.key === ticketKey) || null
+    const initBlockers = (known?.deps || []).map((depKey) => {
+      const depKnown = findTicketByKey(depKey)
+      return { key: depKey, title: depKnown?.title, state: depKnown?.state }
+    })
+    return {
+      ticketKey,
+      title: known?.title || container?.title || `#${ticketKey}`,
+      state: (known?.state || container?.state) === 'closed' ? 'closed' : 'open',
+      body: known?.body || '',
+      url: known?.url || container?.url,
+      labels: known?.labels || container?.labels || [],
+      blockedBy: initBlockers,
+      commentsCount: 0,
+      loading,
+      error: null,
+      sourceTab,
+    }
+  }
+
+  const fetchTicketDetailFromWorker = (ticketKey: string, opts?: { readonly background?: boolean }): void => {
+    const cwd = store.getState().workspace.path
+    if (!rpc?.isConnected || !cwd) return
+    const seq = ++ticketDetailReqSeq
+    void rpc.request<TicketsDetailData>('flowdeck.tickets.detail', { cwd, key: ticketKey })
+      .then((res) => {
+        if (res?.ok && res.data) {
+          store.applyTicketDetail(res.data)
+        } else if (seq === ticketDetailReqSeq && res && !res.ok && !opts?.background) {
+          store.applyTicketDetailError(res.error.message)
+        }
+      })
+      .catch(() => {
+        if (seq === ticketDetailReqSeq && !opts?.background) {
+          store.applyTicketDetailError('读取工单详情失败，请稍后重试')
+        }
+      })
+  }
+
+  const createEmptyConfirmDraft = (
+    ticketKey = '',
+    extra?: { readonly title?: string; readonly body?: string },
+  ) => ({
+    ticketKey,
+    ...(extra?.title ? { ticketTitle: extra.title } : {}),
+    ...(extra?.body !== undefined ? { ticketBody: extra.body } : {}),
+    hopIndex: null,
+    agentOverride: '',
+    surface: 'auto' as const,
+    isolation: 'current' as const,
+    roleKey: '',
+    leanCodingLevel: '' as const,
+  })
+
+  const pushConfirmDispatchSubview = (
+    ticketKey: string,
+    extra?: { readonly title?: string; readonly body?: string },
+  ): void => {
+    const st = store.getState()
+    const sourceTab = st.ui.activeTab
+    const nextItem: PanelSubviewItem = { kind: 'confirm-dispatch', ticketKey, sourceTab }
+    const baseStack = st.ui.subviewStack.length > 0 && st.ui.subviewStack[st.ui.subviewStack.length - 1]!.kind === 'confirm-dispatch'
+      ? st.ui.subviewStack.slice(0, -1)
+      : st.ui.subviewStack
+    const nextStack = [...baseStack, nextItem]
+    store.setSlice('ui', (prev) => ({
+      ...prev,
+      popover: null,
+      confirmDraft: createEmptyConfirmDraft(ticketKey, extra),
+      subviewStack: nextStack,
+      subview: nextItem,
+    }))
+  }
+
+  const setTicketDispatchBusy = (ticketKey: string, busy: boolean): void => {
+    store.setSlice('ui', (prev) => {
+      const next = { ...prev.dispatchBusyTickets }
+      if (busy) next[ticketKey] = true
+      else delete next[ticketKey]
+      return { ...prev, dispatchBusyTickets: next }
+    })
+  }
+
+  const dispatchCreatedDemand = async (
+    payload: DispatchRetryPayload,
+    opts: { readonly fromNewDemand: boolean },
+  ): Promise<void> => {
+    const cwd = store.getState().workspace.path
+    if (!rpc?.isConnected || !cwd) {
+      store.setSlice('ui', {
+        busyAction: null,
+        dispatchBanner: {
+          tone: 'warning',
+          kind: 'created_undispatched',
+          ticketKey: payload.ticketKey,
+          retryPayload: payload,
+          title: `工单 #${payload.ticketKey} 已创建未派发`,
+          detail: '插件后台未连接，请稍后重试派发或查看工单。',
+        },
+      })
+      return
+    }
+
+    setTicketDispatchBusy(payload.ticketKey, true)
+    let res: DemandDispatchResult | null = null
+    let timedOut = false
+    let errMsg = ''
+    try {
+      res = await rpc.invoke<DemandDispatchResult>('flowdeck.demand.dispatch', {
+        cwd,
+        objective: payload.title,
+        tickets: [{
+          ticketKey: payload.ticketKey,
+          title: payload.title,
+          body: payload.body,
+          ...(payload.track ? { track: payload.track } : {}),
+          ...(payload.roleKey ? { roleKey: payload.roleKey } : {}),
+          ...(payload.isolation ? { workspaceIsolation: payload.isolation } : {}),
+        }],
+        autoFocus: true,
+      })
+    } catch (err) {
+      timedOut = isTimeoutLikeError(err)
+      errMsg = err instanceof Error && err.message ? err.message : '派发请求异常'
+    } finally {
+      setTicketDispatchBusy(payload.ticketKey, false)
+      if (opts.fromNewDemand) {
+        store.setSlice('ui', { busyAction: null })
+      }
+    }
+
+    const status: string = res?.status || ''
+    if (res?.ok && (status === 'dispatched' || status === 'launched' || status === 'sent' || status === 'typed')) {
+      await refreshRuntimeSnapshots(cwd)
+      const isLiveNow = store.getState().workroute.tickets.some(
+        (w) => w.key === payload.ticketKey && isActiveWorkRouteTicket(w),
+      )
+      const switched = Boolean(res.failoverDisclosure?.switched)
+      const selectedAgent = res.failoverDisclosure?.to.agent || ''
+      store.setSlice('ui', {
+        subviewStack: [],
+        subview: null,
+        activeTab: 'board',
+        demandFormError: null,
+        dispatchBanner: switched && res.failoverDisclosure
+          ? {
+              tone: 'warning',
+              kind: 'failover',
+              ticketKey: payload.ticketKey,
+              showWorkRouteAction: true,
+              title: `需求 #${payload.ticketKey} 已切备用 (${res.failoverDisclosure.from.agent} → ${selectedAgent}) · ${isLiveNow ? '已启动' : '已受理，等待会话出现'}`,
+              detail: res.failoverDisclosure.reasonSummary || res.message || '已切换备用路由受理派发。',
+            }
+          : {
+              tone: isLiveNow ? 'success' : 'info',
+              kind: 'dispatched',
+              ticketKey: payload.ticketKey,
+              showWorkRouteAction: true,
+              title: isLiveNow
+                ? `需求 #${payload.ticketKey} 已派发`
+                : `需求 #${payload.ticketKey} 已受理，等待会话出现`,
+              detail: res.message || '已交由 Worker 发起会话，待运行态快照出现后更新。',
+            },
+      })
+      pushAutoToast(
+        `需求 #${payload.ticketKey} 已受理`,
+        switched ? 'warning' : 'success',
+      )
+      // Refresh real Board list from backend snapshot (never locally inject fake rows)
+      syncBoardSnapshotFromWorker(cwd)
+      return
+    }
+
+    if (
+      res?.requiresConfirmation
+      || status === 'requires_confirmation'
+      || status === 'confirm_required'
+      || status === 'setup_decision_needed'
+    ) {
+      store.batch(() => {
+        store.setSlice('ui', {
+          subviewStack: [],
+          subview: null,
+          activeTab: 'board',
+          demandFormError: null,
+          dispatchBanner: null,
+        })
+        pushConfirmDispatchSubview(payload.ticketKey, { title: payload.title, body: payload.body })
+      })
+      pushAutoToast(res?.message || `工单 #${payload.ticketKey} 已创建，请确认派发参数`, 'info')
+      syncBoardSnapshotFromWorker(cwd)
+      return
+    }
+
+    if (res?.uncertain || status === 'uncertain_halted' || timedOut) {
+      store.setSlice('ui', {
+        subviewStack: [],
+        subview: null,
+        activeTab: 'board',
+        demandFormError: null,
+        dispatchBanner: {
+          tone: 'danger',
+          kind: 'uncertain',
+          ticketKey: payload.ticketKey,
+          showWorkRouteAction: true,
+          title: `工单 #${payload.ticketKey} 派发结果未知 · 禁止自动切备用`,
+          detail: res?.message || errMsg || '收到 outcome_unknown 或 RPC 超时，请前往运行态核实活跃会话后再决定是否重试。',
+        },
+      })
+      pushAutoToast(`#${payload.ticketKey} 派发结果未知，请前往运行态核实`, 'danger')
+      void refreshRuntimeSnapshots(cwd)
+      syncBoardSnapshotFromWorker(cwd)
+      return
+    }
+
+    // Ticket created successfully on backend, but dispatch failed -> persistent warning banner with Retry + View Ticket
+    const failReason = res?.message || errMsg || '派发未能启动，请检查 Agent 或重试派发'
+    store.setSlice('ui', {
+      subviewStack: [],
+      subview: null,
+      activeTab: 'board',
+      demandFormError: null,
+      dispatchBanner: {
+        tone: 'warning',
+        kind: 'created_undispatched',
+        ticketKey: payload.ticketKey,
+        retryPayload: payload,
+        title: `工单 #${payload.ticketKey} 已创建未派发`,
+        detail: failReason,
+      },
+    })
+    pushAutoToast(`工单 #${payload.ticketKey} 已创建但派发失败：${failReason}`, 'warning')
+    syncBoardSnapshotFromWorker(cwd)
+  }
+
   const actions: FlowDeckPanelActions = {
     switchTab(tab: PrimaryTabId) {
-      store.setSlice('ui', { activeTab: tab, subview: null, popover: null })
+      store.setSlice('ui', {
+        activeTab: tab,
+        subviewStack: [],
+        subview: null,
+        popover: null,
+        demandFormError: null,
+      })
       const st = store.getState()
       if (tab === 'map-v2') {
         if (rpc?.isConnected && st.map.containers.length > 0 && st.map.tickets.length === 0 && !st.map.loading) {
@@ -306,67 +702,113 @@ export function createPanelActions(
     toggleEnvSettings() {
       const st = store.getState()
       if (st.ui.subview?.kind === 'env-settings') {
-        store.setSlice('ui', { subview: null, popover: null })
+        actions.closeSubview()
         return
       }
       const smart = getEffectiveSmartRouting(st.routing.config, st.workspace.preset)
       const hasCd = st.routing.cooldowns.some((c) => c.expiresAt === null || c.expiresAt > st.ui.now)
+      const next: PanelSubviewItem = {
+        kind: 'env-settings',
+        section: smart && hasCd ? 'routing' : 'env',
+        sourceTab: st.ui.activeTab,
+      }
       store.setSlice('ui', {
         popover: null,
-        subview: { kind: 'env-settings', section: smart && hasCd ? 'routing' : 'env' },
+        subviewStack: [next],
+        subview: next,
       })
     },
 
     openEnvSection(section: EnvSectionId) {
       const st = store.getState()
       const smart = getEffectiveSmartRouting(st.routing.config, st.workspace.preset)
+      const next: PanelSubviewItem = {
+        kind: 'env-settings',
+        section: (!smart && section === 'routing') ? 'settings' : section,
+        sourceTab: st.ui.activeTab,
+      }
+      const baseStack = st.ui.subviewStack.length > 0 && st.ui.subviewStack[st.ui.subviewStack.length - 1]!.kind === 'env-settings'
+        ? st.ui.subviewStack.slice(0, -1)
+        : []
       store.setSlice('ui', {
         popover: null,
-        subview: { kind: 'env-settings', section: (!smart && section === 'routing') ? 'settings' : section },
+        subviewStack: [...baseStack, next],
+        subview: next,
       })
     },
 
     closeSubview() {
-      store.setSlice('ui', { subview: null })
+      const st = store.getState()
+      const top = st.ui.subview
+      if (!top) return
+      // Disable back/cancel while ConfirmDispatch or NewDemand is actively submitting
+      if (top.kind === 'confirm-dispatch' && st.ui.busyAction === 'confirm-dispatch') return
+      if (top.kind === 'new-demand' && st.ui.busyAction === 'submit-demand') return
+
+      const nextStack = st.ui.subviewStack.slice(0, -1)
+      const nextTop = nextStack[nextStack.length - 1] ?? null
+
+      store.batch(() => {
+        store.setSlice('ui', (prev) => ({
+          ...prev,
+          subviewStack: nextStack,
+          subview: nextTop,
+          ...(top.kind === 'confirm-dispatch' ? { confirmDraft: createEmptyConfirmDraft() } : {}),
+          ...(top.kind === 'new-demand' ? { demandFormError: null } : {}),
+        }))
+        if (nextTop?.kind === 'ticket-detail') {
+          const cached = store.getState().ui.ticketDetailCache[nextTop.ticketKey]
+          const fallbackTab: 'board' | 'map-v2' = nextTop.sourceTab === 'board' ? 'board' : 'map-v2'
+          if (cached) {
+            store.setSlice('ui', { ticketDetail: { ...cached, loading: false, error: null } })
+            fetchTicketDetailFromWorker(nextTop.ticketKey, { background: true })
+          } else {
+            store.setSlice('ui', {
+              ticketDetail: buildInitialTicketDetail(nextTop.ticketKey, fallbackTab, Boolean(rpc?.isConnected)),
+            })
+            fetchTicketDetailFromWorker(nextTop.ticketKey, { background: false })
+          }
+        }
+      })
     },
 
     openNewDemand() {
-      store.setSlice('ui', { popover: null, subview: { kind: 'new-demand' } })
+      const st = store.getState()
+      const next: PanelSubviewItem = { kind: 'new-demand', sourceTab: st.ui.activeTab }
+      store.setSlice('ui', {
+        popover: null,
+        demandFormError: null,
+        subviewStack: [next],
+        subview: next,
+      })
     },
 
     openConfirmDispatch(ticketKey: string) {
-      store.setSlice('ui', (prev) => ({
-        ...prev,
-        popover: null,
-        confirmDraft: {
-          ticketKey,
-          hopIndex: null,
-          agentOverride: '',
-          surface: 'auto',
-          isolation: 'current',
-          roleKey: '',
-          leanCodingLevel: '',
-        },
-        subview: { kind: 'confirm-dispatch', ticketKey },
-      }))
+      pushConfirmDispatchSubview(ticketKey)
     },
 
     openMapOrchestration() {
-      store.setSlice('ui', { popover: null, subview: { kind: 'map-orchestration' } })
+      const st = store.getState()
+      const next: PanelSubviewItem = { kind: 'map-orchestration', sourceTab: st.ui.activeTab }
+      store.setSlice('ui', {
+        popover: null,
+        subviewStack: [next],
+        subview: next,
+      })
     },
 
     openStatusTarget(target) {
       store.setSlice('ui', { popover: null })
       if (target === 'workroute#gates') {
-        store.setSlice('ui', { subview: null, activeTab: 'workroute' })
+        store.setSlice('ui', { subviewStack: [], subview: null, activeTab: 'workroute' })
         store.setSlice('workroute', { filter: 'attention' })
       } else if (target === 'workroute#active') {
-        store.setSlice('ui', { subview: null, activeTab: 'workroute' })
+        store.setSlice('ui', { subviewStack: [], subview: null, activeTab: 'workroute' })
         store.setSlice('workroute', { filter: 'all' })
       } else if (target === 'routing#cooldowns') {
         actions.openEnvSection('routing')
       } else {
-        store.setSlice('ui', { subview: null, activeTab: 'board' })
+        store.setSlice('ui', { subviewStack: [], subview: null, activeTab: 'board' })
       }
     },
 
@@ -379,13 +821,23 @@ export function createPanelActions(
 
     selectWorkspace(cwd: string) {
       const ws = store.getState().workspace.workspaces.find((w) => w.path === cwd)
-      store.setSlice('workspace', {
-        path: cwd,
-        name: ws?.name || cwd.split('/').filter(Boolean).pop() || cwd,
-        pinned: true,
+      store.batch(() => {
+        store.setSlice('workspace', {
+          path: cwd,
+          name: ws?.name || cwd.split('/').filter(Boolean).pop() || cwd,
+          pinned: true,
+        })
+        store.setSlice('ui', {
+          popover: null,
+          subviewStack: [],
+          subview: null,
+          ticketDetail: null,
+          ticketDetailCache: {},
+          demandFormError: null,
+        })
       })
-      store.setSlice('ui', { popover: null })
       syncBoardSnapshotFromWorker(cwd, { backgroundRefresh: true })
+      syncWorkspacePresetFromWorker(cwd)
     },
 
     refreshSnapshot() {
@@ -399,6 +851,7 @@ export function createPanelActions(
         pushAutoToast('当前未选中本地工作区，无法刷新快照', 'warning')
         return
       }
+      if (store.getState().board.refreshing) return
       syncBoardSnapshotFromWorker(cwd, { refreshFirst: true, notify: true })
       void rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd, forceRefresh: true })
         .then((h) => { if (h?.ok) store.applyRoutingHealth(h) })
@@ -435,56 +888,25 @@ export function createPanelActions(
     },
 
     updateWorkspaceSmartRouting(value) {
-      const nextVal = value === 'inherit' ? undefined : (value === 'true')
-      store.setSlice('workspace', (prev) => ({
-        ...prev,
-        preset: { ...prev.preset, smartRouting: nextVal },
-      }))
-      if (rpc?.isConnected) {
-        void rpc.request('flowdeck.prefs.set', {
-          key: `flowdeck:ws:${store.getState().workspace.name}`,
-          value: { ...store.getState().workspace.preset, smartRouting: nextVal },
-        }).catch(() => {})
-      }
+      saveWorkspacePresetPatch({ smartRouting: value === 'inherit' ? null : (value === 'true') })
     },
 
     updateWorkspaceAgent(agent: string) {
-      store.setSlice('workspace', (prev) => ({
-        ...prev,
-        preset: { ...prev.preset, agent },
-      }))
+      saveWorkspacePresetPatch({ agent: agent.trim() ? agent.trim() : null })
     },
 
     updateWorkspaceLeanCoding(value) {
-      const nextVal = value === 'inherit' ? undefined : (value === 'true')
-      store.setSlice('workspace', (prev) => ({
-        ...prev,
-        preset: { ...prev.preset, leanCoding: nextVal },
-      }))
-      recomputeLocalLeanRulesDrift()
-      if (rpc?.isConnected) {
-        void rpc.request('flowdeck.prefs.set', {
-          key: `flowdeck:ws:${store.getState().workspace.name}`,
-          value: JSON.stringify({ ...store.getState().workspace.preset, leanCoding: nextVal }),
-        }).catch(() => {})
-        syncLeanStatusFromWorker()
-      }
+      saveWorkspacePresetPatch(
+        { leanCoding: value === 'inherit' ? null : (value === 'true') },
+        { syncLean: true },
+      )
     },
 
     updateWorkspaceLeanCodingLevel(value) {
-      const nextVal: LeanCodingLevel | undefined = value === 'inherit' ? undefined : value
-      store.setSlice('workspace', (prev) => ({
-        ...prev,
-        preset: { ...prev.preset, leanCodingLevel: nextVal },
-      }))
-      recomputeLocalLeanRulesDrift()
-      if (rpc?.isConnected) {
-        void rpc.request('flowdeck.prefs.set', {
-          key: `flowdeck:ws:${store.getState().workspace.name}`,
-          value: JSON.stringify({ ...store.getState().workspace.preset, leanCodingLevel: nextVal }),
-        }).catch(() => {})
-        syncLeanStatusFromWorker()
-      }
+      saveWorkspacePresetPatch(
+        { leanCodingLevel: value === 'inherit' ? null : value },
+        { syncLean: true },
+      )
     },
 
     setBoardQuery(query: string) {
@@ -497,14 +919,19 @@ export function createPanelActions(
 
     quickDispatch(ticketKey: string) {
       const st = store.getState()
+      if (st.ui.dispatchBusyTickets[ticketKey]) return
       const ticket = findTicketByKey(ticketKey)
-      if (!ticket) return
+      if (!ticket) {
+        pushAutoToast(`未找到工单 #${ticketKey}，已中止派发`, 'danger')
+        return
+      }
       const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket)
       if (plan.decision === 'degraded_all_cooled') {
         store.setSlice('ui', {
           dispatchBanner: {
             tone: 'danger',
             kind: 'all_cooled',
+            ticketKey: ticket.key,
             title: '全部备用跳均在冷却 · 严禁自动盲派',
             detail: `#${ticketKey} 的 4 跳候选全部处于冷却，请手动恢复冷却或在确认派发中选择其他 Agent。`,
           },
@@ -512,157 +939,223 @@ export function createPanelActions(
         return
       }
 
-      if (rpc?.isConnected) {
-        void rpc.invoke<DemandDispatchResult>('flowdeck.demand.dispatch', {
-          cwd: st.workspace.path,
-          objective: ticket.title,
-          tickets: [{ ticketKey: ticket.key, title: ticket.title, body: ticket.body, labels: [...(ticket.labels || [])] }],
-          autoFocus: true,
-        }).then((res) => {
-          if (res?.uncertain || res?.status === 'uncertain_halted') {
-            store.setSlice('ui', {
-              dispatchBanner: {
-                tone: 'danger',
-                kind: 'uncertain',
-                title: 'uncertain 硬停 · 禁止自动切备用且禁止写入冷却',
-                detail: res.message || '收到 outcome_unknown，请先核查活跃会话再决定是否重试。',
-              },
-            })
-          }
-        }).catch(() => {})
+      if (!rpc?.isConnected) {
+        store.setSlice('ui', {
+          dispatchBanner: {
+            tone: 'danger',
+            kind: 'info',
+            ticketKey: ticket.key,
+            title: `无法派发 #${ticketKey}：插件后台未连接`,
+            detail: '当前处于离线模式，未修改本地运行态。',
+          },
+        })
+        pushAutoToast(`无法派发 #${ticketKey}：插件后台未连接`, 'danger')
+        return
       }
 
-      store.batch(() => {
-        store.setSlice('workroute', (prev) => ({
-          ...prev,
-          tickets: [
-            {
-              key: ticket.key,
-              title: ticket.title,
-              state: 'working',
-              live: true,
-              agent: plan.selectedAgent,
-              surface: plan.surface === 'terminal' ? 'Terminal' : 'Chat',
-              branch: plan.isolation === 'new-child' ? `ticket-${ticket.key}-auto` : 'current',
-              pr: null,
-              updated: '刚刚',
-            },
-            ...prev.tickets.filter((w) => w.key !== ticket.key),
-          ],
-        }))
-        store.setSlice('routing', (prev) => {
-          const cur = prev.concurrency[plan.selectedAgent]
-          if (!cur) return prev
-          return {
-            ...prev,
-            concurrency: {
-              ...prev.concurrency,
-              [plan.selectedAgent]: { ...cur, working: cur.working + 1 },
-            },
-          }
-        })
-        if (plan.hopIndex > 0 && plan.chain) {
-          store.setSlice('ui', {
-            dispatchBanner: {
-              tone: 'warning',
-              kind: 'failover',
-              title: `已自动切换备用：${plan.chain.hops[0]!.agent} → ${plan.selectedAgent} (备${plan.hopIndex})`,
-              detail: `#${ticketKey} 派发原因：${plan.reason}${plan.autoEscalateWT ? `；检测到 #${plan.collisionTicket} 运行中，已自动升格 Ticket Worktree。` : ''}`,
-            },
+      const cwd = st.workspace.path
+      if (!cwd) {
+        pushAutoToast('当前未选中本地工作区，无法派发', 'danger')
+        return
+      }
+
+      setTicketDispatchBusy(ticketKey, true)
+      const run = async (): Promise<void> => {
+        let res: DemandDispatchResult | null = null
+        let timedOut = false
+        let errMsg = ''
+        try {
+          res = await rpc.invoke<DemandDispatchResult>('flowdeck.demand.dispatch', {
+            cwd,
+            objective: ticket.title,
+            tickets: [{ ticketKey: ticket.key, title: ticket.title, body: ticket.body, labels: [...(ticket.labels || [])] }],
+            autoFocus: true,
           })
-          pushAutoToast(`FlowDeck · 已切换备用路由 (${plan.selectedAgent})`, 'warning')
-        } else {
-          store.setSlice('ui', {
-            dispatchBanner: {
-              tone: 'success',
-              kind: 'dispatched',
-              title: `已派发 #${ticketKey} → ${plan.selectedAgent}`,
-              detail: `${plan.smart && plan.roleMatch && plan.trackInfo ? `角色 ${plan.roleMatch.role.name} · 轨道 ${TRACK_META[plan.trackInfo.track].short}` : '纯净单 Agent'}${plan.autoEscalateWT ? ' · 已自动升格 Ticket Worktree 避撞' : ''}`,
-            },
-          })
-          pushAutoToast(`已派发 #${ticketKey} 至 ${plan.selectedAgent}`, 'success')
+        } catch (err) {
+          timedOut = isTimeoutLikeError(err)
+          errMsg = err instanceof Error && err.message ? err.message : '派发请求异常'
+        } finally {
+          setTicketDispatchBusy(ticketKey, false)
         }
-      })
+
+        const status: string = res?.status || ''
+        if (res?.ok && (status === 'dispatched' || status === 'launched' || status === 'sent' || status === 'typed')) {
+          await refreshRuntimeSnapshots(cwd)
+          const isLiveNow = store.getState().workroute.tickets.some(
+            (w) => w.key === ticketKey && isActiveWorkRouteTicket(w),
+          )
+          const switched = Boolean(res.failoverDisclosure?.switched)
+          const selectedAgent = res.failoverDisclosure?.to.agent || plan.selectedAgent
+          store.setSlice('ui', {
+            dispatchBanner: switched && res.failoverDisclosure
+              ? {
+                  tone: 'warning',
+                  kind: 'failover',
+                  ticketKey: ticket.key,
+                  showWorkRouteAction: true,
+                  title: `已自动切换备用：${res.failoverDisclosure.from.agent} → ${selectedAgent} · ${isLiveNow ? '已启动' : '已受理，等待会话出现'}`,
+                  detail: res.failoverDisclosure.reasonSummary || res.message || `#${ticketKey} 已切换备用路由。`,
+                }
+              : {
+                  tone: isLiveNow ? 'success' : 'info',
+                  kind: 'dispatched',
+                  ticketKey: ticket.key,
+                  showWorkRouteAction: true,
+                  title: isLiveNow
+                    ? `已派发 #${ticketKey} → ${selectedAgent}`
+                    : `已受理 #${ticketKey}，等待会话出现`,
+                  detail: res.message || `${plan.smart && plan.roleMatch && plan.trackInfo ? `角色 ${plan.roleMatch.role.name} · 轨道 ${TRACK_META[plan.trackInfo.track].short}` : '纯净单 Agent'}${plan.autoEscalateWT ? ' · 已自动升格 Ticket Worktree 避撞' : ''}`,
+                },
+          })
+          pushAutoToast(
+            isLiveNow ? `已派发 #${ticketKey} 至 ${selectedAgent}` : `已受理 #${ticketKey}，等待会话出现`,
+            switched ? 'warning' : 'success',
+          )
+          return
+        }
+
+        if (
+          res?.requiresConfirmation
+          || status === 'requires_confirmation'
+          || status === 'confirm_required'
+          || status === 'setup_decision_needed'
+        ) {
+          pushConfirmDispatchSubview(ticket.key)
+          pushAutoToast(res?.message || `#${ticketKey} 需要确认派发参数`, 'info')
+          return
+        }
+
+        if (res?.uncertain || status === 'uncertain_halted' || timedOut) {
+          store.setSlice('ui', {
+            dispatchBanner: {
+              tone: 'danger',
+              kind: 'uncertain',
+              ticketKey: ticket.key,
+              showWorkRouteAction: true,
+              title: 'uncertain 硬停 · 禁止自动切备用且禁止写入冷却',
+              detail: res?.message || errMsg || '收到 outcome_unknown 或超时，请先前往运行态核实活跃会话再决定是否重试。',
+            },
+          })
+          pushAutoToast(`#${ticketKey} 派发结果未知，请前往运行态核实`, 'danger')
+          void refreshRuntimeSnapshots(cwd)
+          return
+        }
+
+        if (status === 'jumped_busy' || status === 'jumped_worktree' || status === 'orphan_worktree') {
+          store.setSlice('ui', {
+            dispatchBanner: {
+              tone: 'info',
+              kind: 'info',
+              ticketKey: ticket.key,
+              showWorkRouteAction: true,
+              title: `已跳转至 #${ticketKey} 已有会话或工作区`,
+              detail: res?.message || '检测到已有进行中会话或独立工作区，已直接定位。',
+            },
+          })
+          pushAutoToast(res?.message || `已跳转至 #${ticketKey} 已有会话`, 'info')
+          return
+        }
+
+        const reason = res?.message || errMsg || '派发失败，请稍后重试'
+        store.setSlice('ui', {
+          dispatchBanner: {
+            tone: 'danger',
+            kind: 'info',
+            ticketKey: ticket.key,
+            title: `派发 #${ticketKey} 失败`,
+            detail: reason,
+          },
+        })
+        pushAutoToast(`派发 #${ticketKey} 失败：${reason}`, 'danger')
+      }
+      void run()
     },
 
     setDemandField(field, value) {
       store.setSlice('ui', (prev) => ({
         ...prev,
+        demandFormError: field === 'title' ? null : prev.demandFormError,
         demandForm: { ...prev.demandForm, [field]: value },
       }))
     },
 
     submitDemand() {
       const st = store.getState()
+      if (st.ui.busyAction === 'submit-demand') return
       const form = st.ui.demandForm
-      const title = form.title.trim() || '新建自动化需求'
-      const newKey = String(115 + st.board.tickets.length)
-      const newTicket = {
-        key: newKey,
-        title,
-        body: form.body,
-        labels: [] as string[],
-        wave: 1,
-        writeTargets: [] as string[],
-        readOnly: false,
+      const title = form.title.trim()
+      if (!title) {
+        store.setSlice('ui', { demandFormError: '请输入需求标题后再提交' })
+        return
       }
-      const plan = resolveSingleTicketDispatch(previewContextFromState(st), newTicket, {
-        track: form.trackOverride || undefined,
-        roleKey: form.roleOverride || undefined,
-        isolation: form.isolationOverride || undefined,
-      })
-      if (rpc?.isConnected) {
-        void rpc.invoke('flowdeck.demand.dispatch', {
-          cwd: st.workspace.path,
-          objective: title,
-          tickets: [{
-            ticketKey: newKey,
+      if (!rpc?.isConnected) {
+        store.setSlice('ui', { demandFormError: '插件后台未连接，无法创建真实工单' })
+        pushAutoToast('插件后台未连接，无法创建工单', 'danger')
+        return
+      }
+      const cwd = st.workspace.path
+      if (!cwd) {
+        store.setSlice('ui', { demandFormError: '当前未选中本地工作区，无法创建工单' })
+        pushAutoToast('当前未选中本地工作区，无法创建工单', 'danger')
+        return
+      }
+
+      store.setSlice('ui', { busyAction: 'submit-demand', demandFormError: null })
+      const run = async (): Promise<void> => {
+        let createRes: { ok: true; data: TicketsCreateData } | { ok: false; error: { message: string } }
+        try {
+          createRes = await rpc.request<TicketsCreateData>('flowdeck.tickets.create', {
+            cwd,
+            kind: 'issue',
+            title,
+            body: form.body,
+          })
+        } catch (err) {
+          const msg = err instanceof Error && err.message ? err.message : '建票请求异常'
+          store.setSlice('ui', { busyAction: null, demandFormError: msg })
+          pushAutoToast(`创建工单失败：${msg}`, 'danger')
+          return
+        }
+
+        const realKey = createRes.ok && createRes.data?.key != null
+          ? String(createRes.data.key).trim()
+          : ''
+        if (!createRes.ok || !realKey) {
+          const msg = !createRes.ok
+            ? (createRes.error?.message || '创建工单失败')
+            : '创建工单返回缺少工单号，已中止派发'
+          store.setSlice('ui', { busyAction: null, demandFormError: msg })
+          pushAutoToast(`创建工单失败：${msg}`, 'danger')
+          return
+        }
+
+        await dispatchCreatedDemand(
+          {
+            ticketKey: realKey,
             title,
             body: form.body,
             track: form.trackOverride || undefined,
             roleKey: form.roleOverride || undefined,
-          }],
-        }).catch(() => {})
-      }
-      store.batch(() => {
-        store.setSlice('board', (prev) => ({ ...prev, tickets: [newTicket, ...prev.tickets] }))
-        store.setSlice('workroute', (prev) => ({
-          ...prev,
-          tickets: [
-            {
-              key: newKey,
-              title,
-              state: 'working',
-              live: true,
-              agent: plan.selectedAgent,
-              surface: 'Chat',
-              branch: plan.isolation === 'new-child' ? `ticket-${newKey}-demand` : 'current',
-              pr: null,
-              updated: '刚刚',
-            },
-            ...prev.tickets,
-          ],
-        }))
-        store.setSlice('ui', {
-          subview: null,
-          activeTab: 'board',
-          dispatchBanner: {
-            tone: plan.hopIndex > 0 ? 'warning' : 'success',
-            kind: plan.hopIndex > 0 ? 'failover' : 'dispatched',
-            title: plan.hopIndex > 0
-              ? `需求 #${newKey} 已自动切备用 → ${plan.selectedAgent}`
-              : `需求 #${newKey} 已自动分配 → ${plan.selectedAgent}`,
-            detail: `${plan.smart && plan.trackInfo && plan.roleMatch ? `轨道 ${TRACK_META[plan.trackInfo.track].label} · 角色 ${plan.roleMatch.role.name}` : '纯净直跑'}${plan.autoEscalateWT ? ' · 已自动升格独立 Ticket Worktree' : ''}`,
+            isolation: form.isolationOverride || undefined,
           },
-        })
-      })
-      pushAutoToast(`需求 #${newKey} 已自动分配给 ${plan.selectedAgent}`, plan.hopIndex > 0 ? 'warning' : 'success')
+          { fromNewDemand: true },
+        )
+      }
+      void run()
+    },
+
+    retryCreatedDemandDispatch(ticketKey: string) {
+      const st = store.getState()
+      const payload = st.ui.dispatchBanner?.retryPayload
+      if (!payload || payload.ticketKey !== ticketKey) return
+      if (st.ui.dispatchBusyTickets[ticketKey]) return
+      void dispatchCreatedDemand(payload, { fromNewDemand: false })
     },
 
     pickConfirmHop(hopIndex: number) {
       store.setSlice('ui', (prev) => ({
         ...prev,
-        confirmDraft: { ...prev.confirmDraft, hopIndex },
+        confirmDraft: { ...prev.confirmDraft, hopIndex, agentOverride: '' },
       }))
     },
 
@@ -675,48 +1168,202 @@ export function createPanelActions(
 
     submitConfirmDispatch() {
       const st = store.getState()
+      if (st.ui.busyAction === 'confirm-dispatch') return
       const draft = st.ui.confirmDraft
-      const ticket = findTicketByKey(draft.ticketKey) || st.board.tickets[0] || st.map.tickets[0]
-      if (!ticket) return
+      const found = draft.ticketKey ? findTicketByKey(draft.ticketKey) : null
+      const ticket = found || (
+        draft.ticketKey && draft.ticketTitle
+          ? { key: draft.ticketKey, title: draft.ticketTitle, body: draft.ticketBody, labels: [] as string[] }
+          : null
+      )
+      // Strict guard: never fall back to tickets[0] and never send RPC when draft ticket is missing
+      if (!draft.ticketKey || !ticket) {
+        const msg = draft.ticketKey
+          ? `未找到待派发工单 #${draft.ticketKey}，已中止发送`
+          : '缺少待派发工单号，已中止发送'
+        store.setSlice('ui', {
+          dispatchBanner: {
+            tone: 'danger',
+            kind: 'info',
+            title: '确认派发失败：目标工单缺失',
+            detail: msg,
+          },
+        })
+        pushAutoToast(msg, 'danger')
+        return
+      }
+
+      if (!rpc?.isConnected) {
+        store.setSlice('ui', {
+          dispatchBanner: {
+            tone: 'danger',
+            kind: 'info',
+            ticketKey: ticket.key,
+            title: `无法派发 #${ticket.key}：插件后台未连接`,
+            detail: '当前处于离线模式，未修改本地运行态。',
+          },
+        })
+        pushAutoToast(`无法派发 #${ticket.key}：插件后台未连接`, 'danger')
+        return
+      }
+
+      const cwd = st.workspace.path
+      if (!cwd) {
+        pushAutoToast('当前未选中本地工作区，无法派发', 'danger')
+        return
+      }
+
       const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket, {
         hopIndex: draft.hopIndex !== null ? draft.hopIndex : undefined,
+        agent: draft.agentOverride || undefined,
         surface: draft.surface !== 'auto' ? draft.surface : undefined,
         isolation: draft.isolation,
         roleKey: draft.roleKey || undefined,
       })
+      const effectiveAgent = draft.agentOverride || plan.selectedAgent
       const effectiveLean = getEffectiveLeanCoding(st.routing.config, st.workspace.preset)
       const resolvedLean = effectiveLean
         ? resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset, draft.leanCodingLevel || null)
         : null
-      if (rpc?.isConnected) {
-        void rpc.invoke('flowdeck.deliver.send', {
-          cwd: st.workspace.path,
-          ticketKey: ticket.key,
-          text: ticket.title,
-          agent: plan.selectedAgent,
-          model: plan.selectedModel,
-          surface: plan.surface,
-          roleKey: draft.roleKey || plan.roleMatch?.role.roleKey,
-          ...(effectiveLean && draft.leanCodingLevel ? { leanCodingLevel: draft.leanCodingLevel } : {}),
-          bypassAutoFailover: true,
-          strategy: plan.isolation === 'new-child' ? 'ticket-worktree' : 'confirm',
-        }).catch(() => {})
+
+      store.setSlice('ui', { busyAction: 'confirm-dispatch' })
+      setTicketDispatchBusy(ticket.key, true)
+      const run = async (): Promise<void> => {
+        let res: DeliverSendResult | null = null
+        let timedOut = false
+        let errMsg = ''
+        try {
+          res = await rpc.invoke<DeliverSendResult>('flowdeck.deliver.send', {
+            cwd,
+            ticketKey: ticket.key,
+            text: ticket.title,
+            agent: effectiveAgent,
+            model: plan.selectedModel,
+            surface: plan.surface,
+            roleKey: draft.roleKey || plan.roleMatch?.role.roleKey,
+            ...(effectiveLean && draft.leanCodingLevel ? { leanCodingLevel: draft.leanCodingLevel } : {}),
+            bypassAutoFailover: true,
+            strategy: plan.isolation === 'new-child' ? 'ticket-worktree' : 'confirm',
+          })
+        } catch (err) {
+          timedOut = isTimeoutLikeError(err)
+          errMsg = err instanceof Error && err.message ? err.message : '手动确认派发请求异常'
+        } finally {
+          setTicketDispatchBusy(ticket.key, false)
+          store.setSlice('ui', { busyAction: null })
+        }
+
+        const status: string = res?.status || ''
+        if (res?.ok && (status === 'sent' || status === 'typed' || status === 'dispatched' || status === 'launched' || !status)) {
+          await refreshRuntimeSnapshots(cwd)
+          const isLiveNow = store.getState().workroute.tickets.some(
+            (w) => w.key === ticket.key && isActiveWorkRouteTicket(w),
+          )
+          // Pop confirm-dispatch off the stack so Map V2 / TicketDetail / Board stays right where user initiated
+          const curStack = store.getState().ui.subviewStack
+          const nextStack = curStack.length > 0 && curStack[curStack.length - 1]!.kind === 'confirm-dispatch'
+            ? curStack.slice(0, -1)
+            : curStack
+          const nextTop = nextStack[nextStack.length - 1] ?? null
+          store.setSlice('ui', (prev) => ({
+            ...prev,
+            subviewStack: nextStack,
+            subview: nextTop,
+            confirmDraft: createEmptyConfirmDraft(),
+            dispatchBanner: {
+              tone: isLiveNow ? 'success' : 'info',
+              kind: 'manual',
+              ticketKey: ticket.key,
+              showWorkRouteAction: true,
+              title: isLiveNow
+                ? `已按手动确认派发 #${ticket.key} → ${effectiveAgent}`
+                : `已受理手动派发 #${ticket.key} → ${effectiveAgent}，等待会话出现`,
+              detail: `bypassAutoFailover: true · ${plan.isolation === 'new-child' ? '独立 Ticket Worktree' : '当前工作区'} · ${plan.surface}${resolvedLean ? ` · leanLevel=${resolvedLean.level}` : ''}`,
+            },
+          }))
+          pushAutoToast(
+            isLiveNow ? `已手动派发 #${ticket.key} (${effectiveAgent})` : `已受理 #${ticket.key}，等待会话出现`,
+            'success',
+          )
+          return
+        }
+
+        const deliverDetail = res?.detail || ''
+        if (status === 'confirm_required' || status === 'setup_decision_needed' || status === 'requires_confirmation') {
+          store.setSlice('ui', {
+            dispatchBanner: {
+              tone: 'warning',
+              kind: 'info',
+              ticketKey: ticket.key,
+              title: `派发 #${ticket.key} 仍需确认`,
+              detail: deliverDetail || '请调整会话形态或隔离参数后重试。',
+            },
+          })
+          pushAutoToast(deliverDetail || '请调整参数后确认派发', 'warning')
+          return
+        }
+
+        if (res?.uncertain || status === 'uncertain_halted' || timedOut) {
+          store.setSlice('ui', {
+            dispatchBanner: {
+              tone: 'danger',
+              kind: 'uncertain',
+              ticketKey: ticket.key,
+              showWorkRouteAction: true,
+              title: `手动派发 #${ticket.key} 结果未知`,
+              detail: deliverDetail || errMsg || '收到 uncertain_halted 或 RPC 超时，请前往运行态核实活跃会话。',
+            },
+          })
+          pushAutoToast(`#${ticket.key} 派发结果未知，请前往运行态核实`, 'danger')
+          void refreshRuntimeSnapshots(cwd)
+          return
+        }
+
+        if (status === 'jumped_busy' || status === 'jumped_worktree' || status === 'orphan_worktree') {
+          const curStack = store.getState().ui.subviewStack
+          const nextStack = curStack.length > 0 && curStack[curStack.length - 1]!.kind === 'confirm-dispatch'
+            ? curStack.slice(0, -1)
+            : curStack
+          const nextTop = nextStack[nextStack.length - 1] ?? null
+          store.setSlice('ui', (prev) => ({
+            ...prev,
+            subviewStack: nextStack,
+            subview: nextTop,
+            confirmDraft: createEmptyConfirmDraft(),
+            dispatchBanner: {
+              tone: 'info',
+              kind: 'info',
+              ticketKey: ticket.key,
+              showWorkRouteAction: true,
+              title: `已跳转至 #${ticket.key} 已有会话或工作区`,
+              detail: deliverDetail || '检测到已有进行中会话或工作区，已直接定位。',
+            },
+          }))
+          pushAutoToast(deliverDetail || `已跳转至 #${ticket.key} 已有会话`, 'info')
+          return
+        }
+
+        const reason = deliverDetail || errMsg || '手动确认派发失败'
+        store.setSlice('ui', {
+          dispatchBanner: {
+            tone: 'danger',
+            kind: 'info',
+            ticketKey: ticket.key,
+            title: `手动派发 #${ticket.key} 失败`,
+            detail: reason,
+          },
+        })
+        pushAutoToast(`派发 #${ticket.key} 失败：${reason}`, 'danger')
       }
-      store.setSlice('ui', {
-        subview: null,
-        activeTab: 'board',
-        dispatchBanner: {
-          tone: 'info',
-          kind: 'manual',
-          title: `已按手动确认派发 #${ticket.key} → ${plan.selectedAgent}`,
-          detail: `bypassAutoFailover: true · ${plan.isolation === 'new-child' ? '独立 Ticket Worktree' : '当前工作区'} · ${plan.surface}${resolvedLean ? ` · leanLevel=${resolvedLean.level}` : ''}`,
-        },
-      })
-      pushAutoToast(`已手动派发 #${ticket.key} (${plan.selectedAgent})`, 'success')
+      void run()
     },
 
     dismissDispatchBanner() {
       store.setSlice('ui', { dispatchBanner: null })
+    },
+
+    dismissToast(id: string) {
+      store.removeToast(id)
     },
 
     setMapArchiveMode(mode) {
@@ -816,48 +1463,37 @@ export function createPanelActions(
 
     openTicketDetail(ticketKey: string, sourceTab) {
       const st = store.getState()
-      const known = findTicketByKey(ticketKey)
-      const container = st.map.containers.find((c) => c.key === ticketKey) || null
-      const tab = sourceTab || (st.ui.activeTab === 'board' ? 'board' : 'map-v2')
-      const initBlockers = (known?.deps || []).map((depKey) => {
-        const depKnown = findTicketByKey(depKey)
-        return { key: depKey, title: depKnown?.title, state: depKnown?.state }
-      })
-      store.setSlice('ui', {
+      const tab: 'board' | 'map-v2' = sourceTab || (st.ui.activeTab === 'board' ? 'board' : 'map-v2')
+      const { stack: nextStack, replacedTop } = pushTicketDetailToStack(st.ui.subviewStack, ticketKey, tab)
+      const cached = st.ui.ticketDetailCache[ticketKey]
+      const nextDetail = cached
+        ? { ...cached, loading: false, error: null }
+        : buildInitialTicketDetail(ticketKey, tab, Boolean(rpc?.isConnected))
+
+      store.setSlice('ui', (prev) => ({
+        ...prev,
         popover: null,
-        subview: { kind: 'ticket-detail', ticketKey },
-        ticketDetail: {
-          ticketKey,
-          title: known?.title || container?.title || `#${ticketKey}`,
-          state: (known?.state || container?.state) === 'closed' ? 'closed' : 'open',
-          body: known?.body || '',
-          url: known?.url || container?.url,
-          labels: known?.labels || container?.labels || [],
-          blockedBy: initBlockers,
-          commentsCount: 0,
-          loading: Boolean(rpc?.isConnected),
-          error: null,
-          sourceTab: tab,
-        },
-      })
-      const cwd = st.workspace.path
-      if (rpc?.isConnected && cwd) {
-        const seq = ++ticketDetailReqSeq
-        void rpc.request<TicketsDetailData>('flowdeck.tickets.detail', { cwd, key: ticketKey })
-          .then((res) => {
-            if (seq !== ticketDetailReqSeq) return
-            if (res?.ok && res.data) {
-              store.applyTicketDetail(res.data)
-            } else if (res && !res.ok) {
-              store.applyTicketDetailError(res.error.message)
-            }
-          })
-          .catch(() => {
-            if (seq === ticketDetailReqSeq) {
-              store.applyTicketDetailError('读取工单详情失败，请稍后重试')
-            }
-          })
+        subviewStack: nextStack,
+        subview: nextStack[nextStack.length - 1] ?? null,
+        ticketDetail: nextDetail,
+        ticketDetailCache: cached
+          ? prev.ticketDetailCache
+          : { ...prev.ticketDetailCache, [ticketKey]: nextDetail },
+      }))
+
+      if (replacedTop) {
+        pushAutoToast('已达 3 层详情上限，已替换当前页；返回上级可回到上一张', 'info')
       }
+      fetchTicketDetailFromWorker(ticketKey, { background: Boolean(cached) })
+    },
+
+    refreshTicketDetail() {
+      const detail = store.getState().ui.ticketDetail
+      if (!detail) return
+      store.setSlice('ui', {
+        ticketDetail: { ...detail, loading: Boolean(rpc?.isConnected), error: null },
+      })
+      fetchTicketDetailFromWorker(detail.ticketKey, { background: false })
     },
 
     setMapTicketAgent(ticketKey: string, agent: string) {
@@ -871,141 +1507,125 @@ export function createPanelActions(
 
     launchMapCoordinator() {
       const st = store.getState()
+      if (st.map.mapState === 'closed') {
+        pushAutoToast('当前容器已归档，无法启动编排领队', 'warning')
+        return
+      }
       const mapTickets = st.map.containers.length > 0
         ? st.map.tickets
         : (st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets)
-      const openMapTickets = mapTickets.filter((t) => t.state !== 'closed')
-      const targetTickets = openMapTickets.length > 0 ? openMapTickets : mapTickets
+      // B7: strictly filter open tickets; never fall back to closed tickets
+      const targetTickets = mapTickets.filter((t) => t.state !== 'closed')
       if (targetTickets.length === 0) {
-        pushAutoToast('当前地图没有可编排的工单', 'warning')
+        pushAutoToast(
+          mapTickets.length > 0
+            ? '当前容器内所有子票均已关闭，无可编排工单'
+            : '当前地图没有可编排的工单',
+          'warning',
+        )
         return
       }
       const preview = precomputeMapOrchestration(previewContextFromState(st), targetTickets, st.map.overrides)
 
-      if (rpc?.isConnected) {
-        if (st.ui.busyAction === 'launch-coordinator') return
-        const cwd = st.workspace.path
-        if (!cwd) {
-          pushAutoToast('当前未选中本地工作区，无法启动编排领队', 'warning')
-          return
-        }
-        store.setSlice('ui', { busyAction: 'launch-coordinator' })
-        pushAutoToast(`正在启动编排领队（${targetTickets.length} 张工单）…`, 'info')
-        const targetKeySet = new Set(targetTickets.map((t) => t.key))
-        const payload = {
-          cwd,
-          objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
-          tickets: targetTickets.map((t) => {
-            const overrideAgent = st.map.overrides[t.key]?.agent
-            return {
-              ticketKey: t.key,
-              title: t.title,
-              deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
-              ...(overrideAgent ? { agent: overrideAgent } : {}),
-            }
-          }),
-        }
-        void rpc.invoke<OrchestrationLaunchResult>('flowdeck.orchestration.launch', payload)
-          .then(async (res) => {
-            store.setSlice('ui', { busyAction: null })
-            if (!res || !res.ok) {
-              const reason = res?.message || '启动编排领队失败，请查看 FlowDeck 日志'
-              const bannerKind = res?.uncertain || res?.status === 'uncertain_halted'
-                ? 'uncertain'
-                : (res?.requiresConfirmation || res?.status === 'requires_confirmation' ? 'all_cooled' : 'info')
-              store.setSlice('ui', {
-                dispatchBanner: {
-                  tone: 'danger',
-                  kind: bannerKind,
-                  title: '启动编排领队失败',
-                  detail: reason,
-                },
-              })
-              pushAutoToast(`启动编排领队失败：${reason}`, 'danger')
-              return
-            }
-            const orchSnap = await rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd })
-              .catch(() => null)
-            store.batch(() => {
-              if (orchSnap) {
-                store.applyOrchestrationSnapshot(orchSnap)
-              }
-              const switched = Boolean(res.failoverDisclosure?.switched)
-              store.setSlice('ui', {
-                subview: null,
-                activeTab: 'workroute',
-                dispatchBanner: switched && res.failoverDisclosure
-                  ? {
-                      tone: 'warning',
-                      kind: 'failover',
-                      title: `编排领队已从 ${res.failoverDisclosure.from.agent} 切至 ${res.failoverDisclosure.to.agent} (Q4=A)`,
-                      detail: res.failoverDisclosure.reasonSummary || res.message || '已自动切备用并启动领队会话。',
-                    }
-                  : {
-                      tone: 'success',
-                      kind: 'dispatched',
-                      title: `已启动编排领队${res.chatTitle ? ` · ${res.chatTitle}` : ''}`,
-                      detail: res.message || `已加载离线 coordinator-pack.md（${preview.metrics.waveCount} 波次 / ${targetTickets.length} 张票）。`,
-                    },
-              })
-            })
-            pushAutoToast(
-              res.message || 'Coordinator Chat 已启动，进入运行态观测',
-              res.failoverDisclosure?.switched ? 'warning' : 'success',
-            )
-          })
-          .catch((err) => {
-            const msg = err instanceof Error && err.message ? err.message : '启动编排领队请求异常'
-            store.setSlice('ui', {
-              busyAction: null,
-              dispatchBanner: {
-                tone: 'danger',
-                kind: 'info',
-                title: '启动编排领队失败',
-                detail: msg,
-              },
-            })
-            pushAutoToast(`启动编排领队失败：${msg}`, 'danger')
-          })
+      if (!rpc?.isConnected) {
+        store.setSlice('ui', {
+          dispatchBanner: {
+            tone: 'danger',
+            kind: 'info',
+            title: '无法启动编排领队：插件后台未连接',
+            detail: '已移除离线假运行路径，请连接宿主后台后再启动编排。',
+          },
+        })
+        pushAutoToast('插件后台未连接，无法启动编排领队', 'danger')
         return
       }
 
-      store.batch(() => {
-        store.setSlice('workroute', (prev) => ({
-          ...prev,
-          runs: [
-            {
-              id: `run_${st.map.mapKey || 'map'}_${String(st.ui.now).slice(-3)}`,
-              title: `Map #${st.map.mapKey || '105'} 自动编排 (${preview.metrics.ticketCount} 票)`,
-              status: 'running',
-              coordinator: preview.coordinator.switched
-                ? `${preview.coordinator.hop.agent} (Q4=A 从 claude 切备用)`
-                : preview.coordinator.hop.agent,
-              wavesDone: `0/${preview.metrics.waveCount}`,
-              activeWorkers: preview.waves[0]?.items.length || 1,
-            },
-            ...prev.runs,
-          ],
-        }))
-        store.setSlice('ui', {
-          subview: null,
-          activeTab: 'workroute',
-          dispatchBanner: preview.coordinator.switched
-            ? {
-                tone: 'warning',
-                kind: 'failover',
-                title: `编排领队已从 claude 切至 ${preview.coordinator.hop.agent} (Q4=A)`,
-                detail: `0 路由 MCP 往返 · 省 ${preview.metrics.savedPct}% 领队上下文；原因：${preview.coordinator.reason}`,
-              }
-            : {
-                tone: 'success',
-                kind: 'dispatched',
-                title: `已启动编排领队 (${preview.coordinator.hop.agent})`,
-                detail: `已加载离线 coordinator-pack.md（${preview.metrics.waveCount} 波次 / ${preview.metrics.ticketCount} 张票 / 0 路由 MCP 往返）。`,
+      if (st.ui.busyAction === 'launch-coordinator') return
+      const cwd = st.workspace.path
+      if (!cwd) {
+        pushAutoToast('当前未选中本地工作区，无法启动编排领队', 'warning')
+        return
+      }
+      store.setSlice('ui', { busyAction: 'launch-coordinator' })
+      pushAutoToast(`正在启动编排领队（${targetTickets.length} 张未关闭工单）…`, 'info')
+      const targetKeySet = new Set(targetTickets.map((t) => t.key))
+      const payload = {
+        cwd,
+        objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
+        tickets: targetTickets.map((t) => {
+          const overrideAgent = st.map.overrides[t.key]?.agent
+          return {
+            ticketKey: t.key,
+            title: t.title,
+            deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
+            ...(overrideAgent ? { agent: overrideAgent } : {}),
+          }
+        }),
+      }
+      void rpc.invoke<OrchestrationLaunchResult>('flowdeck.orchestration.launch', payload)
+        .then(async (res) => {
+          store.setSlice('ui', { busyAction: null })
+          if (!res || !res.ok) {
+            const reason = res?.message || '启动编排领队失败，请查看 FlowDeck 日志'
+            const bannerKind = res?.uncertain || res?.status === 'uncertain_halted'
+              ? 'uncertain'
+              : (res?.requiresConfirmation || res?.status === 'requires_confirmation' ? 'all_cooled' : 'info')
+            store.setSlice('ui', {
+              dispatchBanner: {
+                tone: 'danger',
+                kind: bannerKind,
+                title: '启动编排领队失败',
+                detail: reason,
               },
+            })
+            pushAutoToast(`启动编排领队失败：${reason}`, 'danger')
+            return
+          }
+          const orchSnap = await rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd })
+            .catch(() => null)
+          store.batch(() => {
+            if (orchSnap) {
+              store.applyOrchestrationSnapshot(orchSnap)
+            }
+            const switched = Boolean(res.failoverDisclosure?.switched)
+            store.setSlice('ui', {
+              subviewStack: [],
+              subview: null,
+              activeTab: 'workroute',
+              dispatchBanner: switched && res.failoverDisclosure
+                ? {
+                    tone: 'warning',
+                    kind: 'failover',
+                    title: `编排领队已从 ${res.failoverDisclosure.from.agent} 切至 ${res.failoverDisclosure.to.agent} (Q4=A)`,
+                    detail: res.failoverDisclosure.reasonSummary || res.message || '已自动切备用并启动领队会话。',
+                  }
+                : {
+                    tone: 'success',
+                    kind: 'dispatched',
+                    title: `已启动编排领队${res.chatTitle ? ` · ${res.chatTitle}` : ''}`,
+                    detail: res.message || `已加载离线 coordinator-pack.md（${preview.metrics.waveCount} 波次 / ${targetTickets.length} 张票）。`,
+                  },
+            })
+          })
+          pushAutoToast(
+            res.message || 'Coordinator Chat 已启动，进入运行态观测',
+            res.failoverDisclosure?.switched ? 'warning' : 'success',
+          )
         })
-      })
-      pushAutoToast('Coordinator Chat 已启动，进入运行态观测', preview.coordinator.switched ? 'warning' : 'success')
+        .catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : '启动编排领队请求异常'
+          store.setSlice('ui', {
+            busyAction: null,
+            dispatchBanner: {
+              tone: 'danger',
+              kind: isTimeoutLikeError(err) ? 'uncertain' : 'info',
+              title: isTimeoutLikeError(err) ? '启动编排领队超时 · 请核实运行态' : '启动编排领队失败',
+              detail: msg,
+            },
+          })
+          pushAutoToast(`启动编排领队失败：${msg}`, 'danger')
+          if (isTimeoutLikeError(err)) void refreshRuntimeSnapshots(cwd)
+        })
     },
 
     setWorkRouteFilter(filter: WorkRouteFilterId) {
@@ -1726,18 +2346,41 @@ export function FlowDeckApp(props: {
     now: state.ui.now,
   })
 
+  const globalBanner = state.ui.dispatchBanner
+    ? h(
+        'div',
+        { key: 'global-dispatch-banner', className: 'fd-banner-slot', 'data-testid': 'global-dispatch-banner-slot' },
+        h(DispatchBanner, { state, actions }),
+      )
+    : null
+
   const subview = state.ui.subview
   let body: VNode[]
   if (subview?.kind === 'env-settings') {
-    body = [h(EnvSettingsView, { key: 'env-settings', state, actions })]
+    body = [
+      ...(globalBanner ? [globalBanner] : []),
+      h(EnvSettingsView, { key: 'env-settings', state, actions }),
+    ]
   } else if (subview?.kind === 'new-demand') {
-    body = [h(NewDemandView, { key: 'new-demand', state, actions })]
+    body = [
+      ...(globalBanner ? [globalBanner] : []),
+      h(NewDemandView, { key: 'new-demand', state, actions }),
+    ]
   } else if (subview?.kind === 'confirm-dispatch') {
-    body = [h(ConfirmDispatchView, { key: 'confirm-dispatch', state, actions })]
+    body = [
+      ...(globalBanner ? [globalBanner] : []),
+      h(ConfirmDispatchView, { key: 'confirm-dispatch', state, actions }),
+    ]
   } else if (subview?.kind === 'map-orchestration') {
-    body = [h(MapOrchestrationView, { key: 'map-orchestration', state, actions })]
+    body = [
+      ...(globalBanner ? [globalBanner] : []),
+      h(MapOrchestrationView, { key: 'map-orchestration', state, actions }),
+    ]
   } else if (subview?.kind === 'ticket-detail') {
-    body = [h(TicketDetailView, { key: 'ticket-detail', state, actions })]
+    body = [
+      ...(globalBanner ? [globalBanner] : []),
+      h(TicketDetailView, { key: 'ticket-detail', state, actions }),
+    ]
   } else {
     const mainView = state.ui.activeTab === 'board'
       ? h(BoardView, { key: 'board', state, actions })
@@ -1746,6 +2389,7 @@ export function FlowDeckApp(props: {
         : h(WorkRouteView, { key: 'workroute', state, summary, actions }))
     body = [
       h(PrimaryTabs, { key: 'tabs', state, summary, actions }),
+      ...(globalBanner ? [globalBanner] : []),
       h('main', { key: 'main', className: 'fd-main', 'data-testid': 'fd-main' }, mainView),
     ]
   }
@@ -1795,7 +2439,24 @@ export function FlowDeckApp(props: {
           'div',
           { className: 'fd-toast-layer', 'data-testid': 'toast-layer', 'aria-live': 'polite' },
           state.ui.toasts.map((t) =>
-            h('div', { key: t.id, className: `fd-toast is-${t.tone}` }, h('span', null, t.message)),
+            h(
+              'div',
+              { key: t.id, className: `fd-toast is-${t.tone}` },
+              h('span', null, t.message),
+              t.tone === 'danger'
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'fd-btn is-xs is-ghost fd-no-shrink',
+                      'aria-label': '关闭提示',
+                      'data-testid': `dismiss-toast-${t.id}`,
+                      onClick: () => actions.dismissToast(t.id),
+                    },
+                    h(Icon, { name: 'x', size: 'sm' }),
+                  )
+                : null,
+            ),
           ),
         )
       : null,
