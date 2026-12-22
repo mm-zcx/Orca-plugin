@@ -16,6 +16,7 @@ import {
   TRACK_META,
 } from '../domain/routing-preview.ts'
 import { Icon } from '../components/Icons.ts'
+import { DispatchBanner } from '../components/Banners.ts'
 
 export function MapOrchestrationView(props: {
   readonly state: FlowDeckPanelState
@@ -26,9 +27,12 @@ export function MapOrchestrationView(props: {
   const mapTickets = state.map.containers.length > 0
     ? state.map.tickets
     : (state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets)
-  const preview = precomputeMapOrchestration(ctx, mapTickets, state.map.overrides)
+  const openMapTickets = mapTickets.filter((t) => t.state !== 'closed')
+  const previewTickets = openMapTickets.length > 0 ? openMapTickets : mapTickets
+  const preview = precomputeMapOrchestration(ctx, previewTickets, state.map.overrides)
   const agents = Object.values(getAgentDescriptors(state.routing.catalog))
   const m = preview.metrics
+  const isLaunching = state.ui.busyAction === 'launch-coordinator'
 
   return h(
     Fragment,
@@ -55,6 +59,7 @@ export function MapOrchestrationView(props: {
     h(
       'div',
       { className: 'fd-main', 'data-testid': 'fd-main' },
+      h(DispatchBanner, { state, actions }),
       h(
         'section',
         { className: 'fd-card', 'data-testid': 'map-precompute-summary' },
@@ -205,10 +210,11 @@ export function MapOrchestrationView(props: {
           type: 'button',
           className: 'fd-btn is-primary is-lg is-flex',
           'data-testid': 'launch-coordinator-btn',
+          disabled: isLaunching,
           onClick: () => actions.launchMapCoordinator(),
         },
         h(Icon, { name: 'play', size: 'sm' }),
-        ` 启动编排领队 (${m.ticketCount} 张)`,
+        isLaunching ? ' 正在启动编排领队…' : ` 启动编排领队 (${m.ticketCount} 张)`,
       ),
     ),
   )

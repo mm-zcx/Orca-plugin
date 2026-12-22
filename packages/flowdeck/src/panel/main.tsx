@@ -153,7 +153,9 @@ async function hydrateFromWorker(
 ): Promise<void> {
   if (!rpc.isConnected) return
   try {
-    const locale = typeof window !== 'undefined' ? window.orca?.locale : 'zh'
+    const locale = (typeof window !== 'undefined' && typeof window.orca?.locale === 'string' && window.orca.locale.trim())
+      ? window.orca.locale.trim()
+      : 'zh'
     const boot = await rpc.invoke<FlowDeckBootstrapData>('flowdeck.bootstrap', { locale })
     if (boot) {
       store.applyBootstrap(boot)

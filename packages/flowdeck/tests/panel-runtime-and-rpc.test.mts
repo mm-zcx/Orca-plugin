@@ -403,6 +403,27 @@ test('bidirectional chunking preserves >48 KiB UTF-8 CJK + emoji payloads withou
   assert.equal(decoded.tail, big.slice(-40))
 })
 
+test('encodeInputIfLarge strips nested undefined keys on small payloads for strict JsonValue bridges', async () => {
+  const mockBridge = {
+    async request() {
+      throw new Error('should not chunk small payload')
+    },
+  }
+  const input = {
+    cwd: '/workspace/Orca-plugin',
+    locale: undefined,
+    tickets: [
+      { ticketKey: '138', title: 'Task A', agent: undefined, deps: [] },
+      { ticketKey: '139', title: 'Task B', agent: 'claude', deps: ['138'] },
+    ],
+  }
+  const encoded = (await encodeInputIfLarge(mockBridge, input)) as Record<string, unknown>
+  assert.equal('locale' in encoded, false, 'top-level undefined keys must be stripped')
+  const tickets = encoded.tickets as Array<Record<string, unknown>>
+  assert.equal('agent' in tickets[0]!, false, 'nested undefined keys must be stripped')
+  assert.equal(tickets[1]!.agent, 'claude', 'defined values must be preserved')
+})
+
 test('FlowDeckRpcClient handles 300ms flowdeck.intent.ack and graceful refusal when bridge missing', async () => {
   const disconnected = createFlowDeckRpcClient(null)
   assert.equal(disconnected.isConnected, false)

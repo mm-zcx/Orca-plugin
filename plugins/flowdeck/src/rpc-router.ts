@@ -1088,43 +1088,48 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   // 2. Workbench, Delivery, Worktree, Skills, Onboarding, WorkRoute & Orchestration
   // =========================================================================
   on('flowdeck.bootstrap', async (input) => {
-    const rec = asRecord(input)
-    const hostLocale = normalizeHostLocale(rec.locale)
-    if (hostLocale && deps.onHostLocale) {
-      deps.onHostLocale(hostLocale)
+    try {
+      const rec = asRecord(input)
+      const hostLocale = normalizeHostLocale(rec.locale)
+      if (hostLocale && deps.onHostLocale) {
+        deps.onHostLocale(hostLocale)
+      }
+      const [config, deliveryOpts, migration] = await Promise.all([
+        configStore.load(),
+        deps.readDeliveryOptions(),
+        buildMigrationStatus(),
+      ])
+      const focusedCwd = workspaceSync.getFocusedCwd()
+      const [delivery, skills, routingHealth] = await Promise.all([
+        resolveDeliveryTargets(orca, { ...deliveryOpts, cwd: focusedCwd }),
+        listSkillTargets({
+          pluginRoot: deps.pluginRoot,
+          realHomeDir: deps.realHomeDir,
+          cwd: focusedCwd,
+        }),
+        config.modules.smartRouting ? buildRoutingHealth({ cwd: focusedCwd ?? undefined }).catch(() => null) : Promise.resolve(null),
+      ])
+      const pendingNavigationIntent = deps.navigationIntent.consumeForBootstrap()
+      const data: FlowDeckBootstrapData = {
+        pluginVersion: deps.pluginVersion,
+        coreVersion: deps.coreVersion,
+        ipcReady: runtime.ipcServer !== null,
+        sqliteAvailable: assembly.runtime?.sqlite?.available !== false,
+        dataDir: deps.dataDir,
+        workspaces: [...workspaceSync.getWorkspaces()],
+        focusedCwd,
+        config,
+        delivery,
+        skills,
+        migration,
+        routingHealth,
+        pendingNavigationIntent,
+      }
+      return pack(data)
+    } catch (err) {
+      log(`[rpc] flowdeck.bootstrap failed: ${describeError(err)}`)
+      throw err
     }
-    const [config, deliveryOpts, migration] = await Promise.all([
-      configStore.load(),
-      deps.readDeliveryOptions(),
-      buildMigrationStatus(),
-    ])
-    const focusedCwd = workspaceSync.getFocusedCwd()
-    const [delivery, skills, routingHealth] = await Promise.all([
-      resolveDeliveryTargets(orca, { ...deliveryOpts, cwd: focusedCwd }),
-      listSkillTargets({
-        pluginRoot: deps.pluginRoot,
-        realHomeDir: deps.realHomeDir,
-        cwd: focusedCwd,
-      }),
-      config.modules.smartRouting ? buildRoutingHealth({ cwd: focusedCwd ?? undefined }).catch(() => null) : Promise.resolve(null),
-    ])
-    const pendingNavigationIntent = deps.navigationIntent.consumeForBootstrap()
-    const data: FlowDeckBootstrapData = {
-      pluginVersion: deps.pluginVersion,
-      coreVersion: deps.coreVersion,
-      ipcReady: runtime.ipcServer !== null,
-      sqliteAvailable: assembly.runtime?.sqlite?.available !== false,
-      dataDir: deps.dataDir,
-      workspaces: [...workspaceSync.getWorkspaces()],
-      focusedCwd,
-      config,
-      delivery,
-      skills,
-      migration,
-      routingHealth,
-      pendingNavigationIntent,
-    }
-    return pack(data)
   })
 
   on('flowdeck.deliver.targets', async (input) => {
@@ -1411,10 +1416,25 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   })
 
   on('flowdeck.orchestration.launch', async (input) => {
-    const req = inputOf(input) as OrchestrationLaunchRequest
-    const res = await deps.orchestration.launch(req)
-    if (res.ok) refreshStatusBar()
-    return res
+    try {
+      const req = inputOf(input) as OrchestrationLaunchRequest
+      const res = await deps.orchestration.launch(req)
+      if (res.ok) {
+        log(`[rpc] orchestration.launch ok plan=${res.planId ?? '-'} chat=${res.chatRef ?? '-'} kind=${res.launchKind ?? '-'}`)
+        refreshStatusBar()
+      } else {
+        log(`[rpc] orchestration.launch failed status=${res.status}: ${res.message ?? ''}`)
+      }
+      return res
+    } catch (err) {
+      const message = describeError(err)
+      log(`[rpc] orchestration.launch threw: ${message}`)
+      return {
+        ok: false,
+        status: 'relay_failed',
+        message,
+      }
+    }
   })
 
   on('flowdeck.orchestration.snapshot', async (input) => {

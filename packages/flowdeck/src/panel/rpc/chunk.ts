@@ -143,7 +143,7 @@ export async function encodeInputIfLarge(
   const json = JSON.stringify(payload)
   if (json === undefined) return payload
   const bytes = utf8ByteLength(json)
-  if (bytes <= CHUNK_THRESHOLD_BYTES) return payload
+  if (bytes <= CHUNK_THRESHOLD_BYTES) return JSON.parse(json)
   if (bytes > CHUNK_MAX_PAYLOAD_BYTES) {
     throw new FlowDeckChunkClientError('too_large', `请求载荷过大（${bytes} B > ${CHUNK_MAX_PAYLOAD_BYTES} B）`)
   }

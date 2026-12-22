@@ -878,6 +878,18 @@ export function createEmptyLiveState(now = Date.now()): FlowDeckPanelState {
       hygieneExpanded: false,
       hygieneLoading: false,
     },
+    routing: {
+      ...base.routing,
+      config: {
+        ...base.routing.config,
+        routing: {
+          ...base.routing.config.routing,
+          agentPolicies: {},
+        },
+      },
+      concurrency: {},
+      cooldowns: [],
+    },
     ui: { ...base.ui, booted: false },
   }
 }
@@ -1429,7 +1441,7 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
           })
         }
         store.setSlice('routing', (prev) => {
-          const nextConc: Record<string, Pick<AgentConcurrencyStats, 'working' | 'starting' | 'waiting'>> = { ...prev.concurrency }
+          const nextConc: Record<string, Pick<AgentConcurrencyStats, 'working' | 'starting' | 'waiting'>> = {}
           if (health.concurrency?.byAgent) {
             for (const [id, st] of Object.entries(health.concurrency.byAgent)) {
               nextConc[id] = { working: st.working, starting: st.starting, waiting: st.waiting }
@@ -1437,7 +1449,7 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
           }
           return {
             ...prev,
-            concurrency: nextConc,
+            concurrency: health.concurrency?.byAgent ? nextConc : prev.concurrency,
             cooldowns: health.cooldowns?.entries ?? prev.cooldowns,
           }
         })
@@ -1463,10 +1475,16 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
       const runs: PanelRunItem[] = []
       const gates: PanelGateItem[] = []
       for (const r of snap.runs || []) {
+        const isRunning =
+          r.counts.activeWorkers > 0
+          || r.runId.startsWith('pending-coordinator:')
+          || r.coordinatorState === 'working'
+          || r.coordinatorState === 'starting'
+          || (r.counts.totalTasks > 0 && r.counts.completedTasks + r.counts.failedTasks < r.counts.totalTasks)
         runs.push({
           id: r.runId,
           title: r.objective || r.runId,
-          status: r.counts.activeWorkers > 0 ? 'running' : (r.counts.failedTasks > 0 ? 'failed' : 'completed'),
+          status: isRunning ? 'running' : (r.counts.failedTasks > 0 ? 'failed' : 'completed'),
           coordinator: r.coordinatorTitle || r.coordinatorChatRef || 'Coordinator',
           wavesDone: `${r.counts.completedTasks}/${r.counts.totalTasks}`,
           activeWorkers: r.counts.activeWorkers,

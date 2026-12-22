@@ -720,3 +720,120 @@ test('#143: selectWorkspace replays local snapshot and runs stale-while-revalida
   assert.equal(store.getState().map.mapKey, '136')
   assert.ok(store.getState().board.tickets.some((t) => t.key === '136'))
 })
+
+test('launchMapCoordinator never injects fake run on RPC failure and shows honest danger banner', async () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  store.setSlice('workspace', { path: '/tmp/repo', name: 'repo' })
+  store.setSlice('map', {
+    containers: [{ id: '136', key: '136', kind: 'map', title: 'Map #136 规划地图', state: 'open', labels: ['wayfinder:map'] }],
+    selectedContainerId: '136',
+    mapKey: '136',
+    mapTitle: 'Map #136 规划地图',
+    tickets: [
+      { key: '137', title: '已完成调研', state: 'closed', labels: ['wayfinder:research'], wave: 1, deps: [] },
+      { key: '138', title: '待裁决动线', state: 'open', labels: ['wayfinder:grilling'], wave: 1, deps: ['137'] },
+    ],
+  })
+  store.setSlice('ui', { activeTab: 'map-v2', subview: { kind: 'map-orchestration' } })
+
+  const sentPayloads: Array<{ route: string; input: unknown }> = []
+  const mockRpc = {
+    isConnected: true,
+    request: async () => ({ ok: true, data: {} }),
+    invoke: async (route: string, input: unknown) => {
+      sentPayloads.push({ route, input })
+      if (route === 'flowdeck.orchestration.launch') {
+        return { ok: false, status: 'relay_failed', message: 'orca agent launch failed: auth expired' }
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  actions.launchMapCoordinator()
+  await new Promise((r) => setTimeout(r, 20))
+
+  assert.equal(sentPayloads.length, 1)
+  const launchInput = sentPayloads[0]!.input as { tickets: Array<Record<string, unknown>> }
+  assert.equal(launchInput.tickets.length, 1, 'closed tickets must be excluded from orchestration launch')
+  assert.equal(launchInput.tickets[0]!.ticketKey, '138')
+  assert.equal('agent' in launchInput.tickets[0]!, false, 'unset agent override must be omitted')
+  assert.deepEqual(launchInput.tickets[0]!.deps, [], 'closed blocker deps must be filtered out')
+
+  // Zero fake runs, stays on map-orchestration subview, surfaces honest error
+  assert.equal(store.getState().workroute.runs.length, 0, 'failed launch must never inject fake run')
+  assert.equal(store.getState().ui.subview?.kind, 'map-orchestration')
+  assert.equal(store.getState().ui.busyAction, null)
+  assert.equal(store.getState().ui.dispatchBanner?.tone, 'danger')
+  assert.ok(store.getState().ui.dispatchBanner?.detail.includes('auth expired'))
+})
+
+test('launchMapCoordinator hydrates real orchestration snapshot on success and marks pending-coordinator as running', async () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  store.setSlice('workspace', { path: '/tmp/repo', name: 'repo' })
+  store.setSlice('map', {
+    containers: [{ id: '136', key: '136', kind: 'map', title: 'Map #136 规划地图', state: 'open', labels: ['wayfinder:map'] }],
+    selectedContainerId: '136',
+    mapKey: '136',
+    mapTitle: 'Map #136 规划地图',
+    tickets: [
+      { key: '138', title: '待裁决动线', state: 'open', labels: ['wayfinder:grilling'], wave: 1, deps: [] },
+      { key: '139', title: '运行态同步', state: 'open', labels: ['wayfinder:grilling'], wave: 1, deps: [] },
+    ],
+  })
+  store.setSlice('ui', { activeTab: 'map-v2', subview: { kind: 'map-orchestration' } })
+
+  const mockRpc = {
+    isConnected: true,
+    request: async () => ({ ok: true, data: {} }),
+    invoke: async (route: string) => {
+      if (route === 'flowdeck.orchestration.launch') {
+        return {
+          ok: true,
+          status: 'launched',
+          planId: 'plan_123',
+          chatRef: 'chat-1',
+          chatTitle: '编排: Map #136 规划地图',
+          message: '已拉起编排领队（1 个波次，共 2 张工单）',
+        }
+      }
+      if (route === 'flowdeck.orchestration.snapshot') {
+        return {
+          at: Date.now(),
+          available: true,
+          runs: [
+            {
+              runId: 'pending-coordinator:chat-1',
+              objective: 'Map #136 规划地图',
+              coordinatorChatRef: 'chat-1',
+              coordinatorTitle: '编排: Map #136 规划地图',
+              coordinatorState: 'working',
+              tasks: [
+                { id: 'pending:138', title: '[#138] 等待领队建单', status: 'pending', ticketKey: '138' },
+                { id: 'pending:139', title: '[#139] 等待领队建单', status: 'pending', ticketKey: '139' },
+              ],
+              workers: [],
+              gates: [],
+              counts: { totalTasks: 2, completedTasks: 0, failedTasks: 0, activeWorkers: 0, pendingGates: 0 },
+            },
+          ],
+          totalActiveWorkers: 0,
+          totalPendingGates: 0,
+        }
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  actions.launchMapCoordinator()
+  await new Promise((r) => setTimeout(r, 20))
+
+  assert.equal(store.getState().ui.activeTab, 'workroute')
+  assert.equal(store.getState().ui.subview, null)
+  assert.equal(store.getState().workroute.runs.length, 1)
+  assert.equal(store.getState().workroute.runs[0]!.id, 'pending-coordinator:chat-1')
+  assert.equal(store.getState().workroute.runs[0]!.status, 'running')
+  assert.equal(store.getState().workroute.runs[0]!.activeWorkers, 0)
+  assert.equal(store.getState().workroute.runs[0]!.wavesDone, '0/2')
+})

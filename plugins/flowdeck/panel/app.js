@@ -1916,6 +1916,18 @@
         hygieneExpanded: false,
         hygieneLoading: false
       },
+      routing: {
+        ...base.routing,
+        config: {
+          ...base.routing.config,
+          routing: {
+            ...base.routing.config.routing,
+            agentPolicies: {}
+          }
+        },
+        concurrency: {},
+        cooldowns: []
+      },
       ui: { ...base.ui, booted: false }
     };
   }
@@ -2357,7 +2369,7 @@
             });
           }
           store.setSlice("routing", (prev) => {
-            const nextConc = { ...prev.concurrency };
+            const nextConc = {};
             if (health.concurrency?.byAgent) {
               for (const [id, st] of Object.entries(health.concurrency.byAgent)) {
                 nextConc[id] = { working: st.working, starting: st.starting, waiting: st.waiting };
@@ -2365,7 +2377,7 @@
             }
             return {
               ...prev,
-              concurrency: nextConc,
+              concurrency: health.concurrency?.byAgent ? nextConc : prev.concurrency,
               cooldowns: health.cooldowns?.entries ?? prev.cooldowns
             };
           });
@@ -2388,10 +2400,11 @@
         const runs = [];
         const gates = [];
         for (const r of snap.runs || []) {
+          const isRunning = r.counts.activeWorkers > 0 || r.runId.startsWith("pending-coordinator:") || r.coordinatorState === "working" || r.coordinatorState === "starting" || r.counts.totalTasks > 0 && r.counts.completedTasks + r.counts.failedTasks < r.counts.totalTasks;
           runs.push({
             id: r.runId,
             title: r.objective || r.runId,
-            status: r.counts.activeWorkers > 0 ? "running" : r.counts.failedTasks > 0 ? "failed" : "completed",
+            status: isRunning ? "running" : r.counts.failedTasks > 0 ? "failed" : "completed",
             coordinator: r.coordinatorTitle || r.coordinatorChatRef || "Coordinator",
             wavesDone: `${r.counts.completedTasks}/${r.counts.totalTasks}`,
             activeWorkers: r.counts.activeWorkers,
@@ -2763,7 +2776,7 @@
     const json = JSON.stringify(payload);
     if (json === void 0) return payload;
     const bytes = utf8ByteLength(json);
-    if (bytes <= CHUNK_THRESHOLD_BYTES) return payload;
+    if (bytes <= CHUNK_THRESHOLD_BYTES) return JSON.parse(json);
     if (bytes > CHUNK_MAX_PAYLOAD_BYTES) {
       throw new FlowDeckChunkClientError("too_large", `请求载荷过大（${bytes} B > ${CHUNK_MAX_PAYLOAD_BYTES} B）`);
     }
@@ -6274,9 +6287,12 @@
     const { state, actions } = props;
     const ctx = previewContextFromState(state);
     const mapTickets = state.map.containers.length > 0 ? state.map.tickets : state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets;
-    const preview = precomputeMapOrchestration(ctx, mapTickets, state.map.overrides);
+    const openMapTickets = mapTickets.filter((t) => t.state !== "closed");
+    const previewTickets = openMapTickets.length > 0 ? openMapTickets : mapTickets;
+    const preview = precomputeMapOrchestration(ctx, previewTickets, state.map.overrides);
     const agents = Object.values(getAgentDescriptors(state.routing.catalog));
     const m = preview.metrics;
+    const isLaunching = state.ui.busyAction === "launch-coordinator";
     return h(
       Fragment,
       null,
@@ -6302,6 +6318,7 @@
       h(
         "div",
         { className: "fd-main", "data-testid": "fd-main" },
+        h(DispatchBanner, { state, actions }),
         h(
           "section",
           { className: "fd-card", "data-testid": "map-precompute-summary" },
@@ -6437,10 +6454,11 @@
             type: "button",
             className: "fd-btn is-primary is-lg is-flex",
             "data-testid": "launch-coordinator-btn",
+            disabled: isLaunching,
             onClick: () => actions.launchMapCoordinator()
           },
           h(Icon, { name: "play", size: "sm" }),
-          ` 启动编排领队 (${m.ticketCount} 张)`
+          isLaunching ? " 正在启动编排领队…" : ` 启动编排领队 (${m.ticketCount} 张)`
         )
       )
     );
@@ -7785,11 +7803,16 @@
     const actions = {
       switchTab(tab) {
         store.setSlice("ui", { activeTab: tab, subview: null, popover: null });
+        const st = store.getState();
         if (tab === "map-v2") {
-          const st = store.getState();
           if (rpc?.isConnected && st.map.containers.length > 0 && st.map.tickets.length === 0 && !st.map.loading) {
             loadSelectedMapDetail();
           }
+        } else if (tab === "workroute" && rpc?.isConnected && st.workspace.path) {
+          void rpc.invoke("flowdeck.orchestration.snapshot", { cwd: st.workspace.path }).then((snap) => {
+            if (snap) store.applyOrchestrationSnapshot(snap);
+          }).catch(() => {
+          });
         }
       },
       togglePopover(popover) {
@@ -8337,19 +8360,92 @@
       launchMapCoordinator() {
         const st = store.getState();
         const mapTickets = st.map.containers.length > 0 ? st.map.tickets : st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets;
-        const preview = precomputeMapOrchestration(previewContextFromState(st), mapTickets, st.map.overrides);
+        const openMapTickets = mapTickets.filter((t) => t.state !== "closed");
+        const targetTickets = openMapTickets.length > 0 ? openMapTickets : mapTickets;
+        if (targetTickets.length === 0) {
+          pushAutoToast("当前地图没有可编排的工单", "warning");
+          return;
+        }
+        const preview = precomputeMapOrchestration(previewContextFromState(st), targetTickets, st.map.overrides);
         if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.orchestration.launch", {
-            cwd: st.workspace.path,
+          if (st.ui.busyAction === "launch-coordinator") return;
+          const cwd = st.workspace.path;
+          if (!cwd) {
+            pushAutoToast("当前未选中本地工作区，无法启动编排领队", "warning");
+            return;
+          }
+          store.setSlice("ui", { busyAction: "launch-coordinator" });
+          pushAutoToast(`正在启动编排领队（${targetTickets.length} 张工单）…`, "info");
+          const targetKeySet = new Set(targetTickets.map((t) => t.key));
+          const payload = {
+            cwd,
             objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
-            tickets: mapTickets.map((t) => ({
-              ticketKey: t.key,
-              title: t.title,
-              deps: [...t.deps || []],
-              agent: st.map.overrides[t.key]?.agent
-            }))
-          }).catch(() => {
+            tickets: targetTickets.map((t) => {
+              const overrideAgent = st.map.overrides[t.key]?.agent;
+              return {
+                ticketKey: t.key,
+                title: t.title,
+                deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
+                ...overrideAgent ? { agent: overrideAgent } : {}
+              };
+            })
+          };
+          void rpc.invoke("flowdeck.orchestration.launch", payload).then(async (res) => {
+            store.setSlice("ui", { busyAction: null });
+            if (!res || !res.ok) {
+              const reason = res?.message || "启动编排领队失败，请查看 FlowDeck 日志";
+              const bannerKind = res?.uncertain || res?.status === "uncertain_halted" ? "uncertain" : res?.requiresConfirmation || res?.status === "requires_confirmation" ? "all_cooled" : "info";
+              store.setSlice("ui", {
+                dispatchBanner: {
+                  tone: "danger",
+                  kind: bannerKind,
+                  title: "启动编排领队失败",
+                  detail: reason
+                }
+              });
+              pushAutoToast(`启动编排领队失败：${reason}`, "danger");
+              return;
+            }
+            const orchSnap = await rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null);
+            store.batch(() => {
+              if (orchSnap) {
+                store.applyOrchestrationSnapshot(orchSnap);
+              }
+              const switched = Boolean(res.failoverDisclosure?.switched);
+              store.setSlice("ui", {
+                subview: null,
+                activeTab: "workroute",
+                dispatchBanner: switched && res.failoverDisclosure ? {
+                  tone: "warning",
+                  kind: "failover",
+                  title: `编排领队已从 ${res.failoverDisclosure.from.agent} 切至 ${res.failoverDisclosure.to.agent} (Q4=A)`,
+                  detail: res.failoverDisclosure.reasonSummary || res.message || "已自动切备用并启动领队会话。"
+                } : {
+                  tone: "success",
+                  kind: "dispatched",
+                  title: `已启动编排领队${res.chatTitle ? ` · ${res.chatTitle}` : ""}`,
+                  detail: res.message || `已加载离线 coordinator-pack.md（${preview.metrics.waveCount} 波次 / ${targetTickets.length} 张票）。`
+                }
+              });
+            });
+            pushAutoToast(
+              res.message || "Coordinator Chat 已启动，进入运行态观测",
+              res.failoverDisclosure?.switched ? "warning" : "success"
+            );
+          }).catch((err) => {
+            const msg = err instanceof Error && err.message ? err.message : "启动编排领队请求异常";
+            store.setSlice("ui", {
+              busyAction: null,
+              dispatchBanner: {
+                tone: "danger",
+                kind: "info",
+                title: "启动编排领队失败",
+                detail: msg
+              }
+            });
+            pushAutoToast(`启动编排领队失败：${msg}`, "danger");
           });
+          return;
         }
         store.batch(() => {
           store.setSlice("workroute", (prev) => ({
@@ -9181,7 +9277,7 @@
   async function hydrateFromWorker(store, rpc) {
     if (!rpc.isConnected) return;
     try {
-      const locale = typeof window !== "undefined" ? window.orca?.locale : "zh";
+      const locale = typeof window !== "undefined" && typeof window.orca?.locale === "string" && window.orca.locale.trim() ? window.orca.locale.trim() : "zh";
       const boot = await rpc.invoke("flowdeck.bootstrap", { locale });
       if (boot) {
         store.applyBootstrap(boot);
