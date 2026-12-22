@@ -20,12 +20,15 @@ import {
 import type { FlowDeckPanelActions } from '../actions.ts'
 import {
   getEffectiveSmartRouting,
-  isActiveWorkRouteTicket,
   precomputeMapOrchestration,
   resolveSingleTicketDispatch,
   TRACK_META,
   type PanelTicket,
 } from '../domain/routing-preview.ts'
+import {
+  getTicketRuntimeVisual,
+  resolveTakeoverTarget,
+} from '../domain/work-route-takeover.ts'
 import { Icon } from '../components/Icons.ts'
 
 type TicketStatusKind = 'done' | 'blocked' | 'ready'
@@ -109,10 +112,6 @@ export function MapView(props: {
     if (!siblingStateByKey.has(t.key)) siblingStateByKey.set(t.key, t.state || 'open')
   }
 
-  const liveMap = new Map(
-    state.workroute.tickets.filter(isActiveWorkRouteTicket).map((w) => [w.key, w]),
-  )
-
   let readyCount = 0
   let blockedCount = 0
   let doneCount = 0
@@ -157,7 +156,8 @@ export function MapView(props: {
 
   const renderTicketCard = (t: PanelTicket): VNode => {
     const plan = resolveSingleTicketDispatch(ctx, t)
-    const live = t.state === 'closed' ? undefined : liveMap.get(t.key)
+    const runtimeVisual = t.state === 'closed' ? null : getTicketRuntimeVisual(t.key, state.workroute)
+    const takeover = t.state === 'closed' ? null : resolveTakeoverTarget(t.key, state.workroute)
     const stInfo = statusByKey.get(t.key) || { kind: 'ready' as const, openBlockers: [], allBlockers: [] }
     const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null
     const isBusy = Boolean(state.ui.dispatchBusyTickets[t.key])
@@ -166,12 +166,12 @@ export function MapView(props: {
       ? `${trackMeta.short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}`
       : `默认 · ${plan.selectedAgent}`
 
-    const statusBadge = live
+    const statusBadge = runtimeVisual
       ? h(
           'span',
-          { className: `fd-pill is-${live.state === 'blocked' ? 'danger' : (live.state === 'waiting' ? 'warning' : 'info')}` },
-          h('span', { className: `fd-status-dot is-${live.state === 'blocked' ? 'danger' : (live.state === 'waiting' ? 'warning' : 'info')}` }),
-          live.state === 'blocked' ? '阻塞' : (live.state === 'waiting' ? '待输入' : '运行中'),
+          { className: `fd-pill is-${runtimeVisual.tone}` },
+          h('span', { className: `fd-status-dot is-${runtimeVisual.tone}${runtimeVisual.pulse ? ' is-pulse' : ''}` }),
+          runtimeVisual.label,
         )
       : (stInfo.kind === 'done'
           ? h('span', { className: 'fd-pill is-muted' }, '已完成')
@@ -267,15 +267,16 @@ export function MapView(props: {
           },
           '详情',
         ),
-        live
+        takeover
           ? h(
               'button',
               {
                 type: 'button',
                 className: 'fd-btn is-sm is-flex',
-                onClick: () => actions.switchTab('workroute'),
+                'data-testid': `map-takeover-${t.key}`,
+                onClick: () => actions.takeOverTicket(t.key, 'map-v2'),
               },
-              '接管',
+              takeover.verb,
             )
           : h(
               'button',

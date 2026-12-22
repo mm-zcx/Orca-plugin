@@ -151,8 +151,23 @@ ${renderHostTokensCss()}
               },
             };
           }
+          if (route === 'flowdeck.orchestration.steer') {
+            return { ok: true, status: 'sent', runId: (input && input.runId) || 'run_105_w3' };
+          }
           if (route === 'flowdeck.orchestration.snapshot') {
-            return { available: true, runs: [], pendingGates: [], fetchedAt: new Date().toISOString() };
+            return { at: Date.now(), available: true, runs: [], totalActiveWorkers: 0, totalPendingGates: 0 };
+          }
+          if (route === 'flowdeck.workroute.snapshot') {
+            return {
+              at: Date.now(),
+              workspaceId: 'ws-harness',
+              workspaceName: 'Orca-plugin',
+              rootKey: 'Orca-plugin',
+              liveStatusAvailable: true,
+              tickets: [],
+              counts: { blocked: 0, waiting: 0, working: 0, done: 0, stale: 0, activeSessions: 0, idleTerminals: 0 },
+              idleTerminals: [],
+            };
           }
           return { ok: true };
         },
@@ -585,8 +600,10 @@ async function run() {
     const p0aTooltip = await evalJs(`document.querySelector('[data-testid="sb-flowdeck-work"]').title`)
     assert(p0aTooltip.includes('Decision Gate') && p0aTooltip.includes('活跃冷却'), 'P0a tooltip must disclose both Gate and Cooldown counts')
 
-    await evalJs(`document.querySelector('[data-testid="resolve-gate-gate_112-0"]').click(); window.__FLOWDECK_PANEL__.flush();`)
-    assert(await evalJs(`document.querySelector('[data-testid="sb-flowdeck-work"]').className.includes('is-p0b')`), 'Resolving Gate must transition status bar to P0b Cooldown')
+    await evalJs(`(async () => { document.querySelector('[data-testid="resolve-gate-gate_112-0"]').click(); await new Promise((r) => setTimeout(r, 30)); window.__FLOWDECK_PANEL__.flush(); })()`)
+    assert(await evalJs(`document.querySelector('[data-testid="gate-card-gate_112"]').textContent.includes('待 Coordinator Chat 确认')`), 'Steer sent must show awaiting Coordinator Chat confirmation without fake resolution')
+    await evalJs(`window.__FLOWDECK_PANEL__.store.applyOrchestrationSnapshot({ at: Date.now() + 1000, available: true, runs: [{ runId: 'run_105_w3', objective: 'Map #105', tasks: [], workers: [], gates: [{ id: 'gate_112', taskId: '112', runId: 'run_105_w3', status: 'resolved', question: 'Resolved' }], counts: { totalTasks: 3, completedTasks: 1, failedTasks: 0, activeWorkers: 2, pendingGates: 0 } }], totalActiveWorkers: 2, totalPendingGates: 0 }); window.__FLOWDECK_PANEL__.flush();`)
+    assert(await evalJs(`document.querySelector('[data-testid="sb-flowdeck-work"]').className.includes('is-p0b')`), 'Confirming snapshot must transition status bar to P0b Cooldown')
     await evalJs(`document.querySelector('[data-testid="sb-flowdeck-work"]').click(); window.__FLOWDECK_PANEL__.flush();`)
     assert(await evalJs(`document.querySelector('[data-testid="fd-panel-shell"]').dataset.subview === 'env-settings'`), 'Clicking P0b Cooldown must open Env & Settings -> Routing')
 

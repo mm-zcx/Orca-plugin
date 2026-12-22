@@ -1343,6 +1343,159 @@
     };
   }
 
+  // packages/flowdeck/src/panel/domain/work-route-takeover.ts
+  function normalizeScopePath(raw) {
+    if (typeof raw !== "string") return "";
+    const trimmed = raw.trim().replace(/\\/g, "/");
+    if (!trimmed) return "";
+    if (trimmed === "/") return "/";
+    const noTrail = trimmed.replace(/\/+$/, "");
+    if (/^[A-Za-z]:$/.test(noTrail)) return `${noTrail.toLowerCase()}/`;
+    return /^[A-Za-z]:\//.test(noTrail) ? `${noTrail[0].toLowerCase()}${noTrail.slice(1)}` : noTrail;
+  }
+  function shouldAcceptWorkRouteScope(activeCwd, scope) {
+    if (!scope || !scope.cwd) return true;
+    const normActive = normalizeScopePath(activeCwd);
+    if (!normActive) return true;
+    return normalizeScopePath(scope.cwd) === normActive;
+  }
+  function formatSyncedAgo(syncedAt, now) {
+    if (typeof syncedAt !== "number" || !Number.isFinite(syncedAt) || syncedAt <= 0) {
+      return "尚未同步";
+    }
+    const sec = Math.max(0, Math.floor((now - syncedAt) / 1e3));
+    return `更新于 ${sec} 秒前`;
+  }
+  function getRuntimeVisualState(kind, opts) {
+    switch (kind) {
+      case "gate":
+        return { kind: "gate", label: "待裁决", tone: "danger", pulse: true, takeoverVerb: "去裁决" };
+      case "blocked":
+        return { kind: "blocked", label: "阻塞", tone: "danger", pulse: false, takeoverVerb: "去处理" };
+      case "waiting":
+        return { kind: "waiting", label: "待输入", tone: "warning", pulse: false, takeoverVerb: "去回复" };
+      case "working": {
+        const verb = opts?.surface === "Terminal" ? "切到终端" : opts?.surface === "Chat" ? "打开会话" : "查看会话";
+        return { kind: "working", label: "运行中", tone: "info", pulse: true, takeoverVerb: verb };
+      }
+      case "stale":
+        return { kind: "stale", label: "已过期", tone: "muted", pulse: false, takeoverVerb: "" };
+      case "done":
+        return { kind: "done", label: "已结束", tone: "muted", pulse: false, takeoverVerb: "" };
+    }
+  }
+  function isNonLegacyPendingGate(gate, runs) {
+    if (gate.status !== "pending") return false;
+    if (gate.runId && gate.runId.startsWith("pending-coordinator:")) return false;
+    const run = runs.find((r) => r.id === gate.runId);
+    return !(run && run.legacy === true);
+  }
+  function getTicketRuntimeVisual(ticketKey, workroute) {
+    const norm = normalizeTicketKey(ticketKey);
+    if (!norm) return null;
+    const pendingGate = workroute.gates.find(
+      (g) => isNonLegacyPendingGate(g, workroute.runs) && normalizeTicketKey(g.ticketKey) === norm
+    );
+    if (pendingGate) return getRuntimeVisualState("gate");
+    const liveItem = workroute.tickets.find(
+      (t) => isActiveWorkRouteTicket(t) && normalizeTicketKey(t.key) === norm
+    );
+    if (!liveItem) return null;
+    return getRuntimeVisualState(liveItem.state, { surface: liveItem.surface });
+  }
+  function resolveTakeoverTarget(ticketKey, workroute) {
+    const norm = normalizeTicketKey(ticketKey);
+    if (!norm) return null;
+    const pendingGate = workroute.gates.find(
+      (g) => isNonLegacyPendingGate(g, workroute.runs) && normalizeTicketKey(g.ticketKey) === norm
+    );
+    if (pendingGate) {
+      return {
+        kind: "gate",
+        ticketKey,
+        gate: pendingGate,
+        verb: "去裁决"
+      };
+    }
+    const matchingTickets = workroute.tickets.filter((t) => normalizeTicketKey(t.key) === norm);
+    const activeTerminal = matchingTickets.find(
+      (t) => isActiveWorkRouteTicket(t) && t.surface === "Terminal" && Boolean(t.terminalId)
+    );
+    if (activeTerminal && activeTerminal.terminalId) {
+      const verb = activeTerminal.state === "blocked" ? "去处理" : activeTerminal.state === "waiting" ? "去回复" : "切到终端";
+      return {
+        kind: "terminal",
+        ticketKey: activeTerminal.key,
+        item: activeTerminal,
+        terminalId: activeTerminal.terminalId,
+        workspaceId: activeTerminal.workspaceId,
+        verb
+      };
+    }
+    const activeChat = matchingTickets.find((t) => isActiveWorkRouteTicket(t));
+    if (activeChat) {
+      const verb = activeChat.state === "blocked" ? "去处理" : activeChat.state === "waiting" ? "去回复" : "打开会话";
+      return {
+        kind: "chat",
+        ticketKey: activeChat.key,
+        item: activeChat,
+        workspaceId: activeChat.workspaceId,
+        chatRef: activeChat.chatRef,
+        chatTitle: activeChat.chatTitle || activeChat.title,
+        verb
+      };
+    }
+    const resumable = matchingTickets.find((t) => !isActiveWorkRouteTicket(t) && t.resumable === true);
+    if (resumable) {
+      return {
+        kind: "resumable",
+        ticketKey: resumable.key,
+        item: resumable,
+        workspaceId: resumable.workspaceId,
+        verb: "恢复会话"
+      };
+    }
+    return null;
+  }
+  function selectAttentionWorkers(runs, shownTicketKeys) {
+    const out = [];
+    const seenKeys = new Set(shownTicketKeys);
+    for (const run of runs) {
+      if (!run || run.legacy === true || run.id.startsWith("pending-coordinator:")) continue;
+      for (const w of run.workers || []) {
+        const state = String(w.state || "").trim().toLowerCase();
+        const terminalState = String(w.terminalState || "").trim().toLowerCase();
+        const waiting = String(w.waitingOnHuman || "").trim().toLowerCase();
+        let severity = null;
+        if ((state === "failed" || state === "lost") && terminalState !== "released") {
+          severity = "blocked";
+        } else if (waiting === "blocked") {
+          severity = "blocked";
+        } else if (waiting === "waiting") {
+          severity = "waiting";
+        }
+        if (!severity) continue;
+        const norm = normalizeTicketKey(w.ticketKey);
+        if (norm) {
+          if (seenKeys.has(norm)) continue;
+          seenKeys.add(norm);
+        }
+        out.push({
+          runId: run.id,
+          runTitle: run.title,
+          dispatchId: w.dispatchId,
+          ticketKey: w.ticketKey,
+          state: w.state,
+          liveness: w.liveness,
+          terminalState: w.terminalState,
+          waitingOnHuman: w.waitingOnHuman,
+          severity
+        });
+      }
+    }
+    return out;
+  }
+
   // packages/flowdeck/src/panel/store.ts
   var MAX_TICKET_DETAIL_DEPTH = 3;
   function pushTicketDetailToStack(stack, ticketKey, sourceTab) {
@@ -1871,7 +2024,21 @@
         workerReadPreview: null,
         hygieneSnapshot,
         hygieneExpanded,
-        hygieneLoading: false
+        hygieneLoading: false,
+        runtimeStatus: "ready",
+        runtimeError: null,
+        syncedAt: now,
+        orchestrationAt: now,
+        liveStatusAvailable: true,
+        orchestrationAvailable: true,
+        orchestrationDetail: null,
+        pendingActions: {},
+        gateConfirmations: {},
+        locatedTarget: null,
+        openMenuKey: null,
+        confirmDanger: null,
+        finishedExpanded: false,
+        legacyRunsExpanded: false
       },
       routing: {
         config,
@@ -1963,7 +2130,21 @@
         workerReadPreview: null,
         hygieneSnapshot: null,
         hygieneExpanded: false,
-        hygieneLoading: false
+        hygieneLoading: false,
+        runtimeStatus: "loading",
+        runtimeError: null,
+        syncedAt: null,
+        orchestrationAt: 0,
+        liveStatusAvailable: true,
+        orchestrationAvailable: true,
+        orchestrationDetail: null,
+        pendingActions: {},
+        gateConfirmations: {},
+        locatedTarget: null,
+        openMenuKey: null,
+        confirmDanger: null,
+        finishedExpanded: false,
+        legacyRunsExpanded: false
       },
       routing: {
         ...base.routing,
@@ -2219,7 +2400,10 @@
       terminalId: t.terminalIds?.[0],
       workspaceId: t.workspaceIds?.[0],
       chatRef: t.chatRef,
+      chatTitle: t.chatTitle,
       resumable: t.resumable,
+      releasable: t.releasable,
+      orchestrationRunId: t.orchestrationRunId,
       presence: t.presence
     }));
   }
@@ -2291,6 +2475,7 @@
             ...prev,
             name: focused?.name || (data.focusedCwd ? data.focusedCwd.split("/").filter(Boolean).pop() || "workspace" : prev.name),
             path: data.focusedCwd || focused?.path || prev.path,
+            hostFocusedCwd: data.focusedCwd || focused?.path || prev.hostFocusedCwd || null,
             workspaces: data.workspaces || prev.workspaces,
             isGit: data.delivery?.isGitProject ?? prev.isGit,
             hostKind: data.delivery?.hostKind || data.routingHealth?.hostKind || prev.hostKind,
@@ -2466,13 +2651,66 @@
           rosterLoading: false
         });
       },
-      applyWorkRouteSnapshot(snap) {
+      resetWorkRouteForScope() {
         store.setSlice("workroute", (prev) => ({
           ...prev,
-          tickets: mapWorkRouteTickets(snap)
+          tickets: [],
+          runs: [],
+          gates: [],
+          workerReadPreview: null,
+          runtimeStatus: "loading",
+          runtimeError: null,
+          syncedAt: null,
+          orchestrationAt: 0,
+          liveStatusAvailable: true,
+          orchestrationAvailable: true,
+          orchestrationDetail: null,
+          pendingActions: {},
+          gateConfirmations: {},
+          locatedTarget: null,
+          openMenuKey: null,
+          confirmDanger: null
         }));
       },
-      applyOrchestrationSnapshot(snap) {
+      applyWorkRouteSnapshot(snap, opts) {
+        const activeCwd = current.workspace.path;
+        if (opts?.expectedCwd && activeCwd && normalizeScopePath(opts.expectedCwd) !== normalizeScopePath(activeCwd)) {
+          return false;
+        }
+        if (!shouldAcceptWorkRouteScope(activeCwd, snap.scope)) {
+          return false;
+        }
+        const syncedAt = typeof snap.at === "number" && Number.isFinite(snap.at) && snap.at > 0 ? snap.at : Date.now();
+        store.batch(() => {
+          store.setSlice("workroute", (prev) => ({
+            ...prev,
+            tickets: mapWorkRouteTickets(snap),
+            runtimeStatus: "ready",
+            runtimeError: null,
+            syncedAt,
+            liveStatusAvailable: snap.liveStatusAvailable !== false
+          }));
+          if (snap.orchestration) {
+            store.applyOrchestrationSnapshot(snap.orchestration, { fromPush: opts?.fromPush ?? true });
+          }
+        });
+        return true;
+      },
+      applyWorkRouteError(message) {
+        store.setSlice("workroute", (prev) => ({
+          ...prev,
+          runtimeStatus: "error",
+          runtimeError: message || "读取运行态失败，请重试"
+        }));
+      },
+      applyOrchestrationSnapshot(snap, opts) {
+        const nextAt = typeof snap.at === "number" && Number.isFinite(snap.at) && snap.at > 0 ? snap.at : 0;
+        const curAt = current.workroute.orchestrationAt;
+        if (curAt > 0 && nextAt > 0) {
+          if (opts?.fromPush ? nextAt <= curAt : nextAt < curAt) {
+            return false;
+          }
+        }
         const runs = [];
         const gates = [];
         for (const r of snap.runs || []) {
@@ -2481,6 +2719,7 @@
             id: r.runId,
             title: r.objective || r.runId,
             status: isRunning ? "running" : r.counts.failedTasks > 0 ? "failed" : "completed",
+            ...r.legacy === true ? { legacy: true } : {},
             coordinator: r.coordinatorTitle || r.coordinatorChatRef || "Coordinator",
             wavesDone: `${r.counts.completedTasks}/${r.counts.totalTasks}`,
             activeWorkers: r.counts.activeWorkers,
@@ -2493,10 +2732,15 @@
               waitingOnHuman: w.waitingOnHuman
             }))
           });
+          const taskTicketById = /* @__PURE__ */ new Map();
+          for (const task of r.tasks || []) {
+            if (task?.id && task.ticketKey) taskTicketById.set(task.id, task.ticketKey);
+          }
           for (const g of r.gates || []) {
+            const resolvedTicketKey = taskTicketById.get(g.taskId) || g.taskId;
             gates.push({
               id: g.id,
-              ticketKey: g.taskId,
+              ticketKey: resolvedTicketKey,
               runId: g.runId,
               title: g.question,
               detail: `Run ${g.runId} · Task ${g.taskId}`,
@@ -2505,7 +2749,25 @@
             });
           }
         }
-        store.setSlice("workroute", (prev) => ({ ...prev, runs, gates }));
+        const stillPendingGateIds = new Set(gates.filter((g) => g.status === "pending").map((g) => g.id));
+        store.setSlice("workroute", (prev) => {
+          const nextConfirmations = {};
+          for (const [gid, conf] of Object.entries(prev.gateConfirmations)) {
+            if (stillPendingGateIds.has(gid)) {
+              nextConfirmations[gid] = conf;
+            }
+          }
+          return {
+            ...prev,
+            runs,
+            gates,
+            orchestrationAt: nextAt > 0 ? Math.max(prev.orchestrationAt, nextAt) : prev.orchestrationAt,
+            orchestrationAvailable: snap.available !== false,
+            orchestrationDetail: snap.detail ?? null,
+            gateConfirmations: nextConfirmations
+          };
+        });
+        return true;
       },
       applyHygieneResult(res) {
         store.batch(() => {
@@ -2598,18 +2860,36 @@
         const activeBefore = current.routing.cooldowns.length;
         const nextCooldowns = current.routing.cooldowns.filter((c) => c.expiresAt === null || c.expiresAt > now);
         const expiredAny = nextCooldowns.length !== activeBefore;
+        let gateConfirmChanged = false;
+        const nextGateConfirmations = {};
+        for (const [gid, conf] of Object.entries(current.workroute.gateConfirmations)) {
+          if (conf.status === "awaiting_confirm" && now - conf.sentAt >= 15e3) {
+            nextGateConfirmations[gid] = { ...conf, status: "unconfirmed" };
+            gateConfirmChanged = true;
+          } else {
+            nextGateConfirmations[gid] = conf;
+          }
+        }
         store.batch(() => {
           if (expiredAny) {
             store.setSlice("routing", { cooldowns: nextCooldowns });
           }
+          if (gateConfirmChanged) {
+            store.setSlice("workroute", { gateConfirmations: nextGateConfirmations });
+          }
           store.setSlice("ui", { now });
         });
-        return expiredAny;
+        return expiredAny || gateConfirmChanged;
       },
       hasActiveCountdowns() {
         const smart = getEffectiveSmartRouting(current.routing.config, current.workspace.preset);
-        if (!smart) return false;
-        return current.routing.cooldowns.some((c) => c.expiresAt !== null && c.expiresAt > current.ui.now);
+        if (smart && current.routing.cooldowns.some((c) => c.expiresAt !== null && c.expiresAt > current.ui.now)) {
+          return true;
+        }
+        if (Object.values(current.workroute.gateConfirmations).some((c) => c.status === "awaiting_confirm")) {
+          return true;
+        }
+        return current.ui.activeTab === "workroute" && current.workroute.syncedAt !== null;
       },
       pushToast(message, tone = "info") {
         toastSeq += 1;
@@ -3834,9 +4114,15 @@
   // packages/flowdeck/src/panel/components/PrimaryTabs.ts
   function PrimaryTabs(props) {
     const { state, summary, actions } = props;
-    const { pendingGates, blocked, waiting, totalActive } = summary.counts;
+    const { pendingGates, blocked, waiting, working, totalAttention } = summary.counts;
     const badgeTone = pendingGates > 0 || blocked > 0 ? "is-danger" : waiting > 0 ? "is-warning" : "is-working";
     const dotTone = pendingGates > 0 || blocked > 0 ? "is-danger" : waiting > 0 ? "is-warning" : "is-info";
+    const tooltipParts = [];
+    if (pendingGates > 0) tooltipParts.push(`待裁决 ${pendingGates}`);
+    if (blocked > 0) tooltipParts.push(`阻塞 ${blocked}`);
+    if (waiting > 0) tooltipParts.push(`待输入 ${waiting}`);
+    if (working > 0) tooltipParts.push(`运行中 ${working}`);
+    const workRouteTitle = tooltipParts.length > 0 ? tooltipParts.join(" · ") : "运行态";
     return h(
       "div",
       { className: "fd-tabbar-wrap" },
@@ -3878,14 +4164,15 @@
             "aria-selected": state.ui.activeTab === "workroute" ? "true" : "false",
             "data-view": "workroute",
             "data-testid": "tab-workroute",
+            title: workRouteTitle,
             onClick: () => actions.switchTab("workroute")
           },
           "运行态",
-          totalActive > 0 ? h(
+          totalAttention > 0 ? h(
             "span",
             { className: `fd-tab-badge ${badgeTone}`, "data-testid": "workroute-tab-badge" },
             h("span", { className: `fd-status-dot ${dotTone}` }),
-            String(totalActive)
+            String(totalAttention)
           ) : null
         )
       )
@@ -4537,9 +4824,6 @@
       if (!q) return true;
       return t.title.toLowerCase().includes(q) || t.key.toLowerCase().includes(q) || (t.labels || []).some((l) => l.toLowerCase().includes(q));
     });
-    const liveMap = new Map(
-      state.workroute.tickets.filter(isActiveWorkRouteTicket).map((w) => [w.key, w])
-    );
     const isRefreshing = Boolean(state.board.refreshing);
     return h(
       Fragment,
@@ -4691,10 +4975,9 @@
         { className: "fd-card-grid", "data-testid": "board-card-grid" },
         list.map((t) => {
           const plan = resolveSingleTicketDispatch(ctx, t);
-          const live = t.state === "closed" ? void 0 : liveMap.get(t.key);
+          const runtimeVisual = t.state === "closed" ? null : getTicketRuntimeVisual(t.key, state.workroute);
+          const takeover = t.state === "closed" ? null : resolveTakeoverTarget(t.key, state.workroute);
           const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null;
-          const liveTone = live?.state === "blocked" ? "danger" : live?.state === "waiting" ? "warning" : "info";
-          const liveLabel = live?.state === "blocked" ? "阻塞" : live?.state === "waiting" ? "待输入" : "运行中";
           const isBusy = Boolean(state.ui.dispatchBusyTickets[t.key]);
           const anomalies = [];
           if (smart) {
@@ -4721,11 +5004,11 @@
               "div",
               { className: "fd-card-head" },
               h("span", { className: "fd-key" }, `#${t.key}`),
-              live ? h(
+              runtimeVisual ? h(
                 "span",
-                { className: `fd-pill is-${liveTone}` },
-                h("span", { className: `fd-status-dot is-${liveTone}` }),
-                liveLabel
+                { className: `fd-pill is-${runtimeVisual.tone}` },
+                h("span", { className: `fd-status-dot is-${runtimeVisual.tone}${runtimeVisual.pulse ? " is-pulse" : ""}` }),
+                runtimeVisual.label
               ) : t.state === "closed" ? h("span", { className: "fd-pill is-muted" }, "已关闭") : null
             ),
             smart && trackMeta && plan.roleMatch ? h(
@@ -4775,14 +5058,15 @@
                 },
                 "详情"
               ),
-              live ? h(
+              takeover ? h(
                 "button",
                 {
                   type: "button",
                   className: "fd-btn is-sm is-flex",
-                  onClick: () => actions.switchTab("workroute")
+                  "data-testid": `board-takeover-${t.key}`,
+                  onClick: () => actions.takeOverTicket(t.key, "board")
                 },
-                "接管"
+                takeover.verb
               ) : [
                 h(
                   "button",
@@ -4869,9 +5153,6 @@
     for (const t of state.board.tickets) {
       if (!siblingStateByKey.has(t.key)) siblingStateByKey.set(t.key, t.state || "open");
     }
-    const liveMap = new Map(
-      state.workroute.tickets.filter(isActiveWorkRouteTicket).map((w) => [w.key, w])
-    );
     let readyCount = 0;
     let blockedCount = 0;
     let doneCount = 0;
@@ -4904,16 +5185,17 @@
     const orchDisabledReason = isArchived ? "当前容器已归档，无法发起新编排" : mapTickets.length > 0 && openTickets.length === 0 ? `当前容器全部 ${mapTickets.length} 张子票均已关闭，无可编排工单` : mapTickets.length === 0 ? "暂无可编排子票" : null;
     const renderTicketCard = (t) => {
       const plan = resolveSingleTicketDispatch(ctx, t);
-      const live = t.state === "closed" ? void 0 : liveMap.get(t.key);
+      const runtimeVisual = t.state === "closed" ? null : getTicketRuntimeVisual(t.key, state.workroute);
+      const takeover = t.state === "closed" ? null : resolveTakeoverTarget(t.key, state.workroute);
       const stInfo = statusByKey.get(t.key) || { kind: "ready", openBlockers: [], allBlockers: [] };
       const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null;
       const isBusy = Boolean(state.ui.dispatchBusyTickets[t.key]);
       const subText = smart && trackMeta && plan.roleMatch ? `${trackMeta.short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}` : `默认 · ${plan.selectedAgent}`;
-      const statusBadge = live ? h(
+      const statusBadge = runtimeVisual ? h(
         "span",
-        { className: `fd-pill is-${live.state === "blocked" ? "danger" : live.state === "waiting" ? "warning" : "info"}` },
-        h("span", { className: `fd-status-dot is-${live.state === "blocked" ? "danger" : live.state === "waiting" ? "warning" : "info"}` }),
-        live.state === "blocked" ? "阻塞" : live.state === "waiting" ? "待输入" : "运行中"
+        { className: `fd-pill is-${runtimeVisual.tone}` },
+        h("span", { className: `fd-status-dot is-${runtimeVisual.tone}${runtimeVisual.pulse ? " is-pulse" : ""}` }),
+        runtimeVisual.label
       ) : stInfo.kind === "done" ? h("span", { className: "fd-pill is-muted" }, "已完成") : stInfo.kind === "blocked" ? h("span", { className: "fd-pill is-warning" }, "已阻塞") : h("span", { className: "fd-pill is-success" }, "可开始");
       const anomalies = [];
       if (smart && t.state !== "closed") {
@@ -5000,14 +5282,15 @@
             },
             "详情"
           ),
-          live ? h(
+          takeover ? h(
             "button",
             {
               type: "button",
               className: "fd-btn is-sm is-flex",
-              onClick: () => actions.switchTab("workroute")
+              "data-testid": `map-takeover-${t.key}`,
+              onClick: () => actions.takeOverTicket(t.key, "map-v2")
             },
-            "接管"
+            takeover.verb
           ) : h(
             "button",
             {
@@ -5865,29 +6148,912 @@
   }
 
   // packages/flowdeck/src/panel/views/WorkRouteView.ts
+  function renderSkeletonCards2() {
+    return h(
+      "div",
+      { className: "fd-card-grid", "aria-busy": "true", "data-testid": "wr-loading-skeleton" },
+      [0, 1, 2].map(
+        (idx) => h(
+          "div",
+          { key: `wr-skel-${idx}`, className: "fd-skeleton-card" },
+          h("span", { className: "fd-skeleton-line", style: { width: "38%" } }),
+          h("span", { className: "fd-skeleton-line", style: { width: "86%" } }),
+          h("span", { className: "fd-skeleton-line", style: { width: "58%" } })
+        )
+      )
+    );
+  }
+  function renderInlineDangerConfirm(req, busy, actions) {
+    const confirmLabel = req.kind === "stop-worker" ? "确认停机" : "确认清理";
+    return h(
+      "div",
+      {
+        className: "fd-callout is-danger",
+        role: "alertdialog",
+        "aria-label": req.title,
+        "data-testid": "wr-confirm-danger-dialog"
+      },
+      h("div", { className: "fd-callout-head" }, h("span", null, req.title)),
+      h("div", null, req.detail),
+      h(
+        "div",
+        { className: "fd-row" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-sm is-ghost",
+            disabled: busy,
+            "data-testid": "wr-confirm-danger-cancel",
+            onClick: () => actions.cancelConfirmDanger()
+          },
+          "取消"
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-sm is-danger",
+            disabled: busy,
+            "data-testid": "wr-confirm-danger-submit",
+            onClick: () => actions.confirmPendingDanger()
+          },
+          busy ? "处理中…" : confirmLabel
+        )
+      )
+    );
+  }
   function WorkRouteView(props) {
     const { state, summary, actions } = props;
+    const wr = state.workroute;
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
     const now = state.ui.now;
-    const pendingGates = state.workroute.gates.filter((g) => g.status === "pending");
     const activeCooldowns = state.routing.cooldowns.filter((c) => c.expiresAt === null || c.expiresAt > now);
     const totalWorking = Object.values(state.routing.concurrency).reduce((s, v) => s + v.working + v.starting, 0);
     const totalCap = Object.values(state.routing.config.routing.agentPolicies).reduce(
       (s, p) => s + (p.maxConcurrent || 0),
       0
     );
-    const filter = state.workroute.filter;
-    const showGates = filter !== "orchestration";
-    const showTickets = filter === "all" || filter === "attention";
-    const showRuns = filter === "all" || filter === "orchestration";
-    const attentionCount = pendingGates.length + summary.counts.blocked + summary.counts.waiting;
-    const visibleTickets = filter === "attention" ? state.workroute.tickets.filter((t) => t.state === "blocked" || t.state === "waiting") : state.workroute.tickets;
-    const blockedTickets = visibleTickets.filter((t) => t.live !== false && (t.state === "blocked" || t.state === "waiting"));
-    const workingTickets = visibleTickets.filter((t) => t.live !== false && t.state === "working");
-    const finishedTickets = visibleTickets.filter(
-      (t) => t.live === false || t.state !== "blocked" && t.state !== "waiting" && t.state !== "working"
+    const pendingGates = wr.gates.filter((g) => isNonLegacyPendingGate(g, wr.runs));
+    const nonLegacyRuns = wr.runs.filter((r) => r.legacy !== true);
+    const legacyRuns = wr.runs.filter((r) => r.legacy === true);
+    const filter = wr.filter;
+    const attentionCount = summary.counts.totalAttention;
+    const liveWorkerByTicket = /* @__PURE__ */ new Map();
+    for (const run of nonLegacyRuns) {
+      for (const w of run.workers || []) {
+        if (w.liveness === "live" && w.ticketKey) {
+          const norm = normalizeTicketKey(w.ticketKey);
+          if (norm && !liveWorkerByTicket.has(norm)) {
+            liveWorkerByTicket.set(norm, w.dispatchId);
+          }
+        }
+      }
+    }
+    const activeBlocked = wr.tickets.filter((t) => isActiveWorkRouteTicket(t) && t.state === "blocked");
+    const activeWaiting = wr.tickets.filter((t) => isActiveWorkRouteTicket(t) && t.state === "waiting");
+    const activeWorking = wr.tickets.filter((t) => isActiveWorkRouteTicket(t) && t.state === "working");
+    const activeTickets = [...activeBlocked, ...activeWaiting, ...activeWorking];
+    const finishedTickets = wr.tickets.filter((t) => !isActiveWorkRouteTicket(t));
+    const attentionTickets = [...activeBlocked, ...activeWaiting];
+    const attentionShownKeys = new Set(attentionTickets.map((t) => normalizeTicketKey(t.key)).filter(Boolean));
+    const attentionWorkers = selectAttentionWorkers(wr.runs, attentionShownKeys);
+    const orchestrationTickets = wr.tickets.filter((t) => Boolean(t.orchestrationRunId));
+    const collapseFinished = (pendingGates.length > 0 || activeTickets.length > 0) && finishedTickets.length > 3 && !wr.finishedExpanded;
+    const renderGateCard = (g) => {
+      const conf = wr.gateConfirmations[g.id];
+      const isLocated = wr.locatedTarget?.kind === "gate" && wr.locatedTarget.key === g.id;
+      const isLocked = conf?.status === "sending" || conf?.status === "awaiting_confirm";
+      const isUnconfirmed = conf?.status === "unconfirmed";
+      const gateVisual = getRuntimeVisualState("gate");
+      return h(
+        "section",
+        {
+          key: g.id,
+          className: `fd-callout is-danger${isLocated ? " fd-is-located is-located" : ""}`,
+          "data-testid": `gate-card-${g.id}`
+        },
+        h(
+          "div",
+          { className: "fd-callout-head" },
+          h(
+            "span",
+            { className: "fd-row" },
+            h("span", { className: `fd-status-dot is-${gateVisual.tone}${gateVisual.pulse ? " is-pulse" : ""}` }),
+            `${gateVisual.label} Gate · #${g.ticketKey}`
+          ),
+          h("span", { className: "fd-pill is-danger" }, "P0a 最高优")
+        ),
+        h("div", null, h("strong", null, g.title)),
+        h("div", null, g.detail),
+        conf?.status === "sending" ? h("div", { className: "fd-muted", "data-testid": `gate-status-${g.id}` }, `正在发送「${conf.optionText}」至 Coordinator Chat…`) : null,
+        conf?.status === "awaiting_confirm" ? h(
+          "div",
+          { className: "fd-muted", "data-testid": `gate-status-${g.id}` },
+          `已发送「${conf.optionText}」，待 Coordinator Chat 确认`
+        ) : null,
+        isUnconfirmed && conf ? h(
+          "div",
+          { className: "fd-row-between", "data-testid": `gate-status-${g.id}` },
+          h("span", { className: "fd-text-warning" }, `「${conf.optionText}」未确认（超过 15 秒无响应）`),
+          h(
+            "div",
+            { className: "fd-row fd-no-shrink" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs",
+                "data-testid": `gate-retry-${g.id}`,
+                onClick: () => actions.resolveGate(g.id, g.runId, conf.optionText)
+              },
+              "重试"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs is-ghost",
+                "data-testid": `gate-refresh-${g.id}`,
+                onClick: () => actions.retryWorkRouteSync()
+              },
+              "刷新"
+            )
+          )
+        ) : null,
+        h(
+          "div",
+          { className: "fd-wrap" },
+          g.options.map(
+            (opt, idx) => h(
+              "button",
+              {
+                key: `${g.id}-${idx}`,
+                type: "button",
+                className: `fd-btn is-sm ${idx === 0 ? "is-primary" : ""}`,
+                disabled: isLocked,
+                "data-testid": `resolve-gate-${g.id}-${idx}`,
+                onClick: () => actions.resolveGate(g.id, g.runId, opt)
+              },
+              opt
+            )
+          )
+        )
+      );
+    };
+    const renderTicketCard = (t) => {
+      const active = isActiveWorkRouteTicket(t);
+      const visualKind = active ? t.state : t.state === "stale" ? "stale" : "done";
+      const visual = getRuntimeVisualState(visualKind, { surface: t.surface });
+      const isLocated = wr.locatedTarget?.kind === "ticket" && normalizeTicketKey(wr.locatedTarget.key) === normalizeTicketKey(t.key);
+      const pendingLabel = wr.pendingActions[`ticket:${t.key}`] || null;
+      const menuKey = `ticket:${t.key}`;
+      const menuOpen = wr.openMenuKey === menuKey;
+      const showDismissConfirm = wr.confirmDanger?.kind === "dismiss-ticket" && wr.confirmDanger.targetId === t.key;
+      const liveDispatchId = liveWorkerByTicket.get(normalizeTicketKey(t.key));
+      const showStopConfirm = Boolean(liveDispatchId && wr.confirmDanger?.kind === "stop-worker" && wr.confirmDanger.targetId === liveDispatchId);
+      const explicitButtons = [];
+      const menuItems = [];
+      if (active && t.surface === "Terminal" && t.terminalId) {
+        explicitButtons.push(
+          h(
+            "button",
+            {
+              key: "primary",
+              type: "button",
+              className: "fd-btn is-sm is-flex",
+              disabled: Boolean(pendingLabel),
+              "data-testid": `wr-focus-${t.key}`,
+              onClick: () => actions.focusTicketSession(t.key, t.terminalId, t.workspaceId)
+            },
+            pendingLabel || visual.takeoverVerb || "切到终端"
+          ),
+          h(
+            "button",
+            {
+              key: "detail",
+              type: "button",
+              className: "fd-btn is-sm is-ghost fd-no-shrink",
+              "data-testid": `wr-detail-${t.key}`,
+              onClick: () => actions.openTicketDetail(t.key, "board")
+            },
+            "查看工单"
+          )
+        );
+        menuItems.push(
+          h(
+            "button",
+            {
+              key: "open-ws",
+              type: "button",
+              className: "fd-skill-row",
+              "data-testid": `wr-menu-open-ws-${t.key}`,
+              onClick: () => actions.reopenTicketWorkspace(t.key, t.workspaceId)
+            },
+            "打开工作区"
+          )
+        );
+        if (t.pr) {
+          menuItems.push(
+            h(
+              "button",
+              {
+                key: "checks",
+                type: "button",
+                className: "fd-skill-row",
+                "data-testid": `wr-checks-${t.key}`,
+                onClick: () => actions.openPrChecks(t.workspaceId)
+              },
+              "Orca Checks"
+            )
+          );
+        }
+        if (liveDispatchId) {
+          menuItems.push(
+            h(
+              "button",
+              {
+                key: "stop",
+                type: "button",
+                className: "fd-skill-row fd-text-danger",
+                "data-testid": `wr-menu-stop-${t.key}`,
+                onClick: () => actions.requestConfirmDanger({
+                  kind: "stop-worker",
+                  targetId: liveDispatchId,
+                  title: `确认停机 #${t.key} Worker？`,
+                  detail: `停机将向 Worker ${liveDispatchId} 发送终止信号，操作不可撤销。`
+                })
+              },
+              "停机"
+            )
+          );
+        }
+      } else if (active) {
+        explicitButtons.push(
+          h(
+            "button",
+            {
+              key: "primary",
+              type: "button",
+              className: "fd-btn is-sm is-flex",
+              disabled: Boolean(pendingLabel),
+              "data-testid": `wr-open-chat-${t.key}`,
+              onClick: () => actions.takeOverTicket(t.key, "workroute")
+            },
+            pendingLabel || visual.takeoverVerb || "打开会话"
+          ),
+          h(
+            "button",
+            {
+              key: "detail",
+              type: "button",
+              className: "fd-btn is-sm is-ghost fd-no-shrink",
+              "data-testid": `wr-detail-${t.key}`,
+              onClick: () => actions.openTicketDetail(t.key, "board")
+            },
+            "查看工单"
+          )
+        );
+        menuItems.push(
+          h(
+            "button",
+            {
+              key: "open-ws",
+              type: "button",
+              className: "fd-skill-row",
+              "data-testid": `wr-menu-open-ws-${t.key}`,
+              onClick: () => actions.reopenTicketWorkspace(t.key, t.workspaceId)
+            },
+            "打开工作区"
+          )
+        );
+        if (t.pr) {
+          menuItems.push(
+            h(
+              "button",
+              {
+                key: "checks",
+                type: "button",
+                className: "fd-skill-row",
+                "data-testid": `wr-checks-${t.key}`,
+                onClick: () => actions.openPrChecks(t.workspaceId)
+              },
+              "Orca Checks"
+            )
+          );
+        }
+      } else if (t.resumable === true) {
+        explicitButtons.push(
+          h(
+            "button",
+            {
+              key: "resume",
+              type: "button",
+              className: "fd-btn is-sm is-flex",
+              disabled: Boolean(pendingLabel),
+              "data-testid": `wr-resume-${t.key}`,
+              onClick: () => actions.resumeTicketSession(t.key, t.workspaceId)
+            },
+            pendingLabel || "恢复会话"
+          ),
+          h(
+            "button",
+            {
+              key: "open-ws",
+              type: "button",
+              className: "fd-btn is-sm fd-no-shrink",
+              disabled: Boolean(pendingLabel),
+              "data-testid": `wr-open-ws-${t.key}`,
+              onClick: () => actions.reopenTicketWorkspace(t.key, t.workspaceId)
+            },
+            "打开工作区"
+          )
+        );
+        menuItems.push(
+          h(
+            "button",
+            {
+              key: "new-session",
+              type: "button",
+              className: "fd-skill-row",
+              "data-testid": `wr-menu-new-session-${t.key}`,
+              onClick: () => actions.reopenTicketNewSession(t.key, t.workspaceId)
+            },
+            "新开会话"
+          ),
+          h(
+            "button",
+            {
+              key: "dismiss",
+              type: "button",
+              className: "fd-skill-row fd-text-danger",
+              "data-testid": `wr-menu-dismiss-${t.key}`,
+              onClick: () => actions.requestConfirmDanger({
+                kind: "dismiss-ticket",
+                targetId: t.key,
+                title: `确认清理 #${t.key} 的运行记录？`,
+                detail: "清理后该记录将从运行态列表移除，不可撤销。"
+              })
+            },
+            "清理记录"
+          )
+        );
+        if (t.releasable) {
+          menuItems.push(
+            h(
+              "button",
+              {
+                key: "release",
+                type: "button",
+                className: "fd-skill-row",
+                "data-testid": `wr-menu-release-${t.key}`,
+                onClick: () => actions.releaseTicketRecord(t.key)
+              },
+              "释放误报"
+            )
+          );
+        }
+        menuItems.push(
+          h(
+            "button",
+            {
+              key: "detail",
+              type: "button",
+              className: "fd-skill-row",
+              onClick: () => actions.openTicketDetail(t.key, "board")
+            },
+            "查看工单"
+          )
+        );
+      } else {
+        if (t.presence !== "worktree-deleted") {
+          explicitButtons.push(
+            h(
+              "button",
+              {
+                key: "open-ws",
+                type: "button",
+                className: "fd-btn is-sm is-flex",
+                disabled: Boolean(pendingLabel),
+                "data-testid": `wr-open-ws-${t.key}`,
+                onClick: () => actions.reopenTicketWorkspace(t.key, t.workspaceId)
+              },
+              pendingLabel || "打开工作区"
+            )
+          );
+        } else {
+          explicitButtons.push(
+            h(
+              "button",
+              {
+                key: "new-session",
+                type: "button",
+                className: "fd-btn is-sm is-flex",
+                disabled: Boolean(pendingLabel),
+                "data-testid": `wr-new-session-${t.key}`,
+                onClick: () => actions.reopenTicketNewSession(t.key, t.workspaceId)
+              },
+              pendingLabel || "新开会话"
+            )
+          );
+        }
+        menuItems.push(
+          h(
+            "button",
+            {
+              key: "new-session",
+              type: "button",
+              className: "fd-skill-row",
+              "data-testid": `wr-menu-new-session-${t.key}`,
+              onClick: () => actions.reopenTicketNewSession(t.key, t.workspaceId)
+            },
+            "新开会话"
+          ),
+          h(
+            "button",
+            {
+              key: "dismiss",
+              type: "button",
+              className: "fd-skill-row fd-text-danger",
+              "data-testid": `wr-menu-dismiss-${t.key}`,
+              onClick: () => actions.requestConfirmDanger({
+                kind: "dismiss-ticket",
+                targetId: t.key,
+                title: `确认清理 #${t.key} 的运行记录？`,
+                detail: "清理后该记录将从运行态列表移除，不可撤销。"
+              })
+            },
+            "清理记录"
+          )
+        );
+        if (t.releasable) {
+          menuItems.push(
+            h(
+              "button",
+              {
+                key: "release",
+                type: "button",
+                className: "fd-skill-row",
+                "data-testid": `wr-menu-release-${t.key}`,
+                onClick: () => actions.releaseTicketRecord(t.key)
+              },
+              "释放误报"
+            )
+          );
+        }
+        menuItems.push(
+          h(
+            "button",
+            {
+              key: "detail",
+              type: "button",
+              className: "fd-skill-row",
+              onClick: () => actions.openTicketDetail(t.key, "board")
+            },
+            "查看工单"
+          )
+        );
+      }
+      return h(
+        "article",
+        {
+          key: t.key,
+          className: `fd-card${isLocated ? " fd-is-located is-located" : ""}`,
+          "data-testid": `wr-ticket-${t.key}`,
+          "data-workroute-ticket": t.key
+        },
+        h(
+          "div",
+          { className: "fd-row-between" },
+          h(
+            "div",
+            { className: "fd-row fd-flex-1" },
+            h("span", { className: "fd-key" }, `#${t.key}`),
+            h("span", { className: "fd-card-title" }, t.title)
+          ),
+          h(
+            "span",
+            { className: `fd-pill is-${visual.tone}` },
+            h("span", {
+              className: `fd-status-dot is-${visual.tone}${visual.pulse ? " is-pulse" : ""}`
+            }),
+            visual.label
+          )
+        ),
+        h(
+          "div",
+          { className: "fd-card-sub" },
+          `${t.agent} · ${t.surface} · ${t.branch}${t.pr ? ` · ${t.pr}` : ""} · ${t.updated}`
+        ),
+        h(
+          "div",
+          { className: "fd-card-actions", "data-testid": `wr-actions-${t.key}` },
+          ...explicitButtons.slice(0, 2),
+          h(
+            "div",
+            { className: "fd-card-menu-anchor" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-sm is-ghost fd-no-shrink",
+                "aria-haspopup": "menu",
+                "aria-expanded": menuOpen ? "true" : "false",
+                "aria-label": `更多操作 #${t.key}`,
+                "data-testid": `wr-more-${t.key}`,
+                onClick: () => actions.toggleWorkRouteMenu(menuKey)
+              },
+              "···"
+            ),
+            menuOpen ? h(
+              "div",
+              { className: "fd-menu fd-card-menu", role: "menu", "data-testid": `wr-menu-${t.key}` },
+              ...menuItems
+            ) : null
+          )
+        ),
+        showDismissConfirm && wr.confirmDanger ? renderInlineDangerConfirm(wr.confirmDanger, Boolean(pendingLabel), actions) : null,
+        showStopConfirm && wr.confirmDanger ? renderInlineDangerConfirm(
+          wr.confirmDanger,
+          Boolean(wr.pendingActions[`worker:${liveDispatchId}`]),
+          actions
+        ) : null
+      );
+    };
+    const renderRunCard = (r) => h(
+      "article",
+      { key: r.id, className: "fd-card", "data-testid": `wr-run-${r.id}` },
+      h(
+        "div",
+        { className: "fd-row-between" },
+        h("span", { className: "fd-card-title" }, h(Icon, { name: "layers", size: "sm" }), " ", r.title),
+        h("span", { className: `fd-pill is-${r.legacy ? "muted" : "info"}` }, r.legacy ? "历史" : r.wavesDone)
+      ),
+      h("div", { className: "fd-card-sub" }, `领队：${r.coordinator} · 活跃 Worker ${r.activeWorkers}`),
+      r.workers && r.workers.length > 0 ? h(
+        "div",
+        { className: "fd-hop-list" },
+        r.workers.map((w) => {
+          const workerBusy = Boolean(wr.pendingActions[`worker:${w.dispatchId}`]);
+          const showStopDialog = wr.confirmDanger?.kind === "stop-worker" && wr.confirmDanger.targetId === w.dispatchId;
+          return h(
+            "div",
+            { key: w.dispatchId, className: "fd-field" },
+            h(
+              "div",
+              { className: "fd-row-between" },
+              h(
+                "span",
+                { className: "fd-muted fd-ellipsis" },
+                `${w.ticketKey ? `#${w.ticketKey} · ` : ""}${w.state} (${w.liveness})`
+              ),
+              h(
+                "div",
+                { className: "fd-row fd-no-shrink" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fd-btn is-sm",
+                    disabled: workerBusy,
+                    "data-testid": `wr-worker-read-${w.dispatchId}`,
+                    onClick: () => actions.readOrchestrationWorker(w.dispatchId)
+                  },
+                  "预览"
+                ),
+                w.liveness === "live" ? h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fd-btn is-sm is-danger-outline",
+                    disabled: workerBusy,
+                    "data-testid": `wr-worker-stop-${w.dispatchId}`,
+                    onClick: () => actions.requestConfirmDanger({
+                      kind: "stop-worker",
+                      targetId: w.dispatchId,
+                      title: `确认停机 Worker ${w.ticketKey ? `#${w.ticketKey}` : w.dispatchId}？`,
+                      detail: `停机将终止 Worker ${w.dispatchId} 的运行进程，操作不可撤销。`
+                    })
+                  },
+                  "停机"
+                ) : h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fd-btn is-sm",
+                    disabled: workerBusy,
+                    "data-testid": `wr-worker-release-${w.dispatchId}`,
+                    onClick: () => actions.releaseOrchestrationWorker(w.dispatchId)
+                  },
+                  "释放"
+                )
+              )
+            ),
+            showStopDialog && wr.confirmDanger ? renderInlineDangerConfirm(wr.confirmDanger, workerBusy, actions) : null
+          );
+        })
+      ) : null
     );
-    const orderedTickets = [...blockedTickets, ...workingTickets, ...finishedTickets];
+    const renderMainStream = () => {
+      if (wr.runtimeStatus === "loading" && wr.tickets.length === 0 && wr.runs.length === 0 && wr.gates.length === 0) {
+        return [renderSkeletonCards2()];
+      }
+      if (wr.runtimeStatus === "error") {
+        return [
+          h(
+            "section",
+            { key: "wr-err", className: "fd-callout is-danger", "data-testid": "wr-error-callout" },
+            h(
+              "div",
+              { className: "fd-callout-head" },
+              h("span", null, "读取运行态失败"),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "fd-btn is-xs",
+                  "data-testid": "wr-retry-btn",
+                  onClick: () => actions.retryWorkRouteSync()
+                },
+                "重试"
+              )
+            ),
+            h("div", null, wr.runtimeError || "无法获取运行态快照，请稍后重试")
+          )
+        ];
+      }
+      const nodes = [];
+      if (!wr.liveStatusAvailable) {
+        nodes.push(
+          h(
+            "section",
+            { key: "wr-live-unavail", className: "fd-callout is-warning", "data-testid": "wr-live-unavailable-callout" },
+            h(
+              "div",
+              { className: "fd-callout-head" },
+              h("span", null, "实时会话状态可能不完整"),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "fd-btn is-xs",
+                  onClick: () => actions.retryWorkRouteSync()
+                },
+                "重试"
+              )
+            ),
+            h("div", null, "当前宿主未返回完整实时状态，部分运行态条目可能延迟或缺失。")
+          )
+        );
+      }
+      if (!wr.orchestrationAvailable && (filter === "orchestration" || filter === "attention")) {
+        nodes.push(
+          h(
+            "section",
+            { key: "wr-orch-unavail", className: "fd-callout is-warning", "data-testid": "wr-orch-unavailable-callout" },
+            h("div", { className: "fd-callout-head" }, h("span", null, "编排状态不可用")),
+            h("div", null, wr.orchestrationDetail || "当前无法读取 Orchestration Run 与 Decision Gate 状态。")
+          )
+        );
+      }
+      if (filter === "all") {
+        const hasAny = pendingGates.length > 0 || activeTickets.length > 0 || finishedTickets.length > 0 || nonLegacyRuns.length > 0 || legacyRuns.length > 0;
+        if (!hasAny) {
+          nodes.push(
+            h(
+              "section",
+              { key: "wr-empty-all", className: "fd-card fd-empty-state", "data-testid": "wr-empty-all" },
+              h(Icon, { name: "activity" }),
+              h("div", { className: "fd-card-title" }, "当前没有在办会话"),
+              h("div", { className: "fd-card-sub" }, "派发工单或启动编排后，实时会话与裁决将在此同步呈现。"),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "fd-btn is-sm fd-mt-4",
+                  "data-testid": "wr-empty-go-board-btn",
+                  onClick: () => actions.switchTab("board")
+                },
+                "去看板"
+              )
+            )
+          );
+          return nodes;
+        }
+        for (const g of pendingGates) nodes.push(renderGateCard(g));
+        for (const t of activeTickets) nodes.push(renderTicketCard(t));
+        for (const r of nonLegacyRuns) nodes.push(renderRunCard(r));
+        if (finishedTickets.length > 0) {
+          if (collapseFinished) {
+            nodes.push(
+              h(
+                "button",
+                {
+                  key: "wr-finished-toggle",
+                  type: "button",
+                  className: "fd-btn is-sm is-ghost",
+                  "data-testid": "wr-toggle-finished-btn",
+                  onClick: () => actions.toggleFinishedTickets()
+                },
+                `展开已结束记录 (${finishedTickets.length}) `,
+                h(Icon, { name: "chevronDown", size: "sm" })
+              )
+            );
+          } else {
+            if (pendingGates.length > 0 || activeTickets.length > 0) {
+              nodes.push(
+                h(
+                  "div",
+                  { key: "wr-finished-head", className: "fd-wave-heading" },
+                  h("span", null, `已结束 / 历史记录 (${finishedTickets.length})`),
+                  finishedTickets.length > 3 ? h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "fd-btn is-xs is-ghost",
+                      "data-testid": "wr-toggle-finished-btn",
+                      onClick: () => actions.toggleFinishedTickets()
+                    },
+                    "收起"
+                  ) : null
+                )
+              );
+            }
+            for (const t of finishedTickets) nodes.push(renderTicketCard(t));
+          }
+        }
+        if (legacyRuns.length > 0) {
+          nodes.push(
+            h(
+              "button",
+              {
+                key: "wr-legacy-toggle",
+                type: "button",
+                className: "fd-btn is-sm is-ghost",
+                "data-testid": "wr-toggle-legacy-runs-btn",
+                onClick: () => actions.toggleLegacyRuns()
+              },
+              wr.legacyRunsExpanded ? `收起历史编排 (${legacyRuns.length})` : `展开历史编排 (${legacyRuns.length})`
+            )
+          );
+          if (wr.legacyRunsExpanded) {
+            for (const r of legacyRuns) nodes.push(renderRunCard(r));
+          }
+        }
+        return nodes;
+      }
+      if (filter === "attention") {
+        const hasAttention = pendingGates.length > 0 || attentionTickets.length > 0 || attentionWorkers.length > 0;
+        if (!hasAttention) {
+          nodes.push(
+            h(
+              "section",
+              { key: "wr-empty-attention", className: "fd-card fd-empty-state", "data-testid": "wr-empty-attention" },
+              h(Icon, { name: "check" }),
+              h("div", { className: "fd-card-title" }, "没有需要你处理的事项"),
+              h("div", { className: "fd-card-sub" }, "所有待裁决 Gate、阻塞或待输入会话都已清空。")
+            )
+          );
+          return nodes;
+        }
+        for (const g of pendingGates) nodes.push(renderGateCard(g));
+        for (const t of attentionTickets) nodes.push(renderTicketCard(t));
+        for (const aw of attentionWorkers) {
+          const visual = getRuntimeVisualState(aw.severity);
+          const workerBusy = Boolean(wr.pendingActions[`worker:${aw.dispatchId}`]);
+          const showStopDialog = wr.confirmDanger?.kind === "stop-worker" && wr.confirmDanger.targetId === aw.dispatchId;
+          nodes.push(
+            h(
+              "article",
+              { key: `aw-${aw.dispatchId}`, className: "fd-card", "data-testid": `wr-attention-worker-${aw.dispatchId}` },
+              h(
+                "div",
+                { className: "fd-row-between" },
+                h(
+                  "div",
+                  { className: "fd-row fd-flex-1" },
+                  aw.ticketKey ? h("span", { className: "fd-key" }, `#${aw.ticketKey}`) : null,
+                  h("span", { className: "fd-card-title" }, aw.runTitle)
+                ),
+                h(
+                  "span",
+                  { className: `fd-pill is-${visual.tone}` },
+                  h("span", { className: `fd-status-dot is-${visual.tone}` }),
+                  visual.label
+                )
+              ),
+              h("div", { className: "fd-card-sub" }, `Worker ${aw.dispatchId} · ${aw.state} (${aw.liveness})`),
+              h(
+                "div",
+                { className: "fd-card-actions" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fd-btn is-sm is-flex",
+                    disabled: workerBusy,
+                    onClick: () => actions.readOrchestrationWorker(aw.dispatchId)
+                  },
+                  "预览输出"
+                ),
+                aw.liveness === "live" ? h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fd-btn is-sm is-danger-outline fd-no-shrink",
+                    disabled: workerBusy,
+                    "data-testid": `wr-worker-stop-${aw.dispatchId}`,
+                    onClick: () => actions.requestConfirmDanger({
+                      kind: "stop-worker",
+                      targetId: aw.dispatchId,
+                      title: `确认停机 Worker ${aw.ticketKey ? `#${aw.ticketKey}` : aw.dispatchId}？`,
+                      detail: `停机将终止 Worker ${aw.dispatchId} 的运行进程，操作不可撤销。`
+                    })
+                  },
+                  "停机"
+                ) : h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fd-btn is-sm fd-no-shrink",
+                    disabled: workerBusy,
+                    onClick: () => actions.releaseOrchestrationWorker(aw.dispatchId)
+                  },
+                  "释放"
+                )
+              ),
+              showStopDialog && wr.confirmDanger ? renderInlineDangerConfirm(wr.confirmDanger, workerBusy, actions) : null
+            )
+          );
+        }
+        return nodes;
+      }
+      const hasOrch = pendingGates.length > 0 || nonLegacyRuns.length > 0 || orchestrationTickets.length > 0 || legacyRuns.length > 0;
+      if (!hasOrch) {
+        nodes.push(
+          h(
+            "section",
+            { key: "wr-empty-orch", className: "fd-card fd-empty-state", "data-testid": "wr-empty-orchestration" },
+            h(Icon, { name: "layers" }),
+            h("div", { className: "fd-card-title" }, "暂无 Orchestration Run"),
+            h("div", { className: "fd-card-sub" }, "前往 Map V2 选择规划地图即可预览并启动多 Worker 编排。"),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-sm fd-mt-4",
+                "data-testid": "wr-empty-go-map-btn",
+                onClick: () => actions.switchTab("map-v2")
+              },
+              "去 Map V2"
+            )
+          )
+        );
+        return nodes;
+      }
+      for (const g of pendingGates) nodes.push(renderGateCard(g));
+      for (const r of nonLegacyRuns) nodes.push(renderRunCard(r));
+      for (const t of orchestrationTickets) nodes.push(renderTicketCard(t));
+      if (legacyRuns.length > 0) {
+        nodes.push(
+          h(
+            "button",
+            {
+              key: "wr-legacy-toggle-orch",
+              type: "button",
+              className: "fd-btn is-sm is-ghost",
+              "data-testid": "wr-toggle-legacy-runs-btn",
+              onClick: () => actions.toggleLegacyRuns()
+            },
+            wr.legacyRunsExpanded ? `收起历史编排 (${legacyRuns.length})` : `展开历史编排 (${legacyRuns.length})`
+          )
+        );
+        if (wr.legacyRunsExpanded) {
+          for (const r of legacyRuns) nodes.push(renderRunCard(r));
+        }
+      }
+      return nodes;
+    };
     return h(
       Fragment,
       null,
@@ -5896,12 +7062,13 @@
         { className: "fd-row-between" },
         h(
           "div",
-          { className: "fd-segbar fd-flex-1", "data-testid": "workroute-filter-bar" },
+          { className: "fd-segbar fd-flex-1", "data-testid": "workroute-filter-bar", role: "group", "aria-label": "运行态筛选" },
           h(
             "button",
             {
               type: "button",
               className: `fd-seg ${filter === "all" ? "is-active" : ""}`,
+              "data-testid": "wr-filter-all",
               onClick: () => actions.setWorkRouteFilter("all")
             },
             "全部"
@@ -5911,6 +7078,7 @@
             {
               type: "button",
               className: `fd-seg ${filter === "attention" ? "is-active" : ""}`,
+              "data-testid": "wr-filter-attention",
               onClick: () => actions.setWorkRouteFilter("attention")
             },
             attentionCount > 0 ? `需处理 ${attentionCount}` : "需处理"
@@ -5920,10 +7088,28 @@
             {
               type: "button",
               className: `fd-seg ${filter === "orchestration" ? "is-active" : ""}`,
+              "data-testid": "wr-filter-orchestration",
               onClick: () => actions.setWorkRouteFilter("orchestration")
             },
-            state.workroute.runs.length > 0 ? `编排 ${state.workroute.runs.length}` : "编排"
+            nonLegacyRuns.length > 0 ? `编排 ${nonLegacyRuns.length}` : "编排"
           )
+        )
+      ),
+      h(
+        "div",
+        { className: "fd-row-between fd-wr-sync-bar", "data-testid": "wr-sync-header" },
+        h("span", { className: "fd-muted fd-num" }, formatSyncedAgo(wr.syncedAt, now)),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-xs is-ghost fd-no-shrink",
+            disabled: wr.runtimeStatus === "loading",
+            "data-testid": "wr-refresh-btn",
+            onClick: () => actions.retryWorkRouteSync()
+          },
+          h(Icon, { name: "refresh", size: "sm" }),
+          wr.runtimeStatus === "loading" ? " 同步中" : " 刷新"
         )
       ),
       smart ? h(
@@ -5951,180 +7137,28 @@
               "data-testid": "toggle-wr-strip-btn",
               onClick: () => actions.toggleWorkRouteStrip()
             },
-            state.workroute.stripExpanded ? "收起态势 " : "熔断/水位 ",
+            wr.stripExpanded ? "收起态势 " : "熔断/水位 ",
             h(Icon, { name: "chevronDown", size: "sm" })
           )
         ),
-        state.workroute.stripExpanded ? h(WaterlineCooldownPanel, { prefix: "wr", state, actions }) : null
+        wr.stripExpanded ? h(WaterlineCooldownPanel, { prefix: "wr", state, actions }) : null
       ) : null,
       h(CodeHygieneStrip, { state, actions }),
-      showGates && pendingGates.length > 0 ? pendingGates.map(
-        (g) => h(
-          "section",
-          { key: g.id, className: "fd-callout is-danger", "data-testid": `gate-card-${g.id}` },
-          h(
-            "div",
-            { className: "fd-callout-head" },
-            h("span", null, `待裁决 Gate · #${g.ticketKey}`),
-            h("span", { className: "fd-pill is-danger" }, "P0a 最高优")
-          ),
-          h("div", null, h("strong", null, g.title)),
-          h("div", null, g.detail),
-          h(
-            "div",
-            { className: "fd-wrap" },
-            g.options.map(
-              (opt, idx) => h(
-                "button",
-                {
-                  key: `${g.id}-${idx}`,
-                  type: "button",
-                  className: `fd-btn is-sm ${idx === 0 ? "is-primary" : ""}`,
-                  "data-testid": `resolve-gate-${g.id}-${idx}`,
-                  onClick: () => actions.resolveGate(g.id, g.runId, opt)
-                },
-                opt
-              )
-            )
-          )
-        )
-      ) : null,
-      showTickets ? orderedTickets.map((t) => {
-        const tone = t.state === "blocked" ? "danger" : t.state === "waiting" ? "warning" : t.state === "working" && t.live !== false ? "info" : "muted";
-        const stateLabel = t.state === "blocked" ? "阻塞" : t.state === "waiting" ? "待输入" : t.state === "working" && t.live !== false ? "运行中" : t.state === "stale" ? "已过期" : "已结束";
-        return h(
-          "article",
-          { key: t.key, className: "fd-card", "data-testid": `wr-ticket-${t.key}` },
-          h(
-            "div",
-            { className: "fd-row-between" },
-            h(
-              "div",
-              { className: "fd-row fd-flex-1" },
-              h("span", { className: "fd-key" }, `#${t.key}`),
-              h("span", { className: "fd-card-title" }, t.title)
-            ),
-            h(
-              "span",
-              { className: `fd-pill is-${tone}` },
-              h("span", {
-                className: `fd-status-dot is-${tone}`
-              }),
-              stateLabel
-            )
-          ),
-          h(
-            "div",
-            { className: "fd-card-sub" },
-            `${t.agent} · ${t.surface} · ${t.branch}${t.pr ? ` · ${t.pr}` : ""} · ${t.updated}`
-          ),
-          h(
-            "div",
-            { className: "fd-wrap" },
-            h(
-              "button",
-              {
-                type: "button",
-                className: "fd-btn is-sm",
-                onClick: () => actions.focusTicketSession(t.key, t.terminalId, t.workspaceId)
-              },
-              "聚焦会话"
-            ),
-            t.resumable || t.presence === "exited" ? h(
-              "button",
-              {
-                type: "button",
-                className: "fd-btn is-sm",
-                "data-testid": `wr-resume-${t.key}`,
-                onClick: () => actions.resumeTicketSession(t.key, t.workspaceId)
-              },
-              "恢复会话"
-            ) : null,
-            t.pr ? h(
-              "button",
-              {
-                type: "button",
-                className: "fd-btn is-sm",
-                "data-testid": `wr-checks-${t.key}`,
-                onClick: () => actions.openPrChecks(t.workspaceId)
-              },
-              "PR Checks"
-            ) : null
-          )
-        );
-      }) : null,
-      showRuns && state.workroute.runs.length > 0 ? state.workroute.runs.map(
-        (r) => h(
-          "article",
-          { key: r.id, className: "fd-card", "data-testid": `wr-run-${r.id}` },
-          h(
-            "div",
-            { className: "fd-row-between" },
-            h("span", { className: "fd-card-title" }, h(Icon, { name: "layers", size: "sm" }), " ", r.title),
-            h("span", { className: "fd-pill is-info" }, r.wavesDone)
-          ),
-          h("div", { className: "fd-card-sub" }, `领队：${r.coordinator} · 活跃 Worker ${r.activeWorkers}`),
-          r.workers && r.workers.length > 0 ? h(
-            "div",
-            { className: "fd-hop-list" },
-            r.workers.map(
-              (w) => h(
-                "div",
-                { key: w.dispatchId, className: "fd-row-between" },
-                h(
-                  "span",
-                  { className: "fd-muted fd-ellipsis" },
-                  `${w.ticketKey ? `#${w.ticketKey} · ` : ""}${w.state} (${w.liveness})`
-                ),
-                h(
-                  "div",
-                  { className: "fd-row fd-no-shrink" },
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "fd-btn is-sm",
-                      onClick: () => actions.readOrchestrationWorker(w.dispatchId)
-                    },
-                    "预览"
-                  ),
-                  w.liveness === "live" ? h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "fd-btn is-sm is-danger-outline",
-                      onClick: () => actions.stopOrchestrationWorker(w.dispatchId)
-                    },
-                    "停机"
-                  ) : h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "fd-btn is-sm",
-                      onClick: () => actions.releaseOrchestrationWorker(w.dispatchId)
-                    },
-                    "释放"
-                  )
-                )
-              )
-            )
-          ) : null
-        )
-      ) : null,
-      state.workroute.workerReadPreview ? h(
+      ...renderMainStream(),
+      wr.workerReadPreview ? h(
         "section",
         { className: "fd-card", "data-testid": "worker-read-preview" },
         h(
           "div",
           { className: "fd-row-between" },
-          h("span", { className: "fd-card-title" }, `Worker 输出 · ${state.workroute.workerReadPreview.dispatchId}`),
+          h("span", { className: "fd-card-title" }, `Worker 输出 · ${wr.workerReadPreview.dispatchId}`),
           h(
             "button",
             { type: "button", className: "fd-btn is-ghost is-sm", onClick: () => actions.closeWorkerPreview() },
             h(Icon, { name: "x", size: "sm" })
           )
         ),
-        state.workroute.workerReadPreview.messages.slice(-4).map(
+        wr.workerReadPreview.messages.slice(-4).map(
           (m) => h("div", { key: m.id, className: "fd-card-sub" }, `[${m.role}] ${m.text}`)
         )
       ) : null
@@ -6997,8 +8031,9 @@
         )
       );
     }
-    const live = detail.state === "closed" ? void 0 : state.workroute.tickets.find((w) => w.key === detail.ticketKey && isActiveWorkRouteTicket(w));
     const isClosed = detail.state === "closed";
+    const runtimeVisual = isClosed ? null : getTicketRuntimeVisual(detail.ticketKey, state.workroute);
+    const takeover = isClosed ? null : resolveTakeoverTarget(detail.ticketKey, state.workroute);
     const isBusy = Boolean(state.ui.dispatchBusyTickets[detail.ticketKey]);
     return h(
       Fragment,
@@ -7049,7 +8084,12 @@
             h(
               "div",
               { className: "fd-row" },
-              live ? h("span", { className: "fd-pill is-info" }, "运行中") : null,
+              runtimeVisual ? h(
+                "span",
+                { className: `fd-pill is-${runtimeVisual.tone}` },
+                h("span", { className: `fd-status-dot is-${runtimeVisual.tone}${runtimeVisual.pulse ? " is-pulse" : ""}` }),
+                runtimeVisual.label
+              ) : null,
               h(
                 "span",
                 { className: `fd-pill is-${isClosed ? "muted" : "success"}` },
@@ -7131,14 +8171,15 @@
       h(
         "div",
         { className: "fd-sticky-actions" },
-        live ? h(
+        takeover ? h(
           "button",
           {
             type: "button",
             className: "fd-btn is-primary is-flex",
-            onClick: () => actions.switchTab("workroute")
+            "data-testid": "ticket-detail-takeover-btn",
+            onClick: () => actions.takeOverTicket(detail.ticketKey, "detail")
           },
-          "前往运行态接管"
+          takeover.verb
         ) : [
           h(
             "button",
@@ -8161,17 +9202,115 @@
       }
       return false;
     };
-    const refreshRuntimeSnapshots = async (cwd) => {
-      if (!rpc?.isConnected || !cwd) return;
-      const [orchSnap, wrSnap] = await Promise.all([
-        rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null),
-        rpc.invoke("flowdeck.workroute.snapshot", { cwd }).catch(() => null)
-      ]);
-      if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return;
-      store.batch(() => {
-        if (orchSnap) store.applyOrchestrationSnapshot(orchSnap);
-        if (wrSnap) store.applyWorkRouteSnapshot(wrSnap);
+    let runtimeSyncSeq = 0;
+    let inFlightRuntimeSync = null;
+    let pendingFollowUpSync = null;
+    const setWorkRoutePendingAction = (key, label) => {
+      store.setSlice("workroute", (prev) => {
+        const next = { ...prev.pendingActions };
+        if (label) next[key] = label;
+        else delete next[key];
+        return { ...prev, pendingActions: next };
       });
+    };
+    const scrollLocatedIntoView = (testId) => {
+      if (typeof document === "undefined" || typeof requestAnimationFrame !== "function") return;
+      requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-testid="${testId}"]`);
+        if (el && typeof el.scrollIntoView === "function") {
+          ;
+          el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+      });
+    };
+    const syncRuntimeFromWorker = (cwdOverride, opts) => {
+      const activeCwd = store.getState().workspace.path;
+      const targetCwd = cwdOverride || activeCwd;
+      if (!rpc?.isConnected || !targetCwd) return Promise.resolve();
+      const normTarget = normalizeScopePath(targetCwd);
+      const wantOrch = opts?.orchestration === true;
+      const wantReconcile = opts?.reconcile === true;
+      const scopeChangedFromInFlight = Boolean(inFlightRuntimeSync && inFlightRuntimeSync.normCwd !== normTarget);
+      if (opts?.clearFirst || scopeChangedFromInFlight) {
+        store.resetWorkRouteForScope();
+        if (scopeChangedFromInFlight) {
+          inFlightRuntimeSync = null;
+          pendingFollowUpSync = null;
+        }
+      }
+      if (inFlightRuntimeSync && inFlightRuntimeSync.normCwd === normTarget && !opts?.clearFirst) {
+        if (wantOrch && !inFlightRuntimeSync.includeOrchestration || wantReconcile) {
+          pendingFollowUpSync = {
+            cwd: targetCwd,
+            orchestration: Boolean(pendingFollowUpSync?.orchestration || wantOrch),
+            reconcile: Boolean(pendingFollowUpSync?.reconcile || wantReconcile),
+            reason: opts?.reason
+          };
+        }
+        return inFlightRuntimeSync.promise;
+      }
+      const seq = ++runtimeSyncSeq;
+      if (store.getState().workroute.runtimeStatus === "error") {
+        store.setSlice("workroute", { runtimeStatus: "loading", runtimeError: null });
+      }
+      const flightPromise = (async () => {
+        try {
+          const wrReq = rpc.invoke("flowdeck.workroute.snapshot", {
+            cwd: targetCwd,
+            ...wantReconcile ? { reconcile: true } : {}
+          });
+          const orchReq = wantOrch ? rpc.invoke("flowdeck.orchestration.snapshot", { cwd: targetCwd }) : null;
+          const [wrOutcome, orchOutcome] = await Promise.allSettled([
+            wrReq,
+            orchReq ?? Promise.resolve(null)
+          ]);
+          const curNorm = normalizeScopePath(store.getState().workspace.path);
+          if (seq !== runtimeSyncSeq || curNorm && curNorm !== normTarget) {
+            return;
+          }
+          if (wrOutcome.status === "rejected" || !wrOutcome.value) {
+            const reason = wrOutcome.status === "rejected" ? wrOutcome.reason instanceof Error && wrOutcome.reason.message ? wrOutcome.reason.message : "读取运行态快照失败" : "运行态快照返回为空";
+            store.applyWorkRouteError(reason);
+            return;
+          }
+          store.batch(() => {
+            store.applyWorkRouteSnapshot(wrOutcome.value, { expectedCwd: targetCwd, fromPush: false });
+            if (wantOrch) {
+              if (orchOutcome.status === "fulfilled" && orchOutcome.value) {
+                store.applyOrchestrationSnapshot(orchOutcome.value, { fromPush: false });
+              } else if (orchOutcome.status === "rejected") {
+                const orchErr = orchOutcome.reason instanceof Error && orchOutcome.reason.message ? orchOutcome.reason.message : "读取编排状态失败";
+                store.setSlice("workroute", {
+                  orchestrationAvailable: false,
+                  orchestrationDetail: orchErr
+                });
+              }
+            }
+          });
+        } finally {
+          if (inFlightRuntimeSync?.promise === flightPromise) {
+            inFlightRuntimeSync = null;
+          }
+          const followUp = pendingFollowUpSync;
+          if (followUp && normalizeScopePath(followUp.cwd) === normalizeScopePath(store.getState().workspace.path)) {
+            pendingFollowUpSync = null;
+            void syncRuntimeFromWorker(followUp.cwd, {
+              orchestration: followUp.orchestration,
+              reconcile: followUp.reconcile,
+              reason: followUp.reason
+            });
+          }
+        }
+      })();
+      inFlightRuntimeSync = {
+        normCwd: normTarget,
+        includeOrchestration: wantOrch,
+        promise: flightPromise
+      };
+      return flightPromise;
+    };
+    const refreshRuntimeSnapshots = async (cwd) => {
+      await syncRuntimeFromWorker(cwd, { orchestration: true, reason: "dispatch-followup" });
     };
     const syncWorkspacePresetFromWorker = (cwd) => {
       if (!rpc?.isConnected || !cwd) return;
@@ -8653,12 +9792,15 @@
     };
     const actions = {
       switchTab(tab) {
-        store.setSlice("ui", {
-          activeTab: tab,
-          subviewStack: [],
-          subview: null,
-          popover: null,
-          demandFormError: null
+        store.batch(() => {
+          store.setSlice("ui", {
+            activeTab: tab,
+            subviewStack: [],
+            subview: null,
+            popover: null,
+            demandFormError: null
+          });
+          store.setSlice("workroute", { openMenuKey: null, confirmDanger: null, locatedTarget: null });
         });
         const st = store.getState();
         if (tab === "map-v2") {
@@ -8666,10 +9808,13 @@
             loadSelectedMapDetail();
           }
         } else if (tab === "workroute" && rpc?.isConnected && st.workspace.path) {
-          void rpc.invoke("flowdeck.orchestration.snapshot", { cwd: st.workspace.path }).then((snap) => {
-            if (snap) store.applyOrchestrationSnapshot(snap);
-          }).catch(() => {
-          });
+          const stale = st.workroute.syncedAt === null || Date.now() - st.workroute.syncedAt > 5e3;
+          if (stale || st.workroute.runtimeStatus === "error") {
+            void syncRuntimeFromWorker(st.workspace.path, {
+              orchestration: st.workroute.orchestrationAt === 0,
+              reason: "tab-switch"
+            });
+          }
         }
       },
       togglePopover(popover) {
@@ -8781,7 +9926,33 @@
         }
       },
       toggleWorkspacePin() {
-        const pinned = !store.getState().workspace.pinned;
+        const st = store.getState();
+        const pinned = !st.workspace.pinned;
+        const hostCwd = st.workspace.hostFocusedCwd;
+        const needsFollowSwitch = !pinned && Boolean(hostCwd) && normalizeScopePath(hostCwd) !== normalizeScopePath(st.workspace.path);
+        if (needsFollowSwitch && hostCwd) {
+          const ws = st.workspace.workspaces.find((w) => normalizeScopePath(w.path) === normalizeScopePath(hostCwd));
+          store.batch(() => {
+            store.setSlice("workspace", {
+              pinned: false,
+              path: hostCwd,
+              name: ws?.name || hostCwd.split("/").filter(Boolean).pop() || hostCwd
+            });
+            store.setSlice("ui", {
+              popover: null,
+              subviewStack: [],
+              subview: null,
+              ticketDetail: null,
+              ticketDetailCache: {},
+              demandFormError: null
+            });
+          });
+          syncBoardSnapshotFromWorker(hostCwd, { backgroundRefresh: true });
+          syncWorkspacePresetFromWorker(hostCwd);
+          void syncRuntimeFromWorker(hostCwd, { orchestration: true, clearFirst: true, reason: "unpin-follow" });
+          pushAutoToast("已恢复跟随 Orca 宿主并同步当前工作区");
+          return;
+        }
         store.setSlice("workspace", { pinned });
         store.setSlice("ui", { popover: null });
         pushAutoToast(pinned ? "已固定当前工作区" : "已恢复跟随 Orca 宿主");
@@ -8805,6 +9976,7 @@
         });
         syncBoardSnapshotFromWorker(cwd, { backgroundRefresh: true });
         syncWorkspacePresetFromWorker(cwd);
+        void syncRuntimeFromWorker(cwd, { orchestration: true, clearFirst: true, reason: "workspace-switch" });
       },
       refreshSnapshot() {
         const cwd = store.getState().workspace.path;
@@ -8819,6 +9991,7 @@
         }
         if (store.getState().board.refreshing) return;
         syncBoardSnapshotFromWorker(cwd, { refreshFirst: true, notify: true });
+        void syncRuntimeFromWorker(cwd, { orchestration: true, reconcile: true, reason: "manual-refresh" });
         void rpc.invoke("flowdeck.routing.health", { cwd, forceRefresh: true }).then((h2) => {
           if (h2?.ok) store.applyRoutingHealth(h2);
         }).catch(() => {
@@ -9501,8 +10674,123 @@
           if (isTimeoutLikeError(err)) void refreshRuntimeSnapshots(cwd);
         });
       },
+      syncRuntimeFromWorker,
+      retryWorkRouteSync() {
+        const cwd = store.getState().workspace.path;
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法同步运行态", "danger");
+          return;
+        }
+        if (!cwd) {
+          pushAutoToast("当前未选中本地工作区，无法同步运行态", "warning");
+          return;
+        }
+        void syncRuntimeFromWorker(cwd, { orchestration: true, reconcile: true, reason: "retry" });
+      },
+      takeOverTicket(ticketKey, origin) {
+        const st = store.getState();
+        const target = resolveTakeoverTarget(ticketKey, st.workroute);
+        if (!target) return;
+        const locateInWorkRoute = (kind, key, filter) => {
+          store.batch(() => {
+            store.setSlice("ui", {
+              activeTab: "workroute",
+              subviewStack: [],
+              subview: null,
+              popover: null
+            });
+            store.setSlice("workroute", {
+              filter,
+              openMenuKey: null,
+              locatedTarget: { kind, key, locatedAt: Date.now() }
+            });
+          });
+          scrollLocatedIntoView(kind === "gate" ? `gate-card-${key}` : `wr-ticket-${key}`);
+        };
+        if (target.kind === "gate") {
+          locateInWorkRoute("gate", target.gate.id, "attention");
+          return;
+        }
+        if (target.kind === "terminal") {
+          if (origin === "detail") {
+            store.setSlice("ui", { subviewStack: [], subview: null });
+          }
+          actions.focusTicketSession(target.ticketKey, target.terminalId, target.workspaceId);
+          return;
+        }
+        if (target.kind === "resumable") {
+          if (origin === "detail") {
+            store.setSlice("ui", { subviewStack: [], subview: null });
+          }
+          actions.resumeTicketSession(target.ticketKey, target.workspaceId);
+          return;
+        }
+        const activeWs = st.workspace.workspaces.find(
+          (w) => normalizeScopePath(w.path) === normalizeScopePath(st.workspace.path)
+        );
+        const sameWorkspace = !target.workspaceId || activeWs && activeWs.id === target.workspaceId;
+        const chatLabel = target.chatTitle || target.item.title;
+        if (sameWorkspace) {
+          locateInWorkRoute("ticket", target.ticketKey, "all");
+          pushAutoToast(`已在运行态定位 #${target.ticketKey}，请在顶部页签打开 Chat「${chatLabel}」`, "info");
+          return;
+        }
+        if (!rpc?.isConnected) {
+          if (st.workspace.pinned) {
+            pushAutoToast(`面板当前固定在「${st.workspace.name}」，取消固定后可在运行态定位`, "warning");
+          } else {
+            locateInWorkRoute("ticket", target.ticketKey, "all");
+            pushAutoToast(`请在顶部页签打开 Chat「${chatLabel}」`, "info");
+          }
+          return;
+        }
+        const cwd = st.workspace.path;
+        const actionKey = `ticket:${target.ticketKey}`;
+        setWorkRoutePendingAction(actionKey, "打开中…");
+        void rpc.invoke("flowdeck.workroute.reopen", {
+          action: "openWorkspace",
+          ticketKey: target.ticketKey,
+          workspaceId: target.workspaceId,
+          cwd
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false });
+          }
+          const latest = store.getState();
+          if (res?.status === "opened" || res?.ok && !res?.status) {
+            if (latest.workspace.pinned) {
+              pushAutoToast(
+                `面板当前固定在「${latest.workspace.name}」，取消固定后可在运行态定位`,
+                "warning"
+              );
+              return;
+            }
+            const targetWs = latest.workspace.workspaces.find((w) => w.id === target.workspaceId);
+            const wsName = targetWs?.name || target.workspaceId || latest.workspace.name;
+            locateInWorkRoute("ticket", target.ticketKey, "all");
+            pushAutoToast(`已切到「${wsName}」，请在顶部页签打开 Chat「${chatLabel}」`, "info");
+            return;
+          }
+          if (res?.status === "worktree-deleted") {
+            pushAutoToast(res.message || "工作区已不存在", "warning");
+            return;
+          }
+          if (!latest.workspace.pinned) {
+            locateInWorkRoute("ticket", target.ticketKey, "all");
+          }
+          pushAutoToast(`无法打开工作区${res?.message ? `：${res.message}` : ""}`, "warning");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "打开工作区请求异常";
+          if (!store.getState().workspace.pinned) {
+            locateInWorkRoute("ticket", target.ticketKey, "all");
+          }
+          pushAutoToast(`无法打开工作区：${msg}`, "warning");
+        });
+      },
       setWorkRouteFilter(filter) {
-        store.setSlice("workroute", { filter });
+        store.setSlice("workroute", { filter, openMenuKey: null, locatedTarget: null });
       },
       toggleWorkRouteStrip() {
         store.setSlice("workroute", (prev) => ({ ...prev, stripExpanded: !prev.stripExpanded }));
@@ -9529,76 +10817,433 @@
         pushAutoToast("已触发代码卫生快照手动刷新", "success");
       },
       resolveGate(gateId, runId, optionText) {
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.orchestration.steer", {
-            runId,
-            kind: "gate_resolution",
-            gateId,
-            text: optionText
-          }).catch(() => {
-          });
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法发送裁决至 Coordinator Chat", "danger");
+          return;
         }
-        store.setSlice("workroute", (prev) => ({
-          ...prev,
-          gates: prev.gates.map((g) => g.id === gateId ? { ...g, status: "resolved" } : g)
-        }));
-        pushAutoToast(`已裁决：${optionText}`, "success");
+        const actionKey = `gate:${gateId}`;
+        const sentAt = Date.now();
+        store.batch(() => {
+          setWorkRoutePendingAction(actionKey, "发送中…");
+          store.setSlice("workroute", (prev) => ({
+            ...prev,
+            locatedTarget: null,
+            gateConfirmations: {
+              ...prev.gateConfirmations,
+              [gateId]: { status: "sending", optionText, sentAt }
+            }
+          }));
+        });
+        void rpc.invoke("flowdeck.orchestration.steer", {
+          runId,
+          kind: "gate_resolution",
+          gateId,
+          text: optionText
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.status === "sent" || res?.ok && !res?.status) {
+            store.setSlice("workroute", (prev) => ({
+              ...prev,
+              gateConfirmations: {
+                ...prev.gateConfirmations,
+                [gateId]: { status: "awaiting_confirm", optionText, sentAt: Date.now() }
+              }
+            }));
+            return;
+          }
+          store.setSlice("workroute", (prev) => {
+            const next = { ...prev.gateConfirmations };
+            delete next[gateId];
+            return { ...prev, gateConfirmations: next };
+          });
+          const reason = res?.message || res?.status || "Coordinator 未接收裁决";
+          pushAutoToast(`裁决发送失败：${reason}`, "danger");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          store.setSlice("workroute", (prev) => {
+            const next = { ...prev.gateConfirmations };
+            delete next[gateId];
+            return { ...prev, gateConfirmations: next };
+          });
+          const reason = err instanceof Error && err.message ? err.message : "发送裁决请求异常";
+          pushAutoToast(`裁决发送失败：${reason}`, "danger");
+        });
       },
       focusTicketSession(ticketKey, terminalId, workspaceId) {
-        if (rpc?.isConnected && terminalId) {
-          void rpc.invoke("flowdeck.workroute.focus", { terminalId, ticketKey, workspaceId }).catch(() => {
+        const st = store.getState();
+        const cwd = st.workspace.path;
+        const locateTicket = () => {
+          store.batch(() => {
+            store.setSlice("ui", {
+              activeTab: "workroute",
+              subviewStack: [],
+              subview: null,
+              popover: null
+            });
+            store.setSlice("workroute", {
+              filter: "all",
+              openMenuKey: null,
+              locatedTarget: { kind: "ticket", key: ticketKey, locatedAt: Date.now() }
+            });
           });
+          scrollLocatedIntoView(`wr-ticket-${ticketKey}`);
+        };
+        if (!terminalId) {
+          actions.takeOverTicket(ticketKey, "workroute");
+          return;
         }
-        pushAutoToast(`已定位 #${ticketKey} 会话`, "info");
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法聚焦终端", "danger");
+          return;
+        }
+        const actionKey = `ticket:${ticketKey}`;
+        setWorkRoutePendingAction(actionKey, "切换中…");
+        void rpc.invoke("flowdeck.workroute.focus", {
+          terminalId,
+          ticketKey,
+          workspaceId
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false });
+          }
+          const status = res?.status || (res?.focused ? "focused" : "failed");
+          if (status === "focused") {
+            return;
+          }
+          if (status === "preempted") {
+            locateTicket();
+            pushAutoToast("焦点被宿主抢占，已在运行态定位", "warning");
+            return;
+          }
+          if (status === "exited") {
+            locateTicket();
+            pushAutoToast(res?.message || `终端已退出，请检查 #${ticketKey} 是否可恢复会话`, "warning");
+            if (!res?.snapshot && cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: false, reason: "focus-exited" });
+            }
+            return;
+          }
+          locateTicket();
+          pushAutoToast(`无法聚焦终端${res?.message ? `：${res.message}` : ""}`, "danger");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "聚焦终端请求异常";
+          locateTicket();
+          pushAutoToast(`无法聚焦终端：${msg}`, "danger");
+        });
       },
       resumeTicketSession(ticketKey, workspaceId) {
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.workroute.resume", {
-            ticketKey,
-            cwd: store.getState().workspace.path,
-            workspaceId
-          }).catch(() => {
-          });
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法恢复会话", "danger");
+          return;
         }
-        pushAutoToast(`已触发 #${ticketKey} 会话恢复`, "success");
+        const cwd = store.getState().workspace.path;
+        const actionKey = `ticket:${ticketKey}`;
+        setWorkRoutePendingAction(actionKey, "恢复中…");
+        store.setSlice("workroute", { openMenuKey: null });
+        void rpc.invoke("flowdeck.workroute.resume", {
+          ticketKey,
+          cwd,
+          workspaceId
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false });
+          }
+          const status = res?.status;
+          if (status === "resumed") {
+            pushAutoToast(
+              res.focused === false ? `#${ticketKey} 会话已恢复，请在工作区查看` : `#${ticketKey} 会话已恢复`,
+              "success"
+            );
+            return;
+          }
+          if (status === "already_running") {
+            pushAutoToast(res?.message || "该工单已有运行中的会话，请使用「切到终端」", "warning");
+            return;
+          }
+          if (status === "unresumable") {
+            pushAutoToast(res?.message || "当前 Agent 不支持会话恢复，请使用「新开会话」", "warning");
+            return;
+          }
+          pushAutoToast(`恢复 #${ticketKey} 会话失败${res?.message ? `：${res.message}` : ""}`, "danger");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "恢复会话请求异常";
+          pushAutoToast(`恢复 #${ticketKey} 会话失败：${msg}`, "danger");
+        });
+      },
+      reopenTicketWorkspace(ticketKey, workspaceId) {
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法打开工作区", "danger");
+          return;
+        }
+        const cwd = store.getState().workspace.path;
+        const actionKey = `ticket:${ticketKey}`;
+        setWorkRoutePendingAction(actionKey, "打开中…");
+        store.setSlice("workroute", { openMenuKey: null });
+        void rpc.invoke("flowdeck.workroute.reopen", {
+          action: "openWorkspace",
+          ticketKey,
+          workspaceId,
+          cwd
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false });
+          }
+          if (res?.status === "opened" || res?.ok && !res?.status) {
+            pushAutoToast(res?.message || `已打开 #${ticketKey} 工作区`, "info");
+            return;
+          }
+          if (res?.status === "worktree-deleted") {
+            pushAutoToast(res?.message || "工作区已不存在", "warning");
+            return;
+          }
+          pushAutoToast(`打开工作区失败${res?.message ? `：${res.message}` : ""}`, "danger");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "打开工作区请求异常";
+          pushAutoToast(`打开工作区失败：${msg}`, "danger");
+        });
+      },
+      reopenTicketNewSession(ticketKey, workspaceId) {
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法新开会话", "danger");
+          return;
+        }
+        const cwd = store.getState().workspace.path;
+        const actionKey = `ticket:${ticketKey}`;
+        setWorkRoutePendingAction(actionKey, "启动中…");
+        store.setSlice("workroute", { openMenuKey: null });
+        void rpc.invoke("flowdeck.workroute.reopen", {
+          action: "newSession",
+          ticketKey,
+          workspaceId,
+          cwd
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false });
+          }
+          if (res?.status === "launched" || res?.ok && !res?.status) {
+            pushAutoToast(`已为 #${ticketKey} 新开会话`, "success");
+            return;
+          }
+          if (res?.status === "worktree-deleted") {
+            pushAutoToast(res?.message || "工作区已不存在", "warning");
+            return;
+          }
+          pushAutoToast(`新开会话失败${res?.message ? `：${res.message}` : ""}`, "danger");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "新开会话请求异常";
+          pushAutoToast(`新开会话失败：${msg}`, "danger");
+        });
+      },
+      dismissTicketRecord(ticketKey) {
+        const st = store.getState();
+        const existing = st.workroute.tickets.find((t) => t.key === ticketKey);
+        if (existing && isActiveWorkRouteTicket(existing)) {
+          pushAutoToast(`#${ticketKey} 仍有在办会话，无法清理记录`, "warning");
+          return;
+        }
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法清理记录", "danger");
+          return;
+        }
+        const cwd = st.workspace.path;
+        const actionKey = `ticket:${ticketKey}`;
+        setWorkRoutePendingAction(actionKey, "清理中…");
+        store.setSlice("workroute", { openMenuKey: null, confirmDanger: null });
+        void rpc.invoke("flowdeck.workroute.dismiss", {
+          ticketKey,
+          cwd
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.dismissed === true) {
+            if (res.snapshot) {
+              store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false });
+            } else if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: false, reason: "dismiss-sync" });
+            }
+            pushAutoToast(`已清理 #${ticketKey} 的运行记录`, "success");
+            return;
+          }
+          pushAutoToast(`清理 #${ticketKey} 记录失败${res?.message ? `：${res.message}` : ""}`, "warning");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "清理记录请求异常";
+          pushAutoToast(`清理 #${ticketKey} 记录失败：${msg}`, "warning");
+        });
+      },
+      releaseTicketRecord(ticketKey) {
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法释放误报绑定", "danger");
+          return;
+        }
+        const cwd = store.getState().workspace.path;
+        const actionKey = `ticket:${ticketKey}`;
+        setWorkRoutePendingAction(actionKey, "释放中…");
+        store.setSlice("workroute", { openMenuKey: null });
+        void rpc.invoke("flowdeck.workroute.release", {
+          ticketKey,
+          cwd
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false });
+          }
+          if (res?.released === true) {
+            pushAutoToast(`已释放 #${ticketKey} 的误报绑定`, "success");
+            return;
+          }
+          if (res?.blocked === "has-work") {
+            pushAutoToast("该工单仍有进行中的会话，未释放", "warning");
+            return;
+          }
+          pushAutoToast(res?.message || "没有可释放的记录", "warning");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "释放绑定请求异常";
+          pushAutoToast(`释放 #${ticketKey} 绑定失败：${msg}`, "warning");
+        });
       },
       openPrChecks(workspaceId) {
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.desktop.openChecks", {
-            cwd: store.getState().workspace.path,
-            workspaceId
-          }).catch(() => {
-          });
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法打开 Orca PR Checks", "danger");
+          return;
         }
-        pushAutoToast("已打开 Orca PR Checks 面板", "info");
+        store.setSlice("workroute", { openMenuKey: null });
+        void rpc.invoke("flowdeck.desktop.openChecks", {
+          cwd: store.getState().workspace.path,
+          workspaceId
+        }).then((res) => {
+          if (res?.ok && (res.status === "opened" || !res.status)) {
+            pushAutoToast("已打开 Orca PR Checks 面板", "info");
+            return;
+          }
+          pushAutoToast(`无法打开 Orca PR Checks${res?.message ? `：${res.message}` : ""}`, "warning");
+        }).catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : "打开 PR Checks 异常";
+          pushAutoToast(`无法打开 Orca PR Checks：${msg}`, "danger");
+        });
       },
       readOrchestrationWorker(dispatchId) {
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.orchestration.workerRead", {
-            dispatchId,
-            limit: 6
-          }).then((res) => {
-            if (res?.ok) store.setSlice("workroute", { workerReadPreview: res });
-          }).catch(() => {
-          });
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法预览 Worker 输出", "danger");
+          return;
         }
+        const actionKey = `worker:${dispatchId}`;
+        setWorkRoutePendingAction(actionKey, "读取中…");
+        void rpc.invoke("flowdeck.orchestration.workerRead", {
+          dispatchId,
+          limit: 6
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.ok) {
+            store.setSlice("workroute", { workerReadPreview: res });
+          } else {
+            pushAutoToast(`读取 Worker 输出失败${res?.message ? `：${res.message}` : ""}`, "warning");
+          }
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "读取 Worker 输出异常";
+          pushAutoToast(`读取 Worker 输出失败：${msg}`, "danger");
+        });
       },
       stopOrchestrationWorker(dispatchId) {
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.orchestration.workerStop", { dispatchId }).catch(() => {
-          });
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法停机 Worker", "danger");
+          return;
         }
-        pushAutoToast(`已请求安全停机 ${dispatchId}`, "warning");
+        const cwd = store.getState().workspace.path;
+        const actionKey = `worker:${dispatchId}`;
+        setWorkRoutePendingAction(actionKey, "停机中…");
+        store.setSlice("workroute", { confirmDanger: null, openMenuKey: null });
+        void rpc.invoke("flowdeck.orchestration.workerStop", { dispatchId }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.ok) {
+            pushAutoToast(res.message || res.status || `Worker ${dispatchId} 停机已处理`, "info");
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: "worker-stop" });
+            }
+            return;
+          }
+          pushAutoToast(`停机失败${res?.message ? `：${res.message}` : ""}`, "danger");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "停机请求异常";
+          pushAutoToast(`停机失败：${msg}`, "danger");
+        });
       },
       releaseOrchestrationWorker(dispatchId) {
-        if (rpc?.isConnected) {
-          void rpc.invoke("flowdeck.orchestration.workerRelease", { dispatchId }).catch(() => {
-          });
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法释放 Worker", "danger");
+          return;
         }
-        pushAutoToast(`已释放 Worker ${dispatchId}`, "info");
+        const cwd = store.getState().workspace.path;
+        const actionKey = `worker:${dispatchId}`;
+        setWorkRoutePendingAction(actionKey, "释放中…");
+        void rpc.invoke("flowdeck.orchestration.workerRelease", { dispatchId }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.ok) {
+            pushAutoToast(res.message || res.status || `Worker ${dispatchId} 已释放`, "info");
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: "worker-release" });
+            }
+            return;
+          }
+          pushAutoToast(`释放 Worker 失败${res?.message ? `：${res.message}` : ""}`, "danger");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "释放 Worker 请求异常";
+          pushAutoToast(`释放 Worker 失败：${msg}`, "danger");
+        });
       },
       closeWorkerPreview() {
         store.setSlice("workroute", { workerReadPreview: null });
+      },
+      toggleWorkRouteMenu(key) {
+        store.setSlice("workroute", (prev) => ({
+          ...prev,
+          locatedTarget: null,
+          openMenuKey: prev.openMenuKey === key ? null : key
+        }));
+      },
+      closeWorkRouteMenu() {
+        store.setSlice("workroute", { openMenuKey: null });
+      },
+      requestConfirmDanger(req) {
+        store.setSlice("workroute", {
+          openMenuKey: null,
+          locatedTarget: null,
+          confirmDanger: req
+        });
+      },
+      cancelConfirmDanger() {
+        store.setSlice("workroute", { confirmDanger: null });
+      },
+      confirmPendingDanger() {
+        const req = store.getState().workroute.confirmDanger;
+        if (!req) return;
+        if (req.kind === "stop-worker") {
+          actions.stopOrchestrationWorker(req.targetId);
+        } else if (req.kind === "dismiss-ticket") {
+          actions.dismissTicketRecord(req.targetId);
+        }
+      },
+      toggleFinishedTickets() {
+        store.setSlice("workroute", (prev) => ({ ...prev, finishedExpanded: !prev.finishedExpanded }));
+      },
+      toggleLegacyRuns() {
+        store.setSlice("workroute", (prev) => ({ ...prev, legacyRunsExpanded: !prev.legacyRunsExpanded }));
+      },
+      clearLocatedTarget() {
+        if (store.getState().workroute.locatedTarget) {
+          store.setSlice("workroute", { locatedTarget: null });
+        }
       },
       toggleMasterSmartRouting() {
         const st = store.getState();
@@ -10331,7 +11976,7 @@
       bgRefreshInFlight.delete(cwd);
     }
   }
-  async function hydrateFromWorker(store, rpc) {
+  async function hydrateFromWorker(store, rpc, actions) {
     if (!rpc.isConnected) return;
     try {
       const locale = typeof window !== "undefined" && typeof window.orca?.locale === "string" && window.orca.locale.trim() ? window.orca.locale.trim() : "zh";
@@ -10344,10 +11989,9 @@
         const cwd = boot.focusedCwd || boot.workspaces?.[0]?.path;
         const rosterPromise = rpc.invoke("flowdeck.roster.search", { limit: 500 }).catch(() => null);
         if (cwd) {
-          const [snapRes, wrSnap, orchSnap, health, hygieneRes, leanRulesRes, presetRes, rosterRes] = await Promise.all([
+          const runtimePromise = actions.syncRuntimeFromWorker(cwd, { orchestration: true, reason: "startup" });
+          const [snapRes, health, hygieneRes, leanRulesRes, presetRes, rosterRes] = await Promise.all([
             rpc.request("flowdeck.snapshot.read", { cwd }).catch(() => null),
-            rpc.invoke("flowdeck.workroute.snapshot", { cwd }).catch(() => null),
-            rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.routing.health", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.hygiene.get", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.rules.leanCoding.status", { cwd }).catch(() => null),
@@ -10358,14 +12002,13 @@
             if (snapRes?.ok && snapRes.data) store.applySnapshotRead(snapRes.data);
             else if (snapRes && !snapRes.ok) store.applySnapshotError(snapRes.error.message);
             else store.setSlice("board", { loading: false });
-            if (wrSnap) store.applyWorkRouteSnapshot(wrSnap);
-            if (orchSnap) store.applyOrchestrationSnapshot(orchSnap);
             if (health?.ok) store.applyRoutingHealth(health);
             if (hygieneRes?.ok) store.applyHygieneResult(hygieneRes);
             if (leanRulesRes?.ok) store.applyLeanRulesStatus(leanRulesRes);
             if (presetRes?.ok) store.setSlice("workspace", { preset: presetRes.preset ? { ...presetRes.preset } : {} });
             if (rosterRes?.ok) store.applyRosterResult(rosterRes);
           });
+          await runtimePromise;
           if (snapRes?.ok && snapRes.data) {
             void hydrateSelectedMapDetail(store, rpc, cwd);
           }
@@ -10427,7 +12070,7 @@
       store.applyNavigationIntent(intent);
     });
     rpc.on("flowdeck.workroute.changed", (snap) => {
-      if (snap) store.applyWorkRouteSnapshot(snap);
+      if (snap) store.applyWorkRouteSnapshot(snap, { fromPush: true });
     });
     rpc.on("flowdeck.hygiene.changed", (ev) => {
       if (ev) store.applyHygieneChanged(ev);
@@ -10477,11 +12120,14 @@
         const isPinned = store.getState().workspace.pinned;
         store.setSlice("workspace", (prev) => ({
           ...prev,
+          hostFocusedCwd: ev.cwd,
           path: prev.pinned ? prev.path : ev.cwd,
           name: prev.pinned ? prev.name : ev.cwd.split("/").filter(Boolean).pop() || prev.name
         }));
+        if (isPinned) return;
         const cwd = store.getState().workspace.path;
-        if (!isPinned && prevPath && prevPath !== cwd) {
+        const scopeChanged = Boolean(prevPath && normalizeScopePath(prevPath) !== normalizeScopePath(cwd));
+        if (scopeChanged) {
           store.setSlice("ui", {
             subviewStack: [],
             subview: null,
@@ -10489,6 +12135,11 @@
             ticketDetailCache: {}
           });
         }
+        void actions.syncRuntimeFromWorker(cwd, {
+          orchestration: true,
+          clearFirst: scopeChanged,
+          reason: "focus-changed"
+        });
         rereadWorkspacePreset(cwd);
         void rpc.request("flowdeck.snapshot.read", { cwd }).then((res) => {
           if (res?.ok && res.data) {
@@ -10644,9 +12295,16 @@
     scheduler.flushSync();
     window.__FD_BOOTED__ = true;
     if (rpc.isConnected && !harnessOpts?.preset) {
-      void hydrateFromWorker(store, rpc);
+      void hydrateFromWorker(store, rpc, actions);
     }
+    const workRoutePollTimer = rpc.isConnected && !harnessOpts?.preset ? setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      const st = store.getState();
+      if (st.ui.activeTab !== "workroute" || st.ui.subview !== null || !st.workspace.path) return;
+      void actions.syncRuntimeFromWorker(st.workspace.path, { orchestration: false, reason: "poll-6s" });
+    }, 6e3) : null;
     window.addEventListener("beforeunload", () => {
+      if (workRoutePollTimer !== null) clearInterval(workRoutePollTimer);
       scheduler.dispose();
       rpc.dispose();
     });

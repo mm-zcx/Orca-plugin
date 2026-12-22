@@ -54,6 +54,10 @@ import {
   type PanelWorkRouteItem,
   type RoutingPreviewContext,
 } from './domain/routing-preview.ts'
+import {
+  normalizeScopePath,
+  shouldAcceptWorkRouteScope,
+} from './domain/work-route-takeover.ts'
 
 export type ThemeMode = 'dark' | 'light'
 export type LocaleMode = 'zh' | 'en'
@@ -182,6 +186,7 @@ export interface SkillDocPreviewState {
 export interface WorkspaceSlice {
   readonly name: string
   readonly path: string
+  readonly hostFocusedCwd?: string | null
   readonly workspaces: readonly LocalOrcaWorkspace[]
   readonly pinned: boolean
   readonly isGit: boolean
@@ -234,6 +239,27 @@ export interface MapSlice {
   readonly serverPlan: DemandPlanResult | null
 }
 
+export type WorkRouteRuntimeStatus = 'idle' | 'loading' | 'ready' | 'error'
+
+export interface GateConfirmationState {
+  readonly status: 'sending' | 'awaiting_confirm' | 'unconfirmed'
+  readonly optionText: string
+  readonly sentAt: number
+}
+
+export interface PendingDangerConfirmState {
+  readonly kind: 'stop-worker' | 'dismiss-ticket'
+  readonly targetId: string
+  readonly title: string
+  readonly detail: string
+}
+
+export interface LocatedTargetState {
+  readonly kind: 'ticket' | 'gate'
+  readonly key: string
+  readonly locatedAt: number
+}
+
 export interface WorkRouteSlice {
   readonly tickets: readonly PanelWorkRouteItem[]
   readonly runs: readonly PanelRunItem[]
@@ -244,6 +270,20 @@ export interface WorkRouteSlice {
   readonly hygieneSnapshot: CodeHygieneSnapshot | null
   readonly hygieneExpanded: boolean
   readonly hygieneLoading: boolean
+  readonly runtimeStatus: WorkRouteRuntimeStatus
+  readonly runtimeError: string | null
+  readonly syncedAt: number | null
+  readonly orchestrationAt: number
+  readonly liveStatusAvailable: boolean
+  readonly orchestrationAvailable: boolean
+  readonly orchestrationDetail: string | null
+  readonly pendingActions: Readonly<Record<string, string>>
+  readonly gateConfirmations: Readonly<Record<string, GateConfirmationState>>
+  readonly locatedTarget: LocatedTargetState | null
+  readonly openMenuKey: string | null
+  readonly confirmDanger: PendingDangerConfirmState | null
+  readonly finishedExpanded: boolean
+  readonly legacyRunsExpanded: boolean
 }
 
 export interface ManualBreakFormState {
@@ -845,6 +885,20 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       hygieneSnapshot,
       hygieneExpanded,
       hygieneLoading: false,
+      runtimeStatus: 'ready',
+      runtimeError: null,
+      syncedAt: now,
+      orchestrationAt: now,
+      liveStatusAvailable: true,
+      orchestrationAvailable: true,
+      orchestrationDetail: null,
+      pendingActions: {},
+      gateConfirmations: {},
+      locatedTarget: null,
+      openMenuKey: null,
+      confirmDanger: null,
+      finishedExpanded: false,
+      legacyRunsExpanded: false,
     },
     routing: {
       config,
@@ -938,6 +992,20 @@ export function createEmptyLiveState(now = Date.now()): FlowDeckPanelState {
       hygieneSnapshot: null,
       hygieneExpanded: false,
       hygieneLoading: false,
+      runtimeStatus: 'loading',
+      runtimeError: null,
+      syncedAt: null,
+      orchestrationAt: 0,
+      liveStatusAvailable: true,
+      orchestrationAvailable: true,
+      orchestrationDetail: null,
+      pendingActions: {},
+      gateConfirmations: {},
+      locatedTarget: null,
+      openMenuKey: null,
+      confirmDanger: null,
+      finishedExpanded: false,
+      legacyRunsExpanded: false,
     },
     routing: {
       ...base.routing,
@@ -989,8 +1057,10 @@ export interface FlowDeckStore {
   applyTicketDetailError(message: string): void
   applyRoutingHealth(health: RoutingHealthResult): void
   applyRosterResult(res: RosterSearchResult): void
-  applyWorkRouteSnapshot(snap: WorkRouteSnapshotData): void
-  applyOrchestrationSnapshot(snap: OrchestrationSnapshotData): void
+  resetWorkRouteForScope(): void
+  applyWorkRouteSnapshot(snap: WorkRouteSnapshotData, opts?: { readonly fromPush?: boolean; readonly expectedCwd?: string }): boolean
+  applyWorkRouteError(message: string): void
+  applyOrchestrationSnapshot(snap: OrchestrationSnapshotData, opts?: { readonly fromPush?: boolean }): boolean
   applyHygieneResult(res: HygieneGetResult): void
   applyHygieneChanged(ev: FlowDeckHygieneChangedEvent): void
   applyLeanRulesStatus(res: LeanCodingRulesStatusResult): void
@@ -1279,7 +1349,10 @@ function mapWorkRouteTickets(snap: WorkRouteSnapshotData): PanelWorkRouteItem[] 
     terminalId: t.terminalIds?.[0],
     workspaceId: t.workspaceIds?.[0],
     chatRef: t.chatRef,
+    chatTitle: t.chatTitle,
     resumable: t.resumable,
+    releasable: t.releasable,
+    orchestrationRunId: t.orchestrationRunId,
     presence: t.presence,
   }))
 }
@@ -1363,6 +1436,7 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
           ...prev,
           name: focused?.name || (data.focusedCwd ? data.focusedCwd.split('/').filter(Boolean).pop() || 'workspace' : prev.name),
           path: data.focusedCwd || focused?.path || prev.path,
+          hostFocusedCwd: data.focusedCwd || focused?.path || prev.hostFocusedCwd || null,
           workspaces: data.workspaces || prev.workspaces,
           isGit: data.delivery?.isGitProject ?? prev.isGit,
           hostKind: data.delivery?.hostKind || data.routingHealth?.hostKind || prev.hostKind,
@@ -1554,14 +1628,72 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
       })
     },
 
-    applyWorkRouteSnapshot(snap: WorkRouteSnapshotData) {
+    resetWorkRouteForScope() {
       store.setSlice('workroute', (prev) => ({
         ...prev,
-        tickets: mapWorkRouteTickets(snap),
+        tickets: [],
+        runs: [],
+        gates: [],
+        workerReadPreview: null,
+        runtimeStatus: 'loading',
+        runtimeError: null,
+        syncedAt: null,
+        orchestrationAt: 0,
+        liveStatusAvailable: true,
+        orchestrationAvailable: true,
+        orchestrationDetail: null,
+        pendingActions: {},
+        gateConfirmations: {},
+        locatedTarget: null,
+        openMenuKey: null,
+        confirmDanger: null,
       }))
     },
 
-    applyOrchestrationSnapshot(snap: OrchestrationSnapshotData) {
+    applyWorkRouteSnapshot(snap: WorkRouteSnapshotData, opts?: { readonly fromPush?: boolean; readonly expectedCwd?: string }): boolean {
+      const activeCwd = current.workspace.path
+      if (opts?.expectedCwd && activeCwd && normalizeScopePath(opts.expectedCwd) !== normalizeScopePath(activeCwd)) {
+        return false
+      }
+      if (!shouldAcceptWorkRouteScope(activeCwd, snap.scope)) {
+        return false
+      }
+      const syncedAt = typeof snap.at === 'number' && Number.isFinite(snap.at) && snap.at > 0
+        ? snap.at
+        : Date.now()
+      store.batch(() => {
+        store.setSlice('workroute', (prev) => ({
+          ...prev,
+          tickets: mapWorkRouteTickets(snap),
+          runtimeStatus: 'ready',
+          runtimeError: null,
+          syncedAt,
+          liveStatusAvailable: snap.liveStatusAvailable !== false,
+        }))
+        if (snap.orchestration) {
+          store.applyOrchestrationSnapshot(snap.orchestration, { fromPush: opts?.fromPush ?? true })
+        }
+      })
+      return true
+    },
+
+    applyWorkRouteError(message: string) {
+      store.setSlice('workroute', (prev) => ({
+        ...prev,
+        runtimeStatus: 'error',
+        runtimeError: message || '读取运行态失败，请重试',
+      }))
+    },
+
+    applyOrchestrationSnapshot(snap: OrchestrationSnapshotData, opts?: { readonly fromPush?: boolean }): boolean {
+      const nextAt = typeof snap.at === 'number' && Number.isFinite(snap.at) && snap.at > 0 ? snap.at : 0
+      const curAt = current.workroute.orchestrationAt
+      if (curAt > 0 && nextAt > 0) {
+        if (opts?.fromPush ? nextAt <= curAt : nextAt < curAt) {
+          return false
+        }
+      }
+
       const runs: PanelRunItem[] = []
       const gates: PanelGateItem[] = []
       for (const r of snap.runs || []) {
@@ -1575,6 +1707,7 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
           id: r.runId,
           title: r.objective || r.runId,
           status: isRunning ? 'running' : (r.counts.failedTasks > 0 ? 'failed' : 'completed'),
+          ...(r.legacy === true ? { legacy: true } : {}),
           coordinator: r.coordinatorTitle || r.coordinatorChatRef || 'Coordinator',
           wavesDone: `${r.counts.completedTasks}/${r.counts.totalTasks}`,
           activeWorkers: r.counts.activeWorkers,
@@ -1587,10 +1720,15 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
             waitingOnHuman: w.waitingOnHuman,
           })),
         })
+        const taskTicketById = new Map<string, string>()
+        for (const task of r.tasks || []) {
+          if (task?.id && task.ticketKey) taskTicketById.set(task.id, task.ticketKey)
+        }
         for (const g of r.gates || []) {
+          const resolvedTicketKey = taskTicketById.get(g.taskId) || g.taskId
           gates.push({
             id: g.id,
-            ticketKey: g.taskId,
+            ticketKey: resolvedTicketKey,
             runId: g.runId,
             title: g.question,
             detail: `Run ${g.runId} · Task ${g.taskId}`,
@@ -1599,7 +1737,25 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
           })
         }
       }
-      store.setSlice('workroute', (prev) => ({ ...prev, runs, gates }))
+      const stillPendingGateIds = new Set(gates.filter((g) => g.status === 'pending').map((g) => g.id))
+      store.setSlice('workroute', (prev) => {
+        const nextConfirmations: Record<string, GateConfirmationState> = {}
+        for (const [gid, conf] of Object.entries(prev.gateConfirmations)) {
+          if (stillPendingGateIds.has(gid)) {
+            nextConfirmations[gid] = conf
+          }
+        }
+        return {
+          ...prev,
+          runs,
+          gates,
+          orchestrationAt: nextAt > 0 ? Math.max(prev.orchestrationAt, nextAt) : prev.orchestrationAt,
+          orchestrationAvailable: snap.available !== false,
+          orchestrationDetail: snap.detail ?? null,
+          gateConfirmations: nextConfirmations,
+        }
+      })
+      return true
     },
 
     applyHygieneResult(res: HygieneGetResult) {
@@ -1697,19 +1853,37 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
       const activeBefore = current.routing.cooldowns.length
       const nextCooldowns = current.routing.cooldowns.filter((c) => c.expiresAt === null || c.expiresAt > now)
       const expiredAny = nextCooldowns.length !== activeBefore
+      let gateConfirmChanged = false
+      const nextGateConfirmations: Record<string, GateConfirmationState> = {}
+      for (const [gid, conf] of Object.entries(current.workroute.gateConfirmations)) {
+        if (conf.status === 'awaiting_confirm' && now - conf.sentAt >= 15_000) {
+          nextGateConfirmations[gid] = { ...conf, status: 'unconfirmed' }
+          gateConfirmChanged = true
+        } else {
+          nextGateConfirmations[gid] = conf
+        }
+      }
       store.batch(() => {
         if (expiredAny) {
           store.setSlice('routing', { cooldowns: nextCooldowns })
         }
+        if (gateConfirmChanged) {
+          store.setSlice('workroute', { gateConfirmations: nextGateConfirmations })
+        }
         store.setSlice('ui', { now })
       })
-      return expiredAny
+      return expiredAny || gateConfirmChanged
     },
 
     hasActiveCountdowns(): boolean {
       const smart = getEffectiveSmartRouting(current.routing.config, current.workspace.preset)
-      if (!smart) return false
-      return current.routing.cooldowns.some((c) => c.expiresAt !== null && c.expiresAt > current.ui.now)
+      if (smart && current.routing.cooldowns.some((c) => c.expiresAt !== null && c.expiresAt > current.ui.now)) {
+        return true
+      }
+      if (Object.values(current.workroute.gateConfirmations).some((c) => c.status === 'awaiting_confirm')) {
+        return true
+      }
+      return current.ui.activeTab === 'workroute' && current.workroute.syncedAt !== null
     },
 
     pushToast(message: string, tone: PanelToast['tone'] = 'info'): string {

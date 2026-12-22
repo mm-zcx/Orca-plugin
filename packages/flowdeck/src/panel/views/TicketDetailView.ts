@@ -12,7 +12,11 @@
 import { Fragment, h, type VNode, type VNodeChild } from '../ui-runtime.ts'
 import { MAX_TICKET_DETAIL_DEPTH, type FlowDeckPanelState } from '../store.ts'
 import type { FlowDeckPanelActions } from '../actions.ts'
-import { getEffectiveSmartRouting, isActiveWorkRouteTicket } from '../domain/routing-preview.ts'
+import { getEffectiveSmartRouting } from '../domain/routing-preview.ts'
+import {
+  getTicketRuntimeVisual,
+  resolveTakeoverTarget,
+} from '../domain/work-route-takeover.ts'
 import { Icon } from '../components/Icons.ts'
 
 /**
@@ -221,10 +225,9 @@ export function TicketDetailView(props: {
     )
   }
 
-  const live = detail.state === 'closed'
-    ? undefined
-    : state.workroute.tickets.find((w) => w.key === detail.ticketKey && isActiveWorkRouteTicket(w))
   const isClosed = detail.state === 'closed'
+  const runtimeVisual = isClosed ? null : getTicketRuntimeVisual(detail.ticketKey, state.workroute)
+  const takeover = isClosed ? null : resolveTakeoverTarget(detail.ticketKey, state.workroute)
   const isBusy = Boolean(state.ui.dispatchBusyTickets[detail.ticketKey])
 
   return h(
@@ -280,7 +283,14 @@ export function TicketDetailView(props: {
           h(
             'div',
             { className: 'fd-row' },
-            live ? h('span', { className: 'fd-pill is-info' }, '运行中') : null,
+            runtimeVisual
+              ? h(
+                  'span',
+                  { className: `fd-pill is-${runtimeVisual.tone}` },
+                  h('span', { className: `fd-status-dot is-${runtimeVisual.tone}${runtimeVisual.pulse ? ' is-pulse' : ''}` }),
+                  runtimeVisual.label,
+                )
+              : null,
             h(
               'span',
               { className: `fd-pill is-${isClosed ? 'muted' : 'success'}` },
@@ -372,15 +382,16 @@ export function TicketDetailView(props: {
     h(
       'div',
       { className: 'fd-sticky-actions' },
-      live
+      takeover
         ? h(
             'button',
             {
               type: 'button',
               className: 'fd-btn is-primary is-flex',
-              onClick: () => actions.switchTab('workroute'),
+              'data-testid': 'ticket-detail-takeover-btn',
+              onClick: () => actions.takeOverTicket(detail.ticketKey, 'detail'),
             },
-            '前往运行态接管',
+            takeover.verb,
           )
         : [
             h(

@@ -17,15 +17,14 @@ import {
 import { createFlowDeckRpcClient, type OrcaWindowBridgeLike } from './rpc/client.ts'
 import { createPanelActions, FlowDeckApp } from './App.ts'
 import type { FlowDeckPanelActions } from './actions.ts'
+import { normalizeScopePath } from './domain/work-route-takeover.ts'
 import type {
   CodeHygieneTestState,
   FlowDeckBootstrapData,
   HygieneGetResult,
   LeanCodingRulesStatusResult,
-  OrchestrationSnapshotData,
   RosterSearchResult,
   RoutingHealthResult,
-  WorkRouteSnapshotData,
   WorkspacePresetGetResult,
 } from '../../../../plugins/flowdeck/src/orca-types.ts'
 import type { SnapshotReadData, TicketsMapDetailData } from '../shared/api-contract/index.ts'
@@ -151,6 +150,7 @@ async function triggerBackgroundSnapshotRefresh(
 async function hydrateFromWorker(
   store: FlowDeckStore,
   rpc: ReturnType<typeof createFlowDeckRpcClient>,
+  actions: FlowDeckPanelActions,
 ): Promise<void> {
   if (!rpc.isConnected) return
   try {
@@ -166,10 +166,9 @@ async function hydrateFromWorker(
       const cwd = boot.focusedCwd || boot.workspaces?.[0]?.path
       const rosterPromise = rpc.invoke<RosterSearchResult>('flowdeck.roster.search', { limit: 500 }).catch(() => null)
       if (cwd) {
-        const [snapRes, wrSnap, orchSnap, health, hygieneRes, leanRulesRes, presetRes, rosterRes] = await Promise.all([
+        const runtimePromise = actions.syncRuntimeFromWorker(cwd, { orchestration: true, reason: 'startup' })
+        const [snapRes, health, hygieneRes, leanRulesRes, presetRes, rosterRes] = await Promise.all([
           rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd }).catch(() => null),
-          rpc.invoke<WorkRouteSnapshotData>('flowdeck.workroute.snapshot', { cwd }).catch(() => null),
-          rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd }).catch(() => null),
           rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd }).catch(() => null),
           rpc.invoke<HygieneGetResult>('flowdeck.hygiene.get', { cwd }).catch(() => null),
           rpc.invoke<LeanCodingRulesStatusResult>('flowdeck.rules.leanCoding.status', { cwd }).catch(() => null),
@@ -180,14 +179,13 @@ async function hydrateFromWorker(
           if (snapRes?.ok && snapRes.data) store.applySnapshotRead(snapRes.data)
           else if (snapRes && !snapRes.ok) store.applySnapshotError(snapRes.error.message)
           else store.setSlice('board', { loading: false })
-          if (wrSnap) store.applyWorkRouteSnapshot(wrSnap)
-          if (orchSnap) store.applyOrchestrationSnapshot(orchSnap)
           if (health?.ok) store.applyRoutingHealth(health)
           if (hygieneRes?.ok) store.applyHygieneResult(hygieneRes)
           if (leanRulesRes?.ok) store.applyLeanRulesStatus(leanRulesRes)
           if (presetRes?.ok) store.setSlice('workspace', { preset: presetRes.preset ? { ...presetRes.preset } : {} })
           if (rosterRes?.ok) store.applyRosterResult(rosterRes)
         })
+        await runtimePromise
         if (snapRes?.ok && snapRes.data) {
           void hydrateSelectedMapDetail(store, rpc, cwd)
         }
@@ -259,7 +257,7 @@ function mountPanel(): void {
     store.applyNavigationIntent(intent)
   })
   rpc.on('flowdeck.workroute.changed', (snap) => {
-    if (snap) store.applyWorkRouteSnapshot(snap)
+    if (snap) store.applyWorkRouteSnapshot(snap, { fromPush: true })
   })
   rpc.on('flowdeck.hygiene.changed', (ev) => {
     if (ev) store.applyHygieneChanged(ev)
@@ -307,11 +305,14 @@ function mountPanel(): void {
       const isPinned = store.getState().workspace.pinned
       store.setSlice('workspace', (prev) => ({
         ...prev,
+        hostFocusedCwd: ev.cwd!,
         path: prev.pinned ? prev.path : ev.cwd!,
         name: prev.pinned ? prev.name : (ev.cwd!.split('/').filter(Boolean).pop() || prev.name),
       }))
+      if (isPinned) return
       const cwd = store.getState().workspace.path
-      if (!isPinned && prevPath && prevPath !== cwd) {
+      const scopeChanged = Boolean(prevPath && normalizeScopePath(prevPath) !== normalizeScopePath(cwd))
+      if (scopeChanged) {
         store.setSlice('ui', {
           subviewStack: [],
           subview: null,
@@ -319,6 +320,11 @@ function mountPanel(): void {
           ticketDetailCache: {},
         })
       }
+      void actions.syncRuntimeFromWorker(cwd, {
+        orchestration: true,
+        clearFirst: scopeChanged,
+        reason: 'focus-changed',
+      })
       rereadWorkspacePreset(cwd)
       void rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd }).then((res) => {
         if (res?.ok && res.data) {
@@ -474,10 +480,21 @@ function mountPanel(): void {
   window.__FD_BOOTED__ = true
 
   if (rpc.isConnected && !harnessOpts?.preset) {
-    void hydrateFromWorker(store, rpc)
+    void hydrateFromWorker(store, rpc, actions)
   }
 
+  // Visible WorkRoute Tab 6s local-read polling (#139 §2.3)
+  const workRoutePollTimer = rpc.isConnected && !harnessOpts?.preset
+    ? setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+        const st = store.getState()
+        if (st.ui.activeTab !== 'workroute' || st.ui.subview !== null || !st.workspace.path) return
+        void actions.syncRuntimeFromWorker(st.workspace.path, { orchestration: false, reason: 'poll-6s' })
+      }, 6_000)
+    : null
+
   window.addEventListener('beforeunload', () => {
+    if (workRoutePollTimer !== null) clearInterval(workRoutePollTimer)
     scheduler.dispose()
     rpc.dispose()
   })

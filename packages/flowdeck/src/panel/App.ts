@@ -29,6 +29,10 @@ import {
   resolveSingleTicketDispatch,
   TRACK_META,
 } from './domain/routing-preview.ts'
+import {
+  normalizeScopePath,
+  resolveTakeoverTarget,
+} from './domain/work-route-takeover.ts'
 import { TopBar } from './components/TopBar.ts'
 import { PrimaryTabs } from './components/PrimaryTabs.ts'
 import { Popovers } from './components/Popovers.ts'
@@ -53,13 +57,21 @@ import type {
   LeanCodingRulesRemoveResult,
   LeanCodingRulesStatusResult,
   LeanCodingRulesSyncResult,
+  OpenChecksResult,
   OrchestrationLaunchResult,
   OrchestrationSnapshotData,
+  OrchestrationSteerResult,
+  OrchestrationWorkerActionResult,
   OrchestrationWorkerReadResult,
   RosterSearchResult,
   RoutingAutoRecommendResult,
   RoutingHealthResult,
   TrackId,
+  WorkRouteDismissResult,
+  WorkRouteFocusResult,
+  WorkRouteReleaseResult,
+  WorkRouteReopenResult,
+  WorkRouteResumeResult,
   WorkRouteSnapshotData,
   WorkspaceDispatchPresetPatch,
   WorkspaceDispatchPresetV1,
@@ -108,17 +120,157 @@ export function createPanelActions(
     return false
   }
 
-  const refreshRuntimeSnapshots = async (cwd: string): Promise<void> => {
-    if (!rpc?.isConnected || !cwd) return
-    const [orchSnap, wrSnap] = await Promise.all([
-      rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd }).catch(() => null),
-      rpc.invoke<WorkRouteSnapshotData>('flowdeck.workroute.snapshot', { cwd }).catch(() => null),
-    ])
-    if (store.getState().workspace.path && store.getState().workspace.path !== cwd) return
-    store.batch(() => {
-      if (orchSnap) store.applyOrchestrationSnapshot(orchSnap)
-      if (wrSnap) store.applyWorkRouteSnapshot(wrSnap)
+  let runtimeSyncSeq = 0
+  let inFlightRuntimeSync: {
+    readonly normCwd: string
+    readonly includeOrchestration: boolean
+    readonly promise: Promise<void>
+  } | null = null
+  let pendingFollowUpSync: {
+    readonly cwd: string
+    readonly orchestration: boolean
+    readonly reconcile: boolean
+    readonly reason?: string
+  } | null = null
+
+  const setWorkRoutePendingAction = (key: string, label: string | null): void => {
+    store.setSlice('workroute', (prev) => {
+      const next = { ...prev.pendingActions }
+      if (label) next[key] = label
+      else delete next[key]
+      return { ...prev, pendingActions: next }
     })
+  }
+
+  const scrollLocatedIntoView = (testId: string): void => {
+    if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return
+    requestAnimationFrame(() => {
+      const el = document.querySelector(`[data-testid="${testId}"]`)
+      if (el && typeof (el as HTMLElement).scrollIntoView === 'function') {
+        ;(el as HTMLElement).scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      }
+    })
+  }
+
+  const syncRuntimeFromWorker = (
+    cwdOverride?: string,
+    opts?: {
+      readonly orchestration?: boolean
+      readonly reconcile?: boolean
+      readonly clearFirst?: boolean
+      readonly reason?: string
+    },
+  ): Promise<void> => {
+    const activeCwd = store.getState().workspace.path
+    const targetCwd = cwdOverride || activeCwd
+    if (!rpc?.isConnected || !targetCwd) return Promise.resolve()
+
+    const normTarget = normalizeScopePath(targetCwd)
+    const wantOrch = opts?.orchestration === true
+    const wantReconcile = opts?.reconcile === true
+
+    // S3: Scope change immediately clears stale tickets/runs/gates & Tab badge
+    const scopeChangedFromInFlight = Boolean(inFlightRuntimeSync && inFlightRuntimeSync.normCwd !== normTarget)
+    if (opts?.clearFirst || scopeChangedFromInFlight) {
+      store.resetWorkRouteForScope()
+      if (scopeChangedFromInFlight) {
+        inFlightRuntimeSync = null
+        pendingFollowUpSync = null
+      }
+    }
+
+    // S4: Same-scope single-flight coalescing
+    if (inFlightRuntimeSync && inFlightRuntimeSync.normCwd === normTarget && !opts?.clearFirst) {
+      if ((wantOrch && !inFlightRuntimeSync.includeOrchestration) || wantReconcile) {
+        pendingFollowUpSync = {
+          cwd: targetCwd,
+          orchestration: Boolean(pendingFollowUpSync?.orchestration || wantOrch),
+          reconcile: Boolean(pendingFollowUpSync?.reconcile || wantReconcile),
+          reason: opts?.reason,
+        }
+      }
+      return inFlightRuntimeSync.promise
+    }
+
+    // S2: Monotonic sequence guard
+    const seq = ++runtimeSyncSeq
+    if (store.getState().workroute.runtimeStatus === 'error') {
+      store.setSlice('workroute', { runtimeStatus: 'loading', runtimeError: null })
+    }
+
+    const flightPromise = (async (): Promise<void> => {
+      try {
+        const wrReq = rpc.invoke<WorkRouteSnapshotData>('flowdeck.workroute.snapshot', {
+          cwd: targetCwd,
+          ...(wantReconcile ? { reconcile: true } : {}),
+        })
+        const orchReq = wantOrch
+          ? rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd: targetCwd })
+          : null
+
+        const [wrOutcome, orchOutcome] = await Promise.allSettled([
+          wrReq,
+          orchReq ?? Promise.resolve(null),
+        ])
+
+        // S2: Discard late or mismatched-scope response
+        const curNorm = normalizeScopePath(store.getState().workspace.path)
+        if (seq !== runtimeSyncSeq || (curNorm && curNorm !== normTarget)) {
+          return
+        }
+
+        if (wrOutcome.status === 'rejected' || !wrOutcome.value) {
+          const reason = wrOutcome.status === 'rejected'
+            ? (wrOutcome.reason instanceof Error && wrOutcome.reason.message
+                ? wrOutcome.reason.message
+                : '读取运行态快照失败')
+            : '运行态快照返回为空'
+          store.applyWorkRouteError(reason)
+          return
+        }
+
+        store.batch(() => {
+          store.applyWorkRouteSnapshot(wrOutcome.value, { expectedCwd: targetCwd, fromPush: false })
+          if (wantOrch) {
+            if (orchOutcome.status === 'fulfilled' && orchOutcome.value) {
+              store.applyOrchestrationSnapshot(orchOutcome.value, { fromPush: false })
+            } else if (orchOutcome.status === 'rejected') {
+              const orchErr = orchOutcome.reason instanceof Error && orchOutcome.reason.message
+                ? orchOutcome.reason.message
+                : '读取编排状态失败'
+              store.setSlice('workroute', {
+                orchestrationAvailable: false,
+                orchestrationDetail: orchErr,
+              })
+            }
+          }
+        })
+      } finally {
+        if (inFlightRuntimeSync?.promise === flightPromise) {
+          inFlightRuntimeSync = null
+        }
+        const followUp = pendingFollowUpSync
+        if (followUp && normalizeScopePath(followUp.cwd) === normalizeScopePath(store.getState().workspace.path)) {
+          pendingFollowUpSync = null
+          void syncRuntimeFromWorker(followUp.cwd, {
+            orchestration: followUp.orchestration,
+            reconcile: followUp.reconcile,
+            reason: followUp.reason,
+          })
+        }
+      }
+    })()
+
+    inFlightRuntimeSync = {
+      normCwd: normTarget,
+      includeOrchestration: wantOrch,
+      promise: flightPromise,
+    }
+    return flightPromise
+  }
+
+  const refreshRuntimeSnapshots = async (cwd: string): Promise<void> => {
+    await syncRuntimeFromWorker(cwd, { orchestration: true, reason: 'dispatch-followup' })
   }
 
   const syncWorkspacePresetFromWorker = (cwd: string): void => {
@@ -671,12 +823,15 @@ export function createPanelActions(
 
   const actions: FlowDeckPanelActions = {
     switchTab(tab: PrimaryTabId) {
-      store.setSlice('ui', {
-        activeTab: tab,
-        subviewStack: [],
-        subview: null,
-        popover: null,
-        demandFormError: null,
+      store.batch(() => {
+        store.setSlice('ui', {
+          activeTab: tab,
+          subviewStack: [],
+          subview: null,
+          popover: null,
+          demandFormError: null,
+        })
+        store.setSlice('workroute', { openMenuKey: null, confirmDanger: null, locatedTarget: null })
       })
       const st = store.getState()
       if (tab === 'map-v2') {
@@ -684,9 +839,13 @@ export function createPanelActions(
           loadSelectedMapDetail()
         }
       } else if (tab === 'workroute' && rpc?.isConnected && st.workspace.path) {
-        void rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd: st.workspace.path })
-          .then((snap) => { if (snap) store.applyOrchestrationSnapshot(snap) })
-          .catch(() => {})
+        const stale = st.workroute.syncedAt === null || Date.now() - st.workroute.syncedAt > 5_000
+        if (stale || st.workroute.runtimeStatus === 'error') {
+          void syncRuntimeFromWorker(st.workspace.path, {
+            orchestration: st.workroute.orchestrationAt === 0,
+            reason: 'tab-switch',
+          })
+        }
       }
     },
 
@@ -813,7 +972,33 @@ export function createPanelActions(
     },
 
     toggleWorkspacePin() {
-      const pinned = !store.getState().workspace.pinned
+      const st = store.getState()
+      const pinned = !st.workspace.pinned
+      const hostCwd = st.workspace.hostFocusedCwd
+      const needsFollowSwitch = !pinned && Boolean(hostCwd) && normalizeScopePath(hostCwd) !== normalizeScopePath(st.workspace.path)
+      if (needsFollowSwitch && hostCwd) {
+        const ws = st.workspace.workspaces.find((w) => normalizeScopePath(w.path) === normalizeScopePath(hostCwd))
+        store.batch(() => {
+          store.setSlice('workspace', {
+            pinned: false,
+            path: hostCwd,
+            name: ws?.name || hostCwd.split('/').filter(Boolean).pop() || hostCwd,
+          })
+          store.setSlice('ui', {
+            popover: null,
+            subviewStack: [],
+            subview: null,
+            ticketDetail: null,
+            ticketDetailCache: {},
+            demandFormError: null,
+          })
+        })
+        syncBoardSnapshotFromWorker(hostCwd, { backgroundRefresh: true })
+        syncWorkspacePresetFromWorker(hostCwd)
+        void syncRuntimeFromWorker(hostCwd, { orchestration: true, clearFirst: true, reason: 'unpin-follow' })
+        pushAutoToast('已恢复跟随 Orca 宿主并同步当前工作区')
+        return
+      }
       store.setSlice('workspace', { pinned })
       store.setSlice('ui', { popover: null })
       pushAutoToast(pinned ? '已固定当前工作区' : '已恢复跟随 Orca 宿主')
@@ -838,6 +1023,7 @@ export function createPanelActions(
       })
       syncBoardSnapshotFromWorker(cwd, { backgroundRefresh: true })
       syncWorkspacePresetFromWorker(cwd)
+      void syncRuntimeFromWorker(cwd, { orchestration: true, clearFirst: true, reason: 'workspace-switch' })
     },
 
     refreshSnapshot() {
@@ -853,6 +1039,7 @@ export function createPanelActions(
       }
       if (store.getState().board.refreshing) return
       syncBoardSnapshotFromWorker(cwd, { refreshFirst: true, notify: true })
+      void syncRuntimeFromWorker(cwd, { orchestration: true, reconcile: true, reason: 'manual-refresh' })
       void rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd, forceRefresh: true })
         .then((h) => { if (h?.ok) store.applyRoutingHealth(h) })
         .catch(() => {})
@@ -1628,8 +1815,137 @@ export function createPanelActions(
         })
     },
 
+    syncRuntimeFromWorker,
+
+    retryWorkRouteSync() {
+      const cwd = store.getState().workspace.path
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法同步运行态', 'danger')
+        return
+      }
+      if (!cwd) {
+        pushAutoToast('当前未选中本地工作区，无法同步运行态', 'warning')
+        return
+      }
+      void syncRuntimeFromWorker(cwd, { orchestration: true, reconcile: true, reason: 'retry' })
+    },
+
+    takeOverTicket(ticketKey: string, origin) {
+      const st = store.getState()
+      const target = resolveTakeoverTarget(ticketKey, st.workroute)
+      if (!target) return
+
+      const locateInWorkRoute = (kind: 'ticket' | 'gate', key: string, filter: WorkRouteFilterId): void => {
+        store.batch(() => {
+          store.setSlice('ui', {
+            activeTab: 'workroute',
+            subviewStack: [],
+            subview: null,
+            popover: null,
+          })
+          store.setSlice('workroute', {
+            filter,
+            openMenuKey: null,
+            locatedTarget: { kind, key, locatedAt: Date.now() },
+          })
+        })
+        scrollLocatedIntoView(kind === 'gate' ? `gate-card-${key}` : `wr-ticket-${key}`)
+      }
+
+      if (target.kind === 'gate') {
+        locateInWorkRoute('gate', target.gate.id, 'attention')
+        return
+      }
+
+      if (target.kind === 'terminal') {
+        if (origin === 'detail') {
+          store.setSlice('ui', { subviewStack: [], subview: null })
+        }
+        actions.focusTicketSession(target.ticketKey, target.terminalId, target.workspaceId)
+        return
+      }
+
+      if (target.kind === 'resumable') {
+        if (origin === 'detail') {
+          store.setSlice('ui', { subviewStack: [], subview: null })
+        }
+        actions.resumeTicketSession(target.ticketKey, target.workspaceId)
+        return
+      }
+
+      // Chat Session takeover (#139 §3.2): open workspace & locate honestly (never fake terminal.focus)
+      const activeWs = st.workspace.workspaces.find(
+        (w) => normalizeScopePath(w.path) === normalizeScopePath(st.workspace.path),
+      )
+      const sameWorkspace = !target.workspaceId || (activeWs && activeWs.id === target.workspaceId)
+      const chatLabel = target.chatTitle || target.item.title
+
+      if (sameWorkspace) {
+        locateInWorkRoute('ticket', target.ticketKey, 'all')
+        pushAutoToast(`已在运行态定位 #${target.ticketKey}，请在顶部页签打开 Chat「${chatLabel}」`, 'info')
+        return
+      }
+
+      if (!rpc?.isConnected) {
+        if (st.workspace.pinned) {
+          pushAutoToast(`面板当前固定在「${st.workspace.name}」，取消固定后可在运行态定位`, 'warning')
+        } else {
+          locateInWorkRoute('ticket', target.ticketKey, 'all')
+          pushAutoToast(`请在顶部页签打开 Chat「${chatLabel}」`, 'info')
+        }
+        return
+      }
+
+      const cwd = st.workspace.path
+      const actionKey = `ticket:${target.ticketKey}`
+      setWorkRoutePendingAction(actionKey, '打开中…')
+      void rpc.invoke<WorkRouteReopenResult>('flowdeck.workroute.reopen', {
+        action: 'openWorkspace',
+        ticketKey: target.ticketKey,
+        workspaceId: target.workspaceId,
+        cwd,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false })
+          }
+          const latest = store.getState()
+          if (res?.status === 'opened' || (res?.ok && !res?.status)) {
+            if (latest.workspace.pinned) {
+              pushAutoToast(
+                `面板当前固定在「${latest.workspace.name}」，取消固定后可在运行态定位`,
+                'warning',
+              )
+              return
+            }
+            const targetWs = latest.workspace.workspaces.find((w) => w.id === target.workspaceId)
+            const wsName = targetWs?.name || target.workspaceId || latest.workspace.name
+            locateInWorkRoute('ticket', target.ticketKey, 'all')
+            pushAutoToast(`已切到「${wsName}」，请在顶部页签打开 Chat「${chatLabel}」`, 'info')
+            return
+          }
+          if (res?.status === 'worktree-deleted') {
+            pushAutoToast(res.message || '工作区已不存在', 'warning')
+            return
+          }
+          if (!latest.workspace.pinned) {
+            locateInWorkRoute('ticket', target.ticketKey, 'all')
+          }
+          pushAutoToast(`无法打开工作区${res?.message ? `：${res.message}` : ''}`, 'warning')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '打开工作区请求异常'
+          if (!store.getState().workspace.pinned) {
+            locateInWorkRoute('ticket', target.ticketKey, 'all')
+          }
+          pushAutoToast(`无法打开工作区：${msg}`, 'warning')
+        })
+    },
+
     setWorkRouteFilter(filter: WorkRouteFilterId) {
-      store.setSlice('workroute', { filter })
+      store.setSlice('workroute', { filter, openMenuKey: null, locatedTarget: null })
     },
 
     toggleWorkRouteStrip() {
@@ -1664,76 +1980,481 @@ export function createPanelActions(
     },
 
     resolveGate(gateId: string, runId: string, optionText: string) {
-      if (rpc?.isConnected) {
-        void rpc.invoke('flowdeck.orchestration.steer', {
-          runId,
-          kind: 'gate_resolution',
-          gateId,
-          text: optionText,
-        }).catch(() => {})
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法发送裁决至 Coordinator Chat', 'danger')
+        return
       }
-      store.setSlice('workroute', (prev) => ({
-        ...prev,
-        gates: prev.gates.map((g) => (g.id === gateId ? { ...g, status: 'resolved' } : g)),
-      }))
-      pushAutoToast(`已裁决：${optionText}`, 'success')
+      const actionKey = `gate:${gateId}`
+      const sentAt = Date.now()
+      store.batch(() => {
+        setWorkRoutePendingAction(actionKey, '发送中…')
+        store.setSlice('workroute', (prev) => ({
+          ...prev,
+          locatedTarget: null,
+          gateConfirmations: {
+            ...prev.gateConfirmations,
+            [gateId]: { status: 'sending', optionText, sentAt },
+          },
+        }))
+      })
+      void rpc.invoke<OrchestrationSteerResult>('flowdeck.orchestration.steer', {
+        runId,
+        kind: 'gate_resolution',
+        gateId,
+        text: optionText,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.status === 'sent' || (res?.ok && !res?.status)) {
+            // Honest zero-fake-state: DO NOT mark Gate resolved locally! Wait for confirming snapshot.
+            store.setSlice('workroute', (prev) => ({
+              ...prev,
+              gateConfirmations: {
+                ...prev.gateConfirmations,
+                [gateId]: { status: 'awaiting_confirm', optionText, sentAt: Date.now() },
+              },
+            }))
+            return
+          }
+          store.setSlice('workroute', (prev) => {
+            const next = { ...prev.gateConfirmations }
+            delete next[gateId]
+            return { ...prev, gateConfirmations: next }
+          })
+          const reason = res?.message || res?.status || 'Coordinator 未接收裁决'
+          pushAutoToast(`裁决发送失败：${reason}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          store.setSlice('workroute', (prev) => {
+            const next = { ...prev.gateConfirmations }
+            delete next[gateId]
+            return { ...prev, gateConfirmations: next }
+          })
+          const reason = err instanceof Error && err.message ? err.message : '发送裁决请求异常'
+          pushAutoToast(`裁决发送失败：${reason}`, 'danger')
+        })
     },
 
     focusTicketSession(ticketKey, terminalId, workspaceId) {
-      if (rpc?.isConnected && terminalId) {
-        void rpc.invoke('flowdeck.workroute.focus', { terminalId, ticketKey, workspaceId }).catch(() => {})
+      const st = store.getState()
+      const cwd = st.workspace.path
+      const locateTicket = (): void => {
+        store.batch(() => {
+          store.setSlice('ui', {
+            activeTab: 'workroute',
+            subviewStack: [],
+            subview: null,
+            popover: null,
+          })
+          store.setSlice('workroute', {
+            filter: 'all',
+            openMenuKey: null,
+            locatedTarget: { kind: 'ticket', key: ticketKey, locatedAt: Date.now() },
+          })
+        })
+        scrollLocatedIntoView(`wr-ticket-${ticketKey}`)
       }
-      pushAutoToast(`已定位 #${ticketKey} 会话`, 'info')
+
+      if (!terminalId) {
+        // Chat or terminal-less session -> never pretend terminal.focus succeeded
+        actions.takeOverTicket(ticketKey, 'workroute')
+        return
+      }
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法聚焦终端', 'danger')
+        return
+      }
+
+      const actionKey = `ticket:${ticketKey}`
+      setWorkRoutePendingAction(actionKey, '切换中…')
+      void rpc.invoke<WorkRouteFocusResult>('flowdeck.workroute.focus', {
+        terminalId,
+        ticketKey,
+        workspaceId,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false })
+          }
+          const status = res?.status || (res?.focused ? 'focused' : 'failed')
+          if (status === 'focused') {
+            // Terminal focus itself is the feedback; never emit fake toast or inject prompts (M12)
+            return
+          }
+          if (status === 'preempted') {
+            locateTicket()
+            pushAutoToast('焦点被宿主抢占，已在运行态定位', 'warning')
+            return
+          }
+          if (status === 'exited') {
+            locateTicket()
+            pushAutoToast(res?.message || `终端已退出，请检查 #${ticketKey} 是否可恢复会话`, 'warning')
+            if (!res?.snapshot && cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: false, reason: 'focus-exited' })
+            }
+            return
+          }
+          locateTicket()
+          pushAutoToast(`无法聚焦终端${res?.message ? `：${res.message}` : ''}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '聚焦终端请求异常'
+          locateTicket()
+          pushAutoToast(`无法聚焦终端：${msg}`, 'danger')
+        })
     },
 
     resumeTicketSession(ticketKey, workspaceId) {
-      if (rpc?.isConnected) {
-        void rpc.invoke('flowdeck.workroute.resume', {
-          ticketKey,
-          cwd: store.getState().workspace.path,
-          workspaceId,
-        }).catch(() => {})
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法恢复会话', 'danger')
+        return
       }
-      pushAutoToast(`已触发 #${ticketKey} 会话恢复`, 'success')
+      const cwd = store.getState().workspace.path
+      const actionKey = `ticket:${ticketKey}`
+      setWorkRoutePendingAction(actionKey, '恢复中…')
+      store.setSlice('workroute', { openMenuKey: null })
+      void rpc.invoke<WorkRouteResumeResult>('flowdeck.workroute.resume', {
+        ticketKey,
+        cwd,
+        workspaceId,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false })
+          }
+          const status = res?.status
+          if (status === 'resumed') {
+            pushAutoToast(
+              res.focused === false
+                ? `#${ticketKey} 会话已恢复，请在工作区查看`
+                : `#${ticketKey} 会话已恢复`,
+              'success',
+            )
+            return
+          }
+          if (status === 'already_running') {
+            pushAutoToast(res?.message || '该工单已有运行中的会话，请使用「切到终端」', 'warning')
+            return
+          }
+          if (status === 'unresumable') {
+            pushAutoToast(res?.message || '当前 Agent 不支持会话恢复，请使用「新开会话」', 'warning')
+            return
+          }
+          pushAutoToast(`恢复 #${ticketKey} 会话失败${res?.message ? `：${res.message}` : ''}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '恢复会话请求异常'
+          pushAutoToast(`恢复 #${ticketKey} 会话失败：${msg}`, 'danger')
+        })
+    },
+
+    reopenTicketWorkspace(ticketKey, workspaceId) {
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法打开工作区', 'danger')
+        return
+      }
+      const cwd = store.getState().workspace.path
+      const actionKey = `ticket:${ticketKey}`
+      setWorkRoutePendingAction(actionKey, '打开中…')
+      store.setSlice('workroute', { openMenuKey: null })
+      void rpc.invoke<WorkRouteReopenResult>('flowdeck.workroute.reopen', {
+        action: 'openWorkspace',
+        ticketKey,
+        workspaceId,
+        cwd,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false })
+          }
+          if (res?.status === 'opened' || (res?.ok && !res?.status)) {
+            pushAutoToast(res?.message || `已打开 #${ticketKey} 工作区`, 'info')
+            return
+          }
+          if (res?.status === 'worktree-deleted') {
+            pushAutoToast(res?.message || '工作区已不存在', 'warning')
+            return
+          }
+          pushAutoToast(`打开工作区失败${res?.message ? `：${res.message}` : ''}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '打开工作区请求异常'
+          pushAutoToast(`打开工作区失败：${msg}`, 'danger')
+        })
+    },
+
+    reopenTicketNewSession(ticketKey, workspaceId) {
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法新开会话', 'danger')
+        return
+      }
+      const cwd = store.getState().workspace.path
+      const actionKey = `ticket:${ticketKey}`
+      setWorkRoutePendingAction(actionKey, '启动中…')
+      store.setSlice('workroute', { openMenuKey: null })
+      void rpc.invoke<WorkRouteReopenResult>('flowdeck.workroute.reopen', {
+        action: 'newSession',
+        ticketKey,
+        workspaceId,
+        cwd,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false })
+          }
+          if (res?.status === 'launched' || (res?.ok && !res?.status)) {
+            pushAutoToast(`已为 #${ticketKey} 新开会话`, 'success')
+            return
+          }
+          if (res?.status === 'worktree-deleted') {
+            pushAutoToast(res?.message || '工作区已不存在', 'warning')
+            return
+          }
+          pushAutoToast(`新开会话失败${res?.message ? `：${res.message}` : ''}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '新开会话请求异常'
+          pushAutoToast(`新开会话失败：${msg}`, 'danger')
+        })
+    },
+
+    dismissTicketRecord(ticketKey) {
+      const st = store.getState()
+      const existing = st.workroute.tickets.find((t) => t.key === ticketKey)
+      if (existing && isActiveWorkRouteTicket(existing)) {
+        pushAutoToast(`#${ticketKey} 仍有在办会话，无法清理记录`, 'warning')
+        return
+      }
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法清理记录', 'danger')
+        return
+      }
+      const cwd = st.workspace.path
+      const actionKey = `ticket:${ticketKey}`
+      setWorkRoutePendingAction(actionKey, '清理中…')
+      store.setSlice('workroute', { openMenuKey: null, confirmDanger: null })
+      void rpc.invoke<WorkRouteDismissResult>('flowdeck.workroute.dismiss', {
+        ticketKey,
+        cwd,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.dismissed === true) {
+            if (res.snapshot) {
+              store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false })
+            } else if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: false, reason: 'dismiss-sync' })
+            }
+            pushAutoToast(`已清理 #${ticketKey} 的运行记录`, 'success')
+            return
+          }
+          pushAutoToast(`清理 #${ticketKey} 记录失败${res?.message ? `：${res.message}` : ''}`, 'warning')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '清理记录请求异常'
+          pushAutoToast(`清理 #${ticketKey} 记录失败：${msg}`, 'warning')
+        })
+    },
+
+    releaseTicketRecord(ticketKey) {
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法释放误报绑定', 'danger')
+        return
+      }
+      const cwd = store.getState().workspace.path
+      const actionKey = `ticket:${ticketKey}`
+      setWorkRoutePendingAction(actionKey, '释放中…')
+      store.setSlice('workroute', { openMenuKey: null })
+      void rpc.invoke<WorkRouteReleaseResult>('flowdeck.workroute.release', {
+        ticketKey,
+        cwd,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.snapshot) {
+            store.applyWorkRouteSnapshot(res.snapshot, { expectedCwd: cwd, fromPush: false })
+          }
+          if (res?.released === true) {
+            pushAutoToast(`已释放 #${ticketKey} 的误报绑定`, 'success')
+            return
+          }
+          if (res?.blocked === 'has-work') {
+            pushAutoToast('该工单仍有进行中的会话，未释放', 'warning')
+            return
+          }
+          pushAutoToast(res?.message || '没有可释放的记录', 'warning')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '释放绑定请求异常'
+          pushAutoToast(`释放 #${ticketKey} 绑定失败：${msg}`, 'warning')
+        })
     },
 
     openPrChecks(workspaceId) {
-      if (rpc?.isConnected) {
-        void rpc.invoke('flowdeck.desktop.openChecks', {
-          cwd: store.getState().workspace.path,
-          workspaceId,
-        }).catch(() => {})
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法打开 Orca PR Checks', 'danger')
+        return
       }
-      pushAutoToast('已打开 Orca PR Checks 面板', 'info')
+      store.setSlice('workroute', { openMenuKey: null })
+      void rpc.invoke<OpenChecksResult>('flowdeck.desktop.openChecks', {
+        cwd: store.getState().workspace.path,
+        workspaceId,
+      })
+        .then((res) => {
+          if (res?.ok && (res.status === 'opened' || !res.status)) {
+            pushAutoToast('已打开 Orca PR Checks 面板', 'info')
+            return
+          }
+          pushAutoToast(`无法打开 Orca PR Checks${res?.message ? `：${res.message}` : ''}`, 'warning')
+        })
+        .catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : '打开 PR Checks 异常'
+          pushAutoToast(`无法打开 Orca PR Checks：${msg}`, 'danger')
+        })
     },
 
     readOrchestrationWorker(dispatchId) {
-      if (rpc?.isConnected) {
-        void rpc.invoke<OrchestrationWorkerReadResult>('flowdeck.orchestration.workerRead', {
-          dispatchId,
-          limit: 6,
-        }).then((res) => {
-          if (res?.ok) store.setSlice('workroute', { workerReadPreview: res })
-        }).catch(() => {})
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法预览 Worker 输出', 'danger')
+        return
       }
+      const actionKey = `worker:${dispatchId}`
+      setWorkRoutePendingAction(actionKey, '读取中…')
+      void rpc.invoke<OrchestrationWorkerReadResult>('flowdeck.orchestration.workerRead', {
+        dispatchId,
+        limit: 6,
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.ok) {
+            store.setSlice('workroute', { workerReadPreview: res })
+          } else {
+            pushAutoToast(`读取 Worker 输出失败${res?.message ? `：${res.message}` : ''}`, 'warning')
+          }
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '读取 Worker 输出异常'
+          pushAutoToast(`读取 Worker 输出失败：${msg}`, 'danger')
+        })
     },
 
     stopOrchestrationWorker(dispatchId) {
-      if (rpc?.isConnected) {
-        void rpc.invoke('flowdeck.orchestration.workerStop', { dispatchId }).catch(() => {})
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法停机 Worker', 'danger')
+        return
       }
-      pushAutoToast(`已请求安全停机 ${dispatchId}`, 'warning')
+      const cwd = store.getState().workspace.path
+      const actionKey = `worker:${dispatchId}`
+      setWorkRoutePendingAction(actionKey, '停机中…')
+      store.setSlice('workroute', { confirmDanger: null, openMenuKey: null })
+      void rpc.invoke<OrchestrationWorkerActionResult>('flowdeck.orchestration.workerStop', { dispatchId })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.ok) {
+            pushAutoToast(res.message || res.status || `Worker ${dispatchId} 停机已处理`, 'info')
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: 'worker-stop' })
+            }
+            return
+          }
+          pushAutoToast(`停机失败${res?.message ? `：${res.message}` : ''}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '停机请求异常'
+          pushAutoToast(`停机失败：${msg}`, 'danger')
+        })
     },
 
     releaseOrchestrationWorker(dispatchId) {
-      if (rpc?.isConnected) {
-        void rpc.invoke('flowdeck.orchestration.workerRelease', { dispatchId }).catch(() => {})
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法释放 Worker', 'danger')
+        return
       }
-      pushAutoToast(`已释放 Worker ${dispatchId}`, 'info')
+      const cwd = store.getState().workspace.path
+      const actionKey = `worker:${dispatchId}`
+      setWorkRoutePendingAction(actionKey, '释放中…')
+      void rpc.invoke<OrchestrationWorkerActionResult>('flowdeck.orchestration.workerRelease', { dispatchId })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.ok) {
+            pushAutoToast(res.message || res.status || `Worker ${dispatchId} 已释放`, 'info')
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: 'worker-release' })
+            }
+            return
+          }
+          pushAutoToast(`释放 Worker 失败${res?.message ? `：${res.message}` : ''}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '释放 Worker 请求异常'
+          pushAutoToast(`释放 Worker 失败：${msg}`, 'danger')
+        })
     },
 
     closeWorkerPreview() {
       store.setSlice('workroute', { workerReadPreview: null })
+    },
+
+    toggleWorkRouteMenu(key: string) {
+      store.setSlice('workroute', (prev) => ({
+        ...prev,
+        locatedTarget: null,
+        openMenuKey: prev.openMenuKey === key ? null : key,
+      }))
+    },
+
+    closeWorkRouteMenu() {
+      store.setSlice('workroute', { openMenuKey: null })
+    },
+
+    requestConfirmDanger(req) {
+      store.setSlice('workroute', {
+        openMenuKey: null,
+        locatedTarget: null,
+        confirmDanger: req,
+      })
+    },
+
+    cancelConfirmDanger() {
+      store.setSlice('workroute', { confirmDanger: null })
+    },
+
+    confirmPendingDanger() {
+      const req = store.getState().workroute.confirmDanger
+      if (!req) return
+      if (req.kind === 'stop-worker') {
+        actions.stopOrchestrationWorker(req.targetId)
+      } else if (req.kind === 'dismiss-ticket') {
+        actions.dismissTicketRecord(req.targetId)
+      }
+    },
+
+    toggleFinishedTickets() {
+      store.setSlice('workroute', (prev) => ({ ...prev, finishedExpanded: !prev.finishedExpanded }))
+    },
+
+    toggleLegacyRuns() {
+      store.setSlice('workroute', (prev) => ({ ...prev, legacyRunsExpanded: !prev.legacyRunsExpanded }))
+    },
+
+    clearLocatedTarget() {
+      if (store.getState().workroute.locatedTarget) {
+        store.setSlice('workroute', { locatedTarget: null })
+      }
     },
 
     toggleMasterSmartRouting() {
