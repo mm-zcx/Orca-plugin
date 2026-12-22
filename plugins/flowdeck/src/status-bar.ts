@@ -23,6 +23,19 @@ import type {
   WorkRouteSnapshotTicket,
   WorkRouteState,
 } from './orca-types.ts'
+import {
+  computeWorkRouteUrgencyCounts,
+  isActiveWorkRouteTicket,
+  normalizeTicketKey,
+  type WorkRouteUrgencyCounts,
+} from './work-route-urgency.ts'
+
+export {
+  computeWorkRouteUrgencyCounts,
+  isActiveWorkRouteTicket,
+  normalizeTicketKey,
+  type WorkRouteUrgencyCounts,
+}
 
 export interface StatusBarCountsSnapshot {
   cwd: string | null
@@ -39,15 +52,6 @@ export interface StatusBarCountsSnapshot {
   skillsIssueCount?: number
 }
 
-export interface WorkRouteUrgencyCounts {
-  pendingGates: number
-  blocked: number
-  waiting: number
-  working: number
-  totalAttention: number
-  totalActive: number
-}
-
 export type FlowDeckWorkPriority = 'hint' | 'P0a' | 'P0b' | 'P1' | 'P2' | 'P3'
 
 export type StatusBarHost = Pick<OrcaWorkerApi, 'host'>
@@ -60,7 +64,6 @@ export const STATUS_BAR_TEXT_MAX_LENGTH = 64
 export const STATUS_BAR_TOOLTIP_MAX_LENGTH = 256
 export const ENV_HINT_TTL_MS = 15_000
 const COUNT_PLAIN_LIMIT = 1e12
-const PENDING_COORDINATOR_PREFIX = 'pending-coordinator:'
 
 export interface StatusBarItemSpec {
   id: StatusBarItemId
@@ -97,12 +100,6 @@ export type UrgentWorkRouteTicket = Pick<
   'ticketKey' | 'state' | 'live' | 'workspaceIds' | 'terminalIds' | 'lastActivityAt'
 >
 
-const ACTIVE_SEVERITY_RANK: Readonly<Record<'blocked' | 'waiting' | 'working', number>> = Object.freeze({
-  blocked: 3,
-  waiting: 2,
-  working: 1,
-})
-
 const URGENT_STATE_RANK: Readonly<Record<WorkRouteState, number>> = {
   blocked: 5,
   waiting: 4,
@@ -116,98 +113,6 @@ const BACKEND_LABELS: Readonly<Record<string, string>> = {
   gitlab: 'GitLab',
   gitea: 'Gitea',
   markdown: 'Markdown',
-}
-
-function normalizeTicketKey(raw: unknown): string {
-  if (typeof raw !== 'string') return ''
-  return raw.trim().replace(/^#+/, '').trim().toLowerCase()
-}
-
-function maxActiveSeverity(
-  a: 'blocked' | 'waiting' | 'working' | undefined,
-  b: 'blocked' | 'waiting' | 'working',
-): 'blocked' | 'waiting' | 'working' {
-  if (!a) return b
-  return ACTIVE_SEVERITY_RANK[b] > ACTIVE_SEVERITY_RANK[a] ? b : a
-}
-
-export function computeWorkRouteUrgencyCounts(
-  workRoute: Pick<WorkRouteSnapshotData, 'tickets'> | null | undefined,
-  orchestration: Pick<OrchestrationSnapshotData, 'available' | 'runs'> | null | undefined,
-): WorkRouteUrgencyCounts {
-  const byTicketKey = new Map<string, 'blocked' | 'waiting' | 'working'>()
-  let keylessBlocked = 0
-  let keylessWaiting = 0
-  let keylessWorking = 0
-  let pendingGates = 0
-
-  const tickets = Array.isArray(workRoute?.tickets) ? workRoute.tickets : []
-  for (const ticket of tickets) {
-    if (!ticket || ticket.live !== true) continue
-    const state = ticket.state
-    if (state !== 'blocked' && state !== 'waiting' && state !== 'working') continue
-    const key = normalizeTicketKey(ticket.ticketKey)
-    if (key) {
-      byTicketKey.set(key, maxActiveSeverity(byTicketKey.get(key), state))
-    } else if (state === 'blocked') {
-      keylessBlocked += 1
-    } else if (state === 'waiting') {
-      keylessWaiting += 1
-    } else {
-      keylessWorking += 1
-    }
-  }
-
-  const runs = orchestration && orchestration.available !== false && Array.isArray(orchestration.runs)
-    ? orchestration.runs
-    : []
-  for (const run of runs) {
-    if (!run || run.legacy === true || run.runId.startsWith(PENDING_COORDINATOR_PREFIX)) continue
-    for (const gate of run.gates ?? []) {
-      if (gate && gate.status === 'pending') pendingGates += 1
-    }
-    for (const worker of run.workers ?? []) {
-      if (!worker) continue
-      const st = worker.state.trim().toLowerCase()
-      const live = worker.liveness.trim().toLowerCase()
-      const term = worker.terminalState.trim().toLowerCase()
-      const wait = (worker.waitingOnHuman ?? '').trim().toLowerCase()
-      let sev: 'blocked' | 'waiting' | 'working' | null = null
-      if ((st === 'failed' || st === 'lost') && term !== 'released') sev = 'blocked'
-      else if (wait === 'blocked') sev = 'blocked'
-      else if (wait === 'waiting') sev = 'waiting'
-      else if (live === 'live' || (st !== 'succeeded' && st !== 'failed' && st !== 'lost' && st !== 'done' && term === 'active')) sev = 'working'
-      if (!sev) continue
-      const key = normalizeTicketKey(worker.ticketKey)
-      if (key) {
-        byTicketKey.set(key, maxActiveSeverity(byTicketKey.get(key), sev))
-      } else if (sev === 'blocked') {
-        keylessBlocked += 1
-      } else if (sev === 'waiting') {
-        keylessWaiting += 1
-      } else {
-        keylessWorking += 1
-      }
-    }
-  }
-
-  let blocked = keylessBlocked
-  let waiting = keylessWaiting
-  let working = keylessWorking
-  for (const sev of byTicketKey.values()) {
-    if (sev === 'blocked') blocked += 1
-    else if (sev === 'waiting') waiting += 1
-    else working += 1
-  }
-  const totalAttention = pendingGates + blocked + waiting
-  return {
-    pendingGates,
-    blocked,
-    waiting,
-    working,
-    totalAttention,
-    totalActive: totalAttention + working,
-  }
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -251,8 +156,7 @@ export function pickMostUrgentTicket<T extends UrgentWorkRouteTicket>(
   let bestRank = -1
   let bestFocused = -1
   for (const ticket of tickets) {
-    if (!ticket.live) continue
-    if (ticket.state !== 'blocked' && ticket.state !== 'waiting' && ticket.state !== 'working') continue
+    if (!isActiveWorkRouteTicket(ticket)) continue
     if (requireTerminal && ticket.terminalIds.length === 0) continue
     const rank = URGENT_STATE_RANK[ticket.state]
     const focused = focusedWorkspaceId !== null && ticket.workspaceIds.includes(focusedWorkspaceId) ? 1 : 0

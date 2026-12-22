@@ -61,6 +61,7 @@ import type {
   QuickDispatchAttempt,
   TicketLiveBinding,
   WorkRouteIdleTerminal,
+  WorkspaceDispatchPresetPatch,
   WorkspaceDispatchPresetV1,
   WorkspaceIsolation,
 } from './orca-types.ts'
@@ -218,8 +219,7 @@ export function parseWorkspaceDispatchPreset(raw: unknown): WorkspaceDispatchPre
   }
   if (typeof rec.model === 'string' && rec.model.trim() !== '') out.model = rec.model.trim()
   if (
-    rec.effort === ''
-    || rec.effort === 'low'
+    rec.effort === 'low'
     || rec.effort === 'medium'
     || rec.effort === 'high'
     || rec.effort === 'xhigh'
@@ -228,6 +228,178 @@ export function parseWorkspaceDispatchPreset(raw: unknown): WorkspaceDispatchPre
     out.effort = rec.effort
   }
   return out
+}
+
+function isConcreteDeliveryMode(value: unknown): value is DeliveryMode {
+  return value === 'auto' || value === 'new-terminal' || value === 'ticket-worktree'
+}
+
+function isConcreteLaunchSurface(value: unknown): value is LaunchSurface {
+  return value === 'auto' || value === 'chat' || value === 'terminal'
+}
+
+function isConcreteWorkspaceIsolation(value: unknown): value is WorkspaceIsolation {
+  return value === 'current' || value === 'new-child'
+}
+
+function isConcreteEffort(value: unknown): value is Exclude<EffortLevel, ''> {
+  return value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh' || value === 'max'
+}
+
+function trimmedOrUndefined(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed !== '' ? trimmed : undefined
+}
+
+export function hasManagedWorkspacePresetFields(
+  preset: Partial<WorkspaceDispatchPresetV1> | null | undefined,
+): boolean {
+  if (!preset) return false
+  return (
+    preset.smartRouting !== undefined
+    || preset.leanCoding !== undefined
+    || preset.leanCodingLevel !== undefined
+    || preset.deliveryMode !== undefined
+    || preset.defaultMode !== undefined
+    || preset.workspaceIsolation !== undefined
+    || preset.agent !== undefined
+    || preset.launchSurface !== undefined
+    || preset.autoFocus !== undefined
+    || preset.baseBranch !== undefined
+    || preset.model !== undefined
+    || preset.effort !== undefined
+  )
+}
+
+export function serializeWorkspaceDispatchPreset(preset: WorkspaceDispatchPresetV1): string {
+  const agent = trimmedOrUndefined(preset.agent)
+  const baseBranch = trimmedOrUndefined(preset.baseBranch)
+  const model = trimmedOrUndefined(preset.model)
+  const mode = isConcreteDeliveryMode(preset.deliveryMode)
+    ? preset.deliveryMode
+    : (isConcreteDeliveryMode(preset.defaultMode) ? preset.defaultMode : undefined)
+  const clean: WorkspaceDispatchPresetV1 = {
+    workspacePath: preset.workspacePath.trim(),
+    ...(typeof preset.smartRouting === 'boolean' ? { smartRouting: preset.smartRouting } : {}),
+    ...(typeof preset.leanCoding === 'boolean' ? { leanCoding: preset.leanCoding } : {}),
+    ...(isLeanCodingLevel(preset.leanCodingLevel) ? { leanCodingLevel: preset.leanCodingLevel } : {}),
+    ...(mode ? { deliveryMode: mode } : {}),
+    ...(isConcreteWorkspaceIsolation(preset.workspaceIsolation) ? { workspaceIsolation: preset.workspaceIsolation } : {}),
+    ...(agent ? { agent } : {}),
+    ...(isConcreteLaunchSurface(preset.launchSurface) ? { launchSurface: preset.launchSurface } : {}),
+    ...(typeof preset.autoFocus === 'boolean' ? { autoFocus: preset.autoFocus } : {}),
+    ...(baseBranch ? { baseBranch } : {}),
+    ...(model ? { model } : {}),
+    ...(isConcreteEffort(preset.effort) ? { effort: preset.effort } : {}),
+    updatedAt: Number.isFinite(preset.updatedAt) && preset.updatedAt >= 0 ? Math.floor(preset.updatedAt) : Date.now(),
+  }
+  return JSON.stringify(clean)
+}
+
+export function mergeWorkspaceDispatchPreset(
+  prev: WorkspaceDispatchPresetV1 | null | undefined,
+  workspacePath: string,
+  patch: WorkspaceDispatchPresetPatch | null | undefined,
+  now: number = Date.now(),
+): WorkspaceDispatchPresetV1 | null {
+  const cleanPath = trimmedOrUndefined(workspacePath) ?? trimmedOrUndefined(prev?.workspacePath)
+  if (!cleanPath) return null
+
+  const p = (patch && typeof patch === 'object' ? patch : {}) as WorkspaceDispatchPresetPatch
+  const next: WorkspaceDispatchPresetV1 = {
+    workspacePath: cleanPath,
+    updatedAt: Number.isFinite(now) && now >= 0 ? Math.floor(now) : Date.now(),
+  }
+
+  if (p.smartRouting === undefined) {
+    if (typeof prev?.smartRouting === 'boolean') next.smartRouting = prev.smartRouting
+  } else if (typeof p.smartRouting === 'boolean') {
+    next.smartRouting = p.smartRouting
+  }
+
+  if (p.leanCoding === undefined) {
+    if (typeof prev?.leanCoding === 'boolean') next.leanCoding = prev.leanCoding
+  } else if (typeof p.leanCoding === 'boolean') {
+    next.leanCoding = p.leanCoding
+  }
+
+  if (p.leanCodingLevel === undefined) {
+    if (isLeanCodingLevel(prev?.leanCodingLevel)) next.leanCodingLevel = prev.leanCodingLevel
+  } else if (p.leanCodingLevel !== null && p.leanCodingLevel !== '') {
+    if (isLeanCodingLevel(p.leanCodingLevel)) next.leanCodingLevel = p.leanCodingLevel
+    else if (isLeanCodingLevel(prev?.leanCodingLevel)) next.leanCodingLevel = prev.leanCodingLevel
+  }
+
+  const patchMode = p.deliveryMode !== undefined ? p.deliveryMode : p.defaultMode
+  const prevMode = prev?.deliveryMode ?? prev?.defaultMode
+  if (patchMode === undefined) {
+    if (isConcreteDeliveryMode(prevMode)) {
+      next.deliveryMode = prevMode
+      next.defaultMode = prevMode
+    }
+  } else if (patchMode !== null && patchMode !== '') {
+    if (isConcreteDeliveryMode(patchMode)) {
+      next.deliveryMode = patchMode
+      next.defaultMode = patchMode
+    } else if (isConcreteDeliveryMode(prevMode)) {
+      next.deliveryMode = prevMode
+      next.defaultMode = prevMode
+    }
+  }
+
+  if (p.workspaceIsolation === undefined) {
+    if (isConcreteWorkspaceIsolation(prev?.workspaceIsolation)) next.workspaceIsolation = prev.workspaceIsolation
+  } else if (p.workspaceIsolation !== null && p.workspaceIsolation !== '') {
+    if (isConcreteWorkspaceIsolation(p.workspaceIsolation)) next.workspaceIsolation = p.workspaceIsolation
+    else if (isConcreteWorkspaceIsolation(prev?.workspaceIsolation)) next.workspaceIsolation = prev.workspaceIsolation
+  }
+
+  if (p.agent === undefined) {
+    const prevAgent = trimmedOrUndefined(prev?.agent)
+    if (prevAgent) next.agent = prevAgent
+  } else if (p.agent !== null) {
+    const nextAgent = trimmedOrUndefined(p.agent)
+    if (nextAgent) next.agent = nextAgent
+  }
+
+  if (p.launchSurface === undefined) {
+    if (isConcreteLaunchSurface(prev?.launchSurface)) next.launchSurface = prev.launchSurface
+  } else if (p.launchSurface !== null && p.launchSurface !== '') {
+    if (isConcreteLaunchSurface(p.launchSurface)) next.launchSurface = p.launchSurface
+    else if (isConcreteLaunchSurface(prev?.launchSurface)) next.launchSurface = prev.launchSurface
+  }
+
+  if (p.autoFocus === undefined) {
+    if (typeof prev?.autoFocus === 'boolean') next.autoFocus = prev.autoFocus
+  } else if (typeof p.autoFocus === 'boolean') {
+    next.autoFocus = p.autoFocus
+  }
+
+  if (p.baseBranch === undefined) {
+    const prevBranch = trimmedOrUndefined(prev?.baseBranch)
+    if (prevBranch) next.baseBranch = prevBranch
+  } else if (p.baseBranch !== null) {
+    const nextBranch = trimmedOrUndefined(p.baseBranch)
+    if (nextBranch) next.baseBranch = nextBranch
+  }
+
+  if (p.model === undefined) {
+    const prevModel = trimmedOrUndefined(prev?.model)
+    if (prevModel) next.model = prevModel
+  } else if (p.model !== null) {
+    const nextModel = trimmedOrUndefined(p.model)
+    if (nextModel) next.model = nextModel
+  }
+
+  if (p.effort === undefined) {
+    if (isConcreteEffort(prev?.effort)) next.effort = prev.effort
+  } else if (p.effort !== null && p.effort !== '') {
+    if (isConcreteEffort(p.effort)) next.effort = p.effort
+    else if (isConcreteEffort(prev?.effort)) next.effort = prev.effort
+  }
+
+  return hasManagedWorkspacePresetFields(next) ? next : null
 }
 
 export function readWorkspaceDispatchPreset(

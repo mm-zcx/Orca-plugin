@@ -35,7 +35,19 @@ import {
   splitWireSafe,
   utf8ByteLength,
 } from '../src/panel/rpc/chunk.ts'
-import { createFlowDeckRpcClient, HOST_BRIDGE_MISSING } from '../src/panel/rpc/client.ts'
+import {
+  createFlowDeckRpcClient,
+  FAST_READ_TIMEOUT_MS,
+  HOST_BRIDGE_MISSING,
+  SLOW_ROUTE_TIMEOUT_MS,
+  timeoutMsForRoute,
+  WRITE_TIMEOUT_MS,
+} from '../src/panel/rpc/client.ts'
+import { computeStatusBarSummary, isActiveWorkRouteTicket } from '../src/panel/domain/routing-preview.ts'
+import {
+  computeWorkRouteUrgencyCounts,
+  isActiveWorkRouteTicket as sharedIsActiveWorkRouteTicket,
+} from '../src/shared/work-route-urgency.ts'
 
 const TESTS_DIR = path.dirname(fileURLToPath(import.meta.url))
 const PANEL_SRC_DIR = path.resolve(TESTS_DIR, '..', 'src', 'panel')
@@ -467,5 +479,126 @@ test('packages/flowdeck/src/panel/** contains zero localStorage, node:*, React, 
     assert.equal(/from\s+['"]react(?:-dom)?['"]/.test(content), false, `${rel} must not import React`)
     assert.equal(/[▶▾▸■]/.test(content), false, `${rel} must not contain forbidden glyphs`)
     assert.equal(/\b(?:T1|T2|T3a|T3b|T3c|T4)\b/.test(content), false, `${rel} must not contain T1-T4 codes`)
+  }
+})
+
+test('Panel computeStatusBarSummary shares exact urgency counts with Worker on real Workers and Decision Gates', () => {
+  assert.strictEqual(isActiveWorkRouteTicket, sharedIsActiveWorkRouteTicket)
+  assert.equal(isActiveWorkRouteTicket({ state: 'working', live: true }), true)
+  assert.equal(isActiveWorkRouteTicket({ state: 'working', live: undefined }), false)
+  assert.equal(isActiveWorkRouteTicket({ state: 'blocked', live: false }), false)
+
+  const panelTickets = [
+    { key: '101', title: 'T101', state: 'working' as const, live: true, agent: 'claude', surface: 'Chat' as const, branch: 'current', updated: 'now' },
+    { key: '102', title: 'T102', state: 'blocked' as const, live: undefined, agent: 'claude', surface: 'Terminal' as const, branch: 'current', updated: 'old' },
+    { key: '103', title: 'T103', state: 'waiting' as const, live: false, agent: 'claude', surface: 'Terminal' as const, branch: 'current', updated: 'old' },
+  ]
+  const panelRuns = [
+    {
+      id: 'run-real',
+      title: 'Wave 1',
+      status: 'running' as const,
+      coordinator: 'antigravity',
+      wavesDone: '0/3',
+      activeWorkers: 2,
+      workers: [
+        { dispatchId: 'd1', ticketKey: '101', state: 'running', liveness: 'live', terminalState: 'active', waitingOnHuman: 'blocked' },
+        { dispatchId: 'd2', ticketKey: '104', state: 'running', liveness: 'live', terminalState: 'active', waitingOnHuman: 'waiting' },
+        { dispatchId: 'd3', ticketKey: '105', state: 'failed', liveness: 'exited', terminalState: 'active' },
+        { dispatchId: 'd4', ticketKey: '106', state: 'running', liveness: 'live', terminalState: 'active' },
+      ],
+    },
+    {
+      id: 'run-legacy',
+      title: 'Legacy',
+      status: 'running' as const,
+      coordinator: 'old',
+      wavesDone: '0/1',
+      activeWorkers: 1,
+      legacy: true,
+      workers: [
+        { dispatchId: 'd-old', ticketKey: '999', state: 'failed', liveness: 'exited', terminalState: 'active' },
+      ],
+    },
+  ]
+  const panelGates = [
+    { id: 'g1', ticketKey: '101', runId: 'run-real', title: 'Approve?', detail: '', options: ['Yes'], status: 'pending' as const },
+    { id: 'g2', ticketKey: '999', runId: 'run-legacy', title: 'Old?', detail: '', options: ['Yes'], status: 'pending' as const },
+  ]
+
+  const summary = computeStatusBarSummary({
+    smart: true,
+    gates: panelGates,
+    cooldowns: [],
+    workRouteTickets: panelTickets,
+    runs: panelRuns,
+    coexistenceDetected: false,
+    now: 1_000,
+  })
+
+  const workerUrgency = computeWorkRouteUrgencyCounts(
+    { tickets: panelTickets.map((t) => ({ ticketKey: t.key, state: t.state, live: t.live })) },
+    {
+      available: true,
+      runs: [
+        {
+          runId: 'run-real',
+          gates: [{ status: 'pending' }],
+          workers: panelRuns[0]!.workers,
+        },
+        {
+          runId: 'run-legacy',
+          legacy: true,
+          gates: [{ status: 'pending' }],
+          workers: panelRuns[1]!.workers,
+        },
+      ],
+    },
+  )
+
+  assert.deepEqual(
+    {
+      pendingGates: summary.counts.pendingGates,
+      blocked: summary.counts.blocked,
+      waiting: summary.counts.waiting,
+      working: summary.counts.working,
+      totalAttention: summary.counts.totalAttention,
+      totalActive: summary.counts.totalActive,
+    },
+    workerUrgency,
+  )
+  assert.deepEqual(workerUrgency, {
+    pendingGates: 1,
+    blocked: 2,
+    waiting: 1,
+    working: 1,
+    totalAttention: 4,
+    totalActive: 5,
+  })
+})
+
+test('FlowDeckRpcClient routes flowdeck.deliver.send with 60s slow timeout and workspace.preset.{get,set} timeouts', async () => {
+  assert.equal(SLOW_ROUTE_TIMEOUT_MS, 60_000)
+  assert.equal(timeoutMsForRoute('flowdeck.deliver.send'), SLOW_ROUTE_TIMEOUT_MS)
+  assert.equal(timeoutMsForRoute('flowdeck.deliver.send'), timeoutMsForRoute('flowdeck.demand.dispatch'))
+  assert.equal(timeoutMsForRoute('flowdeck.workspace.preset.get'), FAST_READ_TIMEOUT_MS)
+  assert.equal(timeoutMsForRoute('flowdeck.workspace.preset.set'), WRITE_TIMEOUT_MS)
+
+  const seenTimeouts = new Map<string, number | undefined>()
+  const client = createFlowDeckRpcClient({
+    async request(route, _input, opts) {
+      seenTimeouts.set(route, opts?.timeoutMs)
+      return { ok: true }
+    },
+  })
+  try {
+    await client.invoke('flowdeck.deliver.send', { text: 'hello' })
+    await client.invoke('flowdeck.workspace.preset.get', { cwd: '/tmp/repo' })
+    await client.invoke('flowdeck.workspace.preset.set', { cwd: '/tmp/repo', patch: { agent: 'codex' } })
+    assert.equal(seenTimeouts.get('flowdeck.deliver.send'), 60_000)
+    assert.equal(seenTimeouts.get('flowdeck.workspace.preset.get'), 15_000)
+    assert.equal(seenTimeouts.get('flowdeck.workspace.preset.set'), 30_000)
+  } finally {
+    client.dispose()
   }
 })

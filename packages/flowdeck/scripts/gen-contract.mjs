@@ -55,6 +55,8 @@ export const FLOWDECK_INCREMENT_RPCS = Object.freeze([
   // Unified Config, Smart Routing, Failover, Cooldowns, Role Roster & Demand Auto-Dispatch
   'flowdeck.config.get',
   'flowdeck.config.set',
+  'flowdeck.workspace.preset.get',
+  'flowdeck.workspace.preset.set',
   'flowdeck.routing.get',
   'flowdeck.routing.set',
   'flowdeck.routing.probe',
@@ -321,6 +323,10 @@ import type {
   WorkRouteResumeResult,
   WorkRouteSnapshotData,
   WorkRouteSnapshotRequest,
+  WorkspacePresetGetRequest,
+  WorkspacePresetGetResult,
+  WorkspacePresetSetRequest,
+  WorkspacePresetSetResult,
   WorktreeCreateRequest,
   WorktreeCreateResult,
   WorktreeOpenRequest,
@@ -406,6 +412,8 @@ declare module 'orca' {
     // Unified Config, Smart Routing, Failover, Cooldowns, Role Roster & Demand Auto-Dispatch RPCs
     'flowdeck.config.get':                  { input: FlowDeckConfigGetRequest | undefined;               output: FlowDeckConfigGetResult }
     'flowdeck.config.set':                  { input: MaybeChunkedInput<FlowDeckConfigSetRequest>;        output: FlowDeckConfigSetResult }
+    'flowdeck.workspace.preset.get':        { input: WorkspacePresetGetRequest | undefined;              output: WorkspacePresetGetResult }
+    'flowdeck.workspace.preset.set':        { input: MaybeChunkedInput<WorkspacePresetSetRequest>;       output: WorkspacePresetSetResult }
     'flowdeck.routing.get':                 { input: FlowDeckConfigGetRequest | undefined;               output: FlowDeckConfigGetResult }
     'flowdeck.routing.set':                 { input: MaybeChunkedInput<FlowDeckConfigSetRequest>;        output: FlowDeckConfigSetResult }
     'flowdeck.routing.probe':               { input: RoutingProbeRequest | undefined;                    output: RoutingProbeResult }

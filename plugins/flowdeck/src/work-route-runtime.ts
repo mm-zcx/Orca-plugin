@@ -491,6 +491,7 @@ export interface WorkRouteRuntime {
     opts?: { autoFocus?: boolean },
   ): Promise<WorkRouteResumeResult>
   syncCliSources(): Promise<void>
+  notifyOrchestrationChanged(): void
   refreshDwellNotifications(): Promise<void>
   hasActiveDwellTimer(): boolean
   dismissTicket(ticketKey: string, cwd?: string): Promise<WorkRouteDismissResult>
@@ -928,8 +929,41 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
     }
   }
 
-  function enrichSnapshotWithCliSources(raw: WorkRouteSnapshotData): WorkRouteSnapshotData {
+  function resolveSnapshotScopeWorkspaceIds(
+    raw: WorkRouteSnapshotData,
+    scope: { cwd: string | null; focusedWorkspaceId: string | null },
+    alignment: WorkspaceAlignment,
+  ): Set<string> {
+    const scopeIds = new Set<string>()
+    const workspaces = workspaceSync.getWorkspaces()
+    const targetWs =
+      (scope.focusedWorkspaceId ? workspaces.find((w) => w.id === scope.focusedWorkspaceId) : undefined)
+      ?? (scope.cwd ? matchWorkspaceByCwd(workspaces, scope.cwd) : undefined)
+      ?? (raw.workspaceId ? workspaces.find((w) => w.id === raw.workspaceId) : undefined)
+
+    if (targetWs) {
+      scopeIds.add(targetWs.id)
+      if (targetWs.projectId) {
+        for (const ws of workspaces) {
+          if (ws.projectId === targetWs.projectId) scopeIds.add(ws.id)
+        }
+      }
+    }
+    if (scope.focusedWorkspaceId) {
+      scopeIds.add(alignWorkspaceId(scope.focusedWorkspaceId, scope.cwd, alignment))
+    } else if (raw.workspaceId) {
+      scopeIds.add(alignWorkspaceId(raw.workspaceId, scope.cwd, alignment))
+    }
+    scopeIds.delete('')
+    return scopeIds
+  }
+
+  function enrichSnapshotWithCliSources(
+    raw: WorkRouteSnapshotData,
+    scope: { cwd: string | null; focusedWorkspaceId: string | null },
+  ): WorkRouteSnapshotData {
     const alignment = buildWorkspaceAlignment()
+    const scopeIds = resolveSnapshotScopeWorkspaceIds(raw, scope, alignment)
     const orchestration = deps.getOrchestrationSnapshot?.() ?? null
     const runByTicket = new Map<string, string>()
     if (orchestration?.available && Array.isArray(orchestration.runs)) {
@@ -948,8 +982,12 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
       const normKey = ticket.ticketKey.trim().replace(/^#/, '').toLowerCase()
       const next: WorkRouteSnapshotTicket = { ...ticket }
 
-      // Correlate live Chat from ChatRegistry
-      const chat = chatRegistry?.resolveChatByTicket(normKey, ticket.workspaceIds[0] ?? null) ?? null
+      // Correlate live Chat from ChatRegistry strictly within snapshot scope
+      const rawChat = chatRegistry?.resolveChatByTicket(normKey, ticket.workspaceIds[0] ?? null) ?? null
+      const rawChatWsId = rawChat ? alignWorkspaceId(rawChat.workspaceId, undefined, alignment) : ''
+      const chat = rawChat && rawChatWsId !== '' && (scopeIds.size === 0 || scopeIds.has(rawChatWsId))
+        ? rawChat
+        : null
       if (chat) {
         next.sessionKind = 'chat'
         next.chatRef = chat.chatRef
@@ -988,16 +1026,18 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
       return next
     })
 
-    // Also include live Chats that have a ticketKey not yet present in raw.tickets
-    if (chatRegistry) {
+    // Also include live Chats that belong strictly to the snapshot's workspace scope
+    if (chatRegistry && scopeIds.size > 0) {
       const existingKeys = new Set(tickets.map((t) => t.ticketKey.trim().replace(/^#/, '').toLowerCase()))
       for (const chat of chatRegistry.listLiveChats(null)) {
         if (!chat.ticketKey) continue
+        const chatWsId = alignWorkspaceId(chat.workspaceId, undefined, alignment)
+        if (!chatWsId || !scopeIds.has(chatWsId)) continue
         const norm = chat.ticketKey.trim().replace(/^#/, '').toLowerCase()
         if (!norm || existingKeys.has(norm)) continue
         existingKeys.add(norm)
         const isLive = chat.state === 'working' || chat.state === 'blocked' || chat.state === 'waiting'
-        const meta = chat.workspaceId ? lookupLinkedMeta(chat.workspaceId, alignment) : undefined
+        const meta = lookupLinkedMeta(chatWsId, alignment)
         tickets.push({
           ticketKey: chat.ticketKey,
           state: chat.state,
@@ -1005,7 +1045,7 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
           live: isLive,
           lastActivityAt: chat.updatedAt,
           title: chat.title,
-          workspaceIds: chat.workspaceId ? [chat.workspaceId] : [],
+          workspaceIds: [chatWsId],
           terminalIds: [],
           sessionLabels: [chat.title],
           sources: ['chat'],
@@ -1126,10 +1166,20 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
   async function pushSnapshotNow(): Promise<void> {
     if (disposed) return
     try {
-      const snap = await getSnapshot()
+      const scope = scopeForCwd()
+      const snap = await getSnapshot(scope.cwd)
       if (disposed) return
       reconcileDwellEpisodes(snap)
-      orca.panels.post('flowdeck.workroute.changed', snap)
+      const orchestration = deps.getOrchestrationSnapshot?.() ?? null
+      const payload: WorkRouteSnapshotData = {
+        ...snap,
+        scope: {
+          cwd: scope.cwd,
+          workspaceId: scope.focusedWorkspaceId ?? snap.workspaceId,
+        },
+        ...(orchestration ? { orchestration } : {}),
+      }
+      orca.panels.post('flowdeck.workroute.changed', payload)
       await refreshStatusBar()
     } catch {
       // advisory
@@ -1391,7 +1441,7 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
       }
     }
     const raw = await engine.snapshot({ cwd, focusedWorkspaceId })
-    return enrichSnapshotWithCliSources(raw)
+    return enrichSnapshotWithCliSources(raw, { cwd, focusedWorkspaceId })
   }
 
   async function getTicketLiveBinding(workspaceId: string | null, ticketKey: string): Promise<TicketLiveBinding | null> {
@@ -1740,6 +1790,9 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
     reopenTicket,
     resumeTicket,
     syncCliSources,
+    notifyOrchestrationChanged(): void {
+      schedulePush(0)
+    },
     refreshDwellNotifications,
     hasActiveDwellTimer: () => dwellTimer !== undefined,
     dismissTicket,

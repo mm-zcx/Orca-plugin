@@ -21,10 +21,16 @@ import { runPassiveStructuredChatProbe } from '../passive-cooldown-probe.ts'
 import { createCooldownStore } from '../routing/cooldown-store.ts'
 import {
   computeStatusBarTarget,
+  computeWorkRouteUrgencyCounts as statusBarComputeUrgencyCounts,
   createEnvHintController,
   formatStatusBarItems,
+  isActiveWorkRouteTicket as statusBarIsActiveWorkRouteTicket,
   type StatusBarCountsSnapshot,
 } from '../status-bar.ts'
+import {
+  computeWorkRouteUrgencyCounts as sharedComputeUrgencyCounts,
+  isActiveWorkRouteTicket as sharedIsActiveWorkRouteTicket,
+} from '../work-route-urgency.ts'
 
 describe('passive-cooldown-probe: 6-gate Structured Chat probe (0 PTY reads, 0 desktop popups)', () => {
   test('enforces all 6 gates: ignores non-failure/smartRouting=false/remote/terminal; cools local Structured Chat silently', async () => {
@@ -478,5 +484,68 @@ describe('notifications: single NotificationController throttling, failover & an
     const resDisabled = await disabledCtrl.notify({ kind: 'ticket_blocked', key: '1', title: 'Should not show' })
     assert.equal(resDisabled.delivered, false)
     assert.equal(resDisabled.suppressed, 'disabled')
+  })
+})
+
+describe('work-route-urgency: shared single source of truth for Worker status-bar', () => {
+  test('status-bar re-exports the exact shared computeWorkRouteUrgencyCounts and strict live===true predicate', () => {
+    assert.strictEqual(statusBarComputeUrgencyCounts, sharedComputeUrgencyCounts)
+    assert.strictEqual(statusBarIsActiveWorkRouteTicket, sharedIsActiveWorkRouteTicket)
+
+    assert.equal(sharedIsActiveWorkRouteTicket({ ticketKey: '10', state: 'working', live: true }), true)
+    assert.equal(sharedIsActiveWorkRouteTicket({ ticketKey: '10', state: 'blocked', live: true }), true)
+    assert.equal(sharedIsActiveWorkRouteTicket({ ticketKey: '10', state: 'waiting', live: true }), true)
+    assert.equal(sharedIsActiveWorkRouteTicket({ ticketKey: '10', state: 'working', live: false }), false)
+    assert.equal(sharedIsActiveWorkRouteTicket({ ticketKey: '10', state: 'working' }), false)
+    assert.equal(sharedIsActiveWorkRouteTicket({ ticketKey: '10', state: 'done', live: true }), false)
+    assert.equal(sharedIsActiveWorkRouteTicket({ ticketKey: '10', state: 'stale', live: true }), false)
+
+    const counts = sharedComputeUrgencyCounts(
+      {
+        tickets: [
+          { ticketKey: '#101', state: 'working', live: true },
+          { ticketKey: '102', state: 'blocked', live: false },
+          { ticketKey: '103', state: 'waiting' },
+        ],
+      },
+      {
+        available: true,
+        runs: [
+          {
+            runId: 'run-real',
+            gates: [
+              { status: 'pending' },
+              { status: 'resolved' },
+            ],
+            workers: [
+              { ticketKey: '101', state: 'running', liveness: 'live', terminalState: 'active', waitingOnHuman: 'blocked' },
+              { ticketKey: '104', state: 'running', liveness: 'live', terminalState: 'active', waitingOnHuman: 'waiting' },
+              { ticketKey: '105', state: 'failed', liveness: 'exited', terminalState: 'active' },
+              { ticketKey: '106', state: 'failed', liveness: 'exited', terminalState: 'released' },
+              { ticketKey: '107', state: 'running', liveness: 'live', terminalState: 'active' },
+            ],
+          },
+          {
+            runId: 'run-legacy',
+            legacy: true,
+            gates: [{ status: 'pending' }],
+            workers: [{ ticketKey: '999', state: 'failed', liveness: 'exited', terminalState: 'active' }],
+          },
+          {
+            runId: 'pending-coordinator:abc',
+            gates: [{ status: 'pending' }],
+            workers: [{ ticketKey: '998', state: 'running', liveness: 'live', terminalState: 'active' }],
+          },
+        ],
+      },
+    )
+    assert.deepEqual(counts, {
+      pendingGates: 1,
+      blocked: 2, // #101 escalated to blocked + #105 failed unreleased
+      waiting: 1, // #104 waitingOnHuman
+      working: 1, // #107 live worker
+      totalAttention: 4,
+      totalActive: 5,
+    })
   })
 })
