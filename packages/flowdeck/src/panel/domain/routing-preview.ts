@@ -21,7 +21,13 @@ import type {
   WorkspaceDispatchPresetV1,
   WorkspaceIsolation,
 } from '../../../../../plugins/flowdeck/src/orca-types.ts'
-import { computeWorkRouteUrgencyCounts } from '../../shared/workroute-urgency.ts'
+import {
+  computeWorkRouteUrgencyCounts,
+  isActiveWorkRouteTicket,
+  type OrchestrationUrgencyRunLike,
+} from '../../shared/work-route-urgency.ts'
+
+export { isActiveWorkRouteTicket }
 
 export interface PanelAgentDescriptor {
   readonly id: string
@@ -249,6 +255,7 @@ export interface PanelRunItem {
   readonly id: string
   readonly title: string
   readonly status: 'running' | 'completed' | 'failed'
+  readonly legacy?: boolean
   readonly coordinator: string
   readonly wavesDone: string
   readonly activeWorkers: number
@@ -746,11 +753,6 @@ export function compileFallbackChain(
   return { hops, selected, decision, reason }
 }
 
-export function isActiveWorkRouteTicket(t: Pick<PanelWorkRouteItem, 'state' | 'live'>): boolean {
-  if (t.live === false) return false
-  return t.state === 'working' || t.state === 'blocked' || t.state === 'waiting'
-}
-
 export function resolveSingleTicketDispatch(
   ctx: RoutingPreviewContext,
   ticket: PanelTicket,
@@ -1067,29 +1069,51 @@ export function computeStatusBarSummary(input: {
   readonly coexistenceDetected: boolean
   readonly now: number
 }): StatusBarSummary {
+  const gatesByRunId = new Map<string, Array<{ status: string }>>()
+  for (const gate of input.gates) {
+    const key = gate.runId || ''
+    const bucket = gatesByRunId.get(key)
+    if (bucket) bucket.push({ status: gate.status })
+    else gatesByRunId.set(key, [{ status: gate.status }])
+  }
+
+  const urgencyRuns: OrchestrationUrgencyRunLike[] = []
+  const seenRunIds = new Set<string>()
+  for (const run of input.runs) {
+    seenRunIds.add(run.id)
+    urgencyRuns.push({
+      runId: run.id,
+      legacy: run.legacy,
+      gates: gatesByRunId.get(run.id) ?? [],
+      workers: run.workers ?? [],
+    })
+  }
+  for (const [runId, gates] of gatesByRunId) {
+    if (seenRunIds.has(runId)) continue
+    urgencyRuns.push({
+      runId,
+      gates,
+      workers: [],
+    })
+  }
+
   const urgency = computeWorkRouteUrgencyCounts(
     {
       tickets: input.workRouteTickets.map((t) => ({
         ticketKey: t.key,
         state: t.state,
-        live: t.live !== false,
+        live: t.live,
       })),
     },
     {
       available: true,
-      runs: [
-        {
-          runId: 'panel-gates',
-          gates: input.gates.map((g) => ({ status: g.status })),
-          workers: [],
-        },
-      ],
+      runs: urgencyRuns,
     },
   )
 
   const activeCooldowns = input.cooldowns.filter((c) => c.expiresAt === null || c.expiresAt > input.now)
-  const activeRuns = input.runs.filter((r) => r.status === 'running')
-  const blockedTicket = input.workRouteTickets.find((t) => t.state === 'blocked' && t.live !== false)
+  const activeRuns = input.runs.filter((r) => r.status === 'running' && r.legacy !== true)
+  const blockedTicket = input.workRouteTickets.find((t) => isActiveWorkRouteTicket(t) && t.state === 'blocked')
 
   const minCd = activeCooldowns.reduce<number | null>((acc, c) => {
     if (c.expiresAt === null) return acc

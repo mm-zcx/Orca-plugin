@@ -1,7 +1,7 @@
 /**
  * plugins/flowdeck/src/__tests__/worker-runtime.test.ts — Single Worker runtime fusion tests:
  *   - Static zero `node:child_process` boundary across all 15 S6 runtime modules
- *   - Full `activate()` / `deactivate()` lifecycle (92 RPCs, 8 commands, 4 events, 1 hook)
+ *   - Full `activate()` / `deactivate()` lifecycle (94 RPCs, 8 commands, 4 events, 1 hook)
  *   - `flowdeck.bootstrap`, `flowdeck.config.get/set`, `flowdeck.roster.*`, `flowdeck.migration.*`,
  *     `flowdeck.rules.optIn`, `flowdeck.rules.leanCoding.{status,sync,remove}`,
  *     `flowdeck.hygiene.{get,refresh}`, `flowdeck.skills.{list,readDoc}` (27 core + 4 ponytail),
@@ -20,7 +20,10 @@ import { fileURLToPath } from 'node:url'
 import type { Disposable, OrcaWorkerApi } from 'orca/worker'
 
 import { createChatRegistry, opaqueChatRefForSessionId } from '../chat-registry.ts'
-import { workspacePresetPrefKeyForPath } from '../delivery.ts'
+import {
+  readWorkspaceDispatchPreset,
+  workspacePresetPrefKeyForPath,
+} from '../delivery.ts'
 import { createTestStateTracker } from '../hygiene/index.ts'
 import {
   appendFlowDeckEvent,
@@ -40,7 +43,13 @@ import {
 } from '../rpc-chunk.ts'
 import { createInFlightTracker, FLOWDECK_RPC_HANDLER_COUNT, registerFlowDeckRpcHandlers } from '../rpc-router.ts'
 import { createDefaultFlowDeckConfigV1 } from '../routing/index.ts'
-import { activate, deactivate, getActiveTestStateTracker } from '../worker.ts'
+import {
+  activate,
+  computeOrchestrationSignature,
+  createOrchestrationBackgroundWatcher,
+  deactivate,
+  getActiveTestStateTracker,
+} from '../worker.ts'
 
 const SRC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -404,8 +413,8 @@ describe('worker-runtime: static boundary, logging, chunking, navigation & chat-
   })
 })
 
-describe('worker-runtime: full activate()/deactivate() lifecycle & 92 flowdeck.* RPCs', () => {
-  test('registers all 92 RPCs, 8 commands, 4 events, 1 hook and handles config/roster/rules/hygiene/skills/bootstrap', async () => {
+describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.* RPCs', () => {
+  test('registers all 94 RPCs, 8 commands, 4 events, 1 hook and handles config/roster/rules/hygiene/skills/bootstrap', async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-worker-e2e-'))
     const dataDir = path.join(tmpRoot, 'data')
     const homeDir = path.join(tmpRoot, 'home')
@@ -433,8 +442,10 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 92 flowdeck.*
     try {
       await activate(mock.orca)
 
-      assert.equal(FLOWDECK_RPC_HANDLER_COUNT, 92)
+      assert.equal(FLOWDECK_RPC_HANDLER_COUNT, 94)
       assert.equal(mock.rpcHandlers.size, FLOWDECK_RPC_HANDLER_COUNT)
+      assert.ok(mock.rpcHandlers.has('flowdeck.workspace.preset.get'))
+      assert.ok(mock.rpcHandlers.has('flowdeck.workspace.preset.set'))
       assert.ok(mock.rpcHandlers.has('flowdeck.hygiene.get'))
       assert.ok(mock.rpcHandlers.has('flowdeck.hygiene.refresh'))
       assert.ok(mock.rpcHandlers.has('flowdeck.rules.leanCoding.status'))
@@ -937,7 +948,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 92 flowdeck.*
         testStateTracker: tracker,
       })
 
-      assert.equal(handlers.size, 92)
+      assert.equal(handlers.size, 94)
 
       // Disabled: workerRead does NOT ingest into TestStateTracker, hygiene.get/refresh invoke 0 git calls
       await handlers.get('flowdeck.orchestration.workerRead')!({ dispatchId: 'disp-1' }, {})
@@ -967,6 +978,321 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 92 flowdeck.*
       for (const d of disposables) d.dispose()
       chunkStore.dispose()
     } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  test('orchestration background watcher pushes only on signature change and wakes for external CLI runs after active pull', async () => {
+    let activeNeed = false
+    let currentSnap = {
+      at: 1_000,
+      available: true,
+      runs: [] as Array<{
+        runId: string
+        objective: string
+        tasks: Array<{ id: string; title: string; status: string }>
+        workers: Array<{
+          dispatchId: string
+          taskId: string
+          ticketKey?: string
+          runId: string
+          state: string
+          liveness: string
+          terminalState: string
+          isChatWorker: boolean
+          waitingOnHuman?: string
+        }>
+        gates: Array<{ id: string; taskId: string; runId: string; status: string; question: string }>
+        counts: { totalTasks: number; completedTasks: number; failedTasks: number; activeWorkers: number; pendingGates: number }
+      }>,
+      totalActiveWorkers: 0,
+      totalPendingGates: 0,
+    }
+
+    const pushes: number[] = []
+    const watcher = createOrchestrationBackgroundWatcher({
+      orchestration: {
+        snapshot: async () => ({ ...currentSnap }),
+        hasBackgroundWatchNeed: () => activeNeed,
+        getCachedSnapshot: () => ({ ...currentSnap }),
+      },
+      isEnabled: () => true,
+      onSignatureChanged: (snap) => {
+        pushes.push(snap.at)
+      },
+      intervalMs: 60_000,
+      idleSleepLimit: 2,
+    })
+
+    try {
+      // Same state with newer `at` -> identical signature
+      const sig1 = computeOrchestrationSignature(currentSnap)
+      const sig2 = computeOrchestrationSignature({ ...currentSnap, at: 2_000 })
+      assert.equal(sig1, sig2)
+
+      // Active pull records initial empty snapshot and wakes watcher even when idle
+      watcher.recordSnapshot(currentSnap)
+      watcher.wake({ force: true })
+      assert.equal(watcher.isWatching(), true)
+
+      // Tick 1 with unchanged empty snapshot (only `at` changed) -> 0 pushes
+      currentSnap = { ...currentSnap, at: 3_000 }
+      await watcher.tick()
+      assert.deepEqual(pushes, [])
+
+      // External CLI launches a Run -> Tick 2 detects signature change immediately!
+      activeNeed = true
+      currentSnap = {
+        at: 4_000,
+        available: true,
+        totalActiveWorkers: 1,
+        totalPendingGates: 0,
+        runs: [
+          {
+            runId: 'cli-run-1',
+            objective: 'External CLI run',
+            tasks: [{ id: 't1', title: '#146', status: 'in_progress' }],
+            workers: [
+              { dispatchId: 'd1', taskId: 't1', ticketKey: '146', runId: 'cli-run-1', state: 'running', liveness: 'live', terminalState: 'active', isChatWorker: true },
+            ],
+            gates: [],
+            counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 1, pendingGates: 0 },
+          },
+        ],
+      }
+      await watcher.tick()
+      assert.deepEqual(pushes, [4_000])
+
+      // Tick 3 with same run state & newer `at` -> 0 redundant pushes
+      currentSnap = { ...currentSnap, at: 5_000 }
+      await watcher.tick()
+      assert.deepEqual(pushes, [4_000])
+
+      // Gate appears -> signature changes -> immediate push
+      currentSnap = {
+        ...currentSnap,
+        at: 6_000,
+        totalPendingGates: 1,
+        runs: [
+          {
+            ...currentSnap.runs[0]!,
+            gates: [{ id: 'g1', taskId: 't1', runId: 'cli-run-1', status: 'pending', question: 'Ship?' }],
+            counts: { ...currentSnap.runs[0]!.counts, pendingGates: 1 },
+          },
+        ],
+      }
+      await watcher.tick()
+      assert.deepEqual(pushes, [4_000, 6_000])
+
+      // Worker transitions waitingOnHuman -> signature changes -> immediate push
+      currentSnap = {
+        ...currentSnap,
+        at: 7_000,
+        runs: [
+          {
+            ...currentSnap.runs[0]!,
+            workers: [{ ...currentSnap.runs[0]!.workers[0]!, waitingOnHuman: 'blocked' }],
+          },
+        ],
+      }
+      await watcher.tick()
+      assert.deepEqual(pushes, [4_000, 6_000, 7_000])
+
+      // Run settles and goes idle -> pushes cleared state, then sleeps after idleSleepLimit ticks
+      activeNeed = false
+      currentSnap = { at: 8_000, available: true, runs: [], totalActiveWorkers: 0, totalPendingGates: 0 }
+      await watcher.tick()
+      assert.deepEqual(pushes, [4_000, 6_000, 7_000, 8_000])
+      assert.equal(watcher.isWatching(), true)
+      await watcher.tick()
+      assert.equal(watcher.isWatching(), false)
+    } finally {
+      watcher.dispose()
+    }
+  })
+
+  test('workspace.preset.{get,set} persists canonical key, merges three-state patches, deletes on clear-all, and broadcasts requested cwd when pinned', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-ws-preset-rpc-'))
+    const dataDir = path.join(tmpRoot, 'data')
+    const homeDir = path.join(tmpRoot, 'home')
+    const wsFocused = path.join(tmpRoot, 'repo-focused')
+    const wsPinned = path.join(tmpRoot, 'repo-pinned')
+    await Promise.all([
+      fs.mkdir(dataDir, { recursive: true }),
+      fs.mkdir(homeDir, { recursive: true }),
+      fs.mkdir(wsFocused, { recursive: true }),
+      fs.mkdir(wsPinned, { recursive: true }),
+    ])
+
+    const prevEnv = {
+      ORCA_FLOWDECK_DATA_DIR: process.env.ORCA_FLOWDECK_DATA_DIR,
+      ORCA_FLOWDECK_REAL_HOME: process.env.ORCA_FLOWDECK_REAL_HOME,
+      ORCA_FLOWDECK_DISABLE_IPC: process.env.ORCA_FLOWDECK_DISABLE_IPC,
+      ORCA_FLOWDECK_DISABLE_OS_OPEN: process.env.ORCA_FLOWDECK_DISABLE_OS_OPEN,
+      ORCA_FLOWDECK_DISABLE_CLI_POLL: process.env.ORCA_FLOWDECK_DISABLE_CLI_POLL,
+      ORCA_FLOWDECK_DISABLE_CLI_LAUNCH: process.env.ORCA_FLOWDECK_DISABLE_CLI_LAUNCH,
+    }
+    process.env.ORCA_FLOWDECK_DATA_DIR = dataDir
+    process.env.ORCA_FLOWDECK_REAL_HOME = homeDir
+    process.env.ORCA_FLOWDECK_DISABLE_IPC = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_OS_OPEN = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_CLI_POLL = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_CLI_LAUNCH = '1'
+
+    const mock = createMockOrcaWorker({ workspacePath: wsFocused })
+    const origHostCall = mock.orca.host.call.bind(mock.orca.host)
+    mock.orca.host.call = (async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'workspace.list') {
+        return {
+          workspaces: [
+            { id: 'ws-focused', name: 'repo-focused', path: wsFocused, branch: 'main', kind: 'worktree', projectId: 'proj-focused', hostId: 'local' },
+            { id: 'ws-pinned', name: 'repo-pinned', path: wsPinned, branch: 'main', kind: 'worktree', projectId: 'proj-pinned', hostId: 'local' },
+          ],
+        }
+      }
+      if (method === 'workspace.readContext') {
+        return { workspaceId: 'ws-focused', displayName: 'repo-focused', branch: 'main' }
+      }
+      return origHostCall(method as never, params as never)
+    }) as typeof mock.orca.host.call
+
+    try {
+      await activate(mock.orca)
+      const getPreset = mock.rpcHandlers.get('flowdeck.workspace.preset.get')
+      const setPreset = mock.rpcHandlers.get('flowdeck.workspace.preset.set')
+      const getPrefs = mock.rpcHandlers.get('flowdeck.prefs.get')
+      assert.ok(getPreset, 'flowdeck.workspace.preset.get must be registered')
+      assert.ok(setPreset, 'flowdeck.workspace.preset.set must be registered')
+      assert.ok(getPrefs)
+
+      const pinnedKey = workspacePresetPrefKeyForPath(wsPinned)
+      const focusedKey = workspacePresetPrefKeyForPath(wsFocused)
+
+      // 1. Initial read on pinned non-focused workspace -> null preset + global effective defaults
+      const initRes = (await getPreset({ cwd: wsPinned }, {})) as {
+        ok: boolean
+        cwd: string
+        prefKey: string
+        preset: Record<string, unknown> | null
+        effective: { smartRouting: boolean; leanCoding: boolean; leanCodingLevel: string; agent: string }
+      }
+      assert.equal(initRes.ok, true)
+      assert.equal(initRes.cwd, wsPinned)
+      assert.equal(initRes.prefKey, pinnedKey)
+      assert.equal(initRes.preset, null)
+      assert.equal(initRes.effective.smartRouting, true)
+      assert.equal(initRes.effective.leanCoding, false)
+
+      // 2. Write preset for pinned non-focused workspace while host focus is on wsFocused
+      mock.posted.length = 0
+      const setRes = (await setPreset(
+        {
+          cwd: wsPinned,
+          patch: {
+            smartRouting: false,
+            agent: 'codex',
+            leanCoding: true,
+            leanCodingLevel: 'ultra',
+          },
+        },
+        {},
+      )) as {
+        ok: boolean
+        cwd: string
+        prefKey: string
+        deleted: boolean
+        preset: Record<string, unknown> | null
+        effective: {
+          smartRouting: boolean
+          smartRoutingSource: string
+          agent: string
+          agentSource: string
+          leanCoding: boolean
+          leanCodingLevel: string
+          leanCodingLevelSource: string
+        }
+      }
+      assert.equal(setRes.ok, true)
+      assert.equal(setRes.cwd, wsPinned)
+      assert.equal(setRes.prefKey, pinnedKey)
+      assert.equal(setRes.deleted, false)
+      assert.equal(setRes.preset?.smartRouting, false)
+      assert.equal(setRes.preset?.agent, 'codex')
+      assert.equal(setRes.preset?.leanCoding, true)
+      assert.equal(setRes.preset?.leanCodingLevel, 'ultra')
+      assert.equal(setRes.effective.smartRouting, false)
+      assert.equal(setRes.effective.smartRoutingSource, 'workspace')
+      assert.equal(setRes.effective.agent, 'codex')
+      assert.equal(setRes.effective.agentSource, 'workspace-override')
+      assert.equal(setRes.effective.leanCoding, true)
+      assert.equal(setRes.effective.leanCodingLevel, 'ultra')
+      assert.equal(setRes.effective.leanCodingLevelSource, 'workspace')
+
+      // Worker reads back identical preset under canonical key; focused workspace remains untouched
+      const prefsAfterSet = (await getPrefs(undefined, {})) as { ok: boolean; data: { prefs: Record<string, string> } }
+      assert.equal(prefsAfterSet.ok, true)
+      assert.equal(typeof prefsAfterSet.data.prefs[pinnedKey], 'string')
+      assert.equal(Object.hasOwn(prefsAfterSet.data.prefs, focusedKey), false)
+      const workerReadPinned = readWorkspaceDispatchPreset(prefsAfterSet.data.prefs, wsPinned)
+      assert.equal(workerReadPinned?.agent, 'codex')
+      assert.equal(workerReadPinned?.smartRouting, false)
+      assert.equal(workerReadPinned?.leanCoding, true)
+      assert.equal(workerReadPinned?.leanCodingLevel, 'ultra')
+
+      // Broadcast uses requested pinned cwd (NOT host focused cwd!)
+      await new Promise((r) => setTimeout(r, 320))
+      const changedEvents = mock.posted.filter((e) => e.event === 'flowdeck.changed')
+      assert.ok(changedEvents.length >= 1, 'must emit flowdeck.changed after preset write')
+      assert.ok(
+        changedEvents.some((e) => (e.payload as { cwd?: string }).cwd === wsPinned),
+        'flowdeck.changed must target requested pinned cwd',
+      )
+      assert.equal(
+        changedEvents.some((e) => (e.payload as { cwd?: string }).cwd === wsFocused),
+        false,
+        'flowdeck.changed must NOT broadcast host focused cwd when writing pinned workspace preset',
+      )
+
+      // 3. Three-state partial clear: clear agent & leanCodingLevel, preserve smartRouting & leanCoding
+      const partialRes = (await setPreset(
+        { cwd: wsPinned, patch: { agent: null, leanCodingLevel: '' } },
+        {},
+      )) as {
+        ok: boolean
+        deleted: boolean
+        preset: Record<string, unknown> | null
+        effective: { smartRouting: boolean; leanCoding: boolean; agentSource: string }
+      }
+      assert.equal(partialRes.ok, true)
+      assert.equal(partialRes.deleted, false)
+      assert.equal(partialRes.preset?.agent, undefined)
+      assert.equal(partialRes.preset?.leanCodingLevel, undefined)
+      assert.equal(partialRes.preset?.smartRouting, false)
+      assert.equal(partialRes.preset?.leanCoding, true)
+      assert.equal(partialRes.effective.agentSource, 'fallback')
+
+      // 4. Clear all remaining fields -> deletes key completely from prefs
+      const clearAllRes = (await setPreset(
+        { cwd: wsPinned, patch: { smartRouting: null, leanCoding: null } },
+        {},
+      )) as { ok: boolean; deleted: boolean; preset: Record<string, unknown> | null }
+      assert.equal(clearAllRes.ok, true)
+      assert.equal(clearAllRes.deleted, true)
+      assert.equal(clearAllRes.preset, null)
+
+      const prefsAfterClear = (await getPrefs(undefined, {})) as { ok: boolean; data: { prefs: Record<string, string> } }
+      assert.equal(Object.hasOwn(prefsAfterClear.data.prefs, pinnedKey), false)
+      assert.equal(readWorkspaceDispatchPreset(prefsAfterClear.data.prefs, wsPinned), null)
+
+      const readAfterClear = (await getPreset({ cwd: wsPinned }, {})) as { ok: boolean; preset: unknown }
+      assert.equal(readAfterClear.ok, true)
+      assert.equal(readAfterClear.preset, null)
+    } finally {
+      await deactivate()
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
       await fs.rm(tmpRoot, { recursive: true, force: true })
     }
   })

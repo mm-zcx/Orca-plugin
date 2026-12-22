@@ -480,4 +480,178 @@ describe('work-route: 5-source fusion, agent.resume & urgency ranking', () => {
     assert.equal(intent.view, 'workroute#gates')
     nav.dispose()
   })
+
+  test('strictly filters CLI live Chats by target snapshot scope and attaches scope + orchestration on push', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-wr-scope-'))
+    try {
+      const wsADir = path.join(tmpDir, 'repo-a')
+      const wsAWtDir = path.join(tmpDir, 'repo-a-wt')
+      const wsBDir = path.join(tmpDir, 'repo-b')
+      await Promise.all([
+        fs.mkdir(wsADir, { recursive: true }),
+        fs.mkdir(wsAWtDir, { recursive: true }),
+        fs.mkdir(wsBDir, { recursive: true }),
+      ])
+
+      const workspaces: LocalOrcaWorkspace[] = [
+        { id: 'ws-a', name: 'repo-a', path: wsADir, branch: 'main', kind: 'worktree', projectId: 'proj-a', hostId: 'local' },
+        { id: 'ws-a-wt', name: 'ticket-202-sib', path: wsAWtDir, branch: 'ticket-202-sib', kind: 'worktree', projectId: 'proj-a', hostId: 'local' },
+        { id: 'ws-b', name: 'repo-b', path: wsBDir, branch: 'main', kind: 'worktree', projectId: 'proj-b', hostId: 'local' },
+      ]
+
+      const engine = {
+        ...createFakeWorkRouteEngine().engine,
+        snapshot: async (input: { cwd?: string | null; focusedWorkspaceId?: string | null }): Promise<WorkRouteSnapshotData> => {
+          const isB = input.focusedWorkspaceId === 'ws-b' || input.cwd === wsBDir
+          return {
+            at: 10_000,
+            workspaceId: isB ? 'ws-b' : 'ws-a',
+            workspaceName: isB ? 'repo-b' : 'repo-a',
+            rootKey: isB ? 'root-b' : 'root-a',
+            liveStatusAvailable: true,
+            tickets: isB
+              ? []
+              : [
+                  {
+                    ticketKey: '10',
+                    state: 'done',
+                    presence: 'exited',
+                    live: false,
+                    lastActivityAt: 1_000,
+                    title: 'Repo A ticket #10',
+                    workspaceIds: ['ws-a'],
+                    terminalIds: [],
+                    sessionLabels: [],
+                    sources: ['ledger'],
+                    correlated: true,
+                  },
+                ],
+            counts: { blocked: 0, waiting: 0, working: 0, done: isB ? 0 : 1, stale: 0, activeSessions: 0, idleTerminals: 0 },
+            idleTerminals: [],
+          }
+        },
+      } as unknown as DeckWorkRouteEngine
+
+      const chatRegistry = createChatRegistry({ dataDir: tmpDir })
+      chatRegistry.registerChat({
+        orcaSessionId: 'sid-a-201',
+        title: '#201 Repo A chat',
+        agent: 'claude',
+        state: 'working',
+        workspaceId: 'ws-a',
+        ticketKey: '201',
+        updatedAt: 5_000,
+      })
+      chatRegistry.registerChat({
+        orcaSessionId: 'sid-a-wt-202',
+        title: '#202 Repo A sibling worktree chat',
+        agent: 'codex',
+        state: 'waiting',
+        workspaceId: 'ws-a-wt',
+        ticketKey: '202',
+        updatedAt: 5_100,
+      })
+      chatRegistry.registerChat({
+        orcaSessionId: 'sid-b-203',
+        title: '#203 Repo B chat (must not leak into A)',
+        agent: 'claude',
+        state: 'blocked',
+        workspaceId: 'ws-b',
+        ticketKey: '203',
+        updatedAt: 5_200,
+      })
+      chatRegistry.registerChat({
+        orcaSessionId: 'sid-b-10',
+        title: '#10 Repo B chat colliding ticketKey',
+        agent: 'claude',
+        state: 'working',
+        workspaceId: 'ws-b',
+        ticketKey: '10',
+        updatedAt: 5_300,
+      })
+      chatRegistry.registerChat({
+        orcaSessionId: 'sid-unscoped-204',
+        title: '#204 Unscoped chat',
+        agent: 'claude',
+        state: 'working',
+        workspaceId: '',
+        ticketKey: '204',
+        updatedAt: 5_400,
+      })
+
+      const posted: Array<{ event: string; payload: unknown }> = []
+      let currentOrch: OrchestrationSnapshotData | null = null
+
+      const runtime = createWorkRouteRuntime({
+        orca: {
+          host: { has: () => false, call: async () => ({}) },
+          panels: {
+            post: (event: string, payload: unknown) => {
+              posted.push({ event, payload })
+            },
+          },
+        } as unknown as Parameters<typeof createWorkRouteRuntime>[0]['orca'],
+        engine,
+        workspaceSync: createFakeWorkspaceSync(workspaces, tmpDir),
+        chatRegistry,
+        getOrchestrationSnapshot: () => currentOrch,
+        refreshStatusBar: async () => {},
+        setEnvHint: () => {},
+        statusDebounceMs: 5,
+      })
+
+      const snapA = await runtime.getSnapshot(wsADir)
+      const keysA = snapA.tickets.map((t) => t.ticketKey).sort()
+      assert.deepEqual(keysA, ['10', '201', '202'], 'Repo A snapshot must include only same-project Chats and exclude Repo B / unscoped Chats')
+      const ticket10A = snapA.tickets.find((t) => t.ticketKey === '10')
+      assert.equal(ticket10A?.live, false, 'Repo B Chat for #10 must not hijack Repo A #10')
+      assert.equal(ticket10A?.chatRef, undefined)
+
+      const snapB = await runtime.getSnapshot(wsBDir)
+      const keysB = snapB.tickets.map((t) => t.ticketKey).sort()
+      assert.deepEqual(keysB, ['10', '203'], 'Repo B snapshot must include only Repo B Chats')
+
+      // Push with null orchestration omits `orchestration` and attaches `scope`
+      runtime.notifyOrchestrationChanged()
+      await new Promise((r) => setTimeout(r, 25))
+      assert.equal(posted.length, 1)
+      assert.equal(posted[0]!.event, 'flowdeck.workroute.changed')
+      const firstPayload = posted[0]!.payload as WorkRouteSnapshotData
+      assert.deepEqual(firstPayload.scope, { cwd: wsADir, workspaceId: 'ws-a' })
+      assert.equal('orchestration' in firstPayload, false)
+
+      // Push with cached orchestration includes both `scope` and `orchestration` (with monotonic `at`)
+      currentOrch = {
+        at: 20_000,
+        available: true,
+        totalActiveWorkers: 1,
+        totalPendingGates: 1,
+        runs: [
+          {
+            runId: 'run-cli-1',
+            objective: 'CLI Run',
+            tasks: [],
+            workers: [
+              { dispatchId: 'd1', taskId: 't1', ticketKey: '201', runId: 'run-cli-1', state: 'running', liveness: 'live', terminalState: 'active', isChatWorker: true },
+            ],
+            gates: [
+              { id: 'g1', taskId: 't1', runId: 'run-cli-1', status: 'pending', question: 'Proceed?' },
+            ],
+            counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 1, pendingGates: 1 },
+          },
+        ],
+      }
+      runtime.notifyOrchestrationChanged()
+      await new Promise((r) => setTimeout(r, 25))
+      assert.equal(posted.length, 2)
+      const secondPayload = posted[1]!.payload as WorkRouteSnapshotData
+      assert.deepEqual(secondPayload.scope, { cwd: wsADir, workspaceId: 'ws-a' })
+      assert.equal(secondPayload.orchestration?.at, 20_000)
+      assert.equal(secondPayload.orchestration?.totalPendingGates, 1)
+
+      runtime.dispose()
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

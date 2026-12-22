@@ -44,6 +44,7 @@ const SLOW_ROUTES: ReadonlySet<string> = new Set([
   'flowdeck.routing.autoRecommend',
   'flowdeck.demand.plan',
   'flowdeck.demand.dispatch',
+  'flowdeck.deliver.send',
   'flowdeck.orchestration.launch',
 ])
 
@@ -70,6 +71,7 @@ const FAST_READ_ROUTES: ReadonlySet<string> = new Set([
   'flowdeck.orchestration.snapshot',
   'flowdeck.orchestration.workerRead',
   'flowdeck.config.get',
+  'flowdeck.workspace.preset.get',
   'flowdeck.routing.get',
   'flowdeck.routing.health',
   'flowdeck.roster.search',

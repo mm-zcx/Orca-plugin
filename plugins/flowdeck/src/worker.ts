@@ -71,6 +71,7 @@ import type {
   FlowDeckConfigV1,
   FlowDeckNoticeEvent,
   LegacyCoexistenceStatus,
+  OrchestrationSnapshotData,
 } from './orca-types.ts'
 import { createOrchestrationService, type OrchestrationService } from './orchestration.ts'
 import {
@@ -126,19 +127,46 @@ const STARTUP_STATUS_BUDGET_MS = 1_000
 const MAX_TIMEOUT_DELAY_MS = 2_147_483_647
 
 export interface OrchestrationBackgroundWatcherDeps {
-  readonly orchestration: Pick<OrchestrationService, 'snapshot' | 'hasBackgroundWatchNeed'>
+  readonly orchestration: Pick<OrchestrationService, 'snapshot' | 'hasBackgroundWatchNeed'> & {
+    readonly getCachedSnapshot?: () => OrchestrationSnapshotData | null
+  }
   readonly isEnabled: () => boolean | Promise<boolean>
+  readonly onSignatureChanged?: (snapshot: OrchestrationSnapshotData) => void
   readonly intervalMs?: number
   readonly idleSleepLimit?: number
 }
 
 export interface OrchestrationBackgroundWatcher {
-  wake(): void
+  wake(options?: { readonly force?: boolean }): void
+  recordSnapshot(snapshot: OrchestrationSnapshotData | null): void
   stop(): void
   probeOnce(): Promise<void>
   tick(): Promise<void>
   isWatching(): boolean
   dispose(): void
+}
+
+/** Deterministic state signature of an orchestration snapshot (excludes monotonic timestamp `at`). */
+export function computeOrchestrationSignature(
+  snap: OrchestrationSnapshotData | null | undefined,
+): string {
+  if (!snap) return 'none'
+  const runs = Array.isArray(snap.runs)
+    ? [...snap.runs].sort((a, b) => a.runId.localeCompare(b.runId))
+    : []
+  const runSigs = runs.map((run) => {
+    const gates = [...(run.gates ?? [])]
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((g) => `${g.id}:${g.status}:${g.taskId}`)
+      .join(',')
+    const workers = [...(run.workers ?? [])]
+      .sort((a, b) => a.dispatchId.localeCompare(b.dispatchId))
+      .map((w) => `${w.dispatchId}:${w.taskId}:${w.ticketKey ?? ''}:${w.state}:${w.liveness}:${w.terminalState}:${w.waitingOnHuman ?? ''}`)
+      .join(',')
+    const c = run.counts
+    return `${run.runId}|${run.legacy ? 'L' : 'A'}|${run.coordinatorState ?? ''}|${c.totalTasks}/${c.completedTasks}/${c.failedTasks}/${c.activeWorkers}/${c.pendingGates}|G[${gates}]|W[${workers}]`
+  })
+  return `${snap.available ? '1' : '0'}|${runSigs.join(';')}`
 }
 
 export function createOrchestrationBackgroundWatcher(
@@ -155,8 +183,31 @@ export function createOrchestrationBackgroundWatcher(
 
   let timer: ReturnType<typeof setInterval> | null = null
   let consecutiveIdle = 0
+  let forcedUntilIdle = false
+  let lastSignature: string | null = null
   let inFlight = false
   let disposed = false
+
+  function observeSignature(snap: OrchestrationSnapshotData | null): void {
+    if (!snap || disposed) return
+    const sig = computeOrchestrationSignature(snap)
+    if (lastSignature === null) {
+      lastSignature = sig
+      if (snap.available && Array.isArray(snap.runs) && snap.runs.length > 0) {
+        deps.onSignatureChanged?.(snap)
+      }
+      return
+    }
+    if (sig !== lastSignature) {
+      lastSignature = sig
+      deps.onSignatureChanged?.(snap)
+    }
+  }
+
+  function recordSnapshot(snap: OrchestrationSnapshotData | null): void {
+    if (disposed || !snap) return
+    lastSignature = computeOrchestrationSignature(snap)
+  }
 
   function stopTimer(): void {
     if (timer !== null) {
@@ -180,11 +231,11 @@ export function createOrchestrationBackgroundWatcher(
       const enabled = await Promise.resolve(deps.isEnabled()).catch(() => false)
       if (disposed || !enabled) {
         consecutiveIdle = 0
+        forcedUntilIdle = false
         stopTimer()
         return
       }
-      if (!deps.orchestration.hasBackgroundWatchNeed() && consecutiveIdle === 0) {
-        stopTimer()
+      if (!deps.orchestration.hasBackgroundWatchNeed() && !forcedUntilIdle && timer === null && consecutiveIdle === 0) {
         return
       }
       const snap = await deps.orchestration.snapshot().catch(() => null)
@@ -192,11 +243,14 @@ export function createOrchestrationBackgroundWatcher(
         stopTimer()
         return
       }
+      observeSignature(snap)
       if (snap?.available && deps.orchestration.hasBackgroundWatchNeed()) {
         consecutiveIdle = 0
+        forcedUntilIdle = false
       } else {
         consecutiveIdle += 1
         if (consecutiveIdle >= idleSleepLimit) {
+          forcedUntilIdle = false
           stopTimer()
         }
       }
@@ -213,8 +267,10 @@ export function createOrchestrationBackgroundWatcher(
       if (disposed || !enabled) return
       const snap = await deps.orchestration.snapshot().catch(() => null)
       if (disposed || !snap?.available) return
+      observeSignature(snap)
       if (deps.orchestration.hasBackgroundWatchNeed()) {
         consecutiveIdle = 0
+        forcedUntilIdle = false
         startTimer()
       }
     } finally {
@@ -222,10 +278,15 @@ export function createOrchestrationBackgroundWatcher(
     }
   }
 
-  function wake(): void {
+  function wake(options?: { readonly force?: boolean }): void {
     if (disposed) return
+    const force = options?.force === true
     consecutiveIdle = 0
-    if (!deps.orchestration.hasBackgroundWatchNeed()) return
+    if (force) {
+      forcedUntilIdle = true
+    } else if (!deps.orchestration.hasBackgroundWatchNeed()) {
+      return
+    }
     const maybe = deps.isEnabled()
     if (maybe === true) {
       startTimer()
@@ -234,7 +295,7 @@ export function createOrchestrationBackgroundWatcher(
     if (maybe && typeof (maybe as Promise<boolean>).then === 'function') {
       void (maybe as Promise<boolean>)
         .then((enabled) => {
-          if (!disposed && enabled && deps.orchestration.hasBackgroundWatchNeed()) startTimer()
+          if (!disposed && enabled && (forcedUntilIdle || deps.orchestration.hasBackgroundWatchNeed())) startTimer()
         })
         .catch(() => {})
     }
@@ -242,8 +303,10 @@ export function createOrchestrationBackgroundWatcher(
 
   return {
     wake,
+    recordSnapshot,
     stop(): void {
       consecutiveIdle = 0
+      forcedUntilIdle = false
       stopTimer()
     },
     probeOnce,
@@ -252,6 +315,7 @@ export function createOrchestrationBackgroundWatcher(
     dispose(): void {
       disposed = true
       consecutiveIdle = 0
+      forcedUntilIdle = false
       stopTimer()
     },
   }
@@ -682,9 +746,13 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     onCooldownMutated: () => onCooldownChangedRef('orchestration_prelaunch'),
   })
 
+  let workRouteRuntimeRef: WorkRouteRuntime | null = null
   const orchestrationWatcher = createOrchestrationBackgroundWatcher({
     orchestration,
-    isEnabled: isNotificationsEnabled,
+    isEnabled: () => cliPollEnabled,
+    onSignatureChanged: () => {
+      workRouteRuntimeRef?.notifyOrchestrationChanged()
+    },
   })
   orchestrationWatcherRef = orchestrationWatcher
 
@@ -750,6 +818,7 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
   onWorkRouteMutatedRef = (info) => {
     workRouteRuntime.handleWorkRouteMutated(info)
   }
+  workRouteRuntimeRef = workRouteRuntime
 
   const refreshLeanCodingShutter = async (): Promise<void> => {
     try {
@@ -1151,6 +1220,12 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
         refreshStatusBar,
         onRoutingUpdated: (reason) => onCooldownChangedRef(reason),
         onCooldownMutated: (reason) => onCooldownChangedRef(reason),
+        onOrchestrationSnapshotRead: (snap) => {
+          orchestrationWatcher.recordSnapshot(snap)
+          if (cliPollEnabled) {
+            orchestrationWatcher.wake({ force: true })
+          }
+        },
         getCoexistenceStatus,
         dismissCoexistenceForSession,
         enableCliLaunch: cliLaunchEnabled,
@@ -1181,7 +1256,10 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
           onboardingWatcher.switchWorkspace(snapshot.focusedCwd)
           await refreshLeanCodingShutter()
           await workRouteRuntime.syncAndReconcile().catch(() => {})
-          if (snapshot.changed) await refreshStatusBar()
+          if (snapshot.changed) {
+            workRouteRuntime.notifyOrchestrationChanged()
+            await refreshStatusBar()
+          }
         })
         .catch(() => {})
     }
@@ -1255,13 +1333,11 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
           if (key === SETTING_NOTIFICATIONS_ENABLED) {
             void (async () => {
               const enabled = await isNotificationsEnabled().catch(() => false)
-              if (enabled) {
+              if (enabled && cliPollEnabled) {
                 orchestrationWatcher.wake()
-                if (cliPollEnabled && !orchestrationWatcher.isWatching()) {
+                if (!orchestrationWatcher.isWatching()) {
                   void orchestrationWatcher.probeOnce().catch(() => {})
                 }
-              } else {
-                orchestrationWatcher.stop()
               }
               await workRouteRuntime.refreshDwellNotifications().catch(() => {})
             })()

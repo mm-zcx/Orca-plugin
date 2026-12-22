@@ -479,7 +479,7 @@
     };
   }
 
-  // packages/flowdeck/src/shared/workroute-urgency.ts
+  // plugins/flowdeck/src/work-route-urgency.ts
   var SEVERITY_RANK = Object.freeze({
     blocked: 3,
     waiting: 2,
@@ -489,6 +489,16 @@
   function normalizeTicketKey(raw) {
     if (typeof raw !== "string") return "";
     return raw.trim().replace(/^#+/, "").trim().toLowerCase();
+  }
+  function normalizeActiveState(raw) {
+    if (typeof raw !== "string") return null;
+    const state = raw.trim().toLowerCase();
+    if (state === "blocked" || state === "waiting" || state === "working") return state;
+    return null;
+  }
+  function isActiveWorkRouteTicket(ticket) {
+    if (!ticket || ticket.live !== true) return false;
+    return normalizeActiveState(ticket.state) !== null;
   }
   function maxSeverity(a, b) {
     if (!a) return b;
@@ -503,12 +513,8 @@
     if ((state === "failed" || state === "lost") && terminalState !== "released") {
       return "blocked";
     }
-    if (waiting === "blocked") {
-      return "blocked";
-    }
-    if (waiting === "waiting") {
-      return "waiting";
-    }
+    if (waiting === "blocked") return "blocked";
+    if (waiting === "waiting") return "waiting";
     if (liveness === "live" || state !== "succeeded" && state !== "failed" && state !== "lost" && state !== "done" && terminalState === "active") {
       return "working";
     }
@@ -522,10 +528,10 @@
     let pendingGates = 0;
     const tickets = Array.isArray(workRoute?.tickets) ? workRoute.tickets : [];
     for (const ticket of tickets) {
-      if (!ticket || ticket.live !== true) continue;
-      const state = typeof ticket.state === "string" ? ticket.state.trim().toLowerCase() : "";
-      if (state !== "blocked" && state !== "waiting" && state !== "working") continue;
-      const key = normalizeTicketKey(ticket.ticketKey);
+      if (!isActiveWorkRouteTicket(ticket)) continue;
+      const state = normalizeActiveState(ticket?.state);
+      if (!state) continue;
+      const key = normalizeTicketKey(ticket?.ticketKey);
       if (key) {
         byTicketKey.set(key, maxSeverity(byTicketKey.get(key), state));
       } else if (state === "blocked") {
@@ -543,15 +549,13 @@
       if (runId.startsWith(PENDING_COORDINATOR_PREFIX)) continue;
       const gates = Array.isArray(run.gates) ? run.gates : [];
       for (const gate of gates) {
-        if (gate && gate.status === "pending") {
-          pendingGates += 1;
-        }
+        if (gate && gate.status === "pending") pendingGates += 1;
       }
       const workers = Array.isArray(run.workers) ? run.workers : [];
       for (const worker of workers) {
         const severity = classifyWorkerSeverity(worker);
         if (!severity) continue;
-        const key = normalizeTicketKey(worker.ticketKey);
+        const key = normalizeTicketKey(worker?.ticketKey);
         if (key) {
           byTicketKey.set(key, maxSeverity(byTicketKey.get(key), severity));
         } else if (severity === "blocked") {
@@ -572,14 +576,13 @@
       else working += 1;
     }
     const totalAttention = pendingGates + blocked + waiting;
-    const totalActive = totalAttention + working;
     return {
       pendingGates,
       blocked,
       waiting,
       working,
       totalAttention,
-      totalActive
+      totalActive: totalAttention + working
     };
   }
 
@@ -1016,10 +1019,6 @@
     }
     return { hops, selected, decision, reason };
   }
-  function isActiveWorkRouteTicket(t) {
-    if (t.live === false) return false;
-    return t.state === "working" || t.state === "blocked" || t.state === "waiting";
-  }
   function resolveSingleTicketDispatch(ctx, ticket, overrides = {}) {
     const smart = getEffectiveSmartRouting(ctx.config, ctx.workspacePreset);
     const roster = getActiveRoster(ctx.config, ctx.rosterExtra, ctx.rosterLive);
@@ -1238,28 +1237,48 @@
     };
   }
   function computeStatusBarSummary(input) {
+    const gatesByRunId = /* @__PURE__ */ new Map();
+    for (const gate of input.gates) {
+      const key = gate.runId || "";
+      const bucket = gatesByRunId.get(key);
+      if (bucket) bucket.push({ status: gate.status });
+      else gatesByRunId.set(key, [{ status: gate.status }]);
+    }
+    const urgencyRuns = [];
+    const seenRunIds = /* @__PURE__ */ new Set();
+    for (const run of input.runs) {
+      seenRunIds.add(run.id);
+      urgencyRuns.push({
+        runId: run.id,
+        legacy: run.legacy,
+        gates: gatesByRunId.get(run.id) ?? [],
+        workers: run.workers ?? []
+      });
+    }
+    for (const [runId, gates] of gatesByRunId) {
+      if (seenRunIds.has(runId)) continue;
+      urgencyRuns.push({
+        runId,
+        gates,
+        workers: []
+      });
+    }
     const urgency = computeWorkRouteUrgencyCounts(
       {
         tickets: input.workRouteTickets.map((t) => ({
           ticketKey: t.key,
           state: t.state,
-          live: t.live !== false
+          live: t.live
         }))
       },
       {
         available: true,
-        runs: [
-          {
-            runId: "panel-gates",
-            gates: input.gates.map((g) => ({ status: g.status })),
-            workers: []
-          }
-        ]
+        runs: urgencyRuns
       }
     );
     const activeCooldowns = input.cooldowns.filter((c) => c.expiresAt === null || c.expiresAt > input.now);
-    const activeRuns = input.runs.filter((r) => r.status === "running");
-    const blockedTicket = input.workRouteTickets.find((t) => t.state === "blocked" && t.live !== false);
+    const activeRuns = input.runs.filter((r) => r.status === "running" && r.legacy !== true);
+    const blockedTicket = input.workRouteTickets.find((t) => isActiveWorkRouteTicket(t) && t.state === "blocked");
     const minCd = activeCooldowns.reduce((acc, c) => {
       if (c.expiresAt === null) return acc;
       return acc === null || c.expiresAt < acc ? c.expiresAt : acc;
@@ -2830,6 +2849,7 @@
     "flowdeck.routing.autoRecommend",
     "flowdeck.demand.plan",
     "flowdeck.demand.dispatch",
+    "flowdeck.deliver.send",
     "flowdeck.orchestration.launch"
   ]);
   var FAST_READ_ROUTES = /* @__PURE__ */ new Set([
@@ -2855,6 +2875,7 @@
     "flowdeck.orchestration.snapshot",
     "flowdeck.orchestration.workerRead",
     "flowdeck.config.get",
+    "flowdeck.workspace.preset.get",
     "flowdeck.routing.get",
     "flowdeck.routing.health",
     "flowdeck.roster.search",

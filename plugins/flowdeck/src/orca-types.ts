@@ -196,6 +196,67 @@ export interface WorkspaceDispatchPresetV1 {
 
 export type WorkspaceDispatchOverride = WorkspaceDispatchPresetV1
 
+export interface WorkspaceDispatchPresetPatch {
+  smartRouting?: boolean | null
+  leanCoding?: boolean | null
+  leanCodingLevel?: LeanCodingLevel | null | ''
+  agent?: string | null
+  model?: string | null
+  effort?: EffortLevel | null
+  launchSurface?: LaunchSurface | null | ''
+  deliveryMode?: DeliveryMode | null | ''
+  defaultMode?: DeliveryMode | null | ''
+  workspaceIsolation?: WorkspaceIsolation | null | ''
+  autoFocus?: boolean | null
+  baseBranch?: string | null
+}
+
+export interface WorkspacePresetEffectiveValues {
+  smartRouting: boolean
+  smartRoutingSource: 'workspace' | 'global'
+  leanCoding: boolean
+  leanCodingSource: 'workspace' | 'global'
+  leanCodingLevel: LeanCodingLevel
+  leanCodingLevelSource: 'workspace' | 'global' | 'disabled'
+  agent: string
+  agentSource: AgentEffectiveSource
+  model: string
+  effort: string
+  launchSurface: LaunchSurface
+  deliveryMode: DeliveryMode
+  workspaceIsolation: WorkspaceIsolation
+}
+
+export interface WorkspacePresetGetRequest {
+  cwd?: string
+  workspaceId?: string
+}
+
+export interface WorkspacePresetGetResult {
+  ok: boolean
+  cwd: string
+  prefKey: string
+  preset: WorkspaceDispatchPresetV1 | null
+  effective: WorkspacePresetEffectiveValues
+  error?: string
+}
+
+export interface WorkspacePresetSetRequest {
+  cwd?: string
+  workspaceId?: string
+  patch: WorkspaceDispatchPresetPatch
+}
+
+export interface WorkspacePresetSetResult {
+  ok: boolean
+  cwd: string
+  prefKey: string
+  preset: WorkspaceDispatchPresetV1 | null
+  deleted: boolean
+  effective: WorkspacePresetEffectiveValues
+  error?: string
+}
+
 // ---------------------------------------------------------------------------
 // 2. Host Classification, Runtime Capabilities & Cross-Hop Fidelity (ADR-0009)
 // ---------------------------------------------------------------------------
@@ -1222,6 +1283,11 @@ export interface WorkRouteIdleTerminal {
   lastDeckTouchAt: number
 }
 
+export interface WorkRouteSnapshotScope {
+  cwd: string | null
+  workspaceId: string | null
+}
+
 export interface WorkRouteSnapshotData {
   at: number
   workspaceId: string | null
@@ -1240,6 +1306,8 @@ export interface WorkRouteSnapshotData {
   }
   idleTerminals: WorkRouteIdleTerminal[]
   concurrentWorktrees?: number
+  scope?: WorkRouteSnapshotScope
+  orchestration?: OrchestrationSnapshotData
 }
 
 export interface TicketLiveBinding {

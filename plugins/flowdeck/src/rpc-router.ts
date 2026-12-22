@@ -1,10 +1,10 @@
 /**
- * plugins/flowdeck/src/rpc-router.ts — Unified `flowdeck.*` RPC Router (92 typed handlers).
+ * plugins/flowdeck/src/rpc-router.ts — Unified `flowdeck.*` RPC Router (94 typed handlers).
  *
  * Bridges:
  *   - 35 engine WEB_ROUTES (`flowdeck.health` .. `flowdeck.desktop.openFile`)
  *   - 30 workbench, delivery, worktree, skills, onboarding, WorkRoute & orchestration RPCs
- *   - 15 unified config, Smart Routing, cooldown, Role Roster & demand auto-dispatch RPCs
+ *   - 17 unified config, Workspace Dispatch Preset, Smart Routing, cooldown, Role Roster & demand auto-dispatch RPCs
  *   - 6 rules opt-in (`optIn`, `leanCoding.{status,sync,remove}`), legacy migration & coexistence RPCs
  *   - 2 Lean Coding L4 Code Hygiene RPCs (`hygiene.get`, `hygiene.refresh`)
  *   - 4 navigation intent & bidirectional chunking RPCs
@@ -24,9 +24,13 @@ import {
   FLOWDECK_WS_PREF_PREFIX,
   focusTerminal,
   LEGACY_DISPATCH_OVERRIDE_PREF_PREFIX,
+  legacyWorkspacePresetPrefKeyForPath,
+  mergeWorkspaceDispatchPreset,
   parseWorkspaceDispatchPreset,
   readWorkspaceDispatchPreset,
   resolveDeliveryTargets,
+  serializeWorkspaceDispatchPreset,
+  workspacePresetPrefKeyForPath,
   type DeliveryOptions,
   type DeliveryTracker,
 } from './delivery.ts'
@@ -158,6 +162,7 @@ import type {
   OpenChecksResult,
   OrcaAgentCatalog,
   OrchestrationLaunchRequest,
+  OrchestrationSnapshotData,
   OrchestrationSnapshotRequest,
   OrchestrationSteerRequest,
   OrchestrationWorkerActionRequest,
@@ -179,7 +184,13 @@ import type {
   WorkRouteReopenRequest,
   WorkRouteResumeRequest,
   WorkRouteSnapshotRequest,
+  WorkspaceDispatchPresetPatch,
   WorkspaceDispatchPresetV1,
+  WorkspacePresetEffectiveValues,
+  WorkspacePresetGetRequest,
+  WorkspacePresetGetResult,
+  WorkspacePresetSetRequest,
+  WorkspacePresetSetResult,
   WorktreeCreateRequest,
   WorktreeOpenRequest,
 } from './orca-types.ts'
@@ -204,7 +215,7 @@ import { createTicketWorktree, openTicketWorktree } from './worktree.ts'
 
 export const LOCALE_PREF_KEY = 'flowdeck:locale'
 export const LEGACY_LOCALE_PREF_KEY = 'matt-deck:locale'
-export const FLOWDECK_RPC_HANDLER_COUNT = 92
+export const FLOWDECK_RPC_HANDLER_COUNT = 94
 
 const EDITOR_OPEN_MAX_PATH_LENGTH = 1_024
 const ROOT_DOC_FILES: ReadonlySet<string> = new Set(['AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md'])
@@ -305,6 +316,7 @@ export interface RpcRouterDeps {
   readonly refreshStatusBar: () => Promise<void>
   readonly onRoutingUpdated?: (reason: string) => Promise<void> | void
   readonly onCooldownMutated?: (reason: string) => Promise<void> | void
+  readonly onOrchestrationSnapshotRead?: (snapshot: OrchestrationSnapshotData) => void
   readonly getCoexistenceStatus?: () => Promise<LegacyCoexistenceStatus>
   readonly dismissCoexistenceForSession?: () => Promise<LegacyCoexistenceStatus>
   readonly cliDeps?: SessionActionDeps & OrcaCliTransportDeps
@@ -1439,7 +1451,9 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
 
   on('flowdeck.orchestration.snapshot', async (input) => {
     const req = (input ?? {}) as OrchestrationSnapshotRequest
-    return pack(await deps.orchestration.snapshot(req))
+    const snap = await deps.orchestration.snapshot(req)
+    deps.onOrchestrationSnapshotRead?.(snap)
+    return pack(snap)
   })
 
   on('flowdeck.orchestration.workerRead', async (input) => {
@@ -1581,8 +1595,173 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     }
   }
 
+  function buildWorkspacePresetEffective(
+    config: FlowDeckConfigV1,
+    preset: WorkspaceDispatchPresetV1 | null,
+  ): WorkspacePresetEffectiveValues {
+    const sr = resolveEffectiveSmartRouting(config, preset)
+    const lean = resolveEffectiveLeanCodingLevel({ config, workspacePreset: preset })
+    const dispatch = resolveDispatchConfig({ config, workspacePreset: preset })
+    const leanCodingLevelSource: WorkspacePresetEffectiveValues['leanCodingLevelSource'] =
+      lean.levelSource === 'workspace-override'
+        ? 'workspace'
+        : lean.levelSource === 'global-default'
+          ? 'global'
+          : 'disabled'
+    return {
+      smartRouting: sr.enabled,
+      smartRoutingSource: sr.scope,
+      leanCoding: lean.enabled,
+      leanCodingSource: lean.enabledScope,
+      leanCodingLevel: lean.level,
+      leanCodingLevelSource,
+      agent: dispatch.agent,
+      agentSource: dispatch.effectiveSource,
+      model: dispatch.model,
+      effort: dispatch.effort,
+      launchSurface: dispatch.launchSurface,
+      deliveryMode: dispatch.deliveryMode,
+      workspaceIsolation: dispatch.workspaceIsolation,
+    }
+  }
+
   on('flowdeck.config.get', handleConfigGet)
   on('flowdeck.config.set', handleConfigSet)
+
+  on('flowdeck.workspace.preset.get', async (input): Promise<WorkspacePresetGetResult> => {
+    const req = (input ?? {}) as WorkspacePresetGetRequest
+    const [config, prefs] = await Promise.all([configStore.load(), readPrefsMap()])
+    const targetCwd = resolveWorkspacePathFromReq(req)
+    if (!targetCwd) {
+      return {
+        ok: false,
+        cwd: '',
+        prefKey: '',
+        preset: null,
+        effective: buildWorkspacePresetEffective(config, null),
+        error: '缺少目标工作区目录（cwd）',
+      }
+    }
+    const prefKey = workspacePresetPrefKeyForPath(targetCwd)
+    const preset = readWorkspaceDispatchPreset(prefs, targetCwd)
+    return {
+      ok: true,
+      cwd: targetCwd,
+      prefKey,
+      preset,
+      effective: buildWorkspacePresetEffective(config, preset),
+    }
+  })
+
+  on('flowdeck.workspace.preset.set', async (input): Promise<WorkspacePresetSetResult> => {
+    try {
+      const req = (inputOf(input) ?? {}) as WorkspacePresetSetRequest
+      const [config, prefs] = await Promise.all([configStore.load(), readPrefsMap()])
+      const targetCwd = resolveWorkspacePathFromReq(req)
+      const prefKey = workspacePresetPrefKeyForPath(targetCwd)
+      if (!targetCwd || !prefKey) {
+        return {
+          ok: false,
+          cwd: targetCwd,
+          prefKey,
+          preset: null,
+          deleted: false,
+          effective: buildWorkspacePresetEffective(config, null),
+          error: '缺少目标工作区目录（cwd）',
+        }
+      }
+
+      const prev = readWorkspaceDispatchPreset(prefs, targetCwd)
+      const patch = (req.patch && typeof req.patch === 'object' ? req.patch : {}) as WorkspaceDispatchPresetPatch
+      const next = mergeWorkspaceDispatchPreset(prev, targetCwd, patch)
+      const legacyKey = legacyWorkspacePresetPrefKeyForPath(targetCwd)
+
+      if (next === null) {
+        const removed = await services.settingsLogs.removePrefs({ key: prefKey })
+        if (!removed.ok) {
+          return {
+            ok: false,
+            cwd: targetCwd,
+            prefKey,
+            preset: prev,
+            deleted: false,
+            effective: buildWorkspacePresetEffective(config, prev),
+            error: removed.error.message,
+          }
+        }
+        if (legacyKey && Object.prototype.hasOwnProperty.call(prefs, legacyKey)) {
+          await services.settingsLogs.removePrefs({ key: legacyKey }).catch(() => {})
+        }
+      } else {
+        const saved = await services.settingsLogs.setPrefs({
+          key: prefKey,
+          value: serializeWorkspaceDispatchPreset(next),
+        })
+        if (!saved.ok) {
+          return {
+            ok: false,
+            cwd: targetCwd,
+            prefKey,
+            preset: prev,
+            deleted: false,
+            effective: buildWorkspacePresetEffective(config, prev),
+            error: saved.error.message,
+          }
+        }
+        if (legacyKey && Object.prototype.hasOwnProperty.call(prefs, legacyKey)) {
+          await services.settingsLogs.removePrefs({ key: legacyKey }).catch(() => {})
+        }
+      }
+
+      const deleted = next === null
+      const reason = deleted ? 'workspace_preset_removed' : 'workspace_preset_updated'
+      const skillsMutated = await reconcileLeanCodingAfterMutation(config, reason)
+      announceChange(
+        targetCwd,
+        0,
+        skillsMutated ? ['config', 'routing', 'skills'] : ['config', 'routing'],
+      )
+      await Promise.resolve(deps.onRoutingUpdated?.(reason)).catch(() => {})
+      refreshStatusBar()
+
+      return {
+        ok: true,
+        cwd: targetCwd,
+        prefKey,
+        preset: next,
+        deleted,
+        effective: buildWorkspacePresetEffective(config, next),
+      }
+    } catch (err) {
+      const config = await configStore.load().catch(() => null)
+      return {
+        ok: false,
+        cwd: '',
+        prefKey: '',
+        preset: null,
+        deleted: false,
+        effective: config
+          ? buildWorkspacePresetEffective(config, null)
+          : {
+              smartRouting: true,
+              smartRoutingSource: 'global',
+              leanCoding: false,
+              leanCodingSource: 'global',
+              leanCodingLevel: 'off',
+              leanCodingLevelSource: 'disabled',
+              agent: 'claude',
+              agentSource: 'fallback',
+              model: '',
+              effort: '',
+              launchSurface: 'auto',
+              deliveryMode: 'auto',
+              workspaceIsolation: 'current',
+            },
+        error: describeError(err),
+      }
+    }
+  })
+
   on('flowdeck.routing.get', handleConfigGet)
   on('flowdeck.routing.set', handleConfigSet)
 
