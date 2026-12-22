@@ -31,6 +31,7 @@ import type {
   OrcaAgentCatalog,
   OrchestrationSnapshotData,
   OrchestrationWorkerReadResult,
+  RosterSearchResult,
   RoutingHealthResult,
   RulesOptInResult,
   TrackId,
@@ -38,8 +39,14 @@ import type {
   WorkspaceIsolation,
   WorkRouteSnapshotData,
 } from '../../../../plugins/flowdeck/src/orca-types.ts'
+import type {
+  SnapshotReadData,
+  TicketsDetailData,
+  TicketsMapDetailData,
+} from '../shared/api-contract/index.ts'
 import {
   getEffectiveSmartRouting,
+  mapRosterSearchToPanelItems,
   type PanelGateItem,
   type PanelRoleItem,
   type PanelRunItem,
@@ -54,6 +61,9 @@ export type PrimaryTabId = 'board' | 'map-v2' | 'workroute'
 export type EnvSectionId = 'env' | 'routing' | 'skills' | 'settings'
 export type PopoverId = 'workspace' | 'preset' | 'skills' | null
 export type WorkRouteFilterId = 'all' | 'attention' | 'orchestration'
+export type BoardStateFilter = 'all' | 'open' | 'closed'
+export type MapArchiveMode = 'active' | 'archived'
+export type MapTicketStatusFilter = 'all' | 'ready' | 'blocked' | 'done'
 
 export type PanelSubview =
   | null
@@ -61,6 +71,38 @@ export type PanelSubview =
   | { readonly kind: 'new-demand' }
   | { readonly kind: 'confirm-dispatch'; readonly ticketKey: string }
   | { readonly kind: 'map-orchestration' }
+  | { readonly kind: 'ticket-detail'; readonly ticketKey: string }
+
+export interface PanelMapContainer {
+  readonly id: string
+  readonly key: string
+  readonly effortId?: string
+  readonly kind: 'map' | 'spec'
+  readonly title: string
+  readonly state: 'open' | 'closed'
+  readonly url?: string
+  readonly labels: readonly string[]
+}
+
+export interface TicketDetailBlocker {
+  readonly key: string
+  readonly title?: string
+  readonly state?: string
+}
+
+export interface TicketDetailState {
+  readonly ticketKey: string
+  readonly title: string
+  readonly state: 'open' | 'closed'
+  readonly body: string
+  readonly url?: string
+  readonly labels: readonly string[]
+  readonly blockedBy: readonly TicketDetailBlocker[]
+  readonly commentsCount: number
+  readonly loading: boolean
+  readonly error: string | null
+  readonly sourceTab: 'board' | 'map-v2'
+}
 
 export interface QuickSkillEntry {
   readonly name: string
@@ -118,14 +160,27 @@ export interface WorkspaceSlice {
 export interface BoardSlice {
   readonly tickets: readonly PanelTicket[]
   readonly query: string
+  readonly stateFilter: BoardStateFilter
   readonly loading: boolean
   readonly rev: number
+  readonly error: string | null
 }
 
 export interface MapSlice {
+  readonly containers: readonly PanelMapContainer[]
+  readonly archiveMode: MapArchiveMode
+  readonly selectedContainerId: string
   readonly mapKey: string
   readonly mapTitle: string
+  readonly mapKind: 'map' | 'spec'
+  readonly mapState: 'open' | 'closed'
+  readonly mapUrl: string | null
   readonly tickets: readonly PanelTicket[]
+  readonly statusFilter: MapTicketStatusFilter
+  readonly loading: boolean
+  readonly syncingLive: boolean
+  readonly feedSource: string | null
+  readonly error: string | null
   readonly overrides: Readonly<Record<string, { readonly agent?: string; readonly track?: TrackId; readonly roleKey?: string }>>
   readonly serverPlan: DemandPlanResult | null
 }
@@ -155,6 +210,8 @@ export interface RoutingSlice {
   readonly concurrency: Readonly<Record<string, Pick<AgentConcurrencyStats, 'working' | 'starting' | 'waiting'>>>
   readonly cooldowns: readonly CooldownEntry[]
   readonly rosterExtra: readonly PanelRoleItem[]
+  readonly rosterLive: readonly PanelRoleItem[] | null
+  readonly rosterLoading: boolean
   readonly manualBreakOpen: boolean
   readonly manualBreakForm: ManualBreakFormState
   readonly trackEdit: TrackId | null
@@ -190,6 +247,7 @@ export interface UiSlice {
   readonly popover: PopoverId
   readonly demandForm: DemandFormState
   readonly confirmDraft: ConfirmDraftState
+  readonly ticketDetail: TicketDetailState | null
   readonly dispatchBanner: DispatchBannerState | null
   readonly toasts: readonly PanelToast[]
   readonly now: number
@@ -689,13 +747,35 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
     board: {
       tickets,
       query: '',
+      stateFilter: 'open',
       loading: false,
       rev: 1,
+      error: null,
     },
     map: {
+      containers: [
+        {
+          id: '105',
+          key: '105',
+          kind: 'map',
+          title: 'Orca 统一插件合并与编排并发降本规划地图',
+          state: 'open',
+          labels: ['wayfinder:map'],
+        },
+      ],
+      archiveMode: 'active',
+      selectedContainerId: '105',
       mapKey: '105',
       mapTitle: 'Orca 统一插件合并与编排并发降本规划地图',
+      mapKind: 'map',
+      mapState: 'open',
+      mapUrl: null,
       tickets,
+      statusFilter: 'all',
+      loading: false,
+      syncingLive: false,
+      feedSource: null,
+      error: null,
       overrides: {},
       serverPlan: null,
     },
@@ -716,6 +796,8 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       concurrency,
       cooldowns,
       rosterExtra: [],
+      rosterLive: null,
+      rosterLoading: false,
       manualBreakOpen: false,
       manualBreakForm: {
         agent: 'claude',
@@ -751,6 +833,7 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
         roleKey: '',
         leanCodingLevel: '',
       },
+      ticketDetail: null,
       dispatchBanner,
       toasts: [],
       now,
@@ -765,8 +848,25 @@ export function createEmptyLiveState(now = Date.now()): FlowDeckPanelState {
   const base = createPresetState('routing_normal', now)
   return {
     ...base,
-    board: { tickets: [], query: '', loading: true, rev: 0 },
-    map: { mapKey: '', mapTitle: '', tickets: [], overrides: {}, serverPlan: null },
+    board: { tickets: [], query: '', stateFilter: 'open', loading: true, rev: 0, error: null },
+    map: {
+      containers: [],
+      archiveMode: 'active',
+      selectedContainerId: '',
+      mapKey: '',
+      mapTitle: '',
+      mapKind: 'map',
+      mapState: 'open',
+      mapUrl: null,
+      tickets: [],
+      statusFilter: 'all',
+      loading: false,
+      syncingLive: false,
+      feedSource: null,
+      error: null,
+      overrides: {},
+      serverPlan: null,
+    },
     workroute: {
       tickets: [],
       runs: [],
@@ -791,6 +891,7 @@ export function previewContextFromState(state: FlowDeckPanelState): RoutingPrevi
     concurrency: state.routing.concurrency,
     workRouteTickets: state.workroute.tickets,
     rosterExtra: state.routing.rosterExtra,
+    rosterLive: state.routing.rosterLive,
     now: state.ui.now,
   }
 }
@@ -807,7 +908,14 @@ export interface FlowDeckStore {
   replaceState(next: FlowDeckPanelState): void
   batch(fn: () => void): void
   applyBootstrap(data: FlowDeckBootstrapData): void
+  applySnapshotRead(data: SnapshotReadData): void
+  applySnapshotError(message: string): void
+  applyMapDetail(containerId: string, data: TicketsMapDetailData, opts?: { live?: boolean }): void
+  applyMapDetailError(containerId: string, message: string): void
+  applyTicketDetail(data: TicketsDetailData): void
+  applyTicketDetailError(message: string): void
   applyRoutingHealth(health: RoutingHealthResult): void
+  applyRosterResult(res: RosterSearchResult): void
   applyWorkRouteSnapshot(snap: WorkRouteSnapshotData): void
   applyOrchestrationSnapshot(snap: OrchestrationSnapshotData): void
   applyHygieneResult(res: HygieneGetResult): void
@@ -818,6 +926,270 @@ export interface FlowDeckStore {
   hasActiveCountdowns(): boolean
   pushToast(message: string, tone?: PanelToast['tone']): string
   removeToast(id: string): void
+}
+
+function normalizeSnapshotLabels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item === 'string' && item.trim()) {
+      out.push(item.trim())
+    } else if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
+      const name = (item as { name: string }).name.trim()
+      if (name) out.push(name)
+    }
+  }
+  return out
+}
+
+function normalizeSnapshotDeps(row: Record<string, unknown>): string[] {
+  const raw = Array.isArray(row.blockedBy) ? row.blockedBy : (Array.isArray(row.deps) ? row.deps : [])
+  const out: string[] = []
+  for (const d of raw) {
+    if (typeof d === 'string' && d.trim()) out.push(d.trim())
+    else if (typeof d === 'number' && Number.isFinite(d)) out.push(String(d))
+    else if (d && typeof d === 'object' && (d as { key?: unknown }).key != null) {
+      const k = String((d as { key: unknown }).key).trim()
+      if (k) out.push(k)
+    }
+  }
+  return out
+}
+
+function mapSnapshotRowToTicket(raw: unknown): PanelTicket | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const keyRaw = row.key ?? row.number
+  if (keyRaw === null || keyRaw === undefined || String(keyRaw).trim() === '') return null
+  const key = String(keyRaw).trim()
+  const title = typeof row.title === 'string' && row.title.trim() ? row.title.trim() : `#${key}`
+  const stateStr = typeof row.state === 'string' ? row.state.trim().toLowerCase() : 'open'
+  const state = stateStr === 'closed' ? 'closed' : 'open'
+  const parentObj = row.parent && typeof row.parent === 'object' ? (row.parent as Record<string, unknown>) : null
+  const parentRaw = row.parentKey ?? parentObj?.key ?? parentObj?.number
+  const parentKey = parentRaw !== null && parentRaw !== undefined && String(parentRaw).trim()
+    ? String(parentRaw).trim()
+    : null
+  const levelNum = typeof row.level === 'number' && Number.isFinite(row.level)
+    ? Math.max(1, Math.floor(row.level) + 1)
+    : (typeof row.wave === 'number' && Number.isFinite(row.wave) ? Math.max(1, Math.floor(row.wave)) : undefined)
+  return {
+    key,
+    title,
+    body: typeof row.body === 'string' ? row.body : undefined,
+    labels: normalizeSnapshotLabels(row.labels),
+    state,
+    parentKey,
+    deps: normalizeSnapshotDeps(row),
+    wave: levelNum,
+    url: typeof row.url === 'string' ? row.url : undefined,
+  }
+}
+
+function compareTicketsOpenFirstDesc(a: PanelTicket, b: PanelTicket): number {
+  const aClosed = a.state === 'closed' ? 1 : 0
+  const bClosed = b.state === 'closed' ? 1 : 0
+  if (aClosed !== bClosed) return aClosed - bClosed
+  const aNum = Number(a.key)
+  const bNum = Number(b.key)
+  if (Number.isFinite(aNum) && Number.isFinite(bNum) && aNum !== bNum) return bNum - aNum
+  return b.key.localeCompare(a.key)
+}
+
+function detectContainerKind(row: Record<string, unknown>, labels: readonly string[]): 'map' | 'spec' {
+  const rawType = typeof row.type === 'string' ? row.type.trim().toLowerCase() : ''
+  const urlStr = typeof row.url === 'string' ? row.url.trim().toLowerCase() : ''
+  const pathStr = typeof row.path === 'string' ? row.path.trim().toLowerCase() : ''
+  const lowLabels = labels.map((l) => l.toLowerCase())
+  if (
+    rawType === 'spec'
+    || urlStr.endsWith('/spec.md')
+    || urlStr.endsWith('\\spec.md')
+    || pathStr.endsWith('/spec.md')
+    || pathStr.endsWith('\\spec.md')
+    || lowLabels.includes('spec')
+  ) {
+    return 'spec'
+  }
+  return 'map'
+}
+
+export function assignTopologicalWaves(tickets: readonly PanelTicket[]): PanelTicket[] {
+  const byKey = new Map<string, PanelTicket>()
+  for (const t of tickets) byKey.set(t.key, t)
+  const memo = new Map<string, number>()
+
+  const computeWave = (key: string, visiting: Set<string>): number => {
+    const cached = memo.get(key)
+    if (cached !== undefined) return cached
+    const t = byKey.get(key)
+    if (!t) return 1
+    const inMapDeps = (t.deps || []).filter((d) => byKey.has(d) && d !== key)
+    if (inMapDeps.length === 0) {
+      const base = t.wave && t.wave > 0 ? t.wave : 1
+      memo.set(key, base)
+      return base
+    }
+    visiting.add(key)
+    let maxParent = 0
+    for (const dep of inMapDeps) {
+      const w = visiting.has(dep) ? 1 : computeWave(dep, visiting)
+      if (w > maxParent) maxParent = w
+    }
+    visiting.delete(key)
+    const wave = maxParent + 1
+    memo.set(key, wave)
+    return wave
+  }
+
+  return tickets
+    .map((t) => ({ ...t, wave: computeWave(t.key, new Set<string>()) }))
+    .sort((a, b) => {
+      const aw = a.wave || 1
+      const bw = b.wave || 1
+      if (aw !== bw) return aw - bw
+      const aNum = Number(a.key)
+      const bNum = Number(b.key)
+      if (Number.isFinite(aNum) && Number.isFinite(bNum) && aNum !== bNum) return aNum - bNum
+      return a.key.localeCompare(b.key)
+    })
+}
+
+function compareContainersDesc(a: PanelMapContainer, b: PanelMapContainer): number {
+  const aClosed = a.state === 'closed' ? 1 : 0
+  const bClosed = b.state === 'closed' ? 1 : 0
+  if (aClosed !== bClosed) return aClosed - bClosed
+  const aNum = Number(a.key)
+  const bNum = Number(b.key)
+  if (Number.isFinite(aNum) && Number.isFinite(bNum) && aNum !== bNum) return bNum - aNum
+  return b.key.localeCompare(a.key)
+}
+
+function mapSnapshotRowToContainer(raw: unknown): PanelMapContainer | null {
+  if (!raw || typeof raw !== 'object') return null
+  const row = raw as Record<string, unknown>
+  const ticket = mapSnapshotRowToTicket(row)
+  if (!ticket) return null
+  const effortId = typeof row.effortId === 'string' && row.effortId.trim()
+    ? row.effortId.trim()
+    : (typeof row.effort === 'string' && row.effort.trim() ? row.effort.trim() : undefined)
+  const id = effortId ? `${effortId}/${ticket.key}` : ticket.key
+  const labels = ticket.labels || []
+  return {
+    id,
+    key: ticket.key,
+    effortId,
+    kind: detectContainerKind(row, labels),
+    title: ticket.title,
+    state: ticket.state === 'closed' ? 'closed' : 'open',
+    url: ticket.url,
+    labels,
+  }
+}
+
+function extractBoardAndMapFromSnapshot(
+  data: SnapshotReadData,
+  prevMap?: MapSlice,
+): {
+  readonly tickets: PanelTicket[]
+  readonly containers: PanelMapContainer[]
+  readonly archiveMode: MapArchiveMode
+  readonly selectedContainer: PanelMapContainer | null
+  readonly mapTickets: PanelTicket[]
+} {
+  const snap = (data.snapshot && typeof data.snapshot === 'object' ? data.snapshot : null) as Record<string, unknown> | null
+  if (!snap) {
+    return { tickets: [], containers: [], archiveMode: 'active', selectedContainer: null, mapTickets: [] }
+  }
+
+  const rawIssues = Array.isArray(snap.issues) ? snap.issues : []
+  const rawThin = Array.isArray(snap.thinTickets) ? snap.thinTickets : []
+  const rawMaps = Array.isArray(snap.maps) ? snap.maps : []
+
+  const byKey = new Map<string, PanelTicket>()
+  const primaryRows = rawIssues.length > 0 ? rawIssues : rawThin
+  for (const r of primaryRows) {
+    const t = mapSnapshotRowToTicket(r)
+    if (t && !byKey.has(t.key)) byKey.set(t.key, t)
+  }
+  const containerById = new Map<string, { raw: Record<string, unknown>; container: PanelMapContainer }>()
+  for (const m of rawMaps) {
+    const mt = mapSnapshotRowToTicket(m)
+    if (mt && !byKey.has(mt.key)) byKey.set(mt.key, mt)
+    const c = mapSnapshotRowToContainer(m)
+    if (c && !containerById.has(c.id)) {
+      containerById.set(c.id, { raw: m as Record<string, unknown>, container: c })
+    }
+    if (m && typeof m === 'object' && Array.isArray((m as Record<string, unknown>).tickets)) {
+      for (const child of (m as Record<string, unknown>).tickets as unknown[]) {
+        const ct = mapSnapshotRowToTicket(child)
+        if (ct && !byKey.has(ct.key)) byKey.set(ct.key, ct)
+      }
+    }
+  }
+  const tickets = Array.from(byKey.values()).sort(compareTicketsOpenFirstDesc)
+  const containers = Array.from(containerById.values())
+    .map((e) => e.container)
+    .sort(compareContainersDesc)
+
+  const activeList = containers.filter((c) => c.state !== 'closed')
+  const archivedList = containers.filter((c) => c.state === 'closed')
+
+  const archiveMode: MapArchiveMode = prevMap?.archiveMode || 'active'
+  const pool = archiveMode === 'archived' ? archivedList : activeList
+
+  const prevSelectedId = prevMap?.selectedContainerId || ''
+  const selectedContainer =
+    pool.find((c) => c.id === prevSelectedId)
+    || pool[0]
+    || null
+
+  let mapTickets: PanelTicket[] = []
+  if (selectedContainer) {
+    const rawEntry = containerById.get(selectedContainer.id)?.raw
+    const embedded = rawEntry && Array.isArray(rawEntry.tickets)
+      ? rawEntry.tickets.map(mapSnapshotRowToTicket).filter((t): t is PanelTicket => t !== null)
+      : []
+    const parentLinked = embedded.length > 0
+      ? embedded
+      : tickets.filter((t) => t.parentKey === selectedContainer.key && t.key !== selectedContainer.key)
+    mapTickets = assignTopologicalWaves(parentLinked)
+  }
+
+  return {
+    tickets,
+    containers,
+    archiveMode,
+    selectedContainer,
+    mapTickets,
+  }
+}
+
+function normalizeTicketDetailBlockers(raw: unknown): TicketDetailBlocker[] {
+  if (!Array.isArray(raw)) return []
+  const out: TicketDetailBlocker[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item === 'string' || typeof item === 'number') {
+      const key = String(item).trim()
+      if (key && !seen.has(key)) {
+        seen.add(key)
+        out.push({ key })
+      }
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>
+      const key = String(rec.key ?? rec.number ?? '').trim()
+      if (key && !seen.has(key)) {
+        seen.add(key)
+        out.push({
+          key,
+          title: typeof rec.title === 'string' ? rec.title.trim() : undefined,
+          state: typeof rec.state === 'string' ? rec.state.trim().toLowerCase() : undefined,
+        })
+      }
+    }
+  }
+  return out
 }
 
 function mapWorkRouteTickets(snap: WorkRouteSnapshotData): PanelWorkRouteItem[] {
@@ -922,6 +1294,132 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
       })
     },
 
+    applySnapshotRead(data: SnapshotReadData) {
+      const parsed = extractBoardAndMapFromSnapshot(data, current.map)
+      store.batch(() => {
+        if (typeof data.backendId === 'string' && data.backendId.trim()) {
+          store.setSlice('workspace', { backendId: data.backendId.trim() })
+        }
+        store.setSlice('board', (prev) => ({
+          ...prev,
+          tickets: parsed.tickets,
+          loading: false,
+          rev: typeof data.rev === 'number' && Number.isFinite(data.rev) ? data.rev : prev.rev,
+          error: null,
+        }))
+        store.setSlice('map', (prev) => {
+          const sel = parsed.selectedContainer
+          const sameContainer = Boolean(sel && sel.id === prev.selectedContainerId)
+          const nextTickets = parsed.mapTickets.length > 0
+            ? parsed.mapTickets
+            : (sameContainer ? prev.tickets : [])
+          return {
+            ...prev,
+            containers: parsed.containers,
+            archiveMode: parsed.archiveMode,
+            selectedContainerId: sel?.id || '',
+            mapKey: sel?.key || '',
+            mapTitle: sel?.title || '',
+            mapKind: sel?.kind || 'map',
+            mapState: sel?.state || 'open',
+            mapUrl: sel?.url || null,
+            tickets: nextTickets,
+            error: null,
+          }
+        })
+      })
+    },
+
+    applySnapshotError(message: string) {
+      store.setSlice('board', (prev) => ({
+        ...prev,
+        loading: false,
+        error: message || '读取工单快照失败',
+      }))
+    },
+
+    applyMapDetail(containerId: string, data: TicketsMapDetailData, opts?: { live?: boolean }) {
+      const st = current.map
+      if (st.selectedContainerId && containerId && st.selectedContainerId !== containerId) {
+        return
+      }
+      const mapRaw = (data.map && typeof data.map === 'object' ? data.map : {}) as Record<string, unknown>
+      const mapTicket = mapSnapshotRowToTicket(mapRaw)
+      const mapLabels = mapTicket?.labels || []
+      const hasChildrenField = Array.isArray(data.children)
+      const childrenRaw = hasChildrenField ? data.children : []
+      const mappedChildren = childrenRaw
+        .map(mapSnapshotRowToTicket)
+        .filter((t): t is PanelTicket => t !== null && (!mapTicket || t.key !== mapTicket.key))
+      const wavedChildren = assignTopologicalWaves(mappedChildren)
+      const feedSource = data.feedMeta?.source || (opts?.live ? 'live' : 'projection')
+
+      store.setSlice('map', (prev) => ({
+        ...prev,
+        mapKey: mapTicket?.key || prev.mapKey,
+        mapTitle: mapTicket?.title || prev.mapTitle,
+        mapKind: mapTicket ? detectContainerKind(mapRaw, mapLabels) : prev.mapKind,
+        mapState: mapTicket ? (mapTicket.state === 'closed' ? 'closed' : 'open') : prev.mapState,
+        mapUrl: mapTicket?.url || prev.mapUrl,
+        tickets: hasChildrenField ? wavedChildren : prev.tickets,
+        loading: false,
+        syncingLive: opts?.live ? false : prev.syncingLive,
+        feedSource,
+        error: null,
+      }))
+    },
+
+    applyMapDetailError(containerId: string, message: string) {
+      if (current.map.selectedContainerId && containerId && current.map.selectedContainerId !== containerId) {
+        return
+      }
+      store.setSlice('map', (prev) => ({
+        ...prev,
+        loading: false,
+        syncingLive: false,
+        error: message || '加载地图子票失败',
+      }))
+    },
+
+    applyTicketDetail(data: TicketsDetailData) {
+      const raw = (data.ticket && typeof data.ticket === 'object' ? data.ticket : {}) as Record<string, unknown>
+      const mapped = mapSnapshotRowToTicket(raw)
+      const prev = current.ui.ticketDetail
+      const ticketKey = mapped?.key || prev?.ticketKey || ''
+      if (!ticketKey) return
+      const commentsRaw = Array.isArray(raw.comments) ? raw.comments : []
+      const commentsCount = typeof raw.commentCount === 'number' && Number.isFinite(raw.commentCount)
+        ? raw.commentCount
+        : commentsRaw.length
+      store.setSlice('ui', {
+        ticketDetail: {
+          ticketKey,
+          title: mapped?.title || prev?.title || `#${ticketKey}`,
+          state: mapped ? (mapped.state === 'closed' ? 'closed' : 'open') : (prev?.state || 'open'),
+          body: typeof raw.body === 'string' ? raw.body : (prev?.body || ''),
+          url: mapped?.url || prev?.url,
+          labels: mapped?.labels?.length ? mapped.labels : (prev?.labels || []),
+          blockedBy: normalizeTicketDetailBlockers(raw.blockedBy ?? raw.deps),
+          commentsCount,
+          loading: false,
+          error: null,
+          sourceTab: prev?.sourceTab || 'map-v2',
+        },
+      })
+    },
+
+    applyTicketDetailError(message: string) {
+      const prev = current.ui.ticketDetail
+      if (!prev) return
+      store.setSlice('ui', {
+        ticketDetail: {
+          ...prev,
+          loading: false,
+          error: message || '读取工单详情失败',
+        },
+      })
+    },
+
     applyRoutingHealth(health: RoutingHealthResult) {
       store.batch(() => {
         if (health.concurrency?.omittedHostIds) {
@@ -943,6 +1441,14 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
             cooldowns: health.cooldowns?.entries ?? prev.cooldowns,
           }
         })
+      })
+    },
+
+    applyRosterResult(res: RosterSearchResult) {
+      const items = mapRosterSearchToPanelItems(res)
+      store.setSlice('routing', {
+        rosterLive: items,
+        rosterLoading: false,
       })
     },
 

@@ -25,7 +25,7 @@ export function NewDemandView(props: {
 }): VNode {
   const { state, actions } = props
   const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset)
-  const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra)
+  const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive)
   const ctx = previewContextFromState(state)
   const form = state.ui.demandForm
   const fakeTicket = {

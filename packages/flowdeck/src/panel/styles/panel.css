@@ -1168,6 +1168,60 @@ textarea {
   min-width: 0;
 }
 
+.fd-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--fd-secondary);
+  overflow: hidden;
+}
+
+.fd-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--fd-success);
+  transition: width 160ms ease;
+}
+
+.fd-link-title {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: var(--fd-fg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+
+.fd-link-title:hover {
+  color: var(--fd-info);
+  text-decoration: underline;
+}
+
+.fd-detail-body {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--fd-border);
+  border-radius: var(--fd-radius-md);
+  background: var(--fd-bg);
+  color: var(--fd-fg);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
 .fd-sticky-actions {
   flex: 0 0 auto;
   padding: 7px 8px;

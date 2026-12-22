@@ -396,6 +396,7 @@ export interface MemberSummary {
   name: string
   division: string
   description: string
+  whenToUse?: string
   origin: string
   layer?: 'L0' | 'L1' | 'L2' | 'L3' | string
   implementation: boolean
@@ -405,6 +406,7 @@ export interface MemberSummary {
   recommendedEffort: string
   workspaceIsolation: WorkspaceIsolation
   writeTools: boolean
+  personaBytes?: number
   availabilityWarning?: string | null
 }
 

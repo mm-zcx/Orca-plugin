@@ -14,7 +14,9 @@ import type {
   AgentConcurrencyStats,
   CooldownEntry,
   FlowDeckConfigV1,
+  MemberSummary,
   OrcaAgentCatalog,
+  RosterSearchResult,
   TrackId,
   WorkspaceDispatchPresetV1,
   WorkspaceIsolation,
@@ -378,6 +380,7 @@ export interface RoutingPreviewContext {
   readonly concurrency: Readonly<Record<string, Pick<AgentConcurrencyStats, 'working' | 'starting' | 'waiting'>>>
   readonly workRouteTickets: readonly PanelWorkRouteItem[]
   readonly rosterExtra?: readonly PanelRoleItem[]
+  readonly rosterLive?: readonly PanelRoleItem[] | null
   readonly now: number
 }
 
@@ -427,10 +430,47 @@ export function getAgentDescriptors(catalog: OrcaAgentCatalog | null | undefined
   return out
 }
 
+function normalizeRosterLayer(member: MemberSummary): PanelRoleItem['layer'] {
+  if (member.origin === 'workspace-override' || member.layer === 'L3') return 'workspace-override'
+  if (member.origin === 'global-override' || member.layer === 'L2') return 'global-override'
+  if (member.origin === 'user-pack' || member.layer === 'L1') return 'user-pack'
+  return 'builtin'
+}
+
+export function mapRosterSearchToPanelItems(res: RosterSearchResult | null | undefined): PanelRoleItem[] {
+  if (!res || !Array.isArray(res.members)) return []
+  return res.members.map((m) => {
+    const roleKey = (m.roleKey || m.key || '').trim()
+    const rawKeywords = [m.slug, m.division, m.whenToUse || '', m.description || '']
+      .join(' ')
+      .split(/[\s,，、/;:()（）【】[\]·]+/)
+      .map((t) => t.trim().toLowerCase())
+      .filter((t) => t.length >= 2)
+    const keywords = Array.from(new Set(rawKeywords)).slice(0, 16)
+    return {
+      roleKey,
+      name: m.name || roleKey,
+      layer: normalizeRosterLayer(m),
+      packName: m.division || undefined,
+      track: m.recommendedTrack || 'balanced',
+      keywords,
+      summary: m.description || m.whenToUse || roleKey,
+      personaBytes: typeof m.personaBytes === 'number' && m.personaBytes >= 0 ? m.personaBytes : 0,
+    }
+  })
+}
+
 export function getActiveRoster(
   config: FlowDeckConfigV1,
   extra?: readonly PanelRoleItem[],
+  liveRoster?: readonly PanelRoleItem[] | null,
 ): PanelRoleItem[] {
+  if (Array.isArray(liveRoster)) {
+    return liveRoster.map((r) => {
+      const ov = config.routing.agents[r.roleKey]
+      return ov && ov.track ? { ...r, track: ov.track } : r
+    })
+  }
   const base: PanelRoleItem[] = [...BUILTIN_ROSTER]
   const hasEnabledSource = config.prompts.sources.some((s) => s.enabled)
   if (hasEnabledSource) {
@@ -706,6 +746,11 @@ export function compileFallbackChain(
   return { hops, selected, decision, reason }
 }
 
+export function isActiveWorkRouteTicket(t: Pick<PanelWorkRouteItem, 'state' | 'live'>): boolean {
+  if (t.live === false) return false
+  return t.state === 'working' || t.state === 'blocked' || t.state === 'waiting'
+}
+
 export function resolveSingleTicketDispatch(
   ctx: RoutingPreviewContext,
   ticket: PanelTicket,
@@ -721,8 +766,10 @@ export function resolveSingleTicketDispatch(
   } = {},
 ): SingleTicketPlan {
   const smart = getEffectiveSmartRouting(ctx.config, ctx.workspacePreset)
-  const roster = getActiveRoster(ctx.config, ctx.rosterExtra)
-  const otherWorking = ctx.workRouteTickets.find((t) => t.state === 'working' && t.key !== ticket.key)
+  const roster = getActiveRoster(ctx.config, ctx.rosterExtra, ctx.rosterLive)
+  const otherWorking = ticket.state === 'closed'
+    ? undefined
+    : ctx.workRouteTickets.find((t) => isActiveWorkRouteTicket(t) && t.state === 'working' && t.key !== ticket.key)
   const configuredIso: WorkspaceIsolation =
     overrides.isolation
     || ctx.workspacePreset.workspaceIsolation
@@ -814,7 +861,7 @@ export function precomputeMapOrchestration(
   ticketOverrides: Readonly<Record<string, { agent?: string; track?: TrackId; roleKey?: string }>> = {},
 ): MapOrchestrationPreview {
   const smart = getEffectiveSmartRouting(ctx.config, ctx.workspacePreset)
-  const roster = getActiveRoster(ctx.config, ctx.rosterExtra)
+  const roster = getActiveRoster(ctx.config, ctx.rosterExtra, ctx.rosterLive)
   const coordChain = smart
     ? compileFallbackChain(ctx, 'balanced', 'builtin/researcher', 'path-b', 'current')
     : null

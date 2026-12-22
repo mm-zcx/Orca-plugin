@@ -214,6 +214,7 @@ export interface RosterMemberRecord extends RoleMatchCandidate {
   implementation: boolean
   workspaceIsolation: WorkspaceIsolation
   personaPath: string
+  personaBytes: number
 }
 
 const LAYER_CODES: Readonly<Record<RosterLayerOrigin, 'L0' | 'L1' | 'L2' | 'L3'>> = Object.freeze({
@@ -357,6 +358,7 @@ async function loadMembersFromDir(params: {
       implementation,
       workspaceIsolation,
       personaPath: absPath,
+      personaBytes: Buffer.byteLength((fm ? fm.body : raw).trim(), 'utf8'),
     })
   }
 
@@ -570,6 +572,7 @@ export function createPromptRegistry(options: {
       name: member.name,
       division: member.division,
       description: member.description,
+      whenToUse: member.whenToUse,
       origin: member.origin,
       layer: member.layer,
       implementation: member.implementation,
@@ -579,6 +582,7 @@ export function createPromptRegistry(options: {
       recommendedEffort: effort,
       workspaceIsolation: isolation,
       writeTools: member.writeTools,
+      personaBytes: member.personaBytes,
     }
   }
 

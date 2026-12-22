@@ -31,11 +31,13 @@ export function ConfirmDispatchView(props: {
   const { state, actions } = props
   const draft = state.ui.confirmDraft
   const ticket = state.board.tickets.find((t) => t.key === draft.ticketKey)
+    || state.map.tickets.find((t) => t.key === draft.ticketKey)
     || state.board.tickets[0]
+    || state.map.tickets[0]
     || { key: draft.ticketKey || '108', title: '待派发工单' }
   const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset)
   const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset)
-  const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra)
+  const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive)
   const ctx = previewContextFromState(state)
   const plan = resolveSingleTicketDispatch(ctx, ticket, {
     hopIndex: draft.hopIndex !== null ? draft.hopIndex : undefined,

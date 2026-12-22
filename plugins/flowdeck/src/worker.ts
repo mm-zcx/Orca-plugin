@@ -1082,6 +1082,7 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
       workspaceDir: workspaceSync.getFocusedCwd(),
       forceReload: true,
     })
+    await onCooldownChangedRef('roster_reloaded').catch(() => {})
     const message = locale === 'en'
       ? `Reloaded Role Roster (${loaded.members.length} roles)`
       : `已重载角色名录（共 ${loaded.members.length} 个角色）`

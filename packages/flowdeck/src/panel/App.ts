@@ -33,6 +33,7 @@ import { WorkRouteView } from './views/WorkRouteView.ts'
 import { NewDemandView } from './views/NewDemandView.ts'
 import { ConfirmDispatchView } from './views/ConfirmDispatchView.ts'
 import { MapOrchestrationView } from './views/MapOrchestrationView.ts'
+import { TicketDetailView } from './views/TicketDetailView.ts'
 import { EnvSettingsView } from './views/EnvSettingsView.ts'
 import type {
   ActiveLeanCodingLevel,
@@ -46,12 +47,18 @@ import type {
   LeanCodingRulesSyncResult,
   OrchestrationLaunchResult,
   OrchestrationWorkerReadResult,
+  RosterSearchResult,
   RoutingAutoRecommendResult,
   RoutingHealthResult,
   TrackId,
   WorkspaceIsolation,
 } from '../../../../plugins/flowdeck/src/orca-types.ts'
-import type { SkillsReadDocData } from '../shared/api-contract/index.ts'
+import type {
+  SkillsReadDocData,
+  SnapshotReadData,
+  TicketsDetailData,
+  TicketsMapDetailData,
+} from '../shared/api-contract/index.ts'
 import {
   DEFAULT_LEAN_CODING_LEVEL,
   getEffectiveLeanCoding,
@@ -89,6 +96,138 @@ export function createPanelActions(
       .catch(() => {})
   }
 
+  let mapDetailReqSeq = 0
+  let ticketDetailReqSeq = 0
+
+  const findTicketByKey = (ticketKey: string) => {
+    const st = store.getState()
+    return (
+      st.board.tickets.find((t) => t.key === ticketKey)
+      || st.map.tickets.find((t) => t.key === ticketKey)
+      || null
+    )
+  }
+
+  const loadSelectedMapDetail = (opts?: { forceLiveOnly?: boolean; notify?: boolean }): void => {
+    const st = store.getState()
+    const cwd = st.workspace.path
+    const container =
+      st.map.containers.find((c) => c.id === st.map.selectedContainerId)
+      || st.map.containers.find((c) => c.key === st.map.mapKey)
+      || null
+    const key = container?.key || st.map.mapKey
+    const containerId = container?.id || st.map.selectedContainerId || key
+    if (!rpc?.isConnected || !cwd || !key) {
+      if (opts?.notify) pushAutoToast('已刷新地图视图', 'info')
+      return
+    }
+    const seq = ++mapDetailReqSeq
+    const scopePayload = {
+      cwd,
+      key,
+      ...(container?.effortId ? { effort: container.effortId } : {}),
+    }
+    store.setSlice('map', (prev) => ({
+      ...prev,
+      loading: prev.tickets.length === 0 || opts?.forceLiveOnly === true,
+      syncingLive: true,
+      error: null,
+    }))
+
+    const run = async (): Promise<void> => {
+      let projectionApplied = false
+      if (!opts?.forceLiveOnly) {
+        const proj = await rpc.request<TicketsMapDetailData>('flowdeck.tickets.mapDetail', {
+          ...scopePayload,
+          mode: 'projection',
+        }).catch(() => null)
+        if (seq !== mapDetailReqSeq) return
+        if (proj?.ok && proj.data) {
+          projectionApplied = true
+          store.applyMapDetail(containerId, proj.data, { live: false })
+        }
+      }
+      const live = await rpc.request<TicketsMapDetailData>('flowdeck.tickets.mapDetail', {
+        ...scopePayload,
+        mode: 'live',
+      }).catch(() => null)
+      if (seq !== mapDetailReqSeq) return
+      if (live?.ok && live.data) {
+        store.applyMapDetail(containerId, live.data, { live: true })
+        if (opts?.notify) {
+          const count = Array.isArray(live.data.children) ? live.data.children.length : 0
+          pushAutoToast(`已同步 #${key} 实时子票（共 ${count} 张）`, 'success')
+        }
+      } else if (live && !live.ok) {
+        if (projectionApplied) {
+          store.setSlice('map', { syncingLive: false })
+        } else {
+          store.applyMapDetailError(containerId, live.error.message)
+        }
+        if (opts?.notify) pushAutoToast(`同步子票失败：${live.error.message}`, 'warning')
+      } else {
+        store.setSlice('map', { loading: false, syncingLive: false })
+      }
+    }
+    void run().catch(() => {
+      if (seq === mapDetailReqSeq) {
+        store.applyMapDetailError(containerId, '拉取地图子票失败，请重试')
+      }
+    })
+  }
+
+  const syncBoardSnapshotFromWorker = (
+    cwd: string,
+    opts?: { refreshFirst?: boolean },
+  ): void => {
+    if (!rpc?.isConnected || !cwd) return
+    store.setSlice('board', { loading: true, error: null })
+    const run = async (): Promise<void> => {
+      if (opts?.refreshFirst) {
+        await rpc.request('flowdeck.snapshot.refresh', { cwd, force: true, reason: 'manual' }).catch(() => null)
+      }
+      const res = await rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd })
+      if (res.ok && res.data) {
+        store.applySnapshotRead(res.data)
+        loadSelectedMapDetail()
+      } else if (!res.ok) {
+        store.applySnapshotError(res.error.message)
+      } else {
+        store.setSlice('board', { loading: false })
+      }
+    }
+    void run().catch(() => {
+      store.applySnapshotError('读取工单快照失败，请稍后重试')
+    })
+  }
+
+  const syncRosterFromWorker = (opts?: { forceReload?: boolean; notify?: boolean }): void => {
+    if (!rpc?.isConnected) {
+      if (opts?.notify) pushAutoToast('已刷新角色名录', 'success')
+      return
+    }
+    store.setSlice('routing', { rosterLoading: true })
+    void rpc.invoke<RosterSearchResult>('flowdeck.roster.search', {
+      limit: 500,
+      forceReload: opts?.forceReload === true,
+    })
+      .then((res) => {
+        if (res?.ok) {
+          store.applyRosterResult(res)
+          if (opts?.notify) {
+            pushAutoToast(`已刷新角色名录（共 ${res.totalCatalogMembers} 个角色）`, 'success')
+          }
+        } else {
+          store.setSlice('routing', { rosterLoading: false })
+          if (opts?.notify) pushAutoToast('刷新角色名录失败，请稍后重试', 'warning')
+        }
+      })
+      .catch(() => {
+        store.setSlice('routing', { rosterLoading: false })
+        if (opts?.notify) pushAutoToast('刷新角色名录失败，请稍后重试', 'warning')
+      })
+  }
+
   const recomputeLocalLeanRulesDrift = (): void => {
     const st = store.getState()
     const cur = st.workspace.leanRulesStatus
@@ -116,6 +255,12 @@ export function createPanelActions(
   const actions: FlowDeckPanelActions = {
     switchTab(tab: PrimaryTabId) {
       store.setSlice('ui', { activeTab: tab, subview: null, popover: null })
+      if (tab === 'map-v2') {
+        const st = store.getState()
+        if (rpc?.isConnected && st.map.containers.length > 0 && st.map.tickets.length === 0 && !st.map.loading) {
+          loadSelectedMapDetail()
+        }
+      }
     },
 
     togglePopover(popover: Exclude<PopoverId, null>) {
@@ -209,19 +354,18 @@ export function createPanelActions(
         pinned: true,
       })
       store.setSlice('ui', { popover: null })
-      if (rpc?.isConnected) {
-        void rpc.request('flowdeck.snapshot.read', { cwd }).catch(() => {})
-      }
+      syncBoardSnapshotFromWorker(cwd)
     },
 
     refreshSnapshot() {
       const cwd = store.getState().workspace.path
       store.setSlice('ui', { popover: null })
       if (rpc?.isConnected) {
-        void rpc.request('flowdeck.snapshot.refresh', { cwd }).catch(() => {})
+        syncBoardSnapshotFromWorker(cwd, { refreshFirst: true })
         void rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd, forceRefresh: true })
           .then((h) => { if (h?.ok) store.applyRoutingHealth(h) })
           .catch(() => {})
+        syncRosterFromWorker({ forceReload: true })
       }
       pushAutoToast('已刷新当前工作区与并发快照', 'success')
     },
@@ -311,9 +455,13 @@ export function createPanelActions(
       store.setSlice('board', { query })
     },
 
+    setBoardStateFilter(filter) {
+      store.setSlice('board', { stateFilter: filter })
+    },
+
     quickDispatch(ticketKey: string) {
       const st = store.getState()
-      const ticket = st.board.tickets.find((t) => t.key === ticketKey)
+      const ticket = findTicketByKey(ticketKey)
       if (!ticket) return
       const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket)
       if (plan.decision === 'degraded_all_cooled') {
@@ -492,7 +640,7 @@ export function createPanelActions(
     submitConfirmDispatch() {
       const st = store.getState()
       const draft = st.ui.confirmDraft
-      const ticket = st.board.tickets.find((t) => t.key === draft.ticketKey) || st.board.tickets[0]
+      const ticket = findTicketByKey(draft.ticketKey) || st.board.tickets[0] || st.map.tickets[0]
       if (!ticket) return
       const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket, {
         hopIndex: draft.hopIndex !== null ? draft.hopIndex : undefined,
@@ -535,6 +683,102 @@ export function createPanelActions(
       store.setSlice('ui', { dispatchBanner: null })
     },
 
+    setMapArchiveMode(mode) {
+      const st = store.getState()
+      const pool = st.map.containers.filter((c) => (mode === 'archived' ? c.state === 'closed' : c.state !== 'closed'))
+      const next = pool.find((c) => c.id === st.map.selectedContainerId) || pool[0] || null
+      store.setSlice('map', (prev) => ({
+        ...prev,
+        archiveMode: mode,
+        selectedContainerId: next?.id || '',
+        mapKey: next?.key || '',
+        mapTitle: next?.title || '',
+        mapKind: next?.kind || 'map',
+        mapState: next?.state || (mode === 'archived' ? 'closed' : 'open'),
+        mapUrl: next?.url || null,
+        tickets: next && next.id === prev.selectedContainerId ? prev.tickets : [],
+        statusFilter: 'all',
+        error: null,
+      }))
+      if (next) {
+        loadSelectedMapDetail()
+      }
+    },
+
+    selectMapContainer(containerId: string) {
+      const st = store.getState()
+      const next = st.map.containers.find((c) => c.id === containerId) || null
+      if (!next) return
+      store.setSlice('map', (prev) => ({
+        ...prev,
+        archiveMode: next.state === 'closed' ? 'archived' : 'active',
+        selectedContainerId: next.id,
+        mapKey: next.key,
+        mapTitle: next.title,
+        mapKind: next.kind,
+        mapState: next.state,
+        mapUrl: next.url || null,
+        tickets: next.id === prev.selectedContainerId ? prev.tickets : [],
+        statusFilter: 'all',
+        error: null,
+      }))
+      loadSelectedMapDetail()
+    },
+
+    setMapStatusFilter(filter) {
+      store.setSlice('map', { statusFilter: filter })
+    },
+
+    refreshMapDetail() {
+      loadSelectedMapDetail({ forceLiveOnly: true, notify: true })
+    },
+
+    openTicketDetail(ticketKey: string, sourceTab) {
+      const st = store.getState()
+      const known = findTicketByKey(ticketKey)
+      const container = st.map.containers.find((c) => c.key === ticketKey) || null
+      const tab = sourceTab || (st.ui.activeTab === 'board' ? 'board' : 'map-v2')
+      const initBlockers = (known?.deps || []).map((depKey) => {
+        const depKnown = findTicketByKey(depKey)
+        return { key: depKey, title: depKnown?.title, state: depKnown?.state }
+      })
+      store.setSlice('ui', {
+        popover: null,
+        subview: { kind: 'ticket-detail', ticketKey },
+        ticketDetail: {
+          ticketKey,
+          title: known?.title || container?.title || `#${ticketKey}`,
+          state: (known?.state || container?.state) === 'closed' ? 'closed' : 'open',
+          body: known?.body || '',
+          url: known?.url || container?.url,
+          labels: known?.labels || container?.labels || [],
+          blockedBy: initBlockers,
+          commentsCount: 0,
+          loading: Boolean(rpc?.isConnected),
+          error: null,
+          sourceTab: tab,
+        },
+      })
+      const cwd = st.workspace.path
+      if (rpc?.isConnected && cwd) {
+        const seq = ++ticketDetailReqSeq
+        void rpc.request<TicketsDetailData>('flowdeck.tickets.detail', { cwd, key: ticketKey })
+          .then((res) => {
+            if (seq !== ticketDetailReqSeq) return
+            if (res?.ok && res.data) {
+              store.applyTicketDetail(res.data)
+            } else if (res && !res.ok) {
+              store.applyTicketDetailError(res.error.message)
+            }
+          })
+          .catch(() => {
+            if (seq === ticketDetailReqSeq) {
+              store.applyTicketDetailError('读取工单详情失败，请稍后重试')
+            }
+          })
+      }
+    },
+
     setMapTicketAgent(ticketKey: string, agent: string) {
       store.setSlice('map', (prev) => {
         const next = { ...prev.overrides }
@@ -546,7 +790,9 @@ export function createPanelActions(
 
     launchMapCoordinator() {
       const st = store.getState()
-      const mapTickets = st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets
+      const mapTickets = st.map.containers.length > 0
+        ? st.map.tickets
+        : (st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets)
       const preview = precomputeMapOrchestration(previewContextFromState(st), mapTickets, st.map.overrides)
 
       if (rpc?.isConnected) {
@@ -931,6 +1177,10 @@ export function createPanelActions(
       store.setSlice('routing', (prev) => ({ ...prev, rosterExpanded: !prev.rosterExpanded }))
     },
 
+    refreshRoster() {
+      syncRosterFromWorker({ forceReload: true, notify: true })
+    },
+
     togglePackSource(sourceId: string) {
       store.setSlice('routing', (prev) => {
         const nextSources = prev.config.prompts.sources.map((s) =>
@@ -947,7 +1197,11 @@ export function createPanelActions(
           action: 'toggle',
           sourceId,
           enabled: target.enabled,
-        }).catch(() => {})
+        })
+          .then(() => {
+            syncRosterFromWorker({ forceReload: true })
+          })
+          .catch(() => {})
       }
       pushAutoToast(target?.enabled ? `已挂载 ${target.label || sourceId} 角色包` : '已停用外部角色包，回退内置 3 角色')
     },
@@ -1320,6 +1574,8 @@ export function FlowDeckApp(props: {
     body = [h(ConfirmDispatchView, { key: 'confirm-dispatch', state, actions })]
   } else if (subview?.kind === 'map-orchestration') {
     body = [h(MapOrchestrationView, { key: 'map-orchestration', state, actions })]
+  } else if (subview?.kind === 'ticket-detail') {
+    body = [h(TicketDetailView, { key: 'ticket-detail', state, actions })]
   } else {
     const mainView = state.ui.activeTab === 'board'
       ? h(BoardView, { key: 'board', state, actions })

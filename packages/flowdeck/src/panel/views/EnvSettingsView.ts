@@ -43,10 +43,15 @@ function RoleRosterCard(props: {
   readonly actions: FlowDeckPanelActions
 }): VNode {
   const { state, actions } = props
-  const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra)
+  const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive)
   const q = state.routing.rosterQuery.trim().toLowerCase()
   const filtered = roster.filter(
-    (r) => !q || r.name.toLowerCase().includes(q) || r.roleKey.toLowerCase().includes(q) || r.keywords.some((k) => k.toLowerCase().includes(q)),
+    (r) =>
+      !q
+      || r.name.toLowerCase().includes(q)
+      || r.roleKey.toLowerCase().includes(q)
+      || r.summary.toLowerCase().includes(q)
+      || r.keywords.some((k) => k.toLowerCase().includes(q)),
   )
   const primarySource = state.routing.config.prompts.sources[0]
   const packEnabled = Boolean(primarySource?.enabled)
@@ -59,14 +64,31 @@ function RoleRosterCard(props: {
       { className: 'fd-row-between' },
       h('span', { className: 'fd-card-title' }, h(Icon, { name: 'users', size: 'sm' }), ` 角色名录 (${roster.length})`),
       h(
-        'button',
-        {
-          type: 'button',
-          className: 'fd-btn is-sm',
-          'data-testid': 'toggle-roster-btn',
-          onClick: () => actions.toggleRoster(),
-        },
-        state.routing.rosterExpanded ? '收起' : '展开管理',
+        'div',
+        { className: 'fd-row' },
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'fd-btn is-sm is-ghost',
+            'data-testid': 'refresh-roster-btn',
+            disabled: state.routing.rosterLoading,
+            title: '重新扫描内置、外部角色包与自定义覆盖目录',
+            onClick: () => actions.refreshRoster(),
+          },
+          h(Icon, { name: 'refresh', size: 'sm' }),
+          state.routing.rosterLoading ? ' 刷新中' : ' 刷新',
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'fd-btn is-sm',
+            'data-testid': 'toggle-roster-btn',
+            onClick: () => actions.toggleRoster(),
+          },
+          state.routing.rosterExpanded ? '收起' : '展开管理',
+        ),
       ),
     ),
     h(
@@ -106,44 +128,60 @@ function RoleRosterCard(props: {
               onInput: (ev: Event) => actions.setRosterQuery((ev.target as HTMLInputElement).value),
             }),
           ),
-          ...filtered.map((r) => {
-            const safeId = r.roleKey.replace(/\//g, '-')
-            return h(
-              'div',
-              { key: r.roleKey, className: 'fd-hop-row', 'data-testid': `roster-item-${safeId}` },
-              h(
-                'div',
-                { className: 'fd-row-between' },
-                h('strong', { className: 'fd-fs-115' }, r.name),
+          ...(filtered.length > 0
+            ? filtered.map((r) => {
+                const safeId = r.roleKey.replace(/\//g, '-')
+                const layerTone =
+                  r.layer === 'workspace-override'
+                    ? 'purple'
+                    : (r.layer === 'global-override' ? 'success' : (r.layer === 'user-pack' ? 'info' : 'muted'))
+                return h(
+                  'div',
+                  { key: r.roleKey, className: 'fd-hop-row', 'data-testid': `roster-item-${safeId}` },
+                  h(
+                    'div',
+                    { className: 'fd-row-between' },
+                    h('strong', { className: 'fd-fs-115' }, r.name),
+                    h(
+                      'span',
+                      {
+                        className: `fd-pill is-${layerTone}`,
+                      },
+                      r.layer,
+                    ),
+                  ),
+                  h('div', { className: 'fd-muted' }, r.summary),
+                  h(
+                    'div',
+                    { className: 'fd-row-between' },
+                    h(
+                      'span',
+                      { className: 'fd-mono fd-muted fd-ellipsis', title: r.roleKey },
+                      r.personaBytes > 0 ? `${r.roleKey} · ${r.personaBytes} B` : r.roleKey,
+                    ),
+                    h(
+                      'select',
+                      {
+                        className: 'fd-select fd-select-compact',
+                        'data-testid': `roster-track-${safeId}`,
+                        value: r.track,
+                        onChange: (ev: Event) =>
+                          actions.setRoleTrack(r.roleKey, (ev.target as HTMLSelectElement).value as TrackId),
+                      },
+                      h('option', { value: 'deep' }, 'Deep'),
+                      h('option', { value: 'balanced' }, 'Balanced'),
+                      h('option', { value: 'execution' }, 'Exec'),
+                    ),
+                  ),
+                )
+              })
+            : [
                 h(
-                  'span',
-                  {
-                    className: `fd-pill is-${r.layer === 'workspace-override' ? 'purple' : (r.layer === 'user-pack' ? 'info' : 'muted')}`,
-                  },
-                  r.layer,
+                  'div',
+                  { key: 'roster-empty', className: 'fd-muted' },
+                  '未匹配到角色，可调整关键词或点击右上角「刷新」重新扫描。',
                 ),
-              ),
-              h('div', { className: 'fd-muted' }, r.summary),
-              h(
-                'div',
-                { className: 'fd-row-between' },
-                h('span', { className: 'fd-mono fd-muted fd-ellipsis', title: r.roleKey }, `${r.roleKey} · ${r.personaBytes} B`),
-                h(
-                  'select',
-                  {
-                    className: 'fd-select fd-select-compact',
-                    'data-testid': `roster-track-${safeId}`,
-                    value: r.track,
-                    onChange: (ev: Event) =>
-                      actions.setRoleTrack(r.roleKey, (ev.target as HTMLSelectElement).value as TrackId),
-                  },
-                  h('option', { value: 'deep' }, 'Deep'),
-                  h('option', { value: 'balanced' }, 'Balanced'),
-                  h('option', { value: 'execution' }, 'Exec'),
-                ),
-              ),
-            )
-          }),
+              ]),
         ]
       : null,
   )
@@ -156,7 +194,7 @@ function RoutingSection(props: {
   const { state, actions } = props
   const ctx = previewContextFromState(state)
   const { config, catalog, trackEdit, capsExpanded, fidelityBannerExpanded } = state.routing
-  const rosterCount = getActiveRoster(config, state.routing.rosterExtra).length
+  const rosterCount = getActiveRoster(config, state.routing.rosterExtra, state.routing.rosterLive).length
   const agents = Object.values(getAgentDescriptors(catalog))
   const trackIds: readonly TrackId[] = ['deep', 'balanced', 'execution']
 

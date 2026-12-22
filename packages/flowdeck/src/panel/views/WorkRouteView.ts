@@ -45,9 +45,12 @@ export function WorkRouteView(props: {
     ? state.workroute.tickets.filter((t) => t.state === 'blocked' || t.state === 'waiting')
     : state.workroute.tickets
 
-  const blockedTickets = visibleTickets.filter((t) => t.state === 'blocked' || t.state === 'waiting')
-  const workingTickets = visibleTickets.filter((t) => t.state !== 'blocked' && t.state !== 'waiting')
-  const orderedTickets = [...blockedTickets, ...workingTickets]
+  const blockedTickets = visibleTickets.filter((t) => t.live !== false && (t.state === 'blocked' || t.state === 'waiting'))
+  const workingTickets = visibleTickets.filter((t) => t.live !== false && t.state === 'working')
+  const finishedTickets = visibleTickets.filter(
+    (t) => t.live === false || (t.state !== 'blocked' && t.state !== 'waiting' && t.state !== 'working'),
+  )
+  const orderedTickets = [...blockedTickets, ...workingTickets, ...finishedTickets]
 
   return h(
     Fragment,
@@ -158,8 +161,22 @@ export function WorkRouteView(props: {
         )
       : null,
     showTickets
-      ? orderedTickets.map((t) =>
-          h(
+      ? orderedTickets.map((t) => {
+          const tone =
+            t.state === 'blocked'
+              ? 'danger'
+              : (t.state === 'waiting'
+                  ? 'warning'
+                  : (t.state === 'working' && t.live !== false ? 'info' : 'muted'))
+          const stateLabel =
+            t.state === 'blocked'
+              ? '阻塞'
+              : (t.state === 'waiting'
+                  ? '待输入'
+                  : (t.state === 'working' && t.live !== false
+                      ? '运行中'
+                      : (t.state === 'stale' ? '已过期' : '已结束')))
+          return h(
             'article',
             { key: t.key, className: 'fd-card', 'data-testid': `wr-ticket-${t.key}` },
             h(
@@ -173,11 +190,11 @@ export function WorkRouteView(props: {
               ),
               h(
                 'span',
-                { className: `fd-pill is-${t.state === 'blocked' ? 'danger' : (t.state === 'waiting' ? 'warning' : 'info')}` },
+                { className: `fd-pill is-${tone}` },
                 h('span', {
-                  className: `fd-status-dot is-${t.state === 'blocked' ? 'danger' : (t.state === 'waiting' ? 'warning' : 'info')}`,
+                  className: `fd-status-dot is-${tone}`,
                 }),
-                t.state === 'blocked' ? '阻塞' : (t.state === 'waiting' ? '待输入' : '运行中'),
+                stateLabel,
               ),
             ),
             h(
@@ -222,8 +239,8 @@ export function WorkRouteView(props: {
                   )
                 : null,
             ),
-          ),
-        )
+          )
+        })
       : null,
     showRuns && state.workroute.runs.length > 0
       ? state.workroute.runs.map((r) =>

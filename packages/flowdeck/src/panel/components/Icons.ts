@@ -31,6 +31,7 @@ export type IconName =
   | 'copy'
   | 'bookOpen'
   | 'activity'
+  | 'externalLink'
 
 export function Icon(props: { name: IconName; size?: 'sm' | 'md'; className?: string }): VNode {
   const cls = ['fd-svg', props.size === 'sm' ? 'is-sm' : '', props.className || '']
@@ -134,5 +135,13 @@ export function Icon(props: { name: IconName; size?: 'sm' | 'md'; className?: st
       )
     case 'activity':
       return h('svg', base, h('path', { d: 'M22 12h-4l-3 9L9 3l-3 9H2' }))
+    case 'externalLink':
+      return h(
+        'svg',
+        base,
+        h('path', { d: 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6' }),
+        h('polyline', { points: '15 3 21 3 21 9' }),
+        h('line', { x1: '10', x2: '21', y1: '14', y2: '3' }),
+      )
   }
 }

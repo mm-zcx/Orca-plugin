@@ -4,7 +4,10 @@
  * Typed action contract binding pure VNode views/components to Store + FlowDeckRpcClient.
  */
 import type {
+  BoardStateFilter,
   EnvSectionId,
+  MapArchiveMode,
+  MapTicketStatusFilter,
   PopoverId,
   PrimaryTabId,
   WorkRouteFilterId,
@@ -42,6 +45,7 @@ export interface FlowDeckPanelActions {
 
   // Board & Demand & Confirm Dispatch
   setBoardQuery(query: string): void
+  setBoardStateFilter(filter: BoardStateFilter): void
   quickDispatch(ticketKey: string): void
   setDemandField(field: 'title' | 'body' | 'trackOverride' | 'roleOverride' | 'isolationOverride', value: string): void
   submitDemand(): void
@@ -56,7 +60,12 @@ export interface FlowDeckPanelActions {
   submitConfirmDispatch(): void
   dismissDispatchBanner(): void
 
-  // Map orchestration
+  // Map V2 & orchestration & ticket detail
+  setMapArchiveMode(mode: MapArchiveMode): void
+  selectMapContainer(containerId: string): void
+  setMapStatusFilter(filter: MapTicketStatusFilter): void
+  refreshMapDetail(): void
+  openTicketDetail(ticketKey: string, sourceTab?: 'board' | 'map-v2'): void
   setMapTicketAgent(ticketKey: string, agent: string): void
   launchMapCoordinator(): void
 
@@ -90,6 +99,7 @@ export interface FlowDeckPanelActions {
   setOverflowPolicy(policy: 'spillover' | 'serial'): void
   setAgentMaxConcurrent(agentId: string, cap: number | null): void
   toggleRoster(): void
+  refreshRoster(): void
   togglePackSource(sourceId: string): void
   setRosterQuery(query: string): void
   setRoleTrack(roleKey: string, track: TrackId): void

@@ -23,7 +23,9 @@ export function MapOrchestrationView(props: {
 }): VNode {
   const { state, actions } = props
   const ctx = previewContextFromState(state)
-  const mapTickets = state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets
+  const mapTickets = state.map.containers.length > 0
+    ? state.map.tickets
+    : (state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets)
   const preview = precomputeMapOrchestration(ctx, mapTickets, state.map.overrides)
   const agents = Object.values(getAgentDescriptors(state.routing.catalog))
   const m = preview.metrics

@@ -1714,7 +1714,7 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     })
     const query = typeof req.query === 'string' ? req.query.trim() : ''
     const division = typeof req.division === 'string' && req.division.trim() ? req.division.trim() : null
-    const limit = typeof req.limit === 'number' && req.limit > 0 ? Math.min(100, Math.floor(req.limit)) : 30
+    const limit = typeof req.limit === 'number' && req.limit > 0 ? Math.min(500, Math.floor(req.limit)) : 30
     const matched = query
       ? loaded.index.search(query, { ...(division ? { division } : {}), limit }).members
       : loaded.members

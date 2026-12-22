@@ -21,7 +21,7 @@ import {
   textOfVNode,
   triggerEvent,
 } from '../src/panel/ui-runtime.ts'
-import { createFlowDeckStore, createPresetState } from '../src/panel/store.ts'
+import { createEmptyLiveState, createFlowDeckStore, createPresetState } from '../src/panel/store.ts'
 import { createPanelActions, FlowDeckApp } from '../src/panel/App.ts'
 
 function renderApp(store: ReturnType<typeof createFlowDeckStore>, actions: ReturnType<typeof createPanelActions>) {
@@ -178,4 +178,357 @@ test('WorkRoute P0a > P0b tie-break, dual-granularity cooldown recover, 2-step m
   const html = renderToHtml(tree)
   assert.ok(html.includes('<svg '))
   assert.equal(/[▶▾▸■]/.test(html), false)
+})
+
+test('Role Roster card refreshes via flowdeck.roster.search(forceReload) and renders live global-override roles', async () => {
+  const store = createFlowDeckStore(createPresetState('role_roster_open'))
+  const calls: Array<{ route: string; payload: unknown }> = []
+  const mockRpc = {
+    isConnected: true,
+    invoke: async (route: string, payload?: unknown) => {
+      calls.push({ route, payload })
+      if (route === 'flowdeck.roster.search') {
+        return {
+          ok: true,
+          query: '',
+          division: null,
+          totalCatalogMembers: 2,
+          divisions: [],
+          members: [
+            {
+              key: 'builtin/architect',
+              roleKey: 'builtin/architect',
+              slug: 'architect',
+              name: '系统架构师',
+              division: 'builtin',
+              description: '架构边界与接口契约',
+              whenToUse: '架构设计时使用',
+              origin: 'builtin',
+              layer: 'L0',
+              implementation: false,
+              recommendedTrack: 'deep',
+              recommendedAgent: 'claude',
+              recommendedModel: 'glm-5.4[1m]',
+              recommendedEffort: 'xhigh',
+              workspaceIsolation: 'current',
+              writeTools: false,
+              personaBytes: 640,
+            },
+            {
+              key: 'custom/feishu-integration-developer',
+              roleKey: 'custom/feishu-integration-developer',
+              slug: 'feishu-integration-developer',
+              name: '飞书集成开发工程师',
+              division: 'custom',
+              description: '专注飞书开放平台全栈集成开发',
+              whenToUse: '飞书机器人与多维表格集成',
+              origin: 'global-override',
+              layer: 'L2',
+              implementation: true,
+              recommendedTrack: 'balanced',
+              recommendedAgent: 'antigravity',
+              recommendedModel: 'glm-5.4[1m]',
+              recommendedEffort: 'medium',
+              workspaceIsolation: 'share',
+              writeTools: true,
+              personaBytes: 2585,
+            },
+          ],
+        }
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  let tree = renderApp(store, actions)
+
+  const refreshBtn = findByTestId(tree, 'refresh-roster-btn')
+  assert.ok(refreshBtn, 'Role Roster card must expose refresh-roster-btn')
+  triggerEvent(refreshBtn, 'onClick')
+
+  // Flush microtasks for async RPC resolution
+  await new Promise((r) => setTimeout(r, 10))
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0]!.route, 'flowdeck.roster.search')
+  assert.deepEqual(calls[0]!.payload, { limit: 500, forceReload: true })
+
+  tree = renderApp(store, actions)
+  const rosterText = textOfVNode(findByTestId(tree, 'role-roster-card'))
+  assert.ok(rosterText.includes('角色名录 (2)'))
+  assert.ok(rosterText.includes('飞书集成开发工程师'))
+  assert.ok(rosterText.includes('global-override'))
+  assert.ok(rosterText.includes('2585 B'))
+  assert.equal(rosterText.includes('窄侧栏 UI 体验专家'), false, 'live roster must replace static placeholder pack')
+})
+
+test('Board & Map hydrate real tickets from flowdeck.snapshot.read and support open/closed state filters', async () => {
+  const store = createFlowDeckStore(createPresetState('routing_normal'))
+  store.setSlice('board', { tickets: [], query: '', stateFilter: 'open', loading: false, rev: 0, error: null })
+  store.setSlice('map', createEmptyLiveState().map)
+
+  const requestCalls: Array<{ route: string; payload: unknown }> = []
+  const mockRpc = {
+    isConnected: true,
+    request: async (route: string, payload?: unknown) => {
+      requestCalls.push({ route, payload })
+      if (route === 'flowdeck.snapshot.refresh') {
+        return { ok: true, data: { cwd: '/tmp/repo', accepted: true, rev: 22 } }
+      }
+      if (route === 'flowdeck.snapshot.read') {
+        return {
+          ok: true,
+          data: {
+            cwd: '/tmp/repo',
+            backendId: 'github',
+            rev: 22,
+            updatedAt: Date.now(),
+            snapshot: {
+              issues: [
+                {
+                  key: '135',
+                  title: '[P6] 验收与发布审计',
+                  state: 'closed',
+                  labels: [{ name: 'wayfinder:impl' }],
+                  parentKey: '121',
+                },
+                {
+                  key: '136',
+                  title: '修复看板快照未回填问题',
+                  state: 'OPEN',
+                  labels: [{ name: 'bug' }],
+                  parentKey: '121',
+                },
+              ],
+              maps: [
+                {
+                  key: '121',
+                  title: 'Orca FlowDeck v1.1 规划地图',
+                  state: 'open',
+                  labels: [{ name: 'wayfinder:map' }],
+                },
+              ],
+            },
+          },
+        }
+      }
+      return { ok: true, data: {} }
+    },
+    invoke: async () => ({ ok: true }),
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  let tree = renderApp(store, actions)
+  assert.ok(findByTestId(tree, 'board-empty-state'))
+
+  const refreshBtn = findByTestId(tree, 'board-refresh-btn')
+  assert.ok(refreshBtn, 'empty board must expose board-refresh-btn')
+  triggerEvent(refreshBtn, 'onClick')
+  await new Promise((r) => setTimeout(r, 10))
+
+  assert.ok(requestCalls.some((c) => c.route === 'flowdeck.snapshot.refresh'))
+  assert.ok(requestCalls.some((c) => c.route === 'flowdeck.snapshot.read'))
+
+  tree = renderApp(store, actions)
+  // Open ticket #136 sorted first and shown by default under stateFilter='open' (closed #135 hidden by default)
+  assert.equal(store.getState().board.stateFilter, 'open')
+  assert.equal(store.getState().board.tickets[0]?.key, '136')
+  assert.ok(findByTestId(tree, 'ticket-card-136'))
+  assert.equal(findByTestId(tree, 'ticket-card-135'), null, 'closed ticket must be hidden under default open filter')
+  assert.ok(findByTestId(tree, 'board-filter-bar'))
+
+  // Switch filter to all -> shows both open and closed
+  triggerEvent(findByTestId(tree, 'board-filter-all'), 'onClick')
+  tree = renderApp(store, actions)
+  assert.ok(findByTestId(tree, 'ticket-card-136'))
+  assert.ok(findByTestId(tree, 'ticket-card-135'))
+
+  // Map slice populated from snapshot
+  assert.equal(store.getState().map.mapKey, '121')
+  assert.equal(store.getState().map.tickets.length, 2)
+})
+
+test('Map V2 restores archive/container selector, two-stage tickets.mapDetail DAG waves, blockers & TicketDetailView', async () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  store.setSlice('workspace', { path: '/tmp/repo', name: 'Orca-plugin' })
+
+  const requests: Array<{ route: string; payload: unknown }> = []
+  const mockRpc = {
+    isConnected: true,
+    request: async (route: string, payload?: unknown) => {
+      requests.push({ route, payload })
+      if (route === 'flowdeck.tickets.mapDetail') {
+        const req = payload as { key?: string; mode?: string }
+        if (req.key === '129') {
+          return {
+            ok: true,
+            data: {
+              map: { key: '129', type: 'spec', title: 'FlowDeck v1.1 实施规格', state: 'closed', url: 'https://github.com/org/repo/issues/129' },
+              children: [
+                { key: '130', title: '[P1] 契约底座', state: 'closed', labels: [{ name: 'wayfinder:impl' }], blockedBy: [] },
+                { key: '131', title: '[P2] 技能包', state: 'open', labels: [{ name: 'ready-for-agent' }], blockedBy: ['130'] },
+                { key: '134', title: '[P5] 面板接线', state: 'open', labels: [{ name: 'ui' }], blockedBy: ['131'] },
+              ],
+              feedMeta: { source: req.mode === 'live' ? 'live' : 'projection' },
+            },
+          }
+        }
+        if (req.key === '121') {
+          return {
+            ok: true,
+            data: {
+              map: { key: '121', type: 'map', title: 'FlowDeck v1.1 规划地图', state: 'closed' },
+              children: [
+                { key: '122', title: '调研架构', state: 'closed', labels: [], blockedBy: [] },
+              ],
+              feedMeta: { source: req.mode === 'live' ? 'live' : 'projection' },
+            },
+          }
+        }
+      }
+      if (route === 'flowdeck.tickets.detail') {
+        const req = payload as { key?: string }
+        return {
+          ok: true,
+          data: {
+            ticket: {
+              key: req.key,
+              title: '[P5] 面板接线',
+              state: 'open',
+              body: '完整工单正文内容：接入 tickets.mapDetail 与详情抽屉。',
+              url: 'https://github.com/org/repo/issues/134',
+              labels: [{ name: 'ui' }],
+              blockedBy: [{ key: '131', title: '[P2] 技能包', state: 'open' }],
+              comments: [{ id: 1 }],
+            },
+          },
+        }
+      }
+      return { ok: true, data: {} }
+    },
+    invoke: async () => ({ ok: true }),
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  // Apply snapshot containing 2 archived containers (#129 spec + #121 map) and NO embedded children
+  store.applySnapshotRead({
+    cwd: '/tmp/repo',
+    backendId: 'github',
+    rev: 22,
+    updatedAt: Date.now(),
+    snapshot: {
+      issues: [
+        { key: '129', type: 'spec', title: 'FlowDeck v1.1 实施规格', state: 'closed' },
+        { key: '121', type: 'map', title: 'FlowDeck v1.1 规划地图', state: 'closed' },
+      ],
+      maps: [
+        { key: '129', type: 'spec', title: 'FlowDeck v1.1 实施规格', state: 'closed', url: 'https://github.com/org/repo/issues/129' },
+        { key: '121', type: 'map', title: 'FlowDeck v1.1 规划地图', state: 'closed' },
+      ],
+    },
+  })
+
+  const actions = createPanelActions(store, mockRpc)
+  actions.switchTab('map-v2')
+  await new Promise((r) => setTimeout(r, 15))
+
+  // Must stay on default active mode when active=0 & archived=2, showing empty state + one-click button to view archived
+  assert.equal(store.getState().map.archiveMode, 'active')
+  assert.equal(store.getState().map.mapKey, '')
+  let tree = renderApp(store, actions)
+  assert.ok(findByTestId(tree, 'map-v2-selector-bar'))
+  assert.ok(findByTestId(tree, 'map-empty-state'))
+  const viewArchivedBtn = findByTestId(tree, 'map-view-archived-btn')
+  assert.ok(viewArchivedBtn, 'empty active map view must offer map-view-archived-btn')
+
+  // Switch to archived tab -> selects #129 spec and loads real children (NOT board maps!)
+  triggerEvent(viewArchivedBtn, 'onClick')
+  await new Promise((r) => setTimeout(r, 15))
+
+  assert.equal(store.getState().map.archiveMode, 'archived')
+  assert.equal(store.getState().map.mapKey, '129')
+  assert.equal(store.getState().map.mapKind, 'spec')
+  assert.equal(store.getState().map.tickets.length, 3)
+
+  tree = renderApp(store, actions)
+  assert.ok(findByTestId(tree, 'map-v2-selector-bar'))
+  assert.ok(findByTestId(tree, 'map-wave-group-1'))
+  assert.ok(findByTestId(tree, 'map-wave-group-2'))
+  assert.ok(findByTestId(tree, 'map-wave-group-3'))
+  assert.ok(findByTestId(tree, 'map-ticket-130'))
+  assert.ok(findByTestId(tree, 'map-ticket-131'))
+  assert.ok(findByTestId(tree, 'map-ticket-134'))
+  assert.equal(findByTestId(tree, 'map-ticket-121'), null, 'must never render other maps as child tickets')
+  assert.ok(findByTestId(tree, 'map-blocker-134-131'), 'child ticket #134 must display blocker #131')
+
+  // Status filter: blocked -> only #134 (blocked by open #131; #131's blocker #130 is closed so #131 is ready!)
+  triggerEvent(findByTestId(tree, 'map-filter-blocked'), 'onClick')
+  tree = renderApp(store, actions)
+  assert.ok(findByTestId(tree, 'map-ticket-134'))
+  assert.equal(findByTestId(tree, 'map-ticket-131'), null)
+  assert.equal(findByTestId(tree, 'map-ticket-130'), null)
+
+  // Open detail drawer for #134
+  triggerEvent(findByTestId(tree, 'map-ticket-title-134'), 'onClick')
+  await new Promise((r) => setTimeout(r, 15))
+  tree = renderApp(store, actions)
+  assert.ok(findByTestId(tree, 'ticket-detail-view'))
+  const bodyText = textOfVNode(findByTestId(tree, 'ticket-detail-body'))
+  assert.ok(bodyText.includes('接入 tickets.mapDetail 与详情抽屉'))
+  assert.ok(findByTestId(tree, 'ticket-detail-blockers'))
+
+  // Switch container to #121 map
+  actions.closeSubview()
+  actions.selectMapContainer('121')
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(store.getState().map.mapKey, '121')
+  assert.equal(store.getState().map.tickets.length, 1)
+  assert.equal(store.getState().map.tickets[0]?.key, '122')
+})
+
+test('Board never labels closed or exited/stale workroute tickets as 运行中 or triggers WT 避撞 on closed tickets', () => {
+  const store = createFlowDeckStore(createPresetState('routing_normal'))
+  store.setSlice('board', {
+    tickets: [
+      { key: '129', title: '已关闭的实施规格', state: 'closed', labels: ['spec'] },
+      { key: '121', title: '已关闭的规划地图', state: 'closed', labels: ['wayfinder:map'] },
+      { key: '201', title: '进行中的开放工单', state: 'open', labels: ['bug'] },
+    ],
+    query: '',
+    stateFilter: 'all',
+    loading: false,
+    rev: 1,
+    error: null,
+  })
+  store.setSlice('workroute', (prev) => ({
+    ...prev,
+    tickets: [
+      { key: '129', title: '已关闭的实施规格', state: 'working', live: true, agent: 'claude', surface: 'Chat', branch: 'current', updated: '活跃中' },
+      { key: '121', title: '已关闭的规划地图', state: 'done', live: false, agent: 'claude', surface: 'Chat', branch: 'current', updated: '已结束' },
+      { key: '201', title: '进行中的开放工单', state: 'stale', live: false, agent: 'claude', surface: 'Chat', branch: 'current', updated: '已结束' },
+    ],
+  }))
+
+  const actions = createPanelActions(store, null)
+  const tree = renderApp(store, actions)
+
+  const card129 = textOfVNode(findByTestId(tree, 'ticket-card-129'))
+  const card121 = textOfVNode(findByTestId(tree, 'ticket-card-121'))
+  const card201 = textOfVNode(findByTestId(tree, 'ticket-card-201'))
+
+  assert.ok(card129.includes('已关闭'))
+  assert.equal(card129.includes('运行中'), false)
+  assert.equal(card129.includes('接管'), false)
+
+  assert.ok(card121.includes('已关闭'))
+  assert.equal(card121.includes('运行中'), false)
+  assert.equal(card121.includes('WT 避撞'), false)
+
+  assert.equal(card201.includes('运行中'), false, 'stale/exited workroute ticket must not display 运行中')
+  assert.equal(card201.includes('接管'), false)
+
+  actions.switchTab('workroute')
+  const wrTree = renderApp(store, actions)
+  assert.ok(textOfVNode(findByTestId(wrTree, 'wr-ticket-121')).includes('已结束'))
+  assert.ok(textOfVNode(findByTestId(wrTree, 'wr-ticket-201')).includes('已过期'))
 })

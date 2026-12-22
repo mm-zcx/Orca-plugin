@@ -23,9 +23,11 @@ import type {
   HygieneGetResult,
   LeanCodingRulesStatusResult,
   OrchestrationSnapshotData,
+  RosterSearchResult,
   RoutingHealthResult,
   WorkRouteSnapshotData,
 } from '../../../../plugins/flowdeck/src/orca-types.ts'
+import type { SnapshotReadData, TicketsMapDetailData } from '../shared/api-contract/index.ts'
 
 declare global {
   interface Window {
@@ -61,6 +63,52 @@ function applyHostTheme(mode: ThemeMode, store: FlowDeckStore, doc: Document): v
   store.setSlice('ui', { theme: mode })
 }
 
+async function hydrateSelectedMapDetail(
+  store: FlowDeckStore,
+  rpc: ReturnType<typeof createFlowDeckRpcClient>,
+  cwd: string,
+): Promise<void> {
+  if (!rpc.isConnected || !cwd) return
+  const st = store.getState().map
+  const container =
+    st.containers.find((c) => c.id === st.selectedContainerId)
+    || st.containers.find((c) => c.key === st.mapKey)
+    || null
+  const key = container?.key || st.mapKey
+  const containerId = container?.id || st.selectedContainerId || key
+  if (!key) return
+  const scope = {
+    cwd,
+    key,
+    ...(container?.effortId ? { effort: container.effortId } : {}),
+  }
+  store.setSlice('map', (prev) => ({
+    ...prev,
+    loading: prev.tickets.length === 0,
+    syncingLive: true,
+    error: null,
+  }))
+  const proj = await rpc.request<TicketsMapDetailData>('flowdeck.tickets.mapDetail', {
+    ...scope,
+    mode: 'projection',
+  }).catch(() => null)
+  if (proj?.ok && proj.data) {
+    store.applyMapDetail(containerId, proj.data, { live: false })
+  }
+  const live = await rpc.request<TicketsMapDetailData>('flowdeck.tickets.mapDetail', {
+    ...scope,
+    mode: 'live',
+  }).catch(() => null)
+  if (live?.ok && live.data) {
+    store.applyMapDetail(containerId, live.data, { live: true })
+  } else if (live && !live.ok) {
+    if (proj?.ok) store.setSlice('map', { syncingLive: false })
+    else store.applyMapDetailError(containerId, live.error.message)
+  } else {
+    store.setSlice('map', { loading: false, syncingLive: false })
+  }
+}
+
 async function hydrateFromWorker(
   store: FlowDeckStore,
   rpc: ReturnType<typeof createFlowDeckRpcClient>,
@@ -75,24 +123,37 @@ async function hydrateFromWorker(
         void rpc.ackNavigationIntent(boot.pendingNavigationIntent.id)
       }
       const cwd = boot.focusedCwd || boot.workspaces?.[0]?.path
+      const rosterPromise = rpc.invoke<RosterSearchResult>('flowdeck.roster.search', { limit: 500 }).catch(() => null)
       if (cwd) {
-        const [wrSnap, orchSnap, health, hygieneRes, leanRulesRes] = await Promise.all([
+        const [snapRes, wrSnap, orchSnap, health, hygieneRes, leanRulesRes, rosterRes] = await Promise.all([
+          rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd }).catch(() => null),
           rpc.invoke<WorkRouteSnapshotData>('flowdeck.workroute.snapshot', { cwd }).catch(() => null),
           rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd }).catch(() => null),
           rpc.invoke<RoutingHealthResult>('flowdeck.routing.health', { cwd }).catch(() => null),
           rpc.invoke<HygieneGetResult>('flowdeck.hygiene.get', { cwd }).catch(() => null),
           rpc.invoke<LeanCodingRulesStatusResult>('flowdeck.rules.leanCoding.status', { cwd }).catch(() => null),
+          rosterPromise,
         ])
         store.batch(() => {
+          if (snapRes?.ok && snapRes.data) store.applySnapshotRead(snapRes.data)
+          else if (snapRes && !snapRes.ok) store.applySnapshotError(snapRes.error.message)
+          else store.setSlice('board', { loading: false })
           if (wrSnap) store.applyWorkRouteSnapshot(wrSnap)
           if (orchSnap) store.applyOrchestrationSnapshot(orchSnap)
           if (health?.ok) store.applyRoutingHealth(health)
           if (hygieneRes?.ok) store.applyHygieneResult(hygieneRes)
           if (leanRulesRes?.ok) store.applyLeanRulesStatus(leanRulesRes)
+          if (rosterRes?.ok) store.applyRosterResult(rosterRes)
+        })
+        if (snapRes?.ok && snapRes.data) {
+          void hydrateSelectedMapDetail(store, rpc, cwd)
+        }
+      } else {
+        const rosterRes = await rosterPromise
+        store.batch(() => {
+          if (rosterRes?.ok) store.applyRosterResult(rosterRes)
           store.setSlice('board', { loading: false })
         })
-      } else {
-        store.setSlice('board', { loading: false })
       }
     }
   } catch {
@@ -169,6 +230,9 @@ function mountPanel(): void {
     void rpc.invoke<LeanCodingRulesStatusResult>('flowdeck.rules.leanCoding.status', { cwd }).then((res) => {
       if (res?.ok) store.applyLeanRulesStatus(res)
     }).catch(() => {})
+    void rpc.invoke<RosterSearchResult>('flowdeck.roster.search', { limit: 500 }).then((res) => {
+      if (res?.ok) store.applyRosterResult(res)
+    }).catch(() => {})
   })
   rpc.on('flowdeck.migration.updated', (ev) => {
     if (ev?.coexistence) {
@@ -188,17 +252,37 @@ function mountPanel(): void {
         name: prev.pinned ? prev.name : (ev.cwd!.split('/').filter(Boolean).pop() || prev.name),
       }))
       const cwd = store.getState().workspace.path
+      void rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd }).then((res) => {
+        if (res?.ok && res.data) {
+          store.applySnapshotRead(res.data)
+          void hydrateSelectedMapDetail(store, rpc, cwd)
+        } else if (res && !res.ok) {
+          store.applySnapshotError(res.error.message)
+        }
+      }).catch(() => {})
       void rpc.invoke<HygieneGetResult>('flowdeck.hygiene.get', { cwd }).then((res) => {
         if (res?.ok) store.applyHygieneResult(res)
       }).catch(() => {})
       void rpc.invoke<LeanCodingRulesStatusResult>('flowdeck.rules.leanCoding.status', { cwd }).then((res) => {
         if (res?.ok) store.applyLeanRulesStatus(res)
       }).catch(() => {})
+      void rpc.invoke<RosterSearchResult>('flowdeck.roster.search', { limit: 500 }).then((res) => {
+        if (res?.ok) store.applyRosterResult(res)
+      }).catch(() => {})
     }
   })
   rpc.on('flowdeck.changed', (ev) => {
     if (ev?.cwd) {
       store.setSlice('board', { rev: ev.rev })
+      const activeCwd = store.getState().workspace.path
+      if (!activeCwd || ev.cwd === activeCwd) {
+        void rpc.request<SnapshotReadData>('flowdeck.snapshot.read', { cwd: ev.cwd }).then((res) => {
+          if (res?.ok && res.data) {
+            store.applySnapshotRead(res.data)
+            void hydrateSelectedMapDetail(store, rpc, ev.cwd!)
+          }
+        }).catch(() => {})
+      }
     }
   })
 

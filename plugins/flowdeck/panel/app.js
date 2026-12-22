@@ -769,7 +769,37 @@
     }
     return out;
   }
-  function getActiveRoster(config, extra) {
+  function normalizeRosterLayer(member) {
+    if (member.origin === "workspace-override" || member.layer === "L3") return "workspace-override";
+    if (member.origin === "global-override" || member.layer === "L2") return "global-override";
+    if (member.origin === "user-pack" || member.layer === "L1") return "user-pack";
+    return "builtin";
+  }
+  function mapRosterSearchToPanelItems(res) {
+    if (!res || !Array.isArray(res.members)) return [];
+    return res.members.map((m) => {
+      const roleKey = (m.roleKey || m.key || "").trim();
+      const rawKeywords = [m.slug, m.division, m.whenToUse || "", m.description || ""].join(" ").split(/[\s,，、/;:()（）【】[\]·]+/).map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2);
+      const keywords = Array.from(new Set(rawKeywords)).slice(0, 16);
+      return {
+        roleKey,
+        name: m.name || roleKey,
+        layer: normalizeRosterLayer(m),
+        packName: m.division || void 0,
+        track: m.recommendedTrack || "balanced",
+        keywords,
+        summary: m.description || m.whenToUse || roleKey,
+        personaBytes: typeof m.personaBytes === "number" && m.personaBytes >= 0 ? m.personaBytes : 0
+      };
+    });
+  }
+  function getActiveRoster(config, extra, liveRoster) {
+    if (Array.isArray(liveRoster)) {
+      return liveRoster.map((r) => {
+        const ov = config.routing.agents[r.roleKey];
+        return ov && ov.track ? { ...r, track: ov.track } : r;
+      });
+    }
     const base = [...BUILTIN_ROSTER];
     const hasEnabledSource = config.prompts.sources.some((s) => s.enabled);
     if (hasEnabledSource) {
@@ -986,10 +1016,14 @@
     }
     return { hops, selected, decision, reason };
   }
+  function isActiveWorkRouteTicket(t) {
+    if (t.live === false) return false;
+    return t.state === "working" || t.state === "blocked" || t.state === "waiting";
+  }
   function resolveSingleTicketDispatch(ctx, ticket, overrides = {}) {
     const smart = getEffectiveSmartRouting(ctx.config, ctx.workspacePreset);
-    const roster = getActiveRoster(ctx.config, ctx.rosterExtra);
-    const otherWorking = ctx.workRouteTickets.find((t) => t.state === "working" && t.key !== ticket.key);
+    const roster = getActiveRoster(ctx.config, ctx.rosterExtra, ctx.rosterLive);
+    const otherWorking = ticket.state === "closed" ? void 0 : ctx.workRouteTickets.find((t) => isActiveWorkRouteTicket(t) && t.state === "working" && t.key !== ticket.key);
     const configuredIso = overrides.isolation || ctx.workspacePreset.workspaceIsolation || ctx.config.dispatch.workspaceIsolation || "current";
     const autoEscalateWT = Boolean(otherWorking && configuredIso === "current" && ctx.isGit);
     const finalIso = autoEscalateWT ? "new-child" : configuredIso;
@@ -1057,7 +1091,7 @@
   }
   function precomputeMapOrchestration(ctx, mapTickets, ticketOverrides = {}) {
     const smart = getEffectiveSmartRouting(ctx.config, ctx.workspacePreset);
-    const roster = getActiveRoster(ctx.config, ctx.rosterExtra);
+    const roster = getActiveRoster(ctx.config, ctx.rosterExtra, ctx.rosterLive);
     const coordChain = smart ? compileFallbackChain(ctx, "balanced", "builtin/researcher", "path-b", "current") : null;
     const coordHop = coordChain ? coordChain.selected || coordChain.hops[0] : {
       hopIndex: 0,
@@ -1752,13 +1786,35 @@
       board: {
         tickets,
         query: "",
+        stateFilter: "open",
         loading: false,
-        rev: 1
+        rev: 1,
+        error: null
       },
       map: {
+        containers: [
+          {
+            id: "105",
+            key: "105",
+            kind: "map",
+            title: "Orca 统一插件合并与编排并发降本规划地图",
+            state: "open",
+            labels: ["wayfinder:map"]
+          }
+        ],
+        archiveMode: "active",
+        selectedContainerId: "105",
         mapKey: "105",
         mapTitle: "Orca 统一插件合并与编排并发降本规划地图",
+        mapKind: "map",
+        mapState: "open",
+        mapUrl: null,
         tickets,
+        statusFilter: "all",
+        loading: false,
+        syncingLive: false,
+        feedSource: null,
+        error: null,
         overrides: {},
         serverPlan: null
       },
@@ -1779,6 +1835,8 @@
         concurrency,
         cooldowns,
         rosterExtra: [],
+        rosterLive: null,
+        rosterLoading: false,
         manualBreakOpen: false,
         manualBreakForm: {
           agent: "claude",
@@ -1814,6 +1872,7 @@
           roleKey: "",
           leanCodingLevel: ""
         },
+        ticketDetail: null,
         dispatchBanner,
         toasts: [],
         now,
@@ -1827,8 +1886,25 @@
     const base = createPresetState("routing_normal", now);
     return {
       ...base,
-      board: { tickets: [], query: "", loading: true, rev: 0 },
-      map: { mapKey: "", mapTitle: "", tickets: [], overrides: {}, serverPlan: null },
+      board: { tickets: [], query: "", stateFilter: "open", loading: true, rev: 0, error: null },
+      map: {
+        containers: [],
+        archiveMode: "active",
+        selectedContainerId: "",
+        mapKey: "",
+        mapTitle: "",
+        mapKind: "map",
+        mapState: "open",
+        mapUrl: null,
+        tickets: [],
+        statusFilter: "all",
+        loading: false,
+        syncingLive: false,
+        feedSource: null,
+        error: null,
+        overrides: {},
+        serverPlan: null
+      },
       workroute: {
         tickets: [],
         runs: [],
@@ -1852,8 +1928,221 @@
       concurrency: state.routing.concurrency,
       workRouteTickets: state.workroute.tickets,
       rosterExtra: state.routing.rosterExtra,
+      rosterLive: state.routing.rosterLive,
       now: state.ui.now
     };
+  }
+  function normalizeSnapshotLabels(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    for (const item of raw) {
+      if (typeof item === "string" && item.trim()) {
+        out.push(item.trim());
+      } else if (item && typeof item === "object" && typeof item.name === "string") {
+        const name = item.name.trim();
+        if (name) out.push(name);
+      }
+    }
+    return out;
+  }
+  function normalizeSnapshotDeps(row) {
+    const raw = Array.isArray(row.blockedBy) ? row.blockedBy : Array.isArray(row.deps) ? row.deps : [];
+    const out = [];
+    for (const d of raw) {
+      if (typeof d === "string" && d.trim()) out.push(d.trim());
+      else if (typeof d === "number" && Number.isFinite(d)) out.push(String(d));
+      else if (d && typeof d === "object" && d.key != null) {
+        const k = String(d.key).trim();
+        if (k) out.push(k);
+      }
+    }
+    return out;
+  }
+  function mapSnapshotRowToTicket(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const row = raw;
+    const keyRaw = row.key ?? row.number;
+    if (keyRaw === null || keyRaw === void 0 || String(keyRaw).trim() === "") return null;
+    const key = String(keyRaw).trim();
+    const title = typeof row.title === "string" && row.title.trim() ? row.title.trim() : `#${key}`;
+    const stateStr = typeof row.state === "string" ? row.state.trim().toLowerCase() : "open";
+    const state = stateStr === "closed" ? "closed" : "open";
+    const parentObj = row.parent && typeof row.parent === "object" ? row.parent : null;
+    const parentRaw = row.parentKey ?? parentObj?.key ?? parentObj?.number;
+    const parentKey = parentRaw !== null && parentRaw !== void 0 && String(parentRaw).trim() ? String(parentRaw).trim() : null;
+    const levelNum = typeof row.level === "number" && Number.isFinite(row.level) ? Math.max(1, Math.floor(row.level) + 1) : typeof row.wave === "number" && Number.isFinite(row.wave) ? Math.max(1, Math.floor(row.wave)) : void 0;
+    return {
+      key,
+      title,
+      body: typeof row.body === "string" ? row.body : void 0,
+      labels: normalizeSnapshotLabels(row.labels),
+      state,
+      parentKey,
+      deps: normalizeSnapshotDeps(row),
+      wave: levelNum,
+      url: typeof row.url === "string" ? row.url : void 0
+    };
+  }
+  function compareTicketsOpenFirstDesc(a, b) {
+    const aClosed = a.state === "closed" ? 1 : 0;
+    const bClosed = b.state === "closed" ? 1 : 0;
+    if (aClosed !== bClosed) return aClosed - bClosed;
+    const aNum = Number(a.key);
+    const bNum = Number(b.key);
+    if (Number.isFinite(aNum) && Number.isFinite(bNum) && aNum !== bNum) return bNum - aNum;
+    return b.key.localeCompare(a.key);
+  }
+  function detectContainerKind(row, labels) {
+    const rawType = typeof row.type === "string" ? row.type.trim().toLowerCase() : "";
+    const urlStr = typeof row.url === "string" ? row.url.trim().toLowerCase() : "";
+    const pathStr = typeof row.path === "string" ? row.path.trim().toLowerCase() : "";
+    const lowLabels = labels.map((l) => l.toLowerCase());
+    if (rawType === "spec" || urlStr.endsWith("/spec.md") || urlStr.endsWith("\\spec.md") || pathStr.endsWith("/spec.md") || pathStr.endsWith("\\spec.md") || lowLabels.includes("spec")) {
+      return "spec";
+    }
+    return "map";
+  }
+  function assignTopologicalWaves(tickets) {
+    const byKey = /* @__PURE__ */ new Map();
+    for (const t of tickets) byKey.set(t.key, t);
+    const memo = /* @__PURE__ */ new Map();
+    const computeWave = (key, visiting) => {
+      const cached = memo.get(key);
+      if (cached !== void 0) return cached;
+      const t = byKey.get(key);
+      if (!t) return 1;
+      const inMapDeps = (t.deps || []).filter((d) => byKey.has(d) && d !== key);
+      if (inMapDeps.length === 0) {
+        const base = t.wave && t.wave > 0 ? t.wave : 1;
+        memo.set(key, base);
+        return base;
+      }
+      visiting.add(key);
+      let maxParent = 0;
+      for (const dep of inMapDeps) {
+        const w = visiting.has(dep) ? 1 : computeWave(dep, visiting);
+        if (w > maxParent) maxParent = w;
+      }
+      visiting.delete(key);
+      const wave = maxParent + 1;
+      memo.set(key, wave);
+      return wave;
+    };
+    return tickets.map((t) => ({ ...t, wave: computeWave(t.key, /* @__PURE__ */ new Set()) })).sort((a, b) => {
+      const aw = a.wave || 1;
+      const bw = b.wave || 1;
+      if (aw !== bw) return aw - bw;
+      const aNum = Number(a.key);
+      const bNum = Number(b.key);
+      if (Number.isFinite(aNum) && Number.isFinite(bNum) && aNum !== bNum) return aNum - bNum;
+      return a.key.localeCompare(b.key);
+    });
+  }
+  function compareContainersDesc(a, b) {
+    const aClosed = a.state === "closed" ? 1 : 0;
+    const bClosed = b.state === "closed" ? 1 : 0;
+    if (aClosed !== bClosed) return aClosed - bClosed;
+    const aNum = Number(a.key);
+    const bNum = Number(b.key);
+    if (Number.isFinite(aNum) && Number.isFinite(bNum) && aNum !== bNum) return bNum - aNum;
+    return b.key.localeCompare(a.key);
+  }
+  function mapSnapshotRowToContainer(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const row = raw;
+    const ticket = mapSnapshotRowToTicket(row);
+    if (!ticket) return null;
+    const effortId = typeof row.effortId === "string" && row.effortId.trim() ? row.effortId.trim() : typeof row.effort === "string" && row.effort.trim() ? row.effort.trim() : void 0;
+    const id = effortId ? `${effortId}/${ticket.key}` : ticket.key;
+    const labels = ticket.labels || [];
+    return {
+      id,
+      key: ticket.key,
+      effortId,
+      kind: detectContainerKind(row, labels),
+      title: ticket.title,
+      state: ticket.state === "closed" ? "closed" : "open",
+      url: ticket.url,
+      labels
+    };
+  }
+  function extractBoardAndMapFromSnapshot(data, prevMap) {
+    const snap = data.snapshot && typeof data.snapshot === "object" ? data.snapshot : null;
+    if (!snap) {
+      return { tickets: [], containers: [], archiveMode: "active", selectedContainer: null, mapTickets: [] };
+    }
+    const rawIssues = Array.isArray(snap.issues) ? snap.issues : [];
+    const rawThin = Array.isArray(snap.thinTickets) ? snap.thinTickets : [];
+    const rawMaps = Array.isArray(snap.maps) ? snap.maps : [];
+    const byKey = /* @__PURE__ */ new Map();
+    const primaryRows = rawIssues.length > 0 ? rawIssues : rawThin;
+    for (const r of primaryRows) {
+      const t = mapSnapshotRowToTicket(r);
+      if (t && !byKey.has(t.key)) byKey.set(t.key, t);
+    }
+    const containerById = /* @__PURE__ */ new Map();
+    for (const m of rawMaps) {
+      const mt = mapSnapshotRowToTicket(m);
+      if (mt && !byKey.has(mt.key)) byKey.set(mt.key, mt);
+      const c = mapSnapshotRowToContainer(m);
+      if (c && !containerById.has(c.id)) {
+        containerById.set(c.id, { raw: m, container: c });
+      }
+      if (m && typeof m === "object" && Array.isArray(m.tickets)) {
+        for (const child of m.tickets) {
+          const ct = mapSnapshotRowToTicket(child);
+          if (ct && !byKey.has(ct.key)) byKey.set(ct.key, ct);
+        }
+      }
+    }
+    const tickets = Array.from(byKey.values()).sort(compareTicketsOpenFirstDesc);
+    const containers = Array.from(containerById.values()).map((e) => e.container).sort(compareContainersDesc);
+    const activeList = containers.filter((c) => c.state !== "closed");
+    const archivedList = containers.filter((c) => c.state === "closed");
+    const archiveMode = prevMap?.archiveMode || "active";
+    const pool = archiveMode === "archived" ? archivedList : activeList;
+    const prevSelectedId = prevMap?.selectedContainerId || "";
+    const selectedContainer = pool.find((c) => c.id === prevSelectedId) || pool[0] || null;
+    let mapTickets = [];
+    if (selectedContainer) {
+      const rawEntry = containerById.get(selectedContainer.id)?.raw;
+      const embedded = rawEntry && Array.isArray(rawEntry.tickets) ? rawEntry.tickets.map(mapSnapshotRowToTicket).filter((t) => t !== null) : [];
+      const parentLinked = embedded.length > 0 ? embedded : tickets.filter((t) => t.parentKey === selectedContainer.key && t.key !== selectedContainer.key);
+      mapTickets = assignTopologicalWaves(parentLinked);
+    }
+    return {
+      tickets,
+      containers,
+      archiveMode,
+      selectedContainer,
+      mapTickets
+    };
+  }
+  function normalizeTicketDetailBlockers(raw) {
+    if (!Array.isArray(raw)) return [];
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const item of raw) {
+      if (typeof item === "string" || typeof item === "number") {
+        const key = String(item).trim();
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          out.push({ key });
+        }
+      } else if (item && typeof item === "object") {
+        const rec = item;
+        const key = String(rec.key ?? rec.number ?? "").trim();
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          out.push({
+            key,
+            title: typeof rec.title === "string" ? rec.title.trim() : void 0,
+            state: typeof rec.state === "string" ? rec.state.trim().toLowerCase() : void 0
+          });
+        }
+      }
+    }
+    return out;
   }
   function mapWorkRouteTickets(snap) {
     return (snap.tickets || []).map((t) => ({
@@ -1946,6 +2235,119 @@
           }
         });
       },
+      applySnapshotRead(data) {
+        const parsed = extractBoardAndMapFromSnapshot(data, current.map);
+        store.batch(() => {
+          if (typeof data.backendId === "string" && data.backendId.trim()) {
+            store.setSlice("workspace", { backendId: data.backendId.trim() });
+          }
+          store.setSlice("board", (prev) => ({
+            ...prev,
+            tickets: parsed.tickets,
+            loading: false,
+            rev: typeof data.rev === "number" && Number.isFinite(data.rev) ? data.rev : prev.rev,
+            error: null
+          }));
+          store.setSlice("map", (prev) => {
+            const sel = parsed.selectedContainer;
+            const sameContainer = Boolean(sel && sel.id === prev.selectedContainerId);
+            const nextTickets = parsed.mapTickets.length > 0 ? parsed.mapTickets : sameContainer ? prev.tickets : [];
+            return {
+              ...prev,
+              containers: parsed.containers,
+              archiveMode: parsed.archiveMode,
+              selectedContainerId: sel?.id || "",
+              mapKey: sel?.key || "",
+              mapTitle: sel?.title || "",
+              mapKind: sel?.kind || "map",
+              mapState: sel?.state || "open",
+              mapUrl: sel?.url || null,
+              tickets: nextTickets,
+              error: null
+            };
+          });
+        });
+      },
+      applySnapshotError(message) {
+        store.setSlice("board", (prev) => ({
+          ...prev,
+          loading: false,
+          error: message || "读取工单快照失败"
+        }));
+      },
+      applyMapDetail(containerId, data, opts) {
+        const st = current.map;
+        if (st.selectedContainerId && containerId && st.selectedContainerId !== containerId) {
+          return;
+        }
+        const mapRaw = data.map && typeof data.map === "object" ? data.map : {};
+        const mapTicket = mapSnapshotRowToTicket(mapRaw);
+        const mapLabels = mapTicket?.labels || [];
+        const hasChildrenField = Array.isArray(data.children);
+        const childrenRaw = hasChildrenField ? data.children : [];
+        const mappedChildren = childrenRaw.map(mapSnapshotRowToTicket).filter((t) => t !== null && (!mapTicket || t.key !== mapTicket.key));
+        const wavedChildren = assignTopologicalWaves(mappedChildren);
+        const feedSource = data.feedMeta?.source || (opts?.live ? "live" : "projection");
+        store.setSlice("map", (prev) => ({
+          ...prev,
+          mapKey: mapTicket?.key || prev.mapKey,
+          mapTitle: mapTicket?.title || prev.mapTitle,
+          mapKind: mapTicket ? detectContainerKind(mapRaw, mapLabels) : prev.mapKind,
+          mapState: mapTicket ? mapTicket.state === "closed" ? "closed" : "open" : prev.mapState,
+          mapUrl: mapTicket?.url || prev.mapUrl,
+          tickets: hasChildrenField ? wavedChildren : prev.tickets,
+          loading: false,
+          syncingLive: opts?.live ? false : prev.syncingLive,
+          feedSource,
+          error: null
+        }));
+      },
+      applyMapDetailError(containerId, message) {
+        if (current.map.selectedContainerId && containerId && current.map.selectedContainerId !== containerId) {
+          return;
+        }
+        store.setSlice("map", (prev) => ({
+          ...prev,
+          loading: false,
+          syncingLive: false,
+          error: message || "加载地图子票失败"
+        }));
+      },
+      applyTicketDetail(data) {
+        const raw = data.ticket && typeof data.ticket === "object" ? data.ticket : {};
+        const mapped = mapSnapshotRowToTicket(raw);
+        const prev = current.ui.ticketDetail;
+        const ticketKey = mapped?.key || prev?.ticketKey || "";
+        if (!ticketKey) return;
+        const commentsRaw = Array.isArray(raw.comments) ? raw.comments : [];
+        const commentsCount = typeof raw.commentCount === "number" && Number.isFinite(raw.commentCount) ? raw.commentCount : commentsRaw.length;
+        store.setSlice("ui", {
+          ticketDetail: {
+            ticketKey,
+            title: mapped?.title || prev?.title || `#${ticketKey}`,
+            state: mapped ? mapped.state === "closed" ? "closed" : "open" : prev?.state || "open",
+            body: typeof raw.body === "string" ? raw.body : prev?.body || "",
+            url: mapped?.url || prev?.url,
+            labels: mapped?.labels?.length ? mapped.labels : prev?.labels || [],
+            blockedBy: normalizeTicketDetailBlockers(raw.blockedBy ?? raw.deps),
+            commentsCount,
+            loading: false,
+            error: null,
+            sourceTab: prev?.sourceTab || "map-v2"
+          }
+        });
+      },
+      applyTicketDetailError(message) {
+        const prev = current.ui.ticketDetail;
+        if (!prev) return;
+        store.setSlice("ui", {
+          ticketDetail: {
+            ...prev,
+            loading: false,
+            error: message || "读取工单详情失败"
+          }
+        });
+      },
       applyRoutingHealth(health) {
         store.batch(() => {
           if (health.concurrency?.omittedHostIds) {
@@ -1967,6 +2369,13 @@
               cooldowns: health.cooldowns?.entries ?? prev.cooldowns
             };
           });
+        });
+      },
+      applyRosterResult(res) {
+        const items = mapRosterSearchToPanelItems(res);
+        store.setSlice("routing", {
+          rosterLive: items,
+          rosterLoading: false
         });
       },
       applyWorkRouteSnapshot(snap) {
@@ -3230,6 +3639,14 @@
         );
       case "activity":
         return h("svg", base, h("path", { d: "M22 12h-4l-3 9L9 3l-3 9H2" }));
+      case "externalLink":
+        return h(
+          "svg",
+          base,
+          h("path", { d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" }),
+          h("polyline", { points: "15 3 21 3 21 9" }),
+          h("line", { x1: "10", x2: "21", y1: "14", y2: "3" })
+        );
     }
   }
 
@@ -3925,10 +4342,19 @@
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
     const ctx = previewContextFromState(state);
     const q = state.board.query.trim().toLowerCase();
-    const list = state.board.tickets.filter(
-      (t) => !q || t.title.toLowerCase().includes(q) || t.key.toLowerCase().includes(q)
+    const stateFilter = state.board.stateFilter || "open";
+    const allTickets = state.board.tickets;
+    const openCount = allTickets.filter((t) => t.state !== "closed").length;
+    const closedCount = allTickets.length - openCount;
+    const list = allTickets.filter((t) => {
+      if (stateFilter === "open" && t.state === "closed") return false;
+      if (stateFilter === "closed" && t.state !== "closed") return false;
+      if (!q) return true;
+      return t.title.toLowerCase().includes(q) || t.key.toLowerCase().includes(q) || (t.labels || []).some((l) => l.toLowerCase().includes(q));
+    });
+    const liveMap = new Map(
+      state.workroute.tickets.filter(isActiveWorkRouteTicket).map((w) => [w.key, w])
     );
-    const liveMap = new Map(state.workroute.tickets.map((w) => [w.key, w]));
     return h(
       Fragment,
       null,
@@ -3960,18 +4386,107 @@
           " 新建需求"
         )
       ),
+      closedCount > 0 ? h(
+        "div",
+        { className: "fd-row-between", "data-testid": "board-filter-bar" },
+        h(
+          "div",
+          { className: "fd-wrap" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: `fd-btn is-xs ${stateFilter === "open" ? "is-primary" : "is-ghost"}`,
+              "data-testid": "board-filter-open",
+              onClick: () => actions.setBoardStateFilter("open")
+            },
+            `未关闭 (${openCount})`
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: `fd-btn is-xs ${stateFilter === "closed" ? "is-primary" : "is-ghost"}`,
+              "data-testid": "board-filter-closed",
+              onClick: () => actions.setBoardStateFilter("closed")
+            },
+            `已关闭 (${closedCount})`
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: `fd-btn is-xs ${stateFilter === "all" ? "is-primary" : "is-ghost"}`,
+              "data-testid": "board-filter-all",
+              onClick: () => actions.setBoardStateFilter("all")
+            },
+            `全部 (${allTickets.length})`
+          )
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-xs is-ghost fd-no-shrink",
+            "data-testid": "board-refresh-btn",
+            title: "强制刷新当前工作区工单快照",
+            onClick: () => actions.refreshSnapshot()
+          },
+          h(Icon, { name: "refresh", size: "sm" }),
+          " 刷新"
+        )
+      ) : null,
       h(CoexistenceBanner, { state, actions }),
       h(OnboardingCard, { state, actions }),
       h(DispatchBanner, { state, actions }),
       list.length === 0 ? h(
         "div",
         { className: "fd-card", "data-testid": "board-empty-state" },
-        h("div", { className: "fd-card-title" }, state.board.loading ? "正在加载工单…" : "暂无匹配工单"),
-        h("div", { className: "fd-card-sub" }, "点击右上角「新建需求」即可提交并自动分配解决。")
+        h(
+          "div",
+          { className: "fd-row-between" },
+          h(
+            "div",
+            { className: "fd-card-title" },
+            state.board.loading ? "正在加载工单…" : state.board.error ? "工单快照加载异常" : stateFilter === "open" && !q && closedCount > 0 ? "暂无未关闭工单" : "暂无匹配工单"
+          ),
+          !state.board.loading ? h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm is-ghost",
+              "data-testid": "board-refresh-btn",
+              onClick: () => actions.refreshSnapshot()
+            },
+            h(Icon, { name: "refresh", size: "sm" }),
+            " 刷新"
+          ) : null
+        ),
+        h(
+          "div",
+          { className: "fd-card-sub" },
+          state.board.error ? state.board.error : stateFilter === "open" && !q && closedCount > 0 ? `当前工作区的 ${closedCount} 张工单均已关闭，可切到「已关闭」查看历史记录或新建需求。` : "点击右上角「新建需求」即可提交并自动分配解决。"
+        ),
+        stateFilter === "open" && !q && closedCount > 0 && !state.board.loading && !state.board.error ? h(
+          "div",
+          { className: "fd-wrap" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm",
+              "data-testid": "board-view-closed-btn",
+              onClick: () => actions.setBoardStateFilter("closed")
+            },
+            `查看已关闭 (${closedCount})`
+          )
+        ) : null
       ) : list.map((t) => {
         const plan = resolveSingleTicketDispatch(ctx, t);
-        const live = liveMap.get(t.key);
+        const live = t.state === "closed" ? void 0 : liveMap.get(t.key);
         const trackMeta = plan.trackInfo ? TRACK_META[plan.trackInfo.track] : null;
+        const liveTone = live?.state === "blocked" ? "danger" : live?.state === "waiting" ? "warning" : "info";
+        const liveLabel = live?.state === "blocked" ? "阻塞" : live?.state === "waiting" ? "待输入" : "运行中";
         return h(
           "article",
           { key: t.key, className: "fd-card", "data-testid": `ticket-card-${t.key}` },
@@ -3982,14 +4497,23 @@
               "div",
               { className: "fd-row fd-flex-1" },
               h("span", { className: "fd-key" }, `#${t.key}`),
-              h("span", { className: "fd-card-title" }, t.title)
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: "fd-link-title",
+                  title: t.title,
+                  onClick: () => actions.openTicketDetail(t.key, "board")
+                },
+                t.title
+              )
             ),
             live ? h(
               "span",
-              { className: `fd-pill is-${live.state === "blocked" ? "danger" : "info"}` },
-              h("span", { className: `fd-status-dot is-${live.state === "blocked" ? "danger" : "info"}` }),
-              live.state === "blocked" ? "阻塞" : "运行中"
-            ) : null
+              { className: `fd-pill is-${liveTone}` },
+              h("span", { className: `fd-status-dot is-${liveTone}` }),
+              liveLabel
+            ) : t.state === "closed" ? h("span", { className: "fd-pill is-muted" }, "已关闭") : null
           ),
           smart && trackMeta && plan.roleMatch ? h(
             "div",
@@ -4065,71 +4589,151 @@
   }
 
   // packages/flowdeck/src/panel/views/MapView.ts
+  function classifyChildStatus(ticket, siblingStateByKey) {
+    const allBlockers = (ticket.deps || []).filter((d) => d && d !== ticket.key);
+    if (ticket.state === "closed") {
+      return { kind: "done", openBlockers: [], allBlockers };
+    }
+    const openBlockers = allBlockers.filter((depKey) => siblingStateByKey.get(depKey) !== "closed");
+    if (openBlockers.length > 0) {
+      return { kind: "blocked", openBlockers, allBlockers };
+    }
+    return { kind: "ready", openBlockers: [], allBlockers };
+  }
   function MapView(props) {
     const { state, actions } = props;
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
     const ctx = previewContextFromState(state);
-    const mapTickets = state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets;
-    const preview = precomputeMapOrchestration(ctx, mapTickets, state.map.overrides);
-    return h(
-      Fragment,
-      null,
-      h(
-        "section",
-        { className: "fd-card", "data-testid": "map-profile-header" },
+    const mapState = state.map;
+    const activeContainers = mapState.containers.filter((c) => c.state !== "closed");
+    const archivedContainers = mapState.containers.filter((c) => c.state === "closed");
+    const visibleContainers = mapState.archiveMode === "archived" ? archivedContainers : activeContainers;
+    const selectedContainer = visibleContainers.find((c) => c.id === mapState.selectedContainerId) || visibleContainers[0] || null;
+    const noContainerInCurrentTab = mapState.containers.length > 0 && visibleContainers.length === 0;
+    const mapTickets = mapState.containers.length > 0 ? mapState.tickets : mapState.tickets.length > 0 ? mapState.tickets : state.board.tickets;
+    const siblingStateByKey = /* @__PURE__ */ new Map();
+    for (const t of mapTickets) siblingStateByKey.set(t.key, t.state || "open");
+    for (const t of state.board.tickets) {
+      if (!siblingStateByKey.has(t.key)) siblingStateByKey.set(t.key, t.state || "open");
+    }
+    const liveMap = new Map(
+      state.workroute.tickets.filter(isActiveWorkRouteTicket).map((w) => [w.key, w])
+    );
+    let readyCount = 0;
+    let blockedCount = 0;
+    let doneCount = 0;
+    const statusByKey = /* @__PURE__ */ new Map();
+    for (const t of mapTickets) {
+      const info = classifyChildStatus(t, siblingStateByKey);
+      statusByKey.set(t.key, info);
+      if (info.kind === "done") doneCount += 1;
+      else if (info.kind === "blocked") blockedCount += 1;
+      else readyCount += 1;
+    }
+    const openTickets = mapTickets.filter((t) => t.state !== "closed");
+    const previewSource = openTickets.length > 0 ? openTickets : mapTickets;
+    const preview = precomputeMapOrchestration(ctx, previewSource, mapState.overrides);
+    const statusFilter = mapState.statusFilter || "all";
+    const filteredTickets = mapTickets.filter((t) => {
+      if (statusFilter === "all") return true;
+      const st = statusByKey.get(t.key);
+      return st?.kind === statusFilter;
+    });
+    const waveNumbers = Array.from(new Set(filteredTickets.map((t) => t.wave || 1))).sort((a, b) => a - b);
+    const totalWaves = Math.max(
+      1,
+      new Set(mapTickets.map((t) => t.wave || 1)).size || preview.metrics.waveCount || 1
+    );
+    const donePct = mapTickets.length > 0 ? Math.round(doneCount / mapTickets.length * 100) : 0;
+    const isSpec = mapState.mapKind === "spec";
+    const isArchived = mapState.mapState === "closed";
+    const kindLabel = isSpec ? "规格" : "Map";
+    const renderTicketCard = (t) => {
+      const plan = resolveSingleTicketDispatch(ctx, t);
+      const live = t.state === "closed" ? void 0 : liveMap.get(t.key);
+      const stInfo = statusByKey.get(t.key) || { kind: "ready", openBlockers: [], allBlockers: [] };
+      const subText = smart && plan.trackInfo && plan.roleMatch ? `${TRACK_META[plan.trackInfo.track].short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}` : `默认 · ${plan.selectedAgent}`;
+      const statusBadge = live ? h(
+        "span",
+        { className: `fd-pill is-${live.state === "blocked" ? "danger" : "info"}` },
+        live.state === "blocked" ? "阻塞" : "运行中"
+      ) : stInfo.kind === "done" ? h("span", { className: "fd-pill is-muted" }, "已完成") : stInfo.kind === "blocked" ? h("span", { className: "fd-pill is-warning" }, "已阻塞") : h("span", { className: "fd-pill is-success" }, "可开始");
+      const visibleLabels = (t.labels || []).slice(0, 3);
+      return h(
+        "div",
+        { key: t.key, className: "fd-card", "data-testid": `map-ticket-${t.key}` },
         h(
           "div",
           { className: "fd-row-between" },
-          h("span", { className: "fd-key" }, state.map.mapKey ? `Map #${state.map.mapKey}` : "Map 规划"),
-          h("span", { className: "fd-pill is-info" }, `${mapTickets.length} 张子票 · ${preview.metrics.waveCount} 波次`)
-        ),
-        h("div", { className: "fd-card-title fd-ws-normal" }, state.map.mapTitle || "当前工作区规划地图"),
-        smart ? h(
-          "div",
-          { className: "fd-wrap" },
-          h("span", { className: "fd-pill is-success" }, `0 路由 MCP · 省 ${preview.metrics.savedPct}% 领队 Token`),
-          preview.metrics.cooldownAvoidCount > 0 ? h("span", { className: "fd-pill is-warning" }, `冷却避险 ${preview.metrics.cooldownAvoidCount}`) : null,
-          preview.metrics.spilloverCount > 0 ? h("span", { className: "fd-pill is-warning" }, `并发溢出 ${preview.metrics.spilloverCount}`) : null,
-          preview.metrics.conflictEscalateCount > 0 ? h("span", { className: "fd-pill is-purple" }, `写冲突升格 WT ${preview.metrics.conflictEscalateCount}`) : null
-        ) : h("div", { className: "fd-card-sub" }, "智能路由已关闭：将以单 Agent 默认配置发起标准 Map 编排。"),
-        h(
-          "div",
-          { className: "fd-row" },
-          h(
-            "button",
-            {
-              type: "button",
-              className: "fd-btn is-primary is-flex is-lg",
-              "data-testid": "open-map-orch-btn",
-              onClick: () => actions.openMapOrchestration()
-            },
-            h(Icon, { name: "zap", size: "sm" }),
-            smart ? " 一键自动分配编排预览" : " 发起 Map 编排"
-          )
-        )
-      ),
-      mapTickets.map((t) => {
-        const plan = resolveSingleTicketDispatch(ctx, t);
-        const subText = smart && plan.trackInfo && plan.roleMatch ? `${TRACK_META[plan.trackInfo.track].short} · ${plan.roleMatch.role.name} · ${plan.selectedAgent}` : `默认 · ${plan.selectedAgent}`;
-        return h(
-          "div",
-          { key: t.key, className: "fd-card", "data-testid": `map-ticket-${t.key}` },
           h(
             "div",
-            { className: "fd-row-between" },
+            { className: "fd-row fd-flex-1" },
+            h("span", { className: "fd-key" }, `#${t.key}`),
             h(
-              "div",
-              { className: "fd-row fd-flex-1" },
-              h("span", { className: "fd-key" }, `#${t.key}`),
-              h("span", { className: "fd-card-title" }, t.title)
-            ),
-            h("span", { className: "fd-pill is-muted" }, `W${t.wave || 1}`)
+              "button",
+              {
+                type: "button",
+                className: "fd-link-title",
+                title: t.title,
+                "data-testid": `map-ticket-title-${t.key}`,
+                onClick: () => actions.openTicketDetail(t.key, "map-v2")
+              },
+              t.title
+            )
           ),
           h(
             "div",
-            { className: "fd-row-between" },
-            h("span", { className: "fd-muted fd-ellipsis" }, subText),
+            { className: "fd-row fd-no-shrink" },
+            statusBadge,
+            h("span", { className: "fd-pill is-muted" }, `W${t.wave || 1}`)
+          )
+        ),
+        visibleLabels.length > 0 || stInfo.allBlockers.length > 0 ? h(
+          "div",
+          { className: "fd-wrap" },
+          ...visibleLabels.map((lbl) => h("span", { key: `lbl-${lbl}`, className: "fd-pill is-muted" }, lbl)),
+          ...stInfo.allBlockers.map((depKey) => {
+            const depClosed = siblingStateByKey.get(depKey) === "closed";
+            return h(
+              "button",
+              {
+                key: `dep-${depKey}`,
+                type: "button",
+                className: `fd-btn is-xs ${depClosed ? "is-ghost" : ""}`,
+                "data-testid": `map-blocker-${t.key}-${depKey}`,
+                title: depClosed ? `前置 #${depKey} 已完成，点击查看` : `被 #${depKey} 阻塞，点击查看`,
+                onClick: () => actions.openTicketDetail(depKey, "map-v2")
+              },
+              depClosed ? `前置 #${depKey} ✓` : `阻塞于 #${depKey}`
+            );
+          })
+        ) : null,
+        h(
+          "div",
+          { className: "fd-row-between" },
+          h("span", { className: "fd-muted fd-ellipsis" }, subText),
+          h(
+            "div",
+            { className: "fd-row fd-no-shrink" },
             h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs is-ghost",
+                "data-testid": `map-ticket-detail-${t.key}`,
+                onClick: () => actions.openTicketDetail(t.key, "map-v2")
+              },
+              "详情"
+            ),
+            live ? h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-sm",
+                onClick: () => actions.switchTab("workroute")
+              },
+              "接管"
+            ) : h(
               "button",
               {
                 type: "button",
@@ -4139,8 +4743,289 @@
               "单票派发"
             )
           )
-        );
-      })
+        )
+      );
+    };
+    return h(
+      Fragment,
+      null,
+      mapState.containers.length > 0 ? h(
+        "section",
+        { className: "fd-card", "data-testid": "map-v2-selector-bar" },
+        h(
+          "div",
+          { className: "fd-row-between" },
+          h(
+            "div",
+            { className: "fd-segbar fd-flex-1", role: "group", "aria-label": "容器归档视图切换" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: `fd-seg ${mapState.archiveMode === "active" ? "is-active" : ""}`,
+                "data-testid": "map-v2-tab-active",
+                onClick: () => actions.setMapArchiveMode("active")
+              },
+              `进行中 (${activeContainers.length})`
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: `fd-seg ${mapState.archiveMode === "archived" ? "is-active" : ""}`,
+                "data-testid": "map-v2-tab-archived",
+                onClick: () => actions.setMapArchiveMode("archived")
+              },
+              `已归档 (${archivedContainers.length})`
+            )
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm is-ghost fd-no-shrink",
+              "data-testid": "map-refresh-btn",
+              disabled: mapState.loading || mapState.syncingLive,
+              title: "重新拉取当前地图/规格的实时子票",
+              onClick: () => actions.refreshMapDetail()
+            },
+            h(Icon, { name: "refresh", size: "sm" }),
+            mapState.loading || mapState.syncingLive ? " 同步中" : " 刷新"
+          )
+        ),
+        h(
+          "select",
+          {
+            className: "fd-select",
+            "data-testid": "map-v2-selector",
+            "aria-label": "选择探索地图或规格容器",
+            value: selectedContainer?.id || "",
+            disabled: visibleContainers.length === 0,
+            onChange: (ev) => actions.selectMapContainer(ev.target.value)
+          },
+          visibleContainers.length === 0 ? h(
+            "option",
+            { value: "" },
+            mapState.archiveMode === "archived" ? "暂无已归档的地图/规格" : "暂无进行中的地图/规格"
+          ) : visibleContainers.map((c) => {
+            const tag = c.kind === "spec" ? "规格" : "地图";
+            const ref = c.effortId ? `#${c.effortId}/${c.key}` : `#${c.key}`;
+            return h("option", { key: c.id, value: c.id }, `[${tag}] ${ref} ${c.title}`);
+          })
+        )
+      ) : null,
+      noContainerInCurrentTab ? h(
+        "section",
+        { className: "fd-card", "data-testid": "map-empty-state" },
+        h(
+          "div",
+          { className: "fd-card-title" },
+          mapState.archiveMode === "active" ? "暂无进行中的地图 / 规格" : "暂无已归档的地图 / 规格"
+        ),
+        h(
+          "div",
+          { className: "fd-card-sub" },
+          mapState.archiveMode === "active" && archivedContainers.length > 0 ? `当前工作区的 ${archivedContainers.length} 个地图/规格均已归档，可切到「已归档」查看历史规划，或新建需求开启新地图。` : "可在上方切换视图或点击「新建需求」开始规划。"
+        ),
+        h(
+          "div",
+          { className: "fd-wrap" },
+          mapState.archiveMode === "active" && archivedContainers.length > 0 ? h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm",
+              "data-testid": "map-view-archived-btn",
+              onClick: () => actions.setMapArchiveMode("archived")
+            },
+            `查看已归档 (${archivedContainers.length})`
+          ) : null,
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm is-primary",
+              onClick: () => actions.openNewDemand()
+            },
+            h(Icon, { name: "plus", size: "sm" }),
+            " 新建需求"
+          )
+        )
+      ) : [
+        h(
+          "section",
+          { key: "map-profile-header", className: "fd-card", "data-testid": "map-profile-header" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h(
+              "div",
+              { className: "fd-row" },
+              h(
+                "span",
+                { className: `fd-pill is-${isSpec ? "purple" : "info"}` },
+                mapState.mapKey ? `${kindLabel} #${mapState.mapKey}` : "Map 规划"
+              ),
+              isArchived ? h("span", { className: "fd-pill is-muted" }, "已归档") : null,
+              mapState.syncingLive ? h("span", { className: "fd-muted" }, "同步实时子票…") : null
+            ),
+            h(
+              "span",
+              { className: "fd-pill is-info" },
+              `${mapTickets.length} 张子票 · ${totalWaves} 波次`
+            )
+          ),
+          h("div", { className: "fd-card-title fd-ws-normal" }, mapState.mapTitle || "当前工作区规划地图"),
+          mapTickets.length > 0 ? h(
+            Fragment,
+            null,
+            h(
+              "div",
+              { className: "fd-progress-track", title: `完成进度 ${doneCount}/${mapTickets.length} (${donePct}%)` },
+              h("div", { className: "fd-progress-fill", style: { width: `${donePct}%` } })
+            ),
+            h(
+              "div",
+              { className: "fd-wrap", "data-testid": "map-status-filters" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: `fd-btn is-xs ${statusFilter === "all" ? "is-primary" : "is-ghost"}`,
+                  "data-testid": "map-filter-all",
+                  onClick: () => actions.setMapStatusFilter("all")
+                },
+                `全部 (${mapTickets.length})`
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: `fd-btn is-xs ${statusFilter === "ready" ? "is-primary" : "is-ghost"}`,
+                  "data-testid": "map-filter-ready",
+                  onClick: () => actions.setMapStatusFilter("ready")
+                },
+                `可开始 (${readyCount})`
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: `fd-btn is-xs ${statusFilter === "blocked" ? "is-primary" : "is-ghost"}`,
+                  "data-testid": "map-filter-blocked",
+                  onClick: () => actions.setMapStatusFilter("blocked")
+                },
+                `已阻塞 (${blockedCount})`
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  className: `fd-btn is-xs ${statusFilter === "done" ? "is-primary" : "is-ghost"}`,
+                  "data-testid": "map-filter-done",
+                  onClick: () => actions.setMapStatusFilter("done")
+                },
+                `已完成 (${doneCount})`
+              )
+            )
+          ) : null,
+          smart && previewSource.length > 0 ? h(
+            "div",
+            { className: "fd-wrap" },
+            h("span", { className: "fd-pill is-success" }, `0 路由 MCP · 省 ${preview.metrics.savedPct}% 领队 Token`),
+            preview.metrics.cooldownAvoidCount > 0 ? h("span", { className: "fd-pill is-warning" }, `冷却避险 ${preview.metrics.cooldownAvoidCount}`) : null,
+            preview.metrics.spilloverCount > 0 ? h("span", { className: "fd-pill is-warning" }, `并发溢出 ${preview.metrics.spilloverCount}`) : null,
+            preview.metrics.conflictEscalateCount > 0 ? h("span", { className: "fd-pill is-purple" }, `写冲突升格 WT ${preview.metrics.conflictEscalateCount}`) : null
+          ) : !smart ? h("div", { className: "fd-card-sub" }, "智能路由已关闭：将以单 Agent 默认配置发起标准 Map 编排。") : null,
+          h(
+            "div",
+            { className: "fd-row" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-primary is-flex is-lg",
+                "data-testid": "open-map-orch-btn",
+                disabled: mapTickets.length === 0,
+                onClick: () => actions.openMapOrchestration()
+              },
+              h(Icon, { name: "zap", size: "sm" }),
+              smart ? " 一键自动分配编排预览" : " 发起 Map 编排"
+            ),
+            mapState.mapKey ? h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-lg fd-no-shrink",
+                "data-testid": "map-v2-open-archive-btn",
+                onClick: () => actions.openTicketDetail(mapState.mapKey, "map-v2")
+              },
+              "档案"
+            ) : null,
+            mapState.mapUrl ? h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-lg is-ghost fd-no-shrink",
+                "data-testid": "map-v2-copy-url-btn",
+                title: mapState.mapUrl,
+                onClick: () => actions.copyText(mapState.mapUrl, "地图链接")
+              },
+              h(Icon, { name: "externalLink", size: "sm" })
+            ) : null
+          )
+        ),
+        mapState.error ? h(
+          "div",
+          { key: "map-error", className: "fd-callout is-warning", "data-testid": "map-v2-error" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", null, `子票同步异常：${mapState.error}`),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-xs",
+                "data-testid": "map-v2-retry-btn",
+                onClick: () => actions.refreshMapDetail()
+              },
+              "重试"
+            )
+          )
+        ) : null,
+        mapState.loading && mapTickets.length === 0 ? h(
+          "div",
+          { key: "map-loading", className: "fd-card", "data-testid": "map-loading-card" },
+          h("div", { className: "fd-card-title" }, "正在加载该容器的子票与依赖波次…")
+        ) : filteredTickets.length === 0 ? h(
+          "div",
+          { key: "map-empty", className: "fd-card", "data-testid": "map-empty-state" },
+          h(
+            "div",
+            { className: "fd-card-title" },
+            mapTickets.length === 0 ? "该容器暂无关联子票" : "当前筛选条件下无匹配子票"
+          ),
+          h(
+            "div",
+            { className: "fd-card-sub" },
+            mapTickets.length === 0 ? "可在上方下拉框切换其他地图/规格，或点击「刷新」从远端同步子票。" : "可切回「全部」查看该容器的完整子票列表。"
+          )
+        ) : waveNumbers.length > 1 ? waveNumbers.map((wn) => {
+          const waveItems = filteredTickets.filter((t) => (t.wave || 1) === wn);
+          return h(
+            "section",
+            { key: `wave-${wn}`, className: "fd-wave-box", "data-testid": `map-wave-group-${wn}` },
+            h(
+              "div",
+              { className: "fd-row-between" },
+              h("span", { className: "fd-card-title" }, `波次 W${wn}`),
+              h("span", { className: "fd-muted" }, `${waveItems.length} 张子票`)
+            ),
+            ...waveItems.map(renderTicketCard)
+          );
+        }) : filteredTickets.map(renderTicketCard)
+      ]
     );
   }
 
@@ -4681,9 +5566,12 @@
     const showRuns = filter === "all" || filter === "orchestration";
     const attentionCount = pendingGates.length + summary.counts.blocked + summary.counts.waiting;
     const visibleTickets = filter === "attention" ? state.workroute.tickets.filter((t) => t.state === "blocked" || t.state === "waiting") : state.workroute.tickets;
-    const blockedTickets = visibleTickets.filter((t) => t.state === "blocked" || t.state === "waiting");
-    const workingTickets = visibleTickets.filter((t) => t.state !== "blocked" && t.state !== "waiting");
-    const orderedTickets = [...blockedTickets, ...workingTickets];
+    const blockedTickets = visibleTickets.filter((t) => t.live !== false && (t.state === "blocked" || t.state === "waiting"));
+    const workingTickets = visibleTickets.filter((t) => t.live !== false && t.state === "working");
+    const finishedTickets = visibleTickets.filter(
+      (t) => t.live === false || t.state !== "blocked" && t.state !== "waiting" && t.state !== "working"
+    );
+    const orderedTickets = [...blockedTickets, ...workingTickets, ...finishedTickets];
     return h(
       Fragment,
       null,
@@ -4786,8 +5674,10 @@
           )
         )
       ) : null,
-      showTickets ? orderedTickets.map(
-        (t) => h(
+      showTickets ? orderedTickets.map((t) => {
+        const tone = t.state === "blocked" ? "danger" : t.state === "waiting" ? "warning" : t.state === "working" && t.live !== false ? "info" : "muted";
+        const stateLabel = t.state === "blocked" ? "阻塞" : t.state === "waiting" ? "待输入" : t.state === "working" && t.live !== false ? "运行中" : t.state === "stale" ? "已过期" : "已结束";
+        return h(
           "article",
           { key: t.key, className: "fd-card", "data-testid": `wr-ticket-${t.key}` },
           h(
@@ -4801,11 +5691,11 @@
             ),
             h(
               "span",
-              { className: `fd-pill is-${t.state === "blocked" ? "danger" : t.state === "waiting" ? "warning" : "info"}` },
+              { className: `fd-pill is-${tone}` },
               h("span", {
-                className: `fd-status-dot is-${t.state === "blocked" ? "danger" : t.state === "waiting" ? "warning" : "info"}`
+                className: `fd-status-dot is-${tone}`
               }),
-              t.state === "blocked" ? "阻塞" : t.state === "waiting" ? "待输入" : "运行中"
+              stateLabel
             )
           ),
           h(
@@ -4846,8 +5736,8 @@
               "PR Checks"
             ) : null
           )
-        )
-      ) : null,
+        );
+      }) : null,
       showRuns && state.workroute.runs.length > 0 ? state.workroute.runs.map(
         (r) => h(
           "article",
@@ -4930,7 +5820,7 @@
   function NewDemandView(props) {
     const { state, actions } = props;
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
-    const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra);
+    const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive);
     const ctx = previewContextFromState(state);
     const form = state.ui.demandForm;
     const fakeTicket = {
@@ -5120,10 +6010,10 @@
   function ConfirmDispatchView(props) {
     const { state, actions } = props;
     const draft = state.ui.confirmDraft;
-    const ticket = state.board.tickets.find((t) => t.key === draft.ticketKey) || state.board.tickets[0] || { key: draft.ticketKey || "108", title: "待派发工单" };
+    const ticket = state.board.tickets.find((t) => t.key === draft.ticketKey) || state.map.tickets.find((t) => t.key === draft.ticketKey) || state.board.tickets[0] || state.map.tickets[0] || { key: draft.ticketKey || "108", title: "待派发工单" };
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
     const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
-    const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra);
+    const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive);
     const ctx = previewContextFromState(state);
     const plan = resolveSingleTicketDispatch(ctx, ticket, {
       hopIndex: draft.hopIndex !== null ? draft.hopIndex : void 0,
@@ -5367,7 +6257,7 @@
   function MapOrchestrationView(props) {
     const { state, actions } = props;
     const ctx = previewContextFromState(state);
-    const mapTickets = state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets;
+    const mapTickets = state.map.containers.length > 0 ? state.map.tickets : state.map.tickets.length > 0 ? state.map.tickets : state.board.tickets;
     const preview = precomputeMapOrchestration(ctx, mapTickets, state.map.overrides);
     const agents = Object.values(getAgentDescriptors(state.routing.catalog));
     const m = preview.metrics;
@@ -5540,13 +6430,198 @@
     );
   }
 
+  // packages/flowdeck/src/panel/views/TicketDetailView.ts
+  function TicketDetailView(props) {
+    const { state, actions } = props;
+    const detail = state.ui.ticketDetail;
+    const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
+    if (!detail) {
+      return h(
+        Fragment,
+        null,
+        h(
+          "div",
+          { className: "fd-subview-header" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-icon-btn",
+              "data-testid": "subview-back-btn",
+              onClick: () => actions.closeSubview()
+            },
+            h(Icon, { name: "arrowLeft" })
+          ),
+          h("span", { className: "fd-subview-title" }, "工单详情")
+        ),
+        h(
+          "div",
+          { className: "fd-main", "data-testid": "fd-main" },
+          h("div", { className: "fd-card" }, h("div", { className: "fd-muted" }, "未选择工单"))
+        )
+      );
+    }
+    const live = detail.state === "closed" ? void 0 : state.workroute.tickets.find((w) => w.key === detail.ticketKey && isActiveWorkRouteTicket(w));
+    const isClosed = detail.state === "closed";
+    return h(
+      Fragment,
+      null,
+      h(
+        "div",
+        { className: "fd-subview-header", "data-testid": "ticket-detail-header" },
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-icon-btn",
+            "data-testid": "subview-back-btn",
+            onClick: () => actions.closeSubview()
+          },
+          h(Icon, { name: "arrowLeft" })
+        ),
+        h("span", { className: "fd-subview-title" }, `#${detail.ticketKey} · 工单详情`),
+        detail.url ? h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-xs is-ghost fd-no-shrink",
+            "data-testid": "ticket-detail-copy-url-btn",
+            title: detail.url,
+            onClick: () => actions.copyText(detail.url, "工单链接")
+          },
+          h(Icon, { name: "externalLink", size: "sm" }),
+          " 复制链接"
+        ) : null
+      ),
+      h(
+        "div",
+        { className: "fd-main", "data-testid": "ticket-detail-view" },
+        h(
+          "section",
+          { className: "fd-card" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-key" }, `#${detail.ticketKey}`),
+            h(
+              "div",
+              { className: "fd-row" },
+              live ? h("span", { className: "fd-pill is-info" }, "运行中") : null,
+              h(
+                "span",
+                { className: `fd-pill is-${isClosed ? "muted" : "success"}` },
+                isClosed ? "已关闭" : "进行中"
+              )
+            )
+          ),
+          h("div", { className: "fd-card-title fd-ws-normal" }, detail.title),
+          detail.labels.length > 0 ? h(
+            "div",
+            { className: "fd-wrap" },
+            detail.labels.map(
+              (lbl) => h("span", { key: lbl, className: "fd-pill is-muted" }, lbl)
+            )
+          ) : null,
+          detail.blockedBy.length > 0 ? h(
+            "div",
+            { className: "fd-wrap", "data-testid": "ticket-detail-blockers" },
+            h("span", { className: "fd-muted" }, "前置依赖："),
+            detail.blockedBy.map(
+              (b) => h(
+                "button",
+                {
+                  key: b.key,
+                  type: "button",
+                  className: `fd-btn is-xs ${b.state === "closed" ? "is-ghost" : ""}`,
+                  title: b.title || `查看 #${b.key}`,
+                  onClick: () => actions.openTicketDetail(b.key, detail.sourceTab)
+                },
+                `#${b.key}${b.state === "closed" ? " (已完成)" : ""}`
+              )
+            )
+          ) : null,
+          detail.commentsCount > 0 ? h("div", { className: "fd-muted" }, `评论数：${detail.commentsCount}`) : null
+        ),
+        detail.error ? h(
+          "div",
+          { className: "fd-callout is-warning", "data-testid": "ticket-detail-error" },
+          h("div", { className: "fd-callout-head" }, h("span", null, "读取正文失败")),
+          h("div", null, detail.error)
+        ) : null,
+        h(
+          "section",
+          { className: "fd-card" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-card-title" }, "正文与规格描述"),
+            detail.loading ? h("span", { className: "fd-muted" }, "加载中…") : null
+          ),
+          h(
+            "pre",
+            { className: "fd-detail-body", "data-testid": "ticket-detail-body" },
+            detail.loading && !detail.body ? "正在拉取工单正文…" : detail.body.trim() || "（暂无正文内容）"
+          )
+        )
+      ),
+      h(
+        "div",
+        { className: "fd-sticky-actions" },
+        live ? h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-primary is-flex",
+            onClick: () => {
+              actions.closeSubview();
+              actions.switchTab("workroute");
+            }
+          },
+          "前往运行态接管"
+        ) : [
+          h(
+            "button",
+            {
+              key: "quick",
+              type: "button",
+              className: "fd-btn is-primary is-flex",
+              "data-testid": "ticket-detail-dispatch-btn",
+              onClick: () => actions.quickDispatch(detail.ticketKey)
+            },
+            h(Icon, { name: "play", size: "sm" }),
+            smart ? " 自动派发" : " 派发"
+          ),
+          h(
+            "button",
+            {
+              key: "confirm",
+              type: "button",
+              className: "fd-btn",
+              onClick: () => actions.openConfirmDispatch(detail.ticketKey)
+            },
+            "覆盖参数"
+          )
+        ],
+        h(
+          "button",
+          {
+            type: "button",
+            className: "fd-btn is-ghost",
+            onClick: () => actions.copyText(`#${detail.ticketKey}`, "工单编号")
+          },
+          h(Icon, { name: "copy", size: "sm" })
+        )
+      )
+    );
+  }
+
   // packages/flowdeck/src/panel/views/EnvSettingsView.ts
   function RoleRosterCard(props) {
     const { state, actions } = props;
-    const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra);
+    const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive);
     const q = state.routing.rosterQuery.trim().toLowerCase();
     const filtered = roster.filter(
-      (r) => !q || r.name.toLowerCase().includes(q) || r.roleKey.toLowerCase().includes(q) || r.keywords.some((k) => k.toLowerCase().includes(q))
+      (r) => !q || r.name.toLowerCase().includes(q) || r.roleKey.toLowerCase().includes(q) || r.summary.toLowerCase().includes(q) || r.keywords.some((k) => k.toLowerCase().includes(q))
     );
     const primarySource = state.routing.config.prompts.sources[0];
     const packEnabled = Boolean(primarySource?.enabled);
@@ -5558,14 +6633,31 @@
         { className: "fd-row-between" },
         h("span", { className: "fd-card-title" }, h(Icon, { name: "users", size: "sm" }), ` 角色名录 (${roster.length})`),
         h(
-          "button",
-          {
-            type: "button",
-            className: "fd-btn is-sm",
-            "data-testid": "toggle-roster-btn",
-            onClick: () => actions.toggleRoster()
-          },
-          state.routing.rosterExpanded ? "收起" : "展开管理"
+          "div",
+          { className: "fd-row" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm is-ghost",
+              "data-testid": "refresh-roster-btn",
+              disabled: state.routing.rosterLoading,
+              title: "重新扫描内置、外部角色包与自定义覆盖目录",
+              onClick: () => actions.refreshRoster()
+            },
+            h(Icon, { name: "refresh", size: "sm" }),
+            state.routing.rosterLoading ? " 刷新中" : " 刷新"
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm",
+              "data-testid": "toggle-roster-btn",
+              onClick: () => actions.toggleRoster()
+            },
+            state.routing.rosterExpanded ? "收起" : "展开管理"
+          )
         )
       ),
       h(
@@ -5602,8 +6694,9 @@
             onInput: (ev) => actions.setRosterQuery(ev.target.value)
           })
         ),
-        ...filtered.map((r) => {
+        ...filtered.length > 0 ? filtered.map((r) => {
           const safeId = r.roleKey.replace(/\//g, "-");
+          const layerTone = r.layer === "workspace-override" ? "purple" : r.layer === "global-override" ? "success" : r.layer === "user-pack" ? "info" : "muted";
           return h(
             "div",
             { key: r.roleKey, className: "fd-hop-row", "data-testid": `roster-item-${safeId}` },
@@ -5614,7 +6707,7 @@
               h(
                 "span",
                 {
-                  className: `fd-pill is-${r.layer === "workspace-override" ? "purple" : r.layer === "user-pack" ? "info" : "muted"}`
+                  className: `fd-pill is-${layerTone}`
                 },
                 r.layer
               )
@@ -5623,7 +6716,11 @@
             h(
               "div",
               { className: "fd-row-between" },
-              h("span", { className: "fd-mono fd-muted fd-ellipsis", title: r.roleKey }, `${r.roleKey} · ${r.personaBytes} B`),
+              h(
+                "span",
+                { className: "fd-mono fd-muted fd-ellipsis", title: r.roleKey },
+                r.personaBytes > 0 ? `${r.roleKey} · ${r.personaBytes} B` : r.roleKey
+              ),
               h(
                 "select",
                 {
@@ -5638,7 +6735,13 @@
               )
             )
           );
-        })
+        }) : [
+          h(
+            "div",
+            { key: "roster-empty", className: "fd-muted" },
+            "未匹配到角色，可调整关键词或点击右上角「刷新」重新扫描。"
+          )
+        ]
       ] : null
     );
   }
@@ -5646,7 +6749,7 @@
     const { state, actions } = props;
     const ctx = previewContextFromState(state);
     const { config, catalog, trackEdit, capsExpanded, fidelityBannerExpanded } = state.routing;
-    const rosterCount = getActiveRoster(config, state.routing.rosterExtra).length;
+    const rosterCount = getActiveRoster(config, state.routing.rosterExtra, state.routing.rosterLive).length;
     const agents = Object.values(getAgentDescriptors(catalog));
     const trackIds = ["deep", "balanced", "execution"];
     return h(
@@ -6500,6 +7603,120 @@
       }).catch(() => {
       });
     };
+    let mapDetailReqSeq = 0;
+    let ticketDetailReqSeq = 0;
+    const findTicketByKey = (ticketKey) => {
+      const st = store.getState();
+      return st.board.tickets.find((t) => t.key === ticketKey) || st.map.tickets.find((t) => t.key === ticketKey) || null;
+    };
+    const loadSelectedMapDetail = (opts) => {
+      const st = store.getState();
+      const cwd = st.workspace.path;
+      const container = st.map.containers.find((c) => c.id === st.map.selectedContainerId) || st.map.containers.find((c) => c.key === st.map.mapKey) || null;
+      const key = container?.key || st.map.mapKey;
+      const containerId = container?.id || st.map.selectedContainerId || key;
+      if (!rpc?.isConnected || !cwd || !key) {
+        if (opts?.notify) pushAutoToast("已刷新地图视图", "info");
+        return;
+      }
+      const seq = ++mapDetailReqSeq;
+      const scopePayload = {
+        cwd,
+        key,
+        ...container?.effortId ? { effort: container.effortId } : {}
+      };
+      store.setSlice("map", (prev) => ({
+        ...prev,
+        loading: prev.tickets.length === 0 || opts?.forceLiveOnly === true,
+        syncingLive: true,
+        error: null
+      }));
+      const run = async () => {
+        let projectionApplied = false;
+        if (!opts?.forceLiveOnly) {
+          const proj = await rpc.request("flowdeck.tickets.mapDetail", {
+            ...scopePayload,
+            mode: "projection"
+          }).catch(() => null);
+          if (seq !== mapDetailReqSeq) return;
+          if (proj?.ok && proj.data) {
+            projectionApplied = true;
+            store.applyMapDetail(containerId, proj.data, { live: false });
+          }
+        }
+        const live = await rpc.request("flowdeck.tickets.mapDetail", {
+          ...scopePayload,
+          mode: "live"
+        }).catch(() => null);
+        if (seq !== mapDetailReqSeq) return;
+        if (live?.ok && live.data) {
+          store.applyMapDetail(containerId, live.data, { live: true });
+          if (opts?.notify) {
+            const count = Array.isArray(live.data.children) ? live.data.children.length : 0;
+            pushAutoToast(`已同步 #${key} 实时子票（共 ${count} 张）`, "success");
+          }
+        } else if (live && !live.ok) {
+          if (projectionApplied) {
+            store.setSlice("map", { syncingLive: false });
+          } else {
+            store.applyMapDetailError(containerId, live.error.message);
+          }
+          if (opts?.notify) pushAutoToast(`同步子票失败：${live.error.message}`, "warning");
+        } else {
+          store.setSlice("map", { loading: false, syncingLive: false });
+        }
+      };
+      void run().catch(() => {
+        if (seq === mapDetailReqSeq) {
+          store.applyMapDetailError(containerId, "拉取地图子票失败，请重试");
+        }
+      });
+    };
+    const syncBoardSnapshotFromWorker = (cwd, opts) => {
+      if (!rpc?.isConnected || !cwd) return;
+      store.setSlice("board", { loading: true, error: null });
+      const run = async () => {
+        if (opts?.refreshFirst) {
+          await rpc.request("flowdeck.snapshot.refresh", { cwd, force: true, reason: "manual" }).catch(() => null);
+        }
+        const res = await rpc.request("flowdeck.snapshot.read", { cwd });
+        if (res.ok && res.data) {
+          store.applySnapshotRead(res.data);
+          loadSelectedMapDetail();
+        } else if (!res.ok) {
+          store.applySnapshotError(res.error.message);
+        } else {
+          store.setSlice("board", { loading: false });
+        }
+      };
+      void run().catch(() => {
+        store.applySnapshotError("读取工单快照失败，请稍后重试");
+      });
+    };
+    const syncRosterFromWorker = (opts) => {
+      if (!rpc?.isConnected) {
+        if (opts?.notify) pushAutoToast("已刷新角色名录", "success");
+        return;
+      }
+      store.setSlice("routing", { rosterLoading: true });
+      void rpc.invoke("flowdeck.roster.search", {
+        limit: 500,
+        forceReload: opts?.forceReload === true
+      }).then((res) => {
+        if (res?.ok) {
+          store.applyRosterResult(res);
+          if (opts?.notify) {
+            pushAutoToast(`已刷新角色名录（共 ${res.totalCatalogMembers} 个角色）`, "success");
+          }
+        } else {
+          store.setSlice("routing", { rosterLoading: false });
+          if (opts?.notify) pushAutoToast("刷新角色名录失败，请稍后重试", "warning");
+        }
+      }).catch(() => {
+        store.setSlice("routing", { rosterLoading: false });
+        if (opts?.notify) pushAutoToast("刷新角色名录失败，请稍后重试", "warning");
+      });
+    };
     const recomputeLocalLeanRulesDrift = () => {
       const st = store.getState();
       const cur = st.workspace.leanRulesStatus;
@@ -6526,6 +7743,12 @@
     const actions = {
       switchTab(tab) {
         store.setSlice("ui", { activeTab: tab, subview: null, popover: null });
+        if (tab === "map-v2") {
+          const st = store.getState();
+          if (rpc?.isConnected && st.map.containers.length > 0 && st.map.tickets.length === 0 && !st.map.loading) {
+            loadSelectedMapDetail();
+          }
+        }
       },
       togglePopover(popover) {
         const cur = store.getState().ui.popover;
@@ -6608,21 +7831,18 @@
           pinned: true
         });
         store.setSlice("ui", { popover: null });
-        if (rpc?.isConnected) {
-          void rpc.request("flowdeck.snapshot.read", { cwd }).catch(() => {
-          });
-        }
+        syncBoardSnapshotFromWorker(cwd);
       },
       refreshSnapshot() {
         const cwd = store.getState().workspace.path;
         store.setSlice("ui", { popover: null });
         if (rpc?.isConnected) {
-          void rpc.request("flowdeck.snapshot.refresh", { cwd }).catch(() => {
-          });
+          syncBoardSnapshotFromWorker(cwd, { refreshFirst: true });
           void rpc.invoke("flowdeck.routing.health", { cwd, forceRefresh: true }).then((h2) => {
             if (h2?.ok) store.applyRoutingHealth(h2);
           }).catch(() => {
           });
+          syncRosterFromWorker({ forceReload: true });
         }
         pushAutoToast("已刷新当前工作区与并发快照", "success");
       },
@@ -6708,9 +7928,12 @@
       setBoardQuery(query) {
         store.setSlice("board", { query });
       },
+      setBoardStateFilter(filter) {
+        store.setSlice("board", { stateFilter: filter });
+      },
       quickDispatch(ticketKey) {
         const st = store.getState();
-        const ticket = st.board.tickets.find((t) => t.key === ticketKey);
+        const ticket = findTicketByKey(ticketKey);
         if (!ticket) return;
         const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket);
         if (plan.decision === "degraded_all_cooled") {
@@ -6882,7 +8105,7 @@
       submitConfirmDispatch() {
         const st = store.getState();
         const draft = st.ui.confirmDraft;
-        const ticket = st.board.tickets.find((t) => t.key === draft.ticketKey) || st.board.tickets[0];
+        const ticket = findTicketByKey(draft.ticketKey) || st.board.tickets[0] || st.map.tickets[0];
         if (!ticket) return;
         const plan = resolveSingleTicketDispatch(previewContextFromState(st), ticket, {
           hopIndex: draft.hopIndex !== null ? draft.hopIndex : void 0,
@@ -6922,6 +8145,95 @@
       dismissDispatchBanner() {
         store.setSlice("ui", { dispatchBanner: null });
       },
+      setMapArchiveMode(mode) {
+        const st = store.getState();
+        const pool = st.map.containers.filter((c) => mode === "archived" ? c.state === "closed" : c.state !== "closed");
+        const next = pool.find((c) => c.id === st.map.selectedContainerId) || pool[0] || null;
+        store.setSlice("map", (prev) => ({
+          ...prev,
+          archiveMode: mode,
+          selectedContainerId: next?.id || "",
+          mapKey: next?.key || "",
+          mapTitle: next?.title || "",
+          mapKind: next?.kind || "map",
+          mapState: next?.state || (mode === "archived" ? "closed" : "open"),
+          mapUrl: next?.url || null,
+          tickets: next && next.id === prev.selectedContainerId ? prev.tickets : [],
+          statusFilter: "all",
+          error: null
+        }));
+        if (next) {
+          loadSelectedMapDetail();
+        }
+      },
+      selectMapContainer(containerId) {
+        const st = store.getState();
+        const next = st.map.containers.find((c) => c.id === containerId) || null;
+        if (!next) return;
+        store.setSlice("map", (prev) => ({
+          ...prev,
+          archiveMode: next.state === "closed" ? "archived" : "active",
+          selectedContainerId: next.id,
+          mapKey: next.key,
+          mapTitle: next.title,
+          mapKind: next.kind,
+          mapState: next.state,
+          mapUrl: next.url || null,
+          tickets: next.id === prev.selectedContainerId ? prev.tickets : [],
+          statusFilter: "all",
+          error: null
+        }));
+        loadSelectedMapDetail();
+      },
+      setMapStatusFilter(filter) {
+        store.setSlice("map", { statusFilter: filter });
+      },
+      refreshMapDetail() {
+        loadSelectedMapDetail({ forceLiveOnly: true, notify: true });
+      },
+      openTicketDetail(ticketKey, sourceTab) {
+        const st = store.getState();
+        const known = findTicketByKey(ticketKey);
+        const container = st.map.containers.find((c) => c.key === ticketKey) || null;
+        const tab = sourceTab || (st.ui.activeTab === "board" ? "board" : "map-v2");
+        const initBlockers = (known?.deps || []).map((depKey) => {
+          const depKnown = findTicketByKey(depKey);
+          return { key: depKey, title: depKnown?.title, state: depKnown?.state };
+        });
+        store.setSlice("ui", {
+          popover: null,
+          subview: { kind: "ticket-detail", ticketKey },
+          ticketDetail: {
+            ticketKey,
+            title: known?.title || container?.title || `#${ticketKey}`,
+            state: (known?.state || container?.state) === "closed" ? "closed" : "open",
+            body: known?.body || "",
+            url: known?.url || container?.url,
+            labels: known?.labels || container?.labels || [],
+            blockedBy: initBlockers,
+            commentsCount: 0,
+            loading: Boolean(rpc?.isConnected),
+            error: null,
+            sourceTab: tab
+          }
+        });
+        const cwd = st.workspace.path;
+        if (rpc?.isConnected && cwd) {
+          const seq = ++ticketDetailReqSeq;
+          void rpc.request("flowdeck.tickets.detail", { cwd, key: ticketKey }).then((res) => {
+            if (seq !== ticketDetailReqSeq) return;
+            if (res?.ok && res.data) {
+              store.applyTicketDetail(res.data);
+            } else if (res && !res.ok) {
+              store.applyTicketDetailError(res.error.message);
+            }
+          }).catch(() => {
+            if (seq === ticketDetailReqSeq) {
+              store.applyTicketDetailError("读取工单详情失败，请稍后重试");
+            }
+          });
+        }
+      },
       setMapTicketAgent(ticketKey, agent) {
         store.setSlice("map", (prev) => {
           const next = { ...prev.overrides };
@@ -6932,7 +8244,7 @@
       },
       launchMapCoordinator() {
         const st = store.getState();
-        const mapTickets = st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets;
+        const mapTickets = st.map.containers.length > 0 ? st.map.tickets : st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets;
         const preview = precomputeMapOrchestration(previewContextFromState(st), mapTickets, st.map.overrides);
         if (rpc?.isConnected) {
           void rpc.invoke("flowdeck.orchestration.launch", {
@@ -7286,6 +8598,9 @@
       toggleRoster() {
         store.setSlice("routing", (prev) => ({ ...prev, rosterExpanded: !prev.rosterExpanded }));
       },
+      refreshRoster() {
+        syncRosterFromWorker({ forceReload: true, notify: true });
+      },
       togglePackSource(sourceId) {
         store.setSlice("routing", (prev) => {
           const nextSources = prev.config.prompts.sources.map(
@@ -7302,6 +8617,8 @@
             action: "toggle",
             sourceId,
             enabled: target.enabled
+          }).then(() => {
+            syncRosterFromWorker({ forceReload: true });
           }).catch(() => {
           });
         }
@@ -7633,6 +8950,8 @@
       body = [h(ConfirmDispatchView, { key: "confirm-dispatch", state, actions })];
     } else if (subview?.kind === "map-orchestration") {
       body = [h(MapOrchestrationView, { key: "map-orchestration", state, actions })];
+    } else if (subview?.kind === "ticket-detail") {
+      body = [h(TicketDetailView, { key: "ticket-detail", state, actions })];
     } else {
       const mainView = state.ui.activeTab === "board" ? h(BoardView, { key: "board", state, actions }) : state.ui.activeTab === "map-v2" ? h(MapView, { key: "map", state, actions }) : h(WorkRouteView, { key: "workroute", state, summary, actions });
       body = [
@@ -7699,6 +9018,44 @@
     doc.documentElement.dataset.theme = mode;
     store.setSlice("ui", { theme: mode });
   }
+  async function hydrateSelectedMapDetail(store, rpc, cwd) {
+    if (!rpc.isConnected || !cwd) return;
+    const st = store.getState().map;
+    const container = st.containers.find((c) => c.id === st.selectedContainerId) || st.containers.find((c) => c.key === st.mapKey) || null;
+    const key = container?.key || st.mapKey;
+    const containerId = container?.id || st.selectedContainerId || key;
+    if (!key) return;
+    const scope = {
+      cwd,
+      key,
+      ...container?.effortId ? { effort: container.effortId } : {}
+    };
+    store.setSlice("map", (prev) => ({
+      ...prev,
+      loading: prev.tickets.length === 0,
+      syncingLive: true,
+      error: null
+    }));
+    const proj = await rpc.request("flowdeck.tickets.mapDetail", {
+      ...scope,
+      mode: "projection"
+    }).catch(() => null);
+    if (proj?.ok && proj.data) {
+      store.applyMapDetail(containerId, proj.data, { live: false });
+    }
+    const live = await rpc.request("flowdeck.tickets.mapDetail", {
+      ...scope,
+      mode: "live"
+    }).catch(() => null);
+    if (live?.ok && live.data) {
+      store.applyMapDetail(containerId, live.data, { live: true });
+    } else if (live && !live.ok) {
+      if (proj?.ok) store.setSlice("map", { syncingLive: false });
+      else store.applyMapDetailError(containerId, live.error.message);
+    } else {
+      store.setSlice("map", { loading: false, syncingLive: false });
+    }
+  }
   async function hydrateFromWorker(store, rpc) {
     if (!rpc.isConnected) return;
     try {
@@ -7710,24 +9067,37 @@
           void rpc.ackNavigationIntent(boot.pendingNavigationIntent.id);
         }
         const cwd = boot.focusedCwd || boot.workspaces?.[0]?.path;
+        const rosterPromise = rpc.invoke("flowdeck.roster.search", { limit: 500 }).catch(() => null);
         if (cwd) {
-          const [wrSnap, orchSnap, health, hygieneRes, leanRulesRes] = await Promise.all([
+          const [snapRes, wrSnap, orchSnap, health, hygieneRes, leanRulesRes, rosterRes] = await Promise.all([
+            rpc.request("flowdeck.snapshot.read", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.workroute.snapshot", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.routing.health", { cwd }).catch(() => null),
             rpc.invoke("flowdeck.hygiene.get", { cwd }).catch(() => null),
-            rpc.invoke("flowdeck.rules.leanCoding.status", { cwd }).catch(() => null)
+            rpc.invoke("flowdeck.rules.leanCoding.status", { cwd }).catch(() => null),
+            rosterPromise
           ]);
           store.batch(() => {
+            if (snapRes?.ok && snapRes.data) store.applySnapshotRead(snapRes.data);
+            else if (snapRes && !snapRes.ok) store.applySnapshotError(snapRes.error.message);
+            else store.setSlice("board", { loading: false });
             if (wrSnap) store.applyWorkRouteSnapshot(wrSnap);
             if (orchSnap) store.applyOrchestrationSnapshot(orchSnap);
             if (health?.ok) store.applyRoutingHealth(health);
             if (hygieneRes?.ok) store.applyHygieneResult(hygieneRes);
             if (leanRulesRes?.ok) store.applyLeanRulesStatus(leanRulesRes);
+            if (rosterRes?.ok) store.applyRosterResult(rosterRes);
+          });
+          if (snapRes?.ok && snapRes.data) {
+            void hydrateSelectedMapDetail(store, rpc, cwd);
+          }
+        } else {
+          const rosterRes = await rosterPromise;
+          store.batch(() => {
+            if (rosterRes?.ok) store.applyRosterResult(rosterRes);
             store.setSlice("board", { loading: false });
           });
-        } else {
-          store.setSlice("board", { loading: false });
         }
       }
     } catch {
@@ -7798,6 +9168,10 @@
         if (res?.ok) store.applyLeanRulesStatus(res);
       }).catch(() => {
       });
+      void rpc.invoke("flowdeck.roster.search", { limit: 500 }).then((res) => {
+        if (res?.ok) store.applyRosterResult(res);
+      }).catch(() => {
+      });
     });
     rpc.on("flowdeck.migration.updated", (ev) => {
       if (ev?.coexistence) {
@@ -7817,6 +9191,15 @@
           name: prev.pinned ? prev.name : ev.cwd.split("/").filter(Boolean).pop() || prev.name
         }));
         const cwd = store.getState().workspace.path;
+        void rpc.request("flowdeck.snapshot.read", { cwd }).then((res) => {
+          if (res?.ok && res.data) {
+            store.applySnapshotRead(res.data);
+            void hydrateSelectedMapDetail(store, rpc, cwd);
+          } else if (res && !res.ok) {
+            store.applySnapshotError(res.error.message);
+          }
+        }).catch(() => {
+        });
         void rpc.invoke("flowdeck.hygiene.get", { cwd }).then((res) => {
           if (res?.ok) store.applyHygieneResult(res);
         }).catch(() => {
@@ -7825,11 +9208,25 @@
           if (res?.ok) store.applyLeanRulesStatus(res);
         }).catch(() => {
         });
+        void rpc.invoke("flowdeck.roster.search", { limit: 500 }).then((res) => {
+          if (res?.ok) store.applyRosterResult(res);
+        }).catch(() => {
+        });
       }
     });
     rpc.on("flowdeck.changed", (ev) => {
       if (ev?.cwd) {
         store.setSlice("board", { rev: ev.rev });
+        const activeCwd = store.getState().workspace.path;
+        if (!activeCwd || ev.cwd === activeCwd) {
+          void rpc.request("flowdeck.snapshot.read", { cwd: ev.cwd }).then((res) => {
+            if (res?.ok && res.data) {
+              store.applySnapshotRead(res.data);
+              void hydrateSelectedMapDetail(store, rpc, ev.cwd);
+            }
+          }).catch(() => {
+          });
+        }
       }
     });
     window.__FLOWDECK_PANEL__ = {
