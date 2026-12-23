@@ -1423,4 +1423,94 @@ test('T11 (#172): store.applyOrchestrationSnapshot preserves mapped gate options
   assert.deepEqual(fallbackGate.options, ['批准继续', '暂缓处理'])
 })
 
+test('T12 (#173): WorkRoute renders 接替者没有启动 banner and 补发交接提示词 button that invokes steer resend_coordinator_handoff', async () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  store.setSlice('workspace', { path: '/tmp/repo-t12', name: 'repo-t12' })
+  store.setSlice('ui', { activeTab: 'workroute', booted: true })
+
+  const steerCalls: Array<Record<string, unknown>> = []
+  const mockRpc = {
+    isConnected: true,
+    request: async () => ({ ok: true, data: {} }),
+    invoke: async (route: string, payload?: unknown) => {
+      if (route === 'flowdeck.orchestration.steer') {
+        const req = payload as Record<string, unknown>
+        steerCalls.push(req)
+        if (req.kind === 'resend_coordinator_handoff') {
+          return {
+            ok: true,
+            status: 'sent',
+            runId: req.runId,
+            mode: 'resend_coordinator_handoff',
+            generation: 2,
+            resendAttempt: 3,
+            message: '已补发交接提示词（第 3 次）',
+          }
+        }
+      }
+      if (route === 'flowdeck.workroute.snapshot') {
+        return makeWrSnap({ at: 96_000, scope: { cwd: '/tmp/repo-t12', workspaceId: 'ws-t12' }, tickets: [] })
+      }
+      if (route === 'flowdeck.orchestration.snapshot') {
+        return makeOrchSnap({ at: 96_000, runs: [] })
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  store.applyWorkRouteSnapshot(makeWrSnap({ at: 95_000, scope: { cwd: '/tmp/repo-t12', workspaceId: 'ws-t12' }, tickets: [] }))
+  store.applyOrchestrationSnapshot(
+    makeOrchSnap({
+      at: 95_000,
+      runs: [
+        {
+          runId: 'run-t12-stuck',
+          objective: 'T12 Successor Stuck',
+          coordinatorChatRef: 'chat_t12_gen2',
+          coordinatorTitle: '编排(接替 #2): T12',
+          coordinatorState: 'done',
+          coordinatorAgent: 'antigravity',
+          coordinatorGeneration: 2,
+          coordinatorPinned: false,
+          coordinatorFailover: {
+            state: 'successor_start_failed',
+            generation: 2,
+            coordinatorAgent: 'antigravity',
+            hopIndex: 1,
+            pinned: false,
+            reasonCode: 'successor_start_failed',
+            resendCount: 2,
+            message: '接替者没有启动：antigravity 补发 2 次后头一轮仍未启动，可点击「补发交接提示词」重试',
+            availableEngines: ['claude', 'antigravity'],
+          },
+          tasks: [{ id: 't173', title: '[#173] T12', status: 'in_progress', ticketKey: '173' }],
+          workers: [],
+          gates: [],
+          counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 0, pendingGates: 0 },
+        },
+      ],
+    }),
+  )
+
+  actions.setWorkRouteFilter('orchestration')
+  const tree = renderApp(store, actions)
+
+  const banner = findByTestId(tree, 'wr-run-failover-banner-run-t12-stuck')
+  assert.ok(banner, 'must render successor_start_failed banner')
+  assert.equal(banner!.props['data-failover-state'], 'successor_start_failed')
+  assert.ok(textOfVNode(banner).includes('接替者没有启动'))
+
+  const resendBtn = findByTestId(tree, 'wr-coord-resend-handoff-run-t12-stuck')
+  assert.ok(resendBtn, 'must render 补发交接提示词 button')
+  assert.equal(textOfVNode(resendBtn), '补发交接提示词')
+
+  triggerEvent(resendBtn, 'onClick')
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(steerCalls.length, 1)
+  assert.equal(steerCalls[0]?.kind, 'resend_coordinator_handoff')
+  assert.equal(steerCalls[0]?.runId, 'run-t12-stuck')
+})
+
+
 

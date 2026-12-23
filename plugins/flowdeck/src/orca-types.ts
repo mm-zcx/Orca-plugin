@@ -604,7 +604,9 @@ export interface CoordinatorHandoffRecord {
   readonly at: string
   readonly tasksSummary: CoordinatorHandoffTaskSummary
   readonly openGates: readonly CoordinatorHandoffOpenGate[]
-  readonly trigger?: 'auto' | 'manual'
+  readonly trigger?: 'auto' | 'manual' | 'resend'
+  readonly resendAttempt?: number
+  readonly errorDetail?: string | null
 }
 
 export interface CoordinatorHandoffFile {
@@ -620,6 +622,7 @@ export type CoordinatorFailoverState =
   | 'uncertain_attention'
   | 'chain_exhausted'
   | 'pinned_blocked'
+  | 'successor_start_failed'
 
 export interface CoordinatorFailedOverChatSummary {
   readonly chatRef: string
@@ -643,6 +646,7 @@ export interface CoordinatorFailoverSummary {
   readonly fromChatRef?: string | null
   readonly toChatRef?: string | null
   readonly updatedAt?: string | null
+  readonly resendCount?: number
   readonly availableEngines?: readonly string[]
   readonly failedOverChats?: readonly CoordinatorFailedOverChatSummary[]
 }
@@ -2027,6 +2031,7 @@ export interface OrchestrationSteerRequest {
     | 'skill_followup'
     | 'pin_coordinator_engine'
     | 'handover_coordinator_now'
+    | 'resend_coordinator_handoff'
   gateId?: string
   dispatchId?: string
   taskId?: string
@@ -2075,8 +2080,10 @@ export interface OrchestrationSteerResult {
     | 'skill_followup_same_worker'
     | 'pin_coordinator_engine'
     | 'handover_coordinator_now'
+    | 'resend_coordinator_handoff'
   pinned?: boolean
   generation?: number
+  resendAttempt?: number
   fromAgent?: string
   toAgent?: string
   handoffPath?: string

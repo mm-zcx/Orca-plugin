@@ -27,6 +27,7 @@ import {
   listRuns,
   listTasks,
   listWorkers,
+  readStructuredAgentSession,
   readWorker,
   releaseWorker,
   showRun,
@@ -74,7 +75,12 @@ import type {
   PlanRunRecord,
   WorkspaceDispatchPresetV1,
 } from './orca-types.ts'
-import type { PassiveProbeEventPayload, PassiveProbeResult } from './passive-cooldown-probe.ts'
+import {
+  extractTrailingErrorTextFromTranscript,
+  hasAssistantTranscriptMessage,
+  type PassiveProbeEventPayload,
+  type PassiveProbeResult,
+} from './passive-cooldown-probe.ts'
 import {
   appendPlanHandoffJson,
   buildCancelTaskCommand,
@@ -124,6 +130,8 @@ import {
 export const PENDING_COORDINATOR_RUN_PREFIX = 'pending-coordinator:'
 export const PENDING_COORDINATOR_TTL_MS = 15 * 60 * 1000
 export const SETTLED_RUN_STALE_MS = 10 * 60 * 1000
+export const MAX_SUCCESSOR_HANDOFF_RESENDS = 2
+export const HANDOFF_PROMPT_FILENAME = 'handoff-prompt.md'
 const MAX_ACTIVE_RUNS_TO_EXPAND = 8
 const MAX_PENDING_LAUNCHES = 16
 const TICKET_KEY_IN_TITLE_RE = /(?:^|[\s[\]()#])#?([a-z]{0,4}\d{1,6})(?:[\s[\]():,.-]|$)/i
@@ -254,6 +262,8 @@ export interface CoordinatorFailoverHandleResult {
     | 'notify_uncertain'
     | 'pinned_blocked'
     | 'handed_over'
+    | 'resent'
+    | 'successor_start_failed'
     | 'chain_exhausted'
     | 'uncertain_halted'
     | 'relay_failed'
@@ -261,6 +271,7 @@ export interface CoordinatorFailoverHandleResult {
   readonly skippedReason?: string
   readonly reasonCode?: string
   readonly generation?: number
+  readonly resendAttempt?: number
   readonly fromAgent?: string
   readonly toAgent?: string
   readonly chatRef?: string
@@ -292,6 +303,7 @@ export interface OrchestrationService {
   handleCoordinatorUncertainOutcome(
     payload: PassiveProbeEventPayload,
   ): Promise<CoordinatorFailoverHandleResult>
+  observeCoordinatorTurnSuccess(payload: PassiveProbeEventPayload): void
   sendCoordinatorInstruction(params: {
     readonly runId: string
     readonly text: string
@@ -372,8 +384,35 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
   const runRecordsBySessionId = new Map<string, IndexedPlanRun>()
   const failoverStateByRunId = new Map<string, CoordinatorFailoverSummary>()
   const inFlightFailovers = new Set<string>()
+  const startedSuccessorSessions = new Set<string>()
   let lastSnapshotHadActive = false
   let cachedSnapshot: OrchestrationSnapshotData | null = null
+
+  function handoffPromptPathFor(planDir: string): string {
+    return path.join(path.resolve(planDir), HANDOFF_PROMPT_FILENAME)
+  }
+
+  async function writePlanHandoffPrompt(planDir: string, prompt: string): Promise<string> {
+    const filePath = handoffPromptPathFor(planDir)
+    await atomicWriteText(filePath, prompt, { mode: 0o600, dirMode: 0o700 })
+    return filePath
+  }
+
+  async function readPlanHandoffPrompt(planDir: string): Promise<string | null> {
+    try {
+      const text = await fs.readFile(handoffPromptPathFor(planDir), 'utf8')
+      return text.trim().length > 0 ? text : null
+    } catch {
+      return null
+    }
+  }
+
+  function observeCoordinatorTurnSuccess(payload: PassiveProbeEventPayload): void {
+    const cleanSessionId = extractSessionIdFromPayload(payload)
+    if (cleanSessionId) {
+      startedSuccessorSessions.add(cleanSessionId)
+    }
+  }
 
   function indexRunRecord(planDir: string, record: PlanRunRecord): void {
     const entry: IndexedPlanRun = { planDir: path.resolve(planDir), record }
@@ -1578,6 +1617,65 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     return { ok: true, dispatchId: clean, action: 'release', status: 'released' }
   }
 
+  async function markSuccessorStartFailed(args: {
+    readonly runId: string
+    readonly runRecord: PlanRunRecord
+    readonly objective: string
+    readonly availableEngines: readonly string[]
+    readonly resendCount: number
+    readonly errorDetail?: string | null
+    readonly detailMsg?: string
+  }): Promise<CoordinatorFailoverHandleResult> {
+    const { runId, runRecord, objective, availableEngines, resendCount, errorDetail } = args
+    const failedOverChats = buildFailedOverChatSummaries(runId)
+    const msg =
+      args.detailMsg
+      || `接替者没有启动：${runRecord.coordinatorAgent} 补发 ${resendCount} 次后头一轮仍未启动${errorDetail ? `（${errorDetail}）` : ''}，可点击「补发交接提示词」重试`
+    failoverStateByRunId.set(runId, {
+      state: 'successor_start_failed',
+      generation: runRecord.generation,
+      coordinatorAgent: runRecord.coordinatorAgent,
+      hopIndex: runRecord.hopIndex,
+      pinned: runRecord.pinned === true,
+      reasonCode: 'successor_start_failed',
+      resetsAt: null,
+      resendCount,
+      message: msg,
+      availableEngines,
+      ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+      updatedAt: new Date(now()).toISOString(),
+    })
+    settledRunCache.delete(runId)
+    void appendFlowDeckEvent(deps.dataDir, {
+      event: 'coordinator_successor_start_failed',
+      runId,
+      planId: runRecord.planId,
+      generation: runRecord.generation,
+      agent: runRecord.coordinatorAgent,
+      resendCount,
+      ...(errorDetail ? { errorDetail } : {}),
+    }).catch(() => {})
+    if (deps.notifications) {
+      const scopePrefix = objective ? `${objective.slice(0, 40)}：` : ''
+      await deps.notifications.notify({
+        kind: 'coordinator_failover_attention',
+        key: `${runId}:successor_start_failed:gen:${runRecord.generation}`,
+        title: '接替者没有启动',
+        body: `${scopePrefix}${runRecord.coordinatorAgent} 补发 ${resendCount} 次后头一轮仍未启动且无可用下一跳，已停下等待处理${errorDetail ? `（${errorDetail}）` : ''}`.slice(0, 240),
+      }).catch(() => {})
+    }
+    await Promise.resolve(deps.onCoordinatorFailoverChanged?.(runId)).catch(() => {})
+    return {
+      handled: true,
+      action: 'successor_start_failed',
+      runId,
+      reasonCode: 'successor_start_failed',
+      generation: runRecord.generation,
+      availableEngines,
+      message: msg,
+    }
+  }
+
   async function performCoordinatorFailover(args: {
     readonly runId: string
     readonly planDir: string
@@ -1588,6 +1686,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     readonly openGates: readonly CoordinatorHandoffOpenGate[]
     readonly trigger: 'auto' | 'manual'
     readonly targetAgent?: string
+    readonly minHopIndex?: number
+    readonly errorDetail?: string | null
+    readonly resendCount?: number
   }): Promise<CoordinatorFailoverHandleResult> {
     const { runId, planDir, runRecord, reasonCode, resetsAtMs, tasksSummary, openGates, trigger } = args
     if (inFlightFailovers.has(runId)) {
@@ -1649,7 +1750,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           }
         }
       } else {
+        const minHop = typeof args.minHopIndex === 'number' ? args.minHopIndex : 0
         hopsToTry = allChainHops.filter((hop) => {
+          if (hop.hopIndex < minHop) return false
           const hopAgent = hop.agent.trim().toLowerCase()
           if (hopAgent === currentAgent) return false
           const coolCheck = checkHopCooldownFromSnapshot(
@@ -1711,6 +1814,16 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       }
 
       if (hopsToTry.length === 0) {
+        if (reasonCode === 'successor_start_failed') {
+          return markSuccessorStartFailed({
+            runId,
+            runRecord,
+            objective,
+            availableEngines,
+            resendCount: args.resendCount ?? MAX_SUCCESSOR_HANDOFF_RESENDS,
+            errorDetail: args.errorDetail,
+          })
+        }
         return markChainExhausted('协调者备用链已用尽，运行保持原样，请选一个引擎接替')
       }
 
@@ -1754,6 +1867,10 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         if (launched.ok) {
           const doneAt = now()
           const newSessionId = extractCoordinatorSessionIdFromLaunch(launched.launch)
+          if (newSessionId) {
+            startedSuccessorSessions.delete(stripOrcaSessionPrefix(newSessionId))
+          }
+          await writePlanHandoffPrompt(planDir, handoffPrompt)
           const desiredTitle = `编排(接替 #${nextGeneration}): ${objective}`.slice(0, 48)
           let newChatRef: string | undefined
           if (newSessionId) {
@@ -1947,6 +2064,16 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         break
       }
 
+      if (reasonCode === 'successor_start_failed') {
+        return markSuccessorStartFailed({
+          runId,
+          runRecord,
+          objective,
+          availableEngines,
+          resendCount: args.resendCount ?? MAX_SUCCESSOR_HANDOFF_RESENDS,
+          errorDetail: args.errorDetail ?? lastFailMessage,
+        })
+      }
       return markChainExhausted(`协调者备用链已用尽：${lastFailMessage}`)
     } finally {
       inFlightFailovers.delete(runId)
@@ -1985,6 +2112,228 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     }
     if (!openCheck.hasOpenWork) {
       return { handled: false, action: 'skipped', runId: record.runId, skippedReason: 'no_open_work' }
+    }
+
+    const isFailoverSuccessor = Boolean(record.lastFailoverAt && record.lastFailoverAt.trim().length > 0)
+    if (isFailoverSuccessor && payload?.mainAgent?.outcome === 'failure') {
+      let hasAssistantMessage: boolean | undefined = startedSuccessorSessions.has(cleanSessionId)
+        ? true
+        : probeResult.hasAssistantMessage
+      let fallbackErrorDetail: string | null = null
+
+      if (hasAssistantMessage === undefined) {
+        const directRead = await readStructuredAgentSession(
+          { sessionId: cleanSessionId, limit: 5 },
+          deps.cliDeps,
+        ).catch(() => ({ ok: false as const, sessionId: cleanSessionId, messages: [], entries: [], reason: 'invalid_receipt' as const, message: '' }))
+        if (directRead.ok) {
+          const msgs = directRead.messages.length > 0 ? directRead.messages : directRead.entries
+          hasAssistantMessage = hasAssistantTranscriptMessage(msgs, directRead.result)
+          fallbackErrorDetail = extractTrailingErrorTextFromTranscript(msgs)
+        }
+      }
+
+      if (hasAssistantMessage === true) {
+        startedSuccessorSessions.add(cleanSessionId)
+      } else if (
+        hasAssistantMessage === false
+        && !probeResult.applied
+        && !probeResult.deduplicated
+      ) {
+        const planMeta = await readPlanMetaBestEffort(planDir)
+        const objective = planMeta.objective || cachedSnapshot?.runs.find((r) => r.runId === record.runId)?.objective || record.planId
+        const workspace = resolveTargetWorkspace(existingChat?.workspaceId, planMeta.workspaceDir)
+        const { hops: allChainHops, availableEngines } = await compileCoordinatorFallbackHops(workspace?.path)
+        const errorDetail = probeResult.detailText || fallbackErrorDetail || null
+
+        const handoffFile = await readPlanHandoffJson(planDir)
+        const resendCount = (handoffFile?.handoffs ?? []).filter(
+          (h) => h.trigger === 'resend' && h.generation === record.generation,
+        ).length
+
+        if (resendCount < MAX_SUCCESSOR_HANDOFF_RESENDS) {
+          if (inFlightFailovers.has(record.runId)) {
+            return { handled: false, action: 'skipped', runId: record.runId, skippedReason: 'failover_in_flight' }
+          }
+          inFlightFailovers.add(record.runId)
+          try {
+            let handoffPrompt = await readPlanHandoffPrompt(planDir)
+            if (!handoffPrompt) {
+              handoffPrompt = buildCoordinatorHandoffPrompt({
+                runId: record.runId,
+                planId: record.planId,
+                planDir,
+                objective,
+                generation: record.generation,
+                fromAgent: record.coordinatorAgent,
+                toAgent: record.coordinatorAgent,
+                reasonCode: 'successor_start_failed',
+                tasksSummary: openCheck.tasksSummary,
+                openGates: openCheck.openGates,
+              })
+              await writePlanHandoffPrompt(planDir, handoffPrompt)
+            }
+
+            const sent = await sendChatMessage(
+              {
+                orcaSessionId: cleanSessionId,
+                text: handoffPrompt,
+                hostId: workspace?.hostId,
+                promptSpillDir: path.join(deps.dataDir, 'prompts'),
+              },
+              deps.cliDeps,
+            )
+            if (!sent.ok) {
+              return markSuccessorStartFailed({
+                runId: record.runId,
+                runRecord: record,
+                objective,
+                availableEngines,
+                resendCount,
+                errorDetail: sent.message || errorDetail,
+                detailMsg: `接替者没有启动，补发交接提示词失败：${sent.message}`,
+              })
+            }
+
+            const resendAt = now()
+            const attempt = resendCount + 1
+            const chatKey = existingChat?.chatRef || record.coordinatorChatRef || cleanSessionId
+            const resendRecord: CoordinatorHandoffRecord = {
+              runId: record.runId,
+              planId: record.planId,
+              generation: record.generation,
+              fromChat: chatKey,
+              toChat: chatKey,
+              fromAgent: record.coordinatorAgent,
+              toAgent: record.coordinatorAgent,
+              fromHopIndex: record.hopIndex,
+              toHopIndex: record.hopIndex,
+              reasonCode: 'successor_start_failed',
+              resetsAt: null,
+              at: new Date(resendAt).toISOString(),
+              tasksSummary: openCheck.tasksSummary,
+              openGates: openCheck.openGates,
+              trigger: 'resend',
+              resendAttempt: attempt,
+              ...(errorDetail ? { errorDetail } : {}),
+            }
+            const { handoffPath } = await appendPlanHandoffJson(planDir, resendRecord)
+
+            settledRunCache.delete(record.runId)
+            const failedOverChats = buildFailedOverChatSummaries(record.runId)
+            const prevFailover = failoverStateByRunId.get(record.runId)
+            failoverStateByRunId.set(record.runId, {
+              ...(prevFailover ?? {
+                state: 'succeeded' as const,
+                generation: record.generation,
+                coordinatorAgent: record.coordinatorAgent,
+                hopIndex: record.hopIndex,
+                pinned: record.pinned === true,
+              }),
+              state: 'succeeded',
+              generation: record.generation,
+              coordinatorAgent: record.coordinatorAgent,
+              hopIndex: record.hopIndex,
+              pinned: record.pinned === true,
+              reasonCode: 'successor_start_failed',
+              resendCount: attempt,
+              message: `接替者没有启动，已补发交接提示词（第 ${attempt} 次）`,
+              availableEngines,
+              ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+              updatedAt: new Date(resendAt).toISOString(),
+            })
+
+            void appendFlowDeckEvent(deps.dataDir, {
+              event: 'coordinator_handoff_resent',
+              runId: record.runId,
+              planId: record.planId,
+              generation: record.generation,
+              agent: record.coordinatorAgent,
+              resendAttempt: attempt,
+              ...(errorDetail ? { errorDetail } : {}),
+            }).catch(() => {})
+
+            if (deps.notifications) {
+              const scopePrefix = objective ? `${objective.slice(0, 40)}：` : ''
+              await deps.notifications.notify({
+                kind: 'coordinator_failover_attention',
+                key: `${record.runId}:successor_resend:gen:${record.generation}:attempt:${attempt}`,
+                title: `接替者没有启动，已补发交接提示词（第 ${attempt} 次）`,
+                body: `${scopePrefix}${record.coordinatorAgent} 头一轮未启动，已原样补发交接提示词（第 ${attempt}/${MAX_SUCCESSOR_HANDOFF_RESENDS} 次）${errorDetail ? `（${errorDetail}）` : ''}`.slice(0, 240),
+              }).catch(() => {})
+            }
+
+            await Promise.resolve(deps.onCoordinatorFailoverChanged?.(record.runId)).catch(() => {})
+            return {
+              handled: true,
+              action: 'resent',
+              runId: record.runId,
+              reasonCode: 'successor_start_failed',
+              generation: record.generation,
+              resendAttempt: attempt,
+              handoffPath,
+              availableEngines,
+              message: `接替者没有启动，已补发交接提示词（第 ${attempt} 次）`,
+            }
+          } finally {
+            inFlightFailovers.delete(record.runId)
+          }
+        }
+
+        // Resends exhausted (>= MAX_SUCCESSOR_HANDOFF_RESENDS)
+        const existingState = failoverStateByRunId.get(record.runId)
+        if (
+          existingState?.state === 'successor_start_failed'
+          && existingState.generation === record.generation
+        ) {
+          return {
+            handled: false,
+            action: 'skipped',
+            runId: record.runId,
+            skippedReason: 'successor_start_failed_already_stopped',
+          }
+        }
+
+        if (record.pinned !== true) {
+          const coolSnap = deps.cooldownStore ? await deps.cooldownStore.getSnapshot().catch(() => null) : null
+          const at = now()
+          const currentAgent = record.coordinatorAgent.trim().toLowerCase()
+          const hasNextEligibleHop = allChainHops.some((hop) => {
+            if (hop.hopIndex <= record.hopIndex) return false
+            if (hop.agent.trim().toLowerCase() === currentAgent) return false
+            const coolCheck = checkHopCooldownFromSnapshot(
+              coolSnap,
+              { agent: hop.agent, model: hop.model },
+              at,
+            )
+            return !coolCheck.cooled
+          })
+          if (hasNextEligibleHop) {
+            return performCoordinatorFailover({
+              runId: record.runId,
+              planDir,
+              runRecord: record,
+              reasonCode: 'successor_start_failed',
+              resetsAtMs: null,
+              tasksSummary: openCheck.tasksSummary,
+              openGates: openCheck.openGates,
+              trigger: 'auto',
+              minHopIndex: record.hopIndex + 1,
+              errorDetail,
+              resendCount,
+            })
+          }
+        }
+
+        return markSuccessorStartFailed({
+          runId: record.runId,
+          runRecord: record,
+          objective,
+          availableEngines,
+          resendCount,
+          errorDetail,
+        })
+      }
     }
 
     const decision = classifyCoordinatorFailoverDecision({
@@ -2332,6 +2681,140 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         runId,
         mode: 'handover_coordinator_now',
         message: handover.message || '执行协调者交接失败',
+      }
+    }
+
+    // T12 (#173): 「补发交接提示词」 — resend verbatim `<planDir>/handoff-prompt.md` via `agent send` (zero `--from`)
+    if (req.kind === 'resend_coordinator_handoff') {
+      if (runId.startsWith(PENDING_COORDINATOR_RUN_PREFIX)) {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          mode: 'resend_coordinator_handoff',
+          message: '运行尚未对账出真实 runId，暂不能补发交接提示词',
+        }
+      }
+      const indexed = await findRunRecordByRunId(runId)
+      if (!indexed || !indexed.record.runId || !indexed.record.coordinatorSessionId) {
+        return {
+          ok: false,
+          status: 'no_coordinator',
+          runId,
+          mode: 'resend_coordinator_handoff',
+          message: '未找到该运行关联的接替协调者会话，无法补发交接提示词',
+        }
+      }
+      const handoffPrompt = await readPlanHandoffPrompt(indexed.planDir)
+      if (!handoffPrompt) {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          mode: 'resend_coordinator_handoff',
+          message: '未找到已落盘的交接提示词（handoff-prompt.md）',
+        }
+      }
+      const planMeta = await readPlanMetaBestEffort(indexed.planDir)
+      const targetChat =
+        (indexed.record.coordinatorChatRef ? deps.chatRegistry.resolveChatByRef(indexed.record.coordinatorChatRef) : null)
+        || deps.chatRegistry.resolveChatByHandle(indexed.record.coordinatorSessionId)
+        || deps.chatRegistry.resolveChatByRun(runId)
+      const workspace = resolveTargetWorkspace(targetChat?.workspaceId, planMeta.workspaceDir)
+      const sent = await sendChatMessage(
+        {
+          orcaSessionId: indexed.record.coordinatorSessionId,
+          text: handoffPrompt,
+          hostId: workspace?.hostId,
+          promptSpillDir: path.join(deps.dataDir, 'prompts'),
+        },
+        deps.cliDeps,
+      )
+      if (!sent.ok) {
+        return {
+          ok: false,
+          status: 'relay_failed',
+          runId,
+          mode: 'resend_coordinator_handoff',
+          ...(targetChat?.chatRef ? { chatRef: targetChat.chatRef } : {}),
+          message: sent.message,
+        }
+      }
+
+      const openCheck = await inspectRunOpenWork(runId)
+      const handoffFile = await readPlanHandoffJson(indexed.planDir)
+      const prevResends = (handoffFile?.handoffs ?? []).filter(
+        (h) => h.trigger === 'resend' && h.generation === indexed.record.generation,
+      ).length
+      const attempt = prevResends + 1
+      const resendAt = now()
+      const chatKey = targetChat?.chatRef || indexed.record.coordinatorChatRef || indexed.record.coordinatorSessionId
+      const resendRecord: CoordinatorHandoffRecord = {
+        runId,
+        planId: indexed.record.planId,
+        generation: indexed.record.generation,
+        fromChat: chatKey,
+        toChat: chatKey,
+        fromAgent: indexed.record.coordinatorAgent,
+        toAgent: indexed.record.coordinatorAgent,
+        fromHopIndex: indexed.record.hopIndex,
+        toHopIndex: indexed.record.hopIndex,
+        reasonCode: 'successor_start_failed',
+        resetsAt: null,
+        at: new Date(resendAt).toISOString(),
+        tasksSummary: openCheck.tasksSummary,
+        openGates: openCheck.openGates,
+        trigger: 'resend',
+        resendAttempt: attempt,
+      }
+      const { handoffPath } = await appendPlanHandoffJson(indexed.planDir, resendRecord)
+
+      settledRunCache.delete(runId)
+      const prevState = failoverStateByRunId.get(runId)
+      const failedOverChats = buildFailedOverChatSummaries(runId)
+      failoverStateByRunId.set(runId, {
+        ...(prevState ?? {
+          state: 'succeeded' as const,
+          generation: indexed.record.generation,
+          coordinatorAgent: indexed.record.coordinatorAgent,
+          hopIndex: indexed.record.hopIndex,
+          pinned: indexed.record.pinned === true,
+        }),
+        state: 'succeeded',
+        generation: indexed.record.generation,
+        coordinatorAgent: indexed.record.coordinatorAgent,
+        hopIndex: indexed.record.hopIndex,
+        pinned: indexed.record.pinned === true,
+        reasonCode: 'successor_start_failed',
+        resendCount: attempt,
+        message: `已手动补发交接提示词（第 ${attempt} 次）`,
+        ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+        updatedAt: new Date(resendAt).toISOString(),
+      })
+
+      void appendFlowDeckEvent(deps.dataDir, {
+        event: 'coordinator_handoff_resent',
+        runId,
+        planId: indexed.record.planId,
+        generation: indexed.record.generation,
+        agent: indexed.record.coordinatorAgent,
+        resendAttempt: attempt,
+        manual: true,
+      }).catch(() => {})
+
+      await Promise.resolve(deps.onCoordinatorFailoverChanged?.(runId)).catch(() => {})
+
+      return {
+        ok: true,
+        status: 'sent',
+        runId,
+        mode: 'resend_coordinator_handoff',
+        ...(targetChat?.chatRef ? { chatRef: targetChat.chatRef } : {}),
+        ...(sent.requestId ? { requestId: sent.requestId } : {}),
+        generation: indexed.record.generation,
+        resendAttempt: attempt,
+        handoffPath,
+        message: `已补发交接提示词（第 ${attempt} 次）`,
       }
     }
 
@@ -2832,6 +3315,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     steer,
     handleCoordinatorProbeResult,
     handleCoordinatorUncertainOutcome,
+    observeCoordinatorTurnSuccess,
     sendCoordinatorInstruction,
     hasBackgroundWatchNeed,
   }
