@@ -10,15 +10,21 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import type { DemandTicketInput, OrcaAgentCatalog } from '../orca-types.ts'
 import {
   COORDINATOR_PROMPT_MAX_BYTES,
   COORDINATOR_PROMPT_MAX_CHARS,
   FLOWDECK_META_MAX_BYTES,
   PATH_B_ROLE_BRIEF_MAX_BYTES,
+  READONLY_GUARDRAIL_LINE,
+  READONLY_MANIFEST_MAX_BYTES,
+  READONLY_MANIFEST_MAX_FILES,
   ROLE_BRIEF_MAX_PERSONA_BYTES,
   SPEC_FILE_MAX_BYTES,
   buildPathBRoleBrief,
+  buildPlanSpecFile,
+  collectWorkspaceManifest,
   createConfigStore,
   createPromptRegistry,
   formatFlowDeckMetaComment,
@@ -216,6 +222,57 @@ describe('brief-budget: ADR-0010 §4.1–§4.4 hard ceilings & 1/5/10/20-ticket 
     assert.ok(brief.markdown.includes('flowdeck_issue_get(key="901", body="full")'))
     assert.ok(brief.markdown.includes('/packs/mega/specialist.md'))
     assert.ok(!brief.markdown.includes('\uFFFD'))
+  })
+
+  it('clamps readonly spec & Path B brief within ceilings with a full <= 2,048 B workspace map, 15 KiB persona, and 20 KiB body', async () => {
+    assert.equal(READONLY_MANIFEST_MAX_FILES, 80)
+    assert.equal(READONLY_MANIFEST_MAX_BYTES, 2_048)
+
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..')
+    const map = await collectWorkspaceManifest(repoRoot, {
+      title: '[U1] 宿主视觉令牌、五层 Surface Tier、卡片网格与 4 条新构建门禁',
+      body: 'Part of #144（规格：`docs/specs/flowdeck-ux-flow-and-ui-fit.md`）。完成 FlowDeck 面板的宿主视觉贴合底座。',
+      labels: ['ready-for-agent'],
+      files: [],
+    })
+    assert.equal(map.source, 'workspace-map')
+    assert.ok(map.totalBytes <= READONLY_MANIFEST_MAX_BYTES)
+    assert.notEqual(map.truncatedReason, 'maxBytes')
+
+    const spec = buildPlanSpecFile({
+      planId: 'plan_ro_budget',
+      ticketKey: '145',
+      title: 'Stress readonly spec with workspace map',
+      body: buildOversized20KiBTicketBody('145'),
+      smartRoutingEffective: true,
+      roleKey: 'mega/reviewer',
+      roleName: 'Mega Reviewer',
+      personaMarkdown: buildOversized15KiBPersona(),
+      personaPath: '/packs/mega/reviewer.md',
+      writeTools: false,
+      workspaceManifest: map,
+    })
+    assert.ok(spec.bytes <= SPEC_FILE_MAX_BYTES, `readonly spec ${spec.bytes} > ${SPEC_FILE_MAX_BYTES}`)
+    assert.ok(spec.markdown.includes('## 只读工作区地图'))
+    assert.ok(spec.markdown.includes(READONLY_GUARDRAIL_LINE))
+    assert.ok(!spec.markdown.includes('\uFFFD'))
+
+    const pathB = buildPathBRoleBrief({
+      ticketKey: '145',
+      title: 'Stress readonly Path B brief with workspace map',
+      body: buildOversized20KiBTicketBody('145'),
+      smartRoutingEffective: true,
+      roleKey: 'mega/reviewer',
+      roleName: 'Mega Reviewer',
+      personaMarkdown: buildOversized15KiBPersona(),
+      personaPath: '/packs/mega/reviewer.md',
+      writeTools: false,
+      workspaceManifest: map,
+    })
+    assert.ok(pathB.bytes <= PATH_B_ROLE_BRIEF_MAX_BYTES, `readonly Path B ${pathB.bytes} > ${PATH_B_ROLE_BRIEF_MAX_BYTES}`)
+    assert.ok(pathB.markdown.includes('## 只读工作区地图'))
+    assert.ok(pathB.markdown.includes(READONLY_GUARDRAIL_LINE))
+    assert.ok(!pathB.markdown.includes('\uFFFD'))
   })
 
   for (const ticketCount of [1, 5, 10, 20] as const) {

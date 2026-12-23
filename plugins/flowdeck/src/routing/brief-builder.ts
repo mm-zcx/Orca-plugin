@@ -51,7 +51,7 @@ export const FLOWDECK_META_LINE_RE = /^<!-- FLOWDECK-META: (\{.*\}) -->$/
 export const TAR_META_LINE_RE = /^<!-- TAR-META: (\{.*\}) -->$/
 
 export const READONLY_GUARDRAIL_LINE =
-  '- 只读护栏：严格按只读工作区清单中的真实路径读取文件，禁止盲猜路径或修改代码；缺路径立即回报。'
+  '- 只读护栏：先用只读工作区地图定位；地图没列到的路径，用检索工具查到再用，禁止凭记忆臆造路径或修改代码。'
 
 /**
  * Embedded 5-Step Failover Iron Rules (`~650 chars`, ADR-0009 §3.3, Q3=A).
@@ -543,15 +543,23 @@ function buildGuardrailsSection(ticketKey: string, writeTools: boolean, standalo
 
 function buildReadonlyManifestSection(manifest: WorkspaceManifestResult | null | undefined): string {
   if (!manifest || !manifest.injected) return ''
-  const lines = ['## 只读工作区清单']
+  const isMap =
+    manifest.source === 'workspace-map' ||
+    (Array.isArray(manifest.mapLines) && manifest.mapLines.length > 0)
+  const lines = [isMap ? '## 只读工作区地图' : '## 只读工作区清单']
+  if (Array.isArray(manifest.mapLines) && manifest.mapLines.length > 0) {
+    lines.push(...manifest.mapLines)
+  }
   if (manifest.files.length > 0) {
     lines.push(...manifest.files)
   }
   if (manifest.missingHintFiles.length > 0) {
     lines.push(`- 未命中路径：${manifest.missingHintFiles.map((f) => `\`${f}\``).join('、')}`)
   }
-  if (manifest.truncated) {
-    lines.push(`（清单已截断 [${manifest.truncatedReason ?? 'budget'}]，缺路径请直接回报）`)
+  if (manifest.omissionNotice) {
+    lines.push(manifest.omissionNotice)
+  } else if (manifest.truncated) {
+    lines.push(`按与工单的匹配度选取，已省略其余范围（${manifest.truncatedReason ?? 'budget'}）`)
   }
   return lines.join('\n')
 }
