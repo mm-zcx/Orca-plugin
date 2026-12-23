@@ -243,15 +243,17 @@ export function parseOrcaDispatchResult(parsed: unknown): ParsedOrcaDispatchResu
   const receiptPrompt = isPlainObject(receipt.prompt) ? receipt.prompt : null
 
   const outcomeKind = firstNonEmpty(outcome.kind, receiptMode)
+  const outcomeSessionId = firstNonEmpty(outcome.sessionId, receiptOutcomeObj?.sessionId)
   const handle = firstNonEmpty(
     outcome.handle,
     receiptOutcomeObj?.handle,
+    outcomeSessionId ? `orca_session_id:${stripOrcaSessionPrefix(outcomeSessionId)}` : null,
     receipt.terminal,
     receipt.terminalId,
     receipt.agentTerminalHandle,
     receipt.terminalHandle,
   )
-  const chatHandle = Boolean(handle) && isChatHandle(handle, outcomeKind)
+  const chatHandle = Boolean(outcomeSessionId) || (Boolean(handle) && isChatHandle(handle, outcomeKind))
   const dispatchId = firstNonEmpty(receipt.dispatchId, dispatchObj?.id)
   const taskId = firstNonEmpty(receipt.taskId, taskObj?.id)
   const runId = firstNonEmpty(receipt.runId, runObj?.id)
@@ -279,7 +281,11 @@ export function parseOrcaDispatchResult(parsed: unknown): ParsedOrcaDispatchResu
 
   const terminalId = chatHandle || !handle ? null : handle
   const sessionHandle = chatHandle ? handle : !terminalId && dispatchId ? dispatchId : null
-  const orcaSessionId = chatHandle && handle ? stripOrcaSessionPrefix(handle) || null : null
+  const orcaSessionId = outcomeSessionId
+    ? stripOrcaSessionPrefix(outcomeSessionId) || outcomeSessionId
+    : chatHandle && handle
+      ? stripOrcaSessionPrefix(handle) || null
+      : null
   const replayed = Boolean(receipt.replayed === true || envelope.replayed === true)
   const worktreeCreateOutcome = firstNonEmpty(
     receipt.worktreeCreateOutcome,

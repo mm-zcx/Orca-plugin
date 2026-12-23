@@ -522,6 +522,56 @@ export interface WorkspaceManifestSummary {
   reason?: string
 }
 
+export type PlanPrincipleId = 'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'P7'
+export type PlanPrincipleSeverity = 'blocking' | 'warning'
+export type PlanPrincipleStatus = 'pass' | 'warning' | 'blocking'
+
+export interface PlanPrincipleItem {
+  readonly id: PlanPrincipleId
+  readonly name: string
+  readonly severity: PlanPrincipleSeverity
+  readonly status: PlanPrincipleStatus
+  readonly summary: string
+  readonly details: readonly string[]
+  readonly ticketKeys: readonly string[]
+  readonly quickFixHint?: string | null
+}
+
+export interface PlanPrincipleChecklistResult {
+  readonly passed: boolean
+  readonly hasBlocking: boolean
+  readonly blockingCount: number
+  readonly warningCount: number
+  readonly passedCount: number
+  readonly summaryLine: string
+  readonly items: readonly PlanPrincipleItem[]
+}
+
+export type DependencyEdgeKind = 'artifact_dependency' | 'avoid_same_file_conflict'
+
+export interface PlanDependencyEdge {
+  readonly from: string
+  readonly to: string
+  readonly kind: DependencyEdgeKind
+  readonly label: '要它的成果' | '避免同时改同一处'
+  readonly reason?: string
+}
+
+export interface PlanRunRecord {
+  readonly schemaVersion: 1
+  readonly runId: string | null
+  readonly planId: string
+  readonly coordinatorSessionId: string | null
+  readonly coordinatorChatRef?: string | null
+  readonly coordinatorAgent: string
+  readonly hopIndex: number
+  readonly generation: number
+  readonly integrationBranch: string
+  readonly baseCommit: string | null
+  readonly decisionTaskTitle: string
+  readonly startedAt: string
+}
+
 // ---------------------------------------------------------------------------
 // 4. Demand Auto-Dispatch & Pre-Computed Plan Types (ADR-0009 §2-§3)
 // ---------------------------------------------------------------------------
@@ -536,6 +586,9 @@ export interface DemandTicketInput {
   deps?: string[]
   url?: string
   files?: string[]
+  declaredChecks?: string | readonly string[]
+  installDepsCommand?: string
+  activeTaskCount?: number
   track?: TrackId
   roleKey?: string
   ticketKind?: 'spec' | 'map'
@@ -553,6 +606,11 @@ export interface DemandPlanRequest {
   tickets: DemandTicketInput[]
   forceOrchestration?: boolean
   workspaceIsolation?: WorkspaceIsolation
+  integrationBranch?: string
+  baseCommit?: string
+  concurrencyCeiling?: number
+  installDepsCommand?: string
+  activeTasksByTicket?: Readonly<Record<string, number>>
   coordinatorAgent?: string
   coordinatorModel?: string
   coordinatorEffort?: string
@@ -592,7 +650,7 @@ export interface DemandPlannedTaskSummary {
 
 export interface DemandPlanResult {
   ok: boolean
-  status: 'planned' | 'cycle_detected' | 'fail_closed_remote' | 'invalid_input' | 'failed'
+  status: 'planned' | 'plan_blocked' | 'cycle_detected' | 'fail_closed_remote' | 'invalid_input' | 'failed'
   executionPath: 'path_a' | 'path_b'
   smartRoutingEffective: boolean
   effectiveLeanLevel?: LeanCodingLevel
@@ -602,6 +660,12 @@ export interface DemandPlanResult {
   coordinatorPackPath?: string
   planJsonPath?: string
   coordinatorPrompt?: string
+  integrationBranch?: string
+  baseCommit?: string | null
+  concurrencyCeiling?: number
+  decisionTaskTitle?: string
+  dependencyEdges?: PlanDependencyEdge[]
+  principleChecklist?: PlanPrincipleChecklistResult
   coordinatorCandidate?: {
     agent: string
     model: string
@@ -633,6 +697,7 @@ export interface DemandDispatchResult {
   status:
     | 'dispatched'
     | 'launched'
+    | 'plan_blocked'
     | 'requires_confirmation'
     | 'uncertain_halted'
     | 'cycle_detected'
@@ -641,6 +706,10 @@ export interface DemandDispatchResult {
   executionPath: 'path_a' | 'path_b'
   planId?: string
   coordinatorPackPath?: string
+  integrationBranch?: string
+  baseCommit?: string | null
+  runJsonPath?: string
+  principleChecklist?: PlanPrincipleChecklistResult
   chatRef?: string
   chatTitle?: string
   terminalId?: string
@@ -1702,11 +1771,16 @@ export interface OrchestrationTicketNode {
   labels?: string[]
   deps?: string[]
   url?: string
+  files?: string[]
+  declaredChecks?: string | readonly string[]
+  installDepsCommand?: string
+  activeTaskCount?: number
   summary?: string
   ticketKind?: 'spec' | 'map'
   agent?: string
   track?: TrackId
   roleKey?: string
+  enableWriteTools?: boolean
 }
 
 export interface OrchestrationLaunchRequest {
@@ -1718,19 +1792,36 @@ export interface OrchestrationLaunchRequest {
   model?: string
   effort?: EffortLevel
   workspaceIsolation?: WorkspaceIsolation
+  integrationBranch?: string
+  baseCommit?: string
+  concurrencyCeiling?: number
+  installDepsCommand?: string
+  activeTasksByTicket?: Readonly<Record<string, number>>
   autoFocus?: boolean
   bypassAutoFailover?: boolean
 }
 
 export interface OrchestrationLaunchResult {
   ok: boolean
-  status: 'launched' | 'cycle_detected' | 'invalid_input' | 'relay_failed' | 'remote_host' | 'requires_confirmation' | 'uncertain_halted'
+  status:
+    | 'launched'
+    | 'plan_blocked'
+    | 'cycle_detected'
+    | 'invalid_input'
+    | 'relay_failed'
+    | 'remote_host'
+    | 'requires_confirmation'
+    | 'uncertain_halted'
   chatRef?: string
   chatTitle?: string
   launchKind?: 'chat' | 'terminal'
   briefPath?: string
   coordinatorPackPath?: string
   planId?: string
+  integrationBranch?: string
+  baseCommit?: string | null
+  runJsonPath?: string
+  principleChecklist?: PlanPrincipleChecklistResult
   waves?: string[][]
   cycleNodes?: string[]
   workspaceId?: string

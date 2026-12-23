@@ -15,8 +15,108 @@ import {
   listMemberSkillsWithDepartment,
   precomputeMapOrchestration,
   TRACK_META,
+  type PlanPrincipleChecklistResult,
 } from '../domain/routing-preview.ts'
 import { Icon } from '../components/Icons.ts'
+
+export interface RenderPlanPrincipleChecklistOptions {
+  readonly testId?: string
+  readonly onFixP4ToDefault?: (ticketKey: string) => void
+}
+
+/**
+ * Reusable Plan Principle Checklist renderer (Spec §4.1 & §4.2; shared for T6 & T8):
+ * - All 7 pass -> single green line ("计划自检 7 项通过").
+ * - Warnings only -> yellow callout with reasons and one-click P4 fix to default.
+ * - Any blocking item -> red danger callout listing missing requirements.
+ */
+export function renderPlanPrincipleChecklist(
+  checklist: PlanPrincipleChecklistResult,
+  options: RenderPlanPrincipleChecklistOptions = {},
+): VNode {
+  const testId = options.testId || 'plan-principles-checklist'
+
+  if (!checklist.hasBlocking && checklist.warningCount === 0) {
+    return h(
+      'section',
+      {
+        className: 'fd-card',
+        'data-testid': testId,
+        'data-status': 'pass',
+      },
+      h(
+        'div',
+        { className: 'fd-row-between' },
+        h('span', { className: 'fd-card-title' }, checklist.summaryLine),
+        h('span', { className: 'fd-pill is-success' }, '7/7 通过'),
+      ),
+    )
+  }
+
+  const toneClass = checklist.hasBlocking ? 'is-danger' : 'is-warning'
+  const statusAttr = checklist.hasBlocking ? 'blocking' : 'warning'
+  const flaggedItems = checklist.items.filter((i) => i.status !== 'pass')
+
+  return h(
+    'div',
+    {
+      className: `fd-callout ${toneClass}`,
+      'data-testid': testId,
+      'data-status': statusAttr,
+    },
+    h(
+      'div',
+      { className: 'fd-callout-head' },
+      h('span', null, checklist.summaryLine),
+      h(
+        'span',
+        { className: `fd-pill ${checklist.hasBlocking ? 'is-danger' : 'is-warning'}` },
+        checklist.hasBlocking
+          ? `${checklist.blockingCount} 项阻止`
+          : `${checklist.warningCount} 项提示`,
+      ),
+    ),
+    flaggedItems.map((item) =>
+      h(
+        'div',
+        {
+          key: item.id,
+          className: 'fd-row-between fd-wrap',
+          'data-testid': `plan-principle-item-${item.id.toLowerCase()}`,
+        },
+        h(
+          'div',
+          { className: 'fd-flex-1' },
+          h(
+            'strong',
+            null,
+            `${item.id} [${item.status === 'blocking' ? '阻止' : '提示'}] ${item.name}：`,
+          ),
+          item.details.length > 0 ? item.details.join('；') : item.summary,
+        ),
+        item.id === 'P4' && item.status === 'warning' && options.onFixP4ToDefault && item.ticketKeys.length > 0
+          ? h(
+              'div',
+              { className: 'fd-wrap' },
+              item.ticketKeys.map((tk) =>
+                h(
+                  'button',
+                  {
+                    key: tk,
+                    type: 'button',
+                    className: 'fd-btn is-sm',
+                    'data-testid': `plan-principle-fix-p4-${tk}`,
+                    onClick: () => options.onFixP4ToDefault?.(tk),
+                  },
+                  `一键改默认 (#${tk})`,
+                ),
+              ),
+            )
+          : null,
+      ),
+    ),
+  )
+}
 
 export function MapOrchestrationView(props: {
   readonly state: FlowDeckPanelState
@@ -45,6 +145,10 @@ export function MapOrchestrationView(props: {
   const memberSkills = listMemberSkillsWithDepartment(state.routing.departmentIndex, state.routing.memberSkills)
   const m = preview.metrics
   const isLaunching = state.ui.busyAction === 'launch-coordinator'
+  const blockedByPrinciples = canLaunch && preview.checklist.hasBlocking
+  const effectiveDisabledReason = blockedByPrinciples
+    ? preview.checklist.summaryLine
+    : disabledReason
 
   return h(
     Fragment,
@@ -79,6 +183,11 @@ export function MapOrchestrationView(props: {
             h('div', { className: 'fd-callout-head' }, h('span', null, '编排入口已禁用')),
             h('div', null, disabledReason),
           )
+        : null,
+      canLaunch
+        ? renderPlanPrincipleChecklist(preview.checklist, {
+            onFixP4ToDefault: (ticketKey) => actions.setMapTicketAssignment(ticketKey, 'default'),
+          })
         : null,
       h(
         'section',
@@ -274,8 +383,8 @@ export function MapOrchestrationView(props: {
           type: 'button',
           className: 'fd-btn is-primary is-lg is-flex',
           'data-testid': 'launch-coordinator-btn',
-          disabled: isLaunching || !canLaunch,
-          title: disabledReason || undefined,
+          disabled: isLaunching || !canLaunch || blockedByPrinciples,
+          title: effectiveDisabledReason || undefined,
           onClick: () => actions.launchMapCoordinator(),
         },
         h(Icon, { name: 'play', size: 'sm' }),

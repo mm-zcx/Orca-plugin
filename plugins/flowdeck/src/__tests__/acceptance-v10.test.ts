@@ -720,9 +720,18 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
       const launchRes = await orch.launch({
         cwd: wsDir,
         objective: 'Run 2-ticket wave',
+        baseCommit: '1234567890abcdef1234567890abcdef12345678',
         tickets: [
-          { ticketKey: '121', title: 'Task A', body: 'Implement A' },
-          { ticketKey: '122', title: 'Task B', body: 'Implement B' },
+          {
+            ticketKey: '121',
+            title: 'Task A',
+            body: 'Implement A\n\n## 声明的检查\n运行 `npm test`，全部通过。',
+          },
+          {
+            ticketKey: '122',
+            title: 'Task B',
+            body: 'Implement B\n\n## 声明的检查\n运行 `npm test`，全部通过。',
+          },
         ],
       })
       assert.equal(launchRes.ok, true)

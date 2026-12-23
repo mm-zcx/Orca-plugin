@@ -1790,6 +1790,7 @@ export function createPanelActions(
             title: t.title,
             ...(body ? { body } : {}),
             ...(labels ? { labels } : {}),
+            ...(Array.isArray(t.writeTargets) && t.writeTargets.length > 0 ? { files: [...t.writeTargets] } : {}),
             ...(t.url ? { url: t.url } : {}),
             deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
             ...(ov?.agent ? { agent: ov.agent } : {}),
@@ -1803,6 +1804,7 @@ export function createPanelActions(
           store.setSlice('ui', { busyAction: null })
           if (!res || !res.ok) {
             const reason = res?.message || '启动编排领队失败，请查看 FlowDeck 日志'
+            const isPlanBlocked = res?.status === 'plan_blocked'
             const bannerKind = res?.uncertain || res?.status === 'uncertain_halted'
               ? 'uncertain'
               : (res?.requiresConfirmation || res?.status === 'requires_confirmation' ? 'all_cooled' : 'info')
@@ -1810,11 +1812,14 @@ export function createPanelActions(
               dispatchBanner: {
                 tone: 'danger',
                 kind: bannerKind,
-                title: '启动编排领队失败',
+                title: isPlanBlocked ? '计划自检未通过，已阻止启动' : '启动编排领队失败',
                 detail: reason,
               },
             })
-            pushAutoToast(`启动编排领队失败：${reason}`, 'danger')
+            pushAutoToast(
+              isPlanBlocked ? `计划自检阻止启动：${reason}` : `启动编排领队失败：${reason}`,
+              'danger',
+            )
             return
           }
           const orchSnap = await rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd })

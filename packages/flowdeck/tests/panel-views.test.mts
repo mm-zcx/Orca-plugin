@@ -1196,3 +1196,105 @@ test('T5: mapTickets preserves ticket body & labels for planning, and MapOrchest
   assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-pill-501')).includes('设计部'))
   assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-reason-501')).includes('视觉令牌'))
 })
+
+test('T6: MapOrchestrationView renders 7-principle self-check (pass, P4 warning + quick-fix, blocking disables launch) & handles plan_blocked RPC', async () => {
+  const store = createFlowDeckStore(createPresetState('routing_normal'))
+  let launchedCount = 0
+  const mockRpc = {
+    isConnected: true,
+    request: async () => ({ ok: true, data: {} }),
+    invoke: async (route: string) => {
+      if (route === 'flowdeck.orchestration.launch') {
+        launchedCount += 1
+        return {
+          ok: false,
+          status: 'plan_blocked',
+          message: '计划自检未通过（1 项阻止，0 项提示，禁止启动）：P3(#701：缺少「声明的检查」一节)',
+        }
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+  const actions = createPanelActions(store, mockRpc)
+
+  store.setSlice('routing', (prev) => ({
+    ...prev,
+    departmentIndex: {
+      schemaVersion: 1,
+      departments: [
+        {
+          id: 'design',
+          roleKey: 'dept/design',
+          name: '设计部',
+          scopeTerms: ['视觉令牌', '对比度'],
+          members: [{ key: 'design/ui', name: 'UI 设计师', scope: '视觉令牌', path: '/prompts/ui.md' }],
+        },
+      ],
+      other: [],
+    },
+  }))
+  store.setSlice('workroute', (prev) => ({ ...prev, tickets: [] }))
+
+  // 1) All 7 pass -> green banner, launch button enabled
+  store.setSlice('map', {
+    mapKey: '161',
+    mapTitle: 'T6 自检测试',
+    tickets: [
+      {
+        key: '701',
+        title: '实现核心自检',
+        body: '完成七条原则自检。\n\n## 声明的检查\n运行 `npm test`，全部通过。',
+        labels: ['ready-for-agent'],
+        state: 'open',
+        wave: 1,
+      },
+    ],
+    overrides: {},
+  })
+  actions.openMapOrchestration()
+  let tree = renderApp(store, actions)
+  const passBox = findByTestId(tree, 'plan-principles-checklist')
+  assert.ok(passBox)
+  assert.equal(passBox?.props['data-status'], 'pass')
+  assert.ok(textOfVNode(passBox).includes('计划自检 7 项通过'))
+  assert.equal(findByTestId(tree, 'launch-coordinator-btn')?.props.disabled, false)
+
+  // 2) P4 warning (explicit dept/design with zero scope intersection) -> yellow warning + one-click fix, launch stays enabled
+  actions.setMapTicketAssignment('701', 'dept/design')
+  tree = renderApp(store, actions)
+  const warnBox = findByTestId(tree, 'plan-principles-checklist')
+  assert.equal(warnBox?.props['data-status'], 'warning')
+  assert.ok(textOfVNode(warnBox).includes('P4'))
+  assert.equal(findByTestId(tree, 'launch-coordinator-btn')?.props.disabled, false)
+  // Click one-click fix -> back to default -> all 7 pass
+  triggerEvent(findByTestId(tree, 'plan-principle-fix-p4-701'), 'onClick')
+  tree = renderApp(store, actions)
+  assert.equal(findByTestId(tree, 'plan-principles-checklist')?.props['data-status'], 'pass')
+
+  // 3) Blocking violation (P3 missing declared checks) -> red danger callout + launch button disabled
+  store.setSlice('map', (prev) => ({
+    ...prev,
+    tickets: [
+      {
+        key: '701',
+        title: '实现核心自检',
+        body: '没有写声明的检查。',
+        labels: ['ready-for-agent'],
+        state: 'open',
+        wave: 1,
+      },
+    ],
+  }))
+  tree = renderApp(store, actions)
+  const blockBox = findByTestId(tree, 'plan-principles-checklist')
+  assert.equal(blockBox?.props['data-status'], 'blocking')
+  assert.ok(textOfVNode(blockBox).includes('P3'))
+  assert.equal(findByTestId(tree, 'launch-coordinator-btn')?.props.disabled, true)
+
+  // 4) Backend plan_blocked response shows danger banner
+  actions.launchMapCoordinator()
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(launchedCount, 1)
+  assert.equal(store.getState().ui.dispatchBanner?.tone, 'danger')
+  assert.ok(store.getState().ui.dispatchBanner?.title.includes('计划自检未通过'))
+})

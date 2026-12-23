@@ -536,9 +536,19 @@ describe('orchestration: Path A 7-stage pre-computation, Q4=A Coordinator failov
       const launched = await orch.launch({
         cwd: wsDir,
         objective: 'Wave 3',
+        baseCommit: 'abcdef1234567890abcdef1234567890abcdef12',
         tickets: [
-          { ticketKey: '117', title: 'S5 MCP convergence' },
-          { ticketKey: '118', title: 'S6 Worker runtime', deps: ['117'] },
+          {
+            ticketKey: '117',
+            title: 'S5 MCP convergence',
+            body: '## 声明的检查\n运行 `npm run check` 与 `npm test`，全部通过。',
+          },
+          {
+            ticketKey: '118',
+            title: 'S6 Worker runtime',
+            deps: ['117'],
+            body: '## 声明的检查\n运行 `npm run check` 与 `npm test`，全部通过。',
+          },
         ],
       })
 
