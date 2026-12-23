@@ -72,6 +72,16 @@ export interface FlowDeckPanelActions {
   setMapTicketAgent(ticketKey: string, agent: string): void
   setMapTicketAssignment(ticketKey: string, assignmentValue: string): void
   launchMapCoordinator(): void
+  redispatchMapTicket(
+    ticketKey: string,
+    target: { readonly runId: string; readonly taskId?: string; readonly dispatchId?: string },
+  ): void
+  toggleMapSkillFollowUp(ticketKey: string | null): void
+  setMapSkillFollowUpDraft(patch: { readonly skillKey?: string; readonly text?: string }): void
+  sendMapWorkerSkillFollowUp(
+    ticketKey: string,
+    target: { readonly runId: string; readonly dispatchId: string },
+  ): void
 
   // WorkRoute & Orchestration & L4 Code Hygiene
   syncRuntimeFromWorker(
