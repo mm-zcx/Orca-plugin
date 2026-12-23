@@ -638,7 +638,7 @@ export function WorkRouteView(props: {
     const toneClass =
       cf.state === 'succeeded'
         ? 'is-info'
-        : cf.state === 'chain_exhausted'
+        : cf.state === 'chain_exhausted' || cf.state === 'successor_start_failed'
           ? 'is-danger'
           : 'is-warning'
     const heading =
@@ -646,18 +646,22 @@ export function WorkRouteView(props: {
         ? `协调者已故障转移（第 ${cf.generation} 代${cf.fromAgent && cf.toAgent ? `：${cf.fromAgent} → ${cf.toAgent}` : ''}）`
         : cf.state === 'chain_exhausted'
           ? '协调者备用链已用尽'
-          : cf.state === 'pinned_blocked'
-            ? '协调者引擎已钉住（未自动转移）'
-            : '协调者上一轮异常（原因未确认，未自动转移）'
+          : cf.state === 'successor_start_failed'
+            ? '接替者没有启动'
+            : cf.state === 'pinned_blocked'
+              ? '协调者引擎已钉住（未自动转移）'
+              : '协调者上一轮异常（原因未确认，未自动转移）'
     const detail =
       cf.message
       || (cf.state === 'succeeded'
         ? `原协调者已标为「已故障转移」，新对话已启动并接续运行${cf.reasonCode ? `（${cf.reasonCode}）` : ''}。`
         : cf.state === 'chain_exhausted'
           ? '备用链无可用引擎，运行保持原样（Worker 照常运行，结果排在邮箱中），请选一个引擎接替。'
-          : cf.state === 'pinned_blocked'
-            ? `当前引擎 ${cf.coordinatorAgent} 已钉住，如需切换请点击「立即接替」。`
-            : `未能确认错误类别${cf.reasonCode ? `（${cf.reasonCode}）` : ''}，如需切换请点击「立即接替」。`)
+          : cf.state === 'successor_start_failed'
+            ? `接替协调者 ${cf.coordinatorAgent} 头一轮未能启动且已停止自动补发，可点击「补发交接提示词」重试或点击「立即接替」。`
+            : cf.state === 'pinned_blocked'
+              ? `当前引擎 ${cf.coordinatorAgent} 已钉住，如需切换请点击「立即接替」。`
+              : `未能确认错误类别${cf.reasonCode ? `（${cf.reasonCode}）` : ''}，如需切换请点击「立即接替」。`)
     const engines = cf.availableEngines ?? []
     return h(
       'div',
@@ -673,6 +677,23 @@ export function WorkRouteView(props: {
         cf.reasonCode ? h('span', { className: 'fd-pill is-muted' }, cf.reasonCode) : null,
       ),
       h('div', null, detail),
+      cf.state === 'successor_start_failed'
+        ? h(
+            'div',
+            { className: 'fd-row fd-wrap fd-mt-2', 'data-testid': `wr-run-resend-actions-${r.id}` },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'fd-btn is-xs is-primary',
+                disabled: coordBusy,
+                'data-testid': `wr-coord-resend-handoff-${r.id}`,
+                onClick: () => actions.resendCoordinatorHandoff(r.id),
+              },
+              '补发交接提示词',
+            ),
+          )
+        : null,
       cf.state === 'chain_exhausted' && engines.length > 0
         ? h(
             'div',

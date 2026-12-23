@@ -102,6 +102,7 @@ export interface PassiveProbeResult {
   readonly glmCode?: string | null
   readonly resetsAtMs?: number | null
   readonly classificationScope?: 'agent' | 'model' | null
+  readonly hasAssistantMessage?: boolean
 }
 
 function trimNonEmpty(value: unknown): string {
@@ -128,6 +129,46 @@ function extractEntryText(entry: Record<string, unknown>): string {
   }
   const detail = entry.detail as { text?: unknown } | null | undefined
   return trimNonEmpty(detail?.text) || trimNonEmpty(entry.message)
+}
+
+export function hasAssistantTranscriptMessage(
+  entries: readonly unknown[],
+  rawResult?: Record<string, unknown> | null,
+): boolean {
+  if (rawResult && typeof rawResult.lastAssistantMessage === 'string' && rawResult.lastAssistantMessage.trim().length > 0) {
+    return true
+  }
+  if (!Array.isArray(entries) || entries.length === 0) return false
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const role = trimNonEmpty(rec.role).toLowerCase()
+    const kind = trimNonEmpty(rec.kind).toLowerCase()
+    if (role !== 'assistant' && kind !== 'assistant') continue
+    const text = extractEntryText(rec)
+    const hasBlocks = Array.isArray(rec.blocks) && rec.blocks.length > 0
+    const hasTools = Array.isArray(rec.tools) && rec.tools.length > 0
+    if (text.length > 0 || hasBlocks || hasTools) {
+      return true
+    }
+  }
+  return false
+}
+
+export function extractTrailingErrorTextFromTranscript(entries: readonly unknown[]): string | null {
+  if (!Array.isArray(entries) || entries.length === 0) return null
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i]
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const kind = trimNonEmpty(rec.kind).toLowerCase()
+    const role = trimNonEmpty(rec.role).toLowerCase()
+    if (kind === 'error' || role === 'system') {
+      const text = extractEntryText(rec)
+      if (text) return text
+    }
+  }
+  return null
 }
 
 export function normalizeTranscriptEntryForFailureProbe(entry: unknown): unknown {
@@ -228,8 +269,8 @@ export interface RunPassiveStructuredChatProbeOptions {
   readonly resolveHostId?: (workspaceId: string) => Promise<string | null> | string | null
   readonly listLocalAgents: (opts: { timeoutMs: number }) => Promise<{ ok: boolean; agents: readonly PassiveProbeLocalAgentRow[] }>
   readonly listActiveWorkers: (opts: { timeoutMs: number }) => Promise<{ ok: boolean; workers: readonly PassiveProbeWorkerRow[] }>
-  readonly readWorkerTranscript: (opts: { dispatchId: string; limit: number; timeoutMs: number }) => Promise<{ ok: boolean; entries?: readonly unknown[]; messages?: readonly unknown[] }>
-  readonly readChatTranscript: (opts: { sessionId: string; limit: number; timeoutMs: number }) => Promise<{ ok: boolean; messages?: readonly unknown[]; entries?: readonly unknown[] }>
+  readonly readWorkerTranscript: (opts: { dispatchId: string; limit: number; timeoutMs: number }) => Promise<{ ok: boolean; entries?: readonly unknown[]; messages?: readonly unknown[]; result?: Record<string, unknown> }>
+  readonly readChatTranscript: (opts: { sessionId: string; limit: number; timeoutMs: number }) => Promise<{ ok: boolean; messages?: readonly unknown[]; entries?: readonly unknown[]; result?: Record<string, unknown> }>
   readonly recordCooldown: (args: {
     agent: string
     model?: string | null
@@ -334,6 +375,7 @@ export async function runPassiveStructuredChatProbe(
 
   let probeSource: 'worker-read' | 'agent-read' = 'agent-read'
   let transcriptMessages: readonly unknown[] = []
+  let rawTranscriptResult: Record<string, unknown> | null = null
 
   if (matchedWorker?.dispatchId) {
     probeSource = 'worker-read'
@@ -352,6 +394,7 @@ export async function runPassiveStructuredChatProbe(
         sessionId: orcaSessionId,
       }
     }
+    rawTranscriptResult = workerRes.result ?? null
     transcriptMessages = Array.isArray(workerRes.entries) && workerRes.entries.length > 0
       ? workerRes.entries
       : (Array.isArray(workerRes.messages) ? workerRes.messages : [])
@@ -372,6 +415,7 @@ export async function runPassiveStructuredChatProbe(
         sessionId: orcaSessionId,
       }
     }
+    rawTranscriptResult = chatRes.result ?? null
     transcriptMessages = Array.isArray(chatRes.messages) && chatRes.messages.length > 0
       ? chatRes.messages
       : (Array.isArray(chatRes.entries) ? chatRes.entries : [])
@@ -379,6 +423,8 @@ export async function runPassiveStructuredChatProbe(
 
   // Gate 5: Normalize `kind: 'error'` and `API Error` assistant entries into trailing `role === 'system'`
   // shape, extract structured failure, and pass unified classifier
+  const hasAssistantMessage = hasAssistantTranscriptMessage(transcriptMessages, rawTranscriptResult)
+  const trailingErrorFallback = extractTrailingErrorTextFromTranscript(transcriptMessages)
   const trailingSystem = extractTrailingSystemMessages(transcriptMessages)
   const extracted = extractStructuredFailureFromTranscript(trailingSystem)
   const resolvedAgent = trimNonEmpty(
@@ -398,6 +444,8 @@ export async function runPassiveStructuredChatProbe(
       entry: null,
       sessionId: orcaSessionId,
       agent: resolvedAgent || null,
+      detailText: trailingErrorFallback,
+      hasAssistantMessage,
     }
   }
 
@@ -410,7 +458,8 @@ export async function runPassiveStructuredChatProbe(
       entry: null,
       sessionId: orcaSessionId,
       failureKind: extracted.failureKind ?? null,
-      detailText: extracted.detailText ?? extracted.message ?? null,
+      detailText: extracted.detailText ?? extracted.message ?? trailingErrorFallback ?? null,
+      hasAssistantMessage,
     }
   }
 
@@ -444,11 +493,12 @@ export async function runPassiveStructuredChatProbe(
       sessionId: orcaSessionId,
       agent: resolvedAgent,
       failureKind: extracted.failureKind ?? null,
-      detailText: combinedDetail || null,
+      detailText: combinedDetail || trailingErrorFallback || null,
       reasonKind: null,
       glmCode: glmSignal?.code ?? null,
       resetsAtMs: null,
       classificationScope: null,
+      hasAssistantMessage,
     }
   }
 
@@ -478,11 +528,12 @@ export async function runPassiveStructuredChatProbe(
     sessionId: orcaSessionId,
     agent: resolvedAgent,
     failureKind: extracted.failureKind ?? null,
-    detailText: combinedDetail || null,
+    detailText: combinedDetail || trailingErrorFallback || null,
     reasonKind: classified.reasonKind,
     glmCode: glmSignal?.code ?? null,
     resetsAtMs: classified.resetsAtMs,
     classificationScope: classified.scope,
+    hasAssistantMessage,
   }
 }
 
@@ -569,14 +620,14 @@ export function createPassiveCooldownProbeController(
           { dispatchId, limit, source: 'structured' },
           { ...deps.cliDeps, timeoutMs: t },
         )
-        return { ok: workerRes.ok, entries: workerRes.entries }
+        return { ok: workerRes.ok, entries: workerRes.entries, ...(workerRes.ok ? { result: workerRes.result } : {}) }
       },
       readChatTranscript: async ({ sessionId, limit, timeoutMs: t }) => {
         const chatRes = await readStructuredAgentSession(
           { sessionId, limit },
           { ...deps.cliDeps, timeoutMs: t },
         )
-        return { ok: chatRes.ok, messages: chatRes.messages, entries: chatRes.entries }
+        return { ok: chatRes.ok, messages: chatRes.messages, entries: chatRes.entries, ...(chatRes.ok ? { result: chatRes.result } : {}) }
       },
       recordCooldown: async (args) => deps.cooldownStore.setCooldown(args),
     })

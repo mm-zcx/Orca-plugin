@@ -2719,6 +2719,37 @@ export function createPanelActions(
         })
     },
 
+    resendCoordinatorHandoff(runId: string) {
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法补发交接提示词', 'danger')
+        return
+      }
+      const cwd = store.getState().workspace.path
+      const actionKey = `coord:${runId}`
+      setWorkRoutePendingAction(actionKey, '补发中…')
+      void rpc.invoke<OrchestrationSteerResult>('flowdeck.orchestration.steer', {
+        runId,
+        kind: 'resend_coordinator_handoff',
+        text: '',
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.ok) {
+            pushAutoToast(res.message || '已补发交接提示词', 'success')
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: 'coordinator-resend-handoff' })
+            }
+            return
+          }
+          pushAutoToast(`补发交接提示词失败${res?.message ? `：${res.message}` : ''}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '补发交接提示词请求异常'
+          pushAutoToast(`补发交接提示词失败：${msg}`, 'danger')
+        })
+    },
+
     closeWorkerPreview() {
       store.setSlice('workroute', { workerReadPreview: null })
     },

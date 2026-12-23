@@ -1343,6 +1343,8 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
         }
         if (rec?.mainAgent?.outcome === 'failure') {
           passiveCooldownProbe.handleAgentStatusChanged(rec)
+        } else if (rec?.mainAgent?.outcome === 'success') {
+          orchestration.observeCoordinatorTurnSuccess(rec)
         } else if (
           rec?.mainAgent?.outcome === 'unconfirmed'
           || rec?.mainAgent?.outcome === 'interruption'

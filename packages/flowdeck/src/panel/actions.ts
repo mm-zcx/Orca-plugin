@@ -112,6 +112,7 @@ export interface FlowDeckPanelActions {
   releaseOrchestrationWorker(dispatchId: string): void
   pinCoordinatorEngine(runId: string, pinned: boolean): void
   handoverCoordinatorNow(runId: string, targetAgent?: string): void
+  resendCoordinatorHandoff(runId: string): void
   closeWorkerPreview(): void
   toggleWorkRouteMenu(key: string): void
   closeWorkRouteMenu(): void
