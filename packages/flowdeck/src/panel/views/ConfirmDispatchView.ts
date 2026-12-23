@@ -11,6 +11,7 @@ import type { FlowDeckPanelActions } from '../actions.ts'
 import {
   getActiveRoster,
   getEffectiveSmartRouting,
+  listMemberSkillsWithDepartment,
   resolveSingleTicketDispatch,
   TRACK_META,
 } from '../domain/routing-preview.ts'
@@ -92,6 +93,7 @@ export function ConfirmDispatchView(props: {
   const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset)
   const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset)
   const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive)
+  const memberSkills = listMemberSkillsWithDepartment(state.routing.departmentIndex, state.routing.memberSkills)
   const ctx = previewContextFromState(state)
   const plan = resolveSingleTicketDispatch(ctx, ticket, {
     hopIndex: draft.hopIndex !== null ? draft.hopIndex : undefined,
@@ -248,7 +250,25 @@ export function ConfirmDispatchView(props: {
           ? h(
               'div',
               { className: 'fd-field' },
-              h('label', { className: 'fd-label' }, '注入角色 (仅写入离线规格，0 领队开销)'),
+              h(
+                'div',
+                { className: 'fd-row-between' },
+                h('label', { className: 'fd-label' }, '归属角色（默认优先 · 仅写入离线规格）'),
+                plan.roleMatch
+                  ? h(
+                      'span',
+                      {
+                        className: `fd-pill is-${plan.roleMatch.assignment.kind === 'department' ? 'purple' : (plan.roleMatch.assignment.kind === 'member_skill' ? 'info' : 'muted')}`,
+                        'data-testid': 'confirm-assignment-pill',
+                      },
+                      plan.roleMatch.assignment.kind === 'department'
+                        ? `部门: ${plan.roleMatch.assignment.departmentName || plan.roleMatch.role.name}`
+                        : (plan.roleMatch.assignment.kind === 'member_skill'
+                            ? `成员: ${plan.roleMatch.role.name}`
+                            : `默认 (${plan.roleMatch.role.name})`),
+                    )
+                  : null,
+              ),
               h(
                 'select',
                 {
@@ -265,11 +285,22 @@ export function ConfirmDispatchView(props: {
                     ? `自动：${plan.roleMatch.role.name} (${plan.roleMatch.matchSource})`
                     : '默认：实现工程师 (builtin/implementer)',
                 ),
+                h('option', { value: 'default' }, '指定：默认角色'),
                 state.routing.departmentIndex.departments.map((d) =>
                   h('option', { key: d.roleKey, value: d.roleKey }, `部门: ${d.name}`),
                 ),
                 roster.map((r) => h('option', { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.roleKey.replace('builtin/', '')} · ${r.personaBytes} B)`)),
+                memberSkills.map((s) =>
+                  h('option', { key: s.key, value: s.key }, `成员: ${s.name} (${s.departmentName})`),
+                ),
               ),
+              plan.roleMatch
+                ? h(
+                    'div',
+                    { className: 'fd-muted', 'data-testid': 'confirm-assignment-reason' },
+                    `归属依据：${plan.roleMatch.assignment.reason}`,
+                  )
+                : null,
             )
           : null,
         h('div', { className: 'fd-muted' }, `生效解析：${plan.precedence}`),

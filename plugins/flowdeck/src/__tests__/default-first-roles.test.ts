@@ -6,7 +6,6 @@ import { describe, it } from 'node:test'
 import type { DepartmentIndex, DemandTicketInput, OrcaAgentCatalog } from '../orca-types.ts'
 import {
   EMPTY_DEPARTMENT_INDEX,
-  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
   TRACK_DEFAULT_BUILTIN_ROLES,
   buildDepartmentRolePrompt,
   createConfigStore,
@@ -16,6 +15,52 @@ import {
   matchTicketAssignment,
   planDemandExecution,
 } from '../routing/index.ts'
+
+const TEST_SAMPLE_DEPARTMENT_INDEX: DepartmentIndex = {
+  schemaVersion: 1,
+  departments: [
+    {
+      id: 'design',
+      roleKey: 'dept/design',
+      name: '设计部',
+      scopeTerms: [
+        '视觉',
+        '视觉令牌',
+        'UI',
+        'UX',
+        '界面设计',
+        '视觉设计',
+        '交互设计',
+        'UI设计',
+        'UX设计',
+        '设计系统',
+        '设计稿',
+        '样式',
+        '主题',
+        '布局',
+        '交互',
+        '品牌',
+        '配色',
+        '排版',
+        '原型',
+      ],
+      members: [
+        { key: 'design/design-brand-guardian', name: '品牌守护者', scope: '品牌视觉一致性、配色与风格规范把关' },
+        { key: 'design/design-ui-designer', name: 'UI 设计师', scope: '界面视觉、视觉令牌、组件样式与主题设计' },
+        { key: 'design/design-ui-finish-gate-reviewer', name: 'UI 完成度门禁评审', scope: '界面视觉完成度、对比度与表面层级评审' },
+        { key: 'design/design-ux-architect', name: 'UX 架构师', scope: '信息架构、导航结构、布局层级与交互流设计' },
+        { key: 'design/design-ux-researcher', name: 'UX 研究员', scope: '用户旅程、可用性评估与交互体验调研' },
+      ],
+    },
+  ],
+  other: [
+    {
+      key: 'custom/feishu-integration-developer',
+      name: '飞书集成开发工程师',
+      scope: '飞书开放平台、机器人、消息卡片与多维表格集成开发',
+    },
+  ],
+}
 
 const SPEC_27_TICKETS: readonly DemandTicketInput[] = [
   {
@@ -91,7 +136,7 @@ describe('T3 Default-First Roles (ADR-0016, Spec §2.2, §2.5–§2.7)', () => {
           hostKind: 'local',
           isGitRepo: true,
           agentCatalog: makeCatalog(),
-          departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+          departmentIndex: TEST_SAMPLE_DEPARTMENT_INDEX,
         },
       )
 
@@ -182,17 +227,17 @@ describe('T3 Default-First Roles (ADR-0016, Spec §2.2, §2.5–§2.7)', () => {
     const overrideToDefault = matchTicketAssignment({
       ticket: { title: '宿主视觉令牌与 UI 样式', roleKey: 'default' },
       track: 'execution',
-      departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+      departmentIndex: TEST_SAMPLE_DEPARTMENT_INDEX,
     })
     assert.equal(overrideToDefault.kind, 'default')
     assert.equal(overrideToDefault.source, 'explicit')
     assert.equal(overrideToDefault.roleKey, 'builtin/implementer')
 
-    // Explicit department overrides a title that would default
+    // Explicit department via roleKey overrides a title that would default
     const overrideToDept = matchTicketAssignment({
-      ticket: { title: 'Worker RPC 底座改造', departmentId: 'design' },
+      ticket: { title: 'Worker RPC 底座改造', roleKey: 'dept/design' },
       track: 'execution',
-      departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+      departmentIndex: TEST_SAMPLE_DEPARTMENT_INDEX,
     })
     assert.equal(overrideToDept.kind, 'department')
     assert.equal(overrideToDept.source, 'explicit')
@@ -202,7 +247,7 @@ describe('T3 Default-First Roles (ADR-0016, Spec §2.2, §2.5–§2.7)', () => {
     const overrideToSkill = matchTicketAssignment({
       ticket: { title: '同步飞书多维表格', roleKey: 'custom/feishu-integration-developer' },
       track: 'execution',
-      departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+      departmentIndex: TEST_SAMPLE_DEPARTMENT_INDEX,
     })
     assert.equal(overrideToSkill.kind, 'member_skill')
     assert.equal(overrideToSkill.source, 'explicit')
@@ -212,7 +257,7 @@ describe('T3 Default-First Roles (ADR-0016, Spec §2.2, §2.5–§2.7)', () => {
     const noFalseUi = matchTicketAssignment({
       ticket: { title: 'Fix build suite and require check' },
       track: 'execution',
-      departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+      departmentIndex: TEST_SAMPLE_DEPARTMENT_INDEX,
     })
     assert.equal(noFalseUi.kind, 'default')
 
@@ -273,7 +318,7 @@ describe('T3 Default-First Roles (ADR-0016, Spec §2.2, §2.5–§2.7)', () => {
           tickets: [
             { ticketKey: '201', title: '架构重构实施', labels: ['architecture', 'ready-for-agent'], ticketKind: 'spec' },
             { ticketKey: '202', title: '调研接口行为', labels: ['wayfinder:research'], ticketKind: 'map', roleKey: 'builtin/implementer' },
-            { ticketKey: '203', title: '方案追问评审', labels: ['wayfinder:grilling'], ticketKind: 'map', departmentId: 'design' },
+            { ticketKey: '203', title: '方案追问评审', labels: ['wayfinder:grilling'], ticketKind: 'map', roleKey: 'dept/design' },
             { ticketKey: '204', title: '搭建原型验证', labels: ['wayfinder:prototype'], ticketKind: 'map' },
             { ticketKey: '205', title: '视觉组件实现任务', labels: ['wayfinder:task'], ticketKind: 'map' },
           ],
@@ -284,7 +329,7 @@ describe('T3 Default-First Roles (ADR-0016, Spec §2.2, §2.5–§2.7)', () => {
           hostKind: 'local',
           isGitRepo: true,
           agentCatalog: makeCatalog(),
-          departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+          departmentIndex: TEST_SAMPLE_DEPARTMENT_INDEX,
         },
       )
 
@@ -340,7 +385,18 @@ describe('T3 Default-First Roles (ADR-0016, Spec §2.2, §2.5–§2.7)', () => {
       })
       assert.equal(imported.ok, true)
 
-      const loaded = await registry.loadRoster()
+      // Without departments.json: ZERO departments appear, all 6 discovered member skills sit in 其他
+      const loadedWithoutJson = await registry.loadRoster()
+      assert.deepEqual(
+        loadedWithoutJson.members.map((m) => m.key),
+        ['builtin/architect', 'builtin/implementer', 'builtin/researcher'],
+      )
+      assert.equal(loadedWithoutJson.departmentIndex.departments.length, 0)
+      assert.equal(loadedWithoutJson.departmentIndex.other.length, 6)
+
+      // Once role classification writes departments.json, 设计部 appears with real file paths
+      await registry.writeDepartmentIndex(TEST_SAMPLE_DEPARTMENT_INDEX)
+      const loaded = await registry.loadRoster({ forceReload: true })
 
       // Roster strictly has ONLY the 3 Track Default Roles
       assert.deepEqual(

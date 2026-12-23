@@ -538,7 +538,6 @@ export interface DemandTicketInput {
   files?: string[]
   track?: TrackId
   roleKey?: string
-  departmentId?: string
   ticketKind?: 'spec' | 'map'
   agent?: string
   model?: string
@@ -1699,9 +1698,12 @@ export interface ChatSendResult {
 export interface OrchestrationTicketNode {
   ticketKey: string
   title: string
+  body?: string
+  labels?: string[]
   deps?: string[]
   url?: string
   summary?: string
+  ticketKind?: 'spec' | 'map'
   agent?: string
   track?: TrackId
   roleKey?: string
@@ -2052,7 +2054,17 @@ export interface RosterDetailResult {
 }
 
 export interface RosterManageRequest {
-  action: 'list' | 'import' | 'toggle' | 'remove' | 'reload' | 'export_override'
+  action:
+    | 'list'
+    | 'import'
+    | 'toggle'
+    | 'remove'
+    | 'reload'
+    | 'export_override'
+    | 'rename_department'
+    | 'dissolve_department'
+    | 'move_member'
+    | 'classify_roles'
   path?: string
   mode?: 'link' | 'snapshot'
   namespace?: string
@@ -2061,12 +2073,20 @@ export interface RosterManageRequest {
   enabled?: boolean
   roleKey?: string
   content?: string
+  departmentId?: string
+  name?: string
+  memberKey?: string
+  targetDepartmentId?: string | null
 }
 
 export interface RosterManageResult {
   ok: boolean
   sources?: PromptSource[]
   totalMembers?: number
+  departmentIndex?: DepartmentIndex
+  memberSkills?: MemberSkillSummary[]
+  classificationDispatched?: boolean
+  unclassifiedCount?: number
   error?: string
 }
 

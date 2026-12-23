@@ -51,81 +51,6 @@ export const EMPTY_DEPARTMENT_INDEX: DepartmentIndex = Object.freeze({
   other: Object.freeze([]),
 })
 
-/**
- * Fixed T3 sample department index matching Spec §2.7:
- * - 设计部 (5 design member skills)
- * - 其他 (飞书集成开发工程师)
- *
- * Role classification skill that generates & maintains `<dataDir>/prompts/departments.json`
- * is delivered in T5.
- */
-export const SPEC_27_SAMPLE_DEPARTMENT_INDEX: DepartmentIndex = Object.freeze({
-  schemaVersion: 1,
-  departments: Object.freeze([
-    Object.freeze({
-      id: 'design',
-      roleKey: 'dept/design',
-      name: '设计部',
-      scopeTerms: Object.freeze([
-        '视觉',
-        '视觉令牌',
-        'UI',
-        'UX',
-        '界面设计',
-        '视觉设计',
-        '交互设计',
-        'UI设计',
-        'UX设计',
-        '设计系统',
-        '设计稿',
-        '样式',
-        '主题',
-        '导航',
-        '布局',
-        '交互',
-        '品牌',
-        '配色',
-        '排版',
-        '原型',
-      ]),
-      members: Object.freeze([
-        Object.freeze({
-          key: 'design/design-brand-guardian',
-          name: '品牌守护者',
-          scope: '品牌视觉一致性、配色与风格规范把关',
-        }),
-        Object.freeze({
-          key: 'design/design-ui-designer',
-          name: 'UI 设计师',
-          scope: '界面视觉、视觉令牌、组件样式与主题设计',
-        }),
-        Object.freeze({
-          key: 'design/design-ui-finish-gate-reviewer',
-          name: 'UI 完成度门禁评审',
-          scope: '界面视觉完成度、对比度与表面层级评审',
-        }),
-        Object.freeze({
-          key: 'design/design-ux-architect',
-          name: 'UX 架构师',
-          scope: '信息架构、导航结构、布局层级与交互流设计',
-        }),
-        Object.freeze({
-          key: 'design/design-ux-researcher',
-          name: 'UX 研究员',
-          scope: '用户旅程、可用性评估与交互体验调研',
-        }),
-      ]),
-    }),
-  ]),
-  other: Object.freeze([
-    Object.freeze({
-      key: 'custom/feishu-integration-developer',
-      name: '飞书集成开发工程师',
-      scope: '飞书开放平台、机器人、消息卡片与多维表格集成开发',
-    }),
-  ]),
-})
-
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0
 }
@@ -258,7 +183,6 @@ export interface AssignmentTicketInput {
   readonly body?: string
   readonly labels?: readonly string[]
   readonly roleKey?: string
-  readonly departmentId?: string
   readonly ticketKind?: 'spec' | 'map'
   readonly enableWriteTools?: boolean
 }
@@ -366,8 +290,8 @@ function findMemberSkill(
 
 /**
  * Deterministic Default-First Ticket Assignment (ADR-0016, Spec §2.5):
- *   1. Explicit specification (`departmentId` / `roleKey` / `role:*` label) -> highest priority
- *      (can pin a department, `'default'` / a Track Default Role, or a specific Member Skill)
+ *   1. Explicit specification (`roleKey` / `role:*` label) -> highest priority
+ *      (can pin a department `dept/<id>`, `'default'` / a Track Default Role, or a specific Member Skill)
  *   2. Department scope intersection against ticket text (title + optional body + optional labels):
  *      - At least one scope term must intersect
  *      - Multiple departments hit -> highest distinct matched term count wins (tie-break: `dept.id` ASCII)
@@ -385,42 +309,7 @@ export function matchTicketAssignment(input: {
   const departments = index.departments
   const trackDefault = resolveDefaultRole(input.track, input.defaultRoles)
 
-  // Step 1: Explicit assignment (departmentId > roleKey > role:<val> label)
-  const explicitDeptRaw = isNonEmptyString(input.ticket.departmentId)
-    ? input.ticket.departmentId.trim()
-    : null
-  if (explicitDeptRaw) {
-    if (explicitDeptRaw.toLowerCase() === 'default') {
-      return {
-        kind: 'default',
-        source: 'explicit',
-        departmentId: null,
-        departmentName: null,
-        roleKey: trackDefault.key,
-        roleName: trackDefault.name,
-        matchedTerms: [],
-        reason: '显式指定：默认',
-        department: null,
-        memberSkill: null,
-      }
-    }
-    const dept = findDepartment(departments, explicitDeptRaw)
-    if (dept) {
-      return {
-        kind: 'department',
-        source: 'explicit',
-        departmentId: dept.id,
-        departmentName: dept.name,
-        roleKey: dept.roleKey,
-        roleName: dept.name,
-        matchedTerms: [],
-        reason: `显式指定：${dept.name}`,
-        department: dept,
-        memberSkill: null,
-      }
-    }
-  }
-
+  // Step 1: Explicit assignment (roleKey > role:<val> label)
   const explicitRoleRaw = isNonEmptyString(input.ticket.roleKey)
     ? input.ticket.roleKey.trim()
     : extractExplicitRoleLabel(input.ticket.labels)
@@ -684,4 +573,141 @@ export function listMemberSkillsWithDepartment(
   }
 
   return out
+}
+
+export type DepartmentIndexMutationResult =
+  | { readonly ok: true; readonly index: DepartmentIndex }
+  | { readonly ok: false; readonly error: string }
+
+/**
+ * Rename an existing department in `departments.json` without modifying any user role files.
+ */
+export function renameDepartmentInIndex(
+  index: DepartmentIndex,
+  departmentId: string,
+  newName: string,
+): DepartmentIndexMutationResult {
+  const cleanId = String(departmentId ?? '').trim().toLowerCase()
+  const cleanName = String(newName ?? '').trim()
+  if (!cleanId) return { ok: false, error: 'departmentId is required' }
+  if (!cleanName) return { ok: false, error: '部门名称不能为空' }
+
+  const normalized = normalizeDepartmentIndex(index)
+  const found = normalized.departments.some((d) => d.id.toLowerCase() === cleanId)
+  if (!found) return { ok: false, error: `未找到部门：${cleanId}` }
+
+  return {
+    ok: true,
+    index: {
+      schemaVersion: 1,
+      departments: normalized.departments.map((d) =>
+        d.id.toLowerCase() === cleanId ? { ...d, name: cleanName } : d,
+      ),
+      other: [...normalized.other],
+    },
+  }
+}
+
+/**
+ * Dissolve an existing department in `departments.json`: removes the department and
+ * moves all of its member skills into 「其他」 (`other`).
+ */
+export function dissolveDepartmentInIndex(
+  index: DepartmentIndex,
+  departmentId: string,
+): DepartmentIndexMutationResult {
+  const cleanId = String(departmentId ?? '').trim().toLowerCase()
+  if (!cleanId) return { ok: false, error: 'departmentId is required' }
+
+  const normalized = normalizeDepartmentIndex(index)
+  const target = normalized.departments.find((d) => d.id.toLowerCase() === cleanId)
+  if (!target) return { ok: false, error: `未找到部门：${cleanId}` }
+
+  const remainingDepts = normalized.departments.filter((d) => d.id.toLowerCase() !== cleanId)
+  const otherKeys = new Set(normalized.other.map((m) => m.key))
+  const nextOther: DepartmentMemberEntry[] = [...normalized.other]
+  for (const member of target.members) {
+    if (!otherKeys.has(member.key)) {
+      otherKeys.add(member.key)
+      nextOther.push(member)
+    }
+  }
+
+  return {
+    ok: true,
+    index: {
+      schemaVersion: 1,
+      departments: remainingDepts,
+      other: nextOther,
+    },
+  }
+}
+
+/**
+ * Move a member skill between departments or into 「其他」 (`targetDepartmentId === null | '' | 'other'`).
+ */
+export function moveMemberInDepartmentIndex(
+  index: DepartmentIndex,
+  memberKey: string,
+  targetDepartmentId: string | null | undefined,
+  fallbackMember?: DepartmentMemberEntry | null,
+): DepartmentIndexMutationResult {
+  const cleanKey = String(memberKey ?? '').trim()
+  if (!cleanKey) return { ok: false, error: 'memberKey is required' }
+
+  const rawTarget = typeof targetDepartmentId === 'string' ? targetDepartmentId.trim().toLowerCase() : ''
+  const targetId =
+    !rawTarget || rawTarget === 'other' || rawTarget === '其他'
+      ? null
+      : rawTarget.startsWith('dept/')
+        ? rawTarget.slice('dept/'.length)
+        : rawTarget
+
+  const normalized = normalizeDepartmentIndex(index)
+  if (targetId && !normalized.departments.some((d) => d.id.toLowerCase() === targetId)) {
+    return { ok: false, error: `目标部门不存在：${targetId}` }
+  }
+
+  let movedEntry: DepartmentMemberEntry | null = null
+  const strippedDepts = normalized.departments.map((d) => {
+    const kept: DepartmentMemberEntry[] = []
+    for (const m of d.members) {
+      if (m.key === cleanKey) {
+        movedEntry = m
+      } else {
+        kept.push(m)
+      }
+    }
+    return { ...d, members: kept }
+  })
+
+  const strippedOther: DepartmentMemberEntry[] = []
+  for (const m of normalized.other) {
+    if (m.key === cleanKey) {
+      movedEntry = movedEntry ?? m
+    } else {
+      strippedOther.push(m)
+    }
+  }
+
+  if (!movedEntry && fallbackMember && fallbackMember.key === cleanKey) {
+    movedEntry = fallbackMember
+  }
+  if (!movedEntry) {
+    return { ok: false, error: `未找到成员 skill：${cleanKey}` }
+  }
+
+  const finalDepts = strippedDepts.map((d) =>
+    targetId && d.id.toLowerCase() === targetId ? { ...d, members: [...d.members, movedEntry!] } : d,
+  )
+  const finalOther = targetId ? strippedOther : [...strippedOther, movedEntry]
+
+  return {
+    ok: true,
+    index: {
+      schemaVersion: 1,
+      departments: finalDepts,
+      other: finalOther,
+    },
+  }
 }

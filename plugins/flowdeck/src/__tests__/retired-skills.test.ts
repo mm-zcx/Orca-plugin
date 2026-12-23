@@ -47,12 +47,12 @@ function makeCoexistence(overrides: Partial<LegacyCoexistenceStatus> = {}): Lega
   }
 }
 
-describe('retired-skills: 27 bundled skills catalog & ADR-0010 v0.5.0 retired hash accuracy', () => {
-  test('bundled catalog has exact 27 EN & 27 ZH skills with 11 model-visible and 16 user-only', async () => {
+describe('retired-skills: 29 bundled skills catalog & ADR-0010 v0.5.0 retired hash accuracy', () => {
+  test('bundled catalog has exact 29 EN & 29 ZH skills with 11 model-visible and 18 user-only', async () => {
     const catalog = await loadBundledCatalog(PLUGIN_ROOT)
-    assert.equal(catalog.names.length, 27)
-    assert.equal(Object.keys(catalog.skills.en).length, 27)
-    assert.equal(Object.keys(catalog.skills.zh).length, 27)
+    assert.equal(catalog.names.length, 29)
+    assert.equal(Object.keys(catalog.skills.en).length, 29)
+    assert.equal(Object.keys(catalog.skills.zh).length, 29)
 
     let modelVisibleCount = 0
     let userOnlyCount = 0
@@ -61,7 +61,7 @@ describe('retired-skills: 27 bundled skills catalog & ADR-0010 v0.5.0 retired ha
       else modelVisibleCount += 1
     }
     assert.equal(modelVisibleCount, 11)
-    assert.equal(userOnlyCount, 16)
+    assert.equal(userOnlyCount, 18)
   })
 
   test('RETIRED_SKILL_NAMES and KNOWN_RETIRED_SKILL_HASHES match ADR-0010 §3.2 exact v0.5.0 LF & CRLF digests', async () => {

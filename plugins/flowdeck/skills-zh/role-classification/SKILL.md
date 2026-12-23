@@ -1,0 +1,63 @@
+---
+name: role-classification
+description: 将新导入或未归类的成员 skill 分类并写入插件自有索引（<数据目录>/prompts/departments.json）。三个以上同类且功能不同的角色成一个部门，其余留在「其他」，不改写任何用户角色文件。
+disable-model-invocation: true
+---
+
+对新加入或尚未归类的成员 skill 进行分类，并更新 `<数据目录>/prompts/departments.json`。
+
+本流程是纯 Markdown 加 JSON 索引操作，不要求引擎具备原生 skill 机制：直接按本文件步骤执行即可。
+
+## 硬性规则
+
+1. **绝不修改、重命名或删除 `<数据目录>/prompts/` 下的任何用户角色文件**（包括角色包、覆盖目录或链接目录）。只读取这些文件，并只写入 `<数据目录>/prompts/departments.json`。
+2. **保留人工调整**：保留用户在设置页中已改名的部门、手动挪动过的成员与既有归类结果，不无故覆盖。
+3. **成部门门槛**：只有**三个以上（含三个）同类且功能不同**的角色，才归成一个部门并生成或更新部门角色；功能重复的角色不重复计入。
+4. **其余留在「其他」**：不足三个的同类角色、独立专长角色，以及特定平台/集成专职角色（如飞书、钉钉等）均留在 `other`（「其他」）。
+
+## 执行步骤
+
+1. 读取 `<数据目录>/prompts/departments.json`；若文件不存在，则从 `{"schemaVersion":1,"departments":[],"other":[]}` 开始。
+2. 读取任务中列出的每个未归类成员 skill 文件的 frontmatter 与开头正文。
+3. 为每个新角色写一句简洁的适用范围（`scope`），说明它适合在什么任务下被加载。
+4. 结合既有 `other` 成员与本次新角色重新评估分组：
+   - 某个领域若已凑齐 **3 个及以上功能各异** 的角色，则新建或更新对应部门：
+     - `id`：简短小写 ASCII 标识（如 `design`）
+     - `roleKey`：固定为 `dept/<id>`
+     - `name`：部门名称（如 `设计部`）
+     - `scopeTerms`：从成员适用范围中归纳出的管辖范围关键词，用于编排时的确定性词面匹配。避免放入宽泛工程词（如 `卡片`、`构建`、`测试`、`修复`、`操作`、`同步`、`门禁`、`验收`、`矩阵`、`build`、`test`、`fix`），防止误伤普通工程票。
+     - `members`：`{ "key", "name", "scope", "path" }` 列表
+   - 其余角色全部写入 `other` 数组，每项包含 `{ "key", "name", "scope", "path" }`。
+5. 将结果写入 `<数据目录>/prompts/departments.json`，格式如下：
+
+```json
+{
+  "schemaVersion": 1,
+  "departments": [
+    {
+      "id": "design",
+      "roleKey": "dept/design",
+      "name": "设计部",
+      "scopeTerms": ["视觉", "视觉令牌", "UI", "UX", "设计系统", "样式", "主题", "布局", "交互", "原型"],
+      "members": [
+        {
+          "key": "design/design-ui-designer",
+          "name": "UI 设计师",
+          "scope": "界面视觉、视觉令牌、组件样式与主题设计",
+          "path": "/abs/path/to/design-ui-designer.md"
+        }
+      ]
+    }
+  ],
+  "other": [
+    {
+      "key": "custom/feishu-integration-developer",
+      "name": "飞书集成开发工程师",
+      "scope": "飞书开放平台、机器人、消息卡片与多维表格集成开发",
+      "path": "/abs/path/to/feishu-integration-developer.md"
+    }
+  ]
+}
+```
+
+6. 结束时输出简短汇总：本次归类了多少个新角色、新建或更新了哪些部门、哪些角色放入了「其他」。

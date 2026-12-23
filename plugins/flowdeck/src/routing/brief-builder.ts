@@ -54,6 +54,13 @@ export const READONLY_GUARDRAIL_LINE =
   '- 只读护栏：先用只读工作区地图定位；地图没列到的路径，用检索工具查到再用，禁止凭记忆臆造路径或修改代码。'
 
 /**
+ * Fixed instruction line telling Department Roles and Track Default Agents to invoke
+ * the `role-selection` skill before starting work (Spec §2.4, ADR-0016).
+ */
+export const ROLE_SELECTION_INSTRUCTION_LINE =
+  '- 角色选择：开工前先调用 `role-selection` skill（无原生 skill 机制时直接按 `skills-zh/role-selection/SKILL.md` 步骤读取部门索引执行），按任务决定要加载的成员 skill 并在回报里写明用了谁。'
+
+/**
  * Embedded 5-Step Failover Iron Rules (`~650 chars`, ADR-0009 §3.3, Q3=A).
  */
 export const EMBEDDED_FAILOVER_IRON_RULES: readonly string[] = Object.freeze([
@@ -519,7 +526,12 @@ export function buildLeanCodingDisciplineSection(
 // 3. Offline `--spec-file` Builder (`<= 12,288 B`) & Path B Role Brief (`<= 8,192 B`)
 // ---------------------------------------------------------------------------
 
-function buildGuardrailsSection(ticketKey: string, writeTools: boolean, standalone: boolean): string {
+function buildGuardrailsSection(
+  ticketKey: string,
+  writeTools: boolean,
+  standalone: boolean,
+  includeRoleSelection = false,
+): string {
   const safeKey = sanitizeSingleLine(ticketKey, 32)
   const lines = ['## 工单与编排汇报护栏（必守）']
   lines.push(
@@ -532,6 +544,9 @@ function buildGuardrailsSection(ticketKey: string, writeTools: boolean, standalo
     )
   } else {
     lines.push('3. 完成后提交精炼结论：改动摘要、实测验证命令与结果、遗留风险。')
+  }
+  if (includeRoleSelection) {
+    lines.push(ROLE_SELECTION_INSTRUCTION_LINE)
   }
   if (!writeTools) {
     lines.push(READONLY_GUARDRAIL_LINE)
@@ -644,7 +659,12 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
   }
 
   const headerBlock = metaLine ? `${titleLine}\n${metaLine}` : titleLine
-  const guardrailsBlock = buildGuardrailsSection(safeKey, input.writeTools === true, false)
+  const guardrailsBlock = buildGuardrailsSection(
+    safeKey,
+    input.writeTools === true,
+    false,
+    input.smartRoutingEffective === true,
+  )
   const leanBlock = buildLeanCodingDisciplineSection(input.roleKey ?? '', leanLevel, {
     writeTools: input.writeTools,
   })
@@ -763,7 +783,12 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
       ? `# [#${safeKey}] [${roleName}] ${conciseTitle}`
       : `# [#${safeKey}] ${conciseTitle}`
 
-  const guardrailsBlock = buildGuardrailsSection(safeKey, input.writeTools !== false, true)
+  const guardrailsBlock = buildGuardrailsSection(
+    safeKey,
+    input.writeTools !== false,
+    true,
+    input.smartRoutingEffective === true,
+  )
   const leanBlock = buildLeanCodingDisciplineSection(input.roleKey ?? '', leanLevel, {
     writeTools: input.writeTools !== false,
   })

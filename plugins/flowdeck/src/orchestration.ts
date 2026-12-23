@@ -389,16 +389,29 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       }
     }
 
-    const demandTickets: DemandTicketInput[] = rawTickets.map((t) => ({
-      ticketKey: t.ticketKey,
-      title: t.title,
-      ...(t.deps ? { deps: t.deps } : {}),
-      ...(t.url ? { url: t.url } : {}),
-      ...(t.summary ? { body: t.summary } : {}),
-      ...(t.agent ? { agent: t.agent } : {}),
-      ...(t.track ? { track: t.track } : {}),
-      ...(t.roleKey ? { roleKey: t.roleKey } : {}),
-    }))
+    const demandTickets: DemandTicketInput[] = rawTickets.map((t) => {
+      const body =
+        typeof t.body === 'string' && t.body.trim().length > 0
+          ? t.body
+          : typeof t.summary === 'string' && t.summary.trim().length > 0
+            ? t.summary
+            : undefined
+      const labels = Array.isArray(t.labels)
+        ? t.labels.filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
+        : undefined
+      return {
+        ticketKey: t.ticketKey,
+        title: t.title,
+        ...(t.deps ? { deps: t.deps } : {}),
+        ...(t.url ? { url: t.url } : {}),
+        ...(body ? { body } : {}),
+        ...(labels && labels.length > 0 ? { labels } : {}),
+        ...(t.ticketKind ? { ticketKind: t.ticketKind } : {}),
+        ...(t.agent ? { agent: t.agent } : {}),
+        ...(t.track ? { track: t.track } : {}),
+        ...(t.roleKey ? { roleKey: t.roleKey } : {}),
+      }
+    })
 
     const config = deps.getConfig ? await Promise.resolve(deps.getConfig()) : createDefaultFlowDeckConfigV1()
     const workspacePreset = deps.getWorkspacePreset

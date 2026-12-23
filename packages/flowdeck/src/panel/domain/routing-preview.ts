@@ -3,7 +3,7 @@
  *
  * Pure deterministic panel-side preview engine (zero DOM, zero Node built-ins, zero browser storage):
  *   - 0-Token 3-tier track classification (`deep` / `balanced` / `execution`)
- *   - Unconditional BM25F Top-1 Role Persona matching with 0-score track fallback (Q1=B)
+ *   - Default-First role & department assignment via shared `matchTicketAssignment` (ADR-0016)
  *   - 3-layer 4-hop fallback chain compilation + cross-hop fidelity notes (Q3=B)
  *   - Dual-granularity cooldown filtering (`agent:<id>` & `model:<id>:<m>`) + concurrency waterline
  *   - Path B single-ticket dispatch preview with active-workspace collision Ticket Worktree escalation (Q2=A)
@@ -25,10 +25,12 @@ import type {
 } from '../../../../../plugins/flowdeck/src/orca-types.ts'
 import {
   EMPTY_DEPARTMENT_INDEX,
-  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+  dissolveDepartmentInIndex,
   inferTicketWriteTools,
   listMemberSkillsWithDepartment,
   matchTicketAssignment,
+  moveMemberInDepartmentIndex,
+  renameDepartmentInIndex,
   type TicketAssignmentResult,
 } from '../../../../../plugins/flowdeck/src/routing/department-assignment.ts'
 import {
@@ -39,11 +41,13 @@ import {
 
 export {
   EMPTY_DEPARTMENT_INDEX,
-  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+  dissolveDepartmentInIndex,
   inferTicketWriteTools,
   isActiveWorkRouteTicket,
   listMemberSkillsWithDepartment,
   matchTicketAssignment,
+  moveMemberInDepartmentIndex,
+  renameDepartmentInIndex,
   type TicketAssignmentResult,
 }
 
@@ -504,7 +508,6 @@ export function matchRolePersona(
   roster: readonly PanelRoleItem[],
   explicitRoleKey?: string,
   departmentIndex?: DepartmentIndex | null,
-  explicitDepartmentId?: string,
   memberSkills?: readonly MemberSkillSummary[],
 ): RoleMatchResult {
   const defaultRoleCandidates = roster.map((r) => ({
@@ -526,7 +529,6 @@ export function matchRolePersona(
       body: ticket.body,
       labels: ticket.labels,
       ...(explicitRoleKey ? { roleKey: explicitRoleKey } : {}),
-      ...(explicitDepartmentId ? { departmentId: explicitDepartmentId } : {}),
     },
     track,
     departmentIndex: departmentIndex ?? EMPTY_DEPARTMENT_INDEX,
@@ -822,7 +824,6 @@ export function resolveSingleTicketDispatch(
     roster,
     overrides.roleKey,
     ctx.departmentIndex,
-    undefined,
     ctx.memberSkills,
   )
   const chain = compileFallbackChain(ctx, trackInfo.track, roleMatch.role.roleKey, 'path-b', finalIso)
@@ -872,7 +873,7 @@ export function resolveSingleTicketDispatch(
 export function precomputeMapOrchestration(
   ctx: RoutingPreviewContext,
   mapTickets: readonly PanelTicket[],
-  ticketOverrides: Readonly<Record<string, { agent?: string; track?: TrackId; roleKey?: string; departmentId?: string }>> = {},
+  ticketOverrides: Readonly<Record<string, { agent?: string; track?: TrackId; roleKey?: string }>> = {},
 ): MapOrchestrationPreview {
   const smart = getEffectiveSmartRouting(ctx.config, ctx.workspacePreset)
   const roster = getActiveRoster(ctx.config, ctx.rosterExtra, ctx.rosterLive)
@@ -917,7 +918,6 @@ export function precomputeMapOrchestration(
             roster,
             ov.roleKey,
             ctx.departmentIndex,
-            ov.departmentId,
             ctx.memberSkills,
           )
         : null

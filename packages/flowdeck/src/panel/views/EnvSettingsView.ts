@@ -192,6 +192,59 @@ function RoleRosterCard(props: {
                   '未匹配到角色，可调整关键词或点击右上角「刷新」重新扫描。',
                 ),
               ]),
+          state.routing.departmentIndex.departments.length > 0
+            ? h(
+                'div',
+                { key: 'departments-section', className: 'fd-mt-4', 'data-testid': 'departments-manage-list' },
+                h(
+                  'div',
+                  { className: 'fd-row-between' },
+                  h('span', { className: 'fd-label' }, `部门管理 (${state.routing.departmentIndex.departments.length})`),
+                  h('span', { className: 'fd-muted' }, '可改名、解散或下方挪动成员'),
+                ),
+                ...state.routing.departmentIndex.departments.map((dept) =>
+                  h(
+                    'div',
+                    {
+                      key: dept.id,
+                      className: 'fd-hop-row',
+                      'data-testid': `department-row-${dept.id}`,
+                    },
+                    h(
+                      'div',
+                      { className: 'fd-row-between fd-gap-4' },
+                      h('input', {
+                        type: 'text',
+                        className: 'fd-input fd-flex-1',
+                        'aria-label': `部门名称 ${dept.name}`,
+                        'data-testid': `dept-rename-input-${dept.id}`,
+                        value: dept.name,
+                        onChange: (ev: Event) => {
+                          const nextName = (ev.target as HTMLInputElement).value.trim()
+                          if (nextName && nextName !== dept.name) {
+                            actions.renameDepartment(dept.id, nextName)
+                          }
+                        },
+                      }),
+                      h('span', { className: 'fd-pill is-purple fd-nowrap' }, `${dept.members.length} 成员`),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'fd-btn is-sm is-ghost',
+                          'data-testid': `dept-dissolve-btn-${dept.id}`,
+                          onClick: () => actions.dissolveDepartment(dept.id),
+                        },
+                        '解散',
+                      ),
+                    ),
+                    dept.scopeTerms.length > 0
+                      ? h('div', { className: 'fd-muted' }, `管辖词：${dept.scopeTerms.join('、')}`)
+                      : null,
+                  ),
+                ),
+              )
+            : null,
           h(
             'div',
             { key: 'member-skills-section', className: 'fd-mt-4', 'data-testid': 'member-skills-list' },
@@ -209,23 +262,46 @@ function RoleRosterCard(props: {
                     'div',
                     {
                       key: s.key,
-                      className: 'fd-row-between fd-hop-row',
+                      className: 'fd-row-between fd-hop-row fd-gap-4',
                       'data-testid': `member-skill-row-${safeSkillId}`,
                     },
                     h(
                       'span',
-                      { className: 'fd-ellipsis' },
+                      { className: 'fd-ellipsis fd-flex-1' },
                       h('strong', { className: 'fd-fs-115' }, s.name),
                       ' ',
                       h('span', { className: 'fd-mono fd-muted' }, s.key),
                     ),
                     h(
-                      'span',
-                      {
-                        className: `fd-pill is-${deptTone} fd-nowrap`,
-                        'data-testid': `member-skill-dept-${safeSkillId}`,
-                      },
-                      s.departmentName || '其他',
+                      'div',
+                      { className: 'fd-row fd-gap-4 fd-nowrap' },
+                      h(
+                        'span',
+                        {
+                          className: `fd-pill is-${deptTone} fd-nowrap`,
+                          'data-testid': `member-skill-dept-${safeSkillId}`,
+                        },
+                        s.departmentName || '其他',
+                      ),
+                      state.routing.departmentIndex.departments.length > 0
+                        ? h(
+                            'select',
+                            {
+                              className: 'fd-select fd-select-compact',
+                              'aria-label': `挪动成员 ${s.name}`,
+                              'data-testid': `member-skill-move-${safeSkillId}`,
+                              value: s.departmentId || '',
+                              onChange: (ev: Event) => {
+                                const val = (ev.target as HTMLSelectElement).value.trim()
+                                actions.moveMemberSkill(s.key, val || null)
+                              },
+                            },
+                            h('option', { value: '' }, '挪到: 其他'),
+                            state.routing.departmentIndex.departments.map((d) =>
+                              h('option', { key: d.id, value: d.id }, `挪到: ${d.name}`),
+                            ),
+                          )
+                        : null,
                     ),
                   )
                 })

@@ -54,6 +54,8 @@ const SKILL_DESC_MAP: Readonly<Record<string, { readonly zh: string; readonly en
   'to-questionnaire': { zh: '把答不上来的决定整理成问卷请人填', en: 'Turn an unanswerable decision into a fill-in questionnaire' },
   'wait-what': { zh: '用大白话重讲上一段没听懂的内容', en: 'Rephrase the last message in plain language' },
   'writing-for-agents': { zh: '写给 agent 看的文档写法', en: 'How to write docs that agents read' },
+  'role-classification': { zh: '将新导入或未归类的成员 skill 分类写入部门索引', en: 'Classify new member skills into the department index' },
+  'role-selection': { zh: '部门角色与默认 Agent 按任务挑选要加载的成员 skill', en: 'Select fitting member skills for the current task' },
   'ponytail': { zh: '精简编码纪律：用最少必要代码完成改动并保持校验与测试', en: 'Lean coding discipline: minimal necessary code while keeping validations and tests' },
   'ponytail-review': { zh: '六维生产风险与跨调用点回归精简审查（与 code-review 互补）', en: 'Six-dimension production-risk and cross-caller minimalism review (complements code-review)' },
   'ponytail-audit': { zh: '代码库生产隐患、安全、并发、热点与死代码只读审计', en: 'Read-only codebase audit for production bugs, security, concurrency, hotspots, and dead code' },

@@ -554,7 +554,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
         data: { skills: Array<{ name: string; packId?: string; optionalPack?: boolean; disableModelInvocation?: boolean }> }
       }
       assert.equal(skillsOff.ok, true)
-      assert.equal(skillsOff.data.skills.length, 27)
+      assert.equal(skillsOff.data.skills.length, 29)
       assert.equal(skillsOff.data.skills.filter((s) => s.packId === 'ponytail' || s.name.startsWith('ponytail')).length, 0)
 
       // leanCoding rules status & sync refusal in OFF state (0 silent edits to AGENTS.md)
@@ -598,7 +598,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
         data: { skills: Array<{ name: string; installed: boolean; packId?: string; optionalPack?: boolean; disableModelInvocation?: boolean }> }
       }
       assert.equal(skillsOn.ok, true)
-      assert.equal(skillsOn.data.skills.length, 31)
+      assert.equal(skillsOn.data.skills.length, 33)
       const ponytailEntries = skillsOn.data.skills.filter((s) => s.packId === 'ponytail')
       assert.equal(ponytailEntries.length, 4)
       assert.deepEqual(
@@ -731,7 +731,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
       // After global OFF, skills.list returns 27 core skills again and unmanaged/unmodified ponytail pack is cleaned up
       const skillsOffAgain = (await mock.rpcHandlers.get('flowdeck.skills.list')!({ cwd: wsDir }, {})) as typeof skillsOff
       assert.equal(skillsOffAgain.ok, true)
-      assert.equal(skillsOffAgain.data.skills.length, 27)
+      assert.equal(skillsOffAgain.data.skills.length, 29)
 
       // Workspace preset override via flowdeck.prefs.set enables Lean Coding for this workspace while global stays OFF
       const wsPrefKey = workspacePresetPrefKeyForPath(wsDir)
@@ -751,7 +751,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
 
       const skillsWsOn = (await mock.rpcHandlers.get('flowdeck.skills.list')!({ cwd: wsDir }, {})) as typeof skillsOn
       assert.equal(skillsWsOn.ok, true)
-      assert.equal(skillsWsOn.data.skills.length, 31)
+      assert.equal(skillsWsOn.data.skills.length, 33)
 
       const hygieneWsOn = (await mock.rpcHandlers.get('flowdeck.hygiene.get')!({ cwd: wsDir }, {})) as typeof hygieneOff
       assert.equal(hygieneWsOn.ok, true)
