@@ -3746,6 +3746,10 @@ ${body}`;
             status: isRunning ? "running" : r.counts.failedTasks > 0 ? "failed" : "completed",
             ...r.legacy === true ? { legacy: true } : {},
             coordinator: r.coordinatorTitle || r.coordinatorChatRef || "Coordinator",
+            ...r.coordinatorAgent ? { coordinatorAgent: r.coordinatorAgent } : {},
+            ...typeof r.coordinatorGeneration === "number" ? { coordinatorGeneration: r.coordinatorGeneration } : {},
+            ...typeof r.coordinatorPinned === "boolean" ? { coordinatorPinned: r.coordinatorPinned } : {},
+            ...r.coordinatorFailover ? { coordinatorFailover: r.coordinatorFailover } : {},
             wavesDone: `${r.counts.completedTasks}/${r.counts.totalTasks}`,
             activeWorkers: r.counts.activeWorkers,
             tasks: r.tasks?.map((t) => ({
@@ -4228,7 +4232,8 @@ ${body}`;
     "flowdeck.demand.plan",
     "flowdeck.demand.dispatch",
     "flowdeck.deliver.send",
-    "flowdeck.orchestration.launch"
+    "flowdeck.orchestration.launch",
+    "flowdeck.orchestration.steer"
   ]);
   var FAST_READ_ROUTES = /* @__PURE__ */ new Set([
     "flowdeck.health",
@@ -7738,80 +7743,184 @@ ${body}`;
         ) : null
       );
     };
-    const renderRunCard = (r) => h(
-      "article",
-      { key: r.id, className: "fd-card", "data-testid": `wr-run-${r.id}` },
-      h(
+    const renderCoordinatorFailoverBanner = (r) => {
+      const cf = r.coordinatorFailover;
+      if (!cf || cf.state === "active") return null;
+      const coordBusy = Boolean(wr.pendingActions[`coord:${r.id}`]);
+      const toneClass = cf.state === "succeeded" ? "is-info" : cf.state === "chain_exhausted" ? "is-danger" : "is-warning";
+      const heading = cf.state === "succeeded" ? `协调者已故障转移（第 ${cf.generation} 代${cf.fromAgent && cf.toAgent ? `：${cf.fromAgent} → ${cf.toAgent}` : ""}）` : cf.state === "chain_exhausted" ? "协调者备用链已用尽" : cf.state === "pinned_blocked" ? "协调者引擎已钉住（未自动转移）" : "协调者上一轮异常（原因未确认，未自动转移）";
+      const detail = cf.message || (cf.state === "succeeded" ? `原协调者已标为「已故障转移」，新对话已启动并接续运行${cf.reasonCode ? `（${cf.reasonCode}）` : ""}。` : cf.state === "chain_exhausted" ? "备用链无可用引擎，运行保持原样（Worker 照常运行，结果排在邮箱中），请选一个引擎接替。" : cf.state === "pinned_blocked" ? `当前引擎 ${cf.coordinatorAgent} 已钉住，如需切换请点击「立即接替」。` : `未能确认错误类别${cf.reasonCode ? `（${cf.reasonCode}）` : ""}，如需切换请点击「立即接替」。`);
+      const engines = cf.availableEngines ?? [];
+      return h(
         "div",
-        { className: "fd-row-between" },
-        h("span", { className: "fd-card-title" }, h(Icon, { name: "layers", size: "sm" }), " ", r.title),
-        h("span", { className: `fd-pill is-${r.legacy ? "muted" : "info"}` }, r.legacy ? "历史" : r.wavesDone)
-      ),
-      h("div", { className: "fd-card-sub" }, `领队：${r.coordinator} · 活跃 Worker ${r.activeWorkers}`),
-      r.workers && r.workers.length > 0 ? h(
-        "div",
-        { className: "fd-hop-list" },
-        r.workers.map((w) => {
-          const workerBusy = Boolean(wr.pendingActions[`worker:${w.dispatchId}`]);
-          const showStopDialog = wr.confirmDanger?.kind === "stop-worker" && wr.confirmDanger.targetId === w.dispatchId;
-          return h(
-            "div",
-            { key: w.dispatchId, className: "fd-field" },
-            h(
+        {
+          className: `fd-callout ${toneClass}`,
+          "data-testid": `wr-run-failover-banner-${r.id}`,
+          "data-failover-state": cf.state
+        },
+        h(
+          "div",
+          { className: "fd-callout-head" },
+          h("span", null, heading),
+          cf.reasonCode ? h("span", { className: "fd-pill is-muted" }, cf.reasonCode) : null
+        ),
+        h("div", null, detail),
+        cf.state === "chain_exhausted" && engines.length > 0 ? h(
+          "div",
+          { className: "fd-row fd-wrap fd-mt-2", "data-testid": `wr-run-engine-pick-${r.id}` },
+          h("span", { className: "fd-muted" }, "选一个引擎接替："),
+          ...engines.map(
+            (eng) => h(
+              "button",
+              {
+                key: eng,
+                type: "button",
+                className: "fd-btn is-xs",
+                disabled: coordBusy,
+                "data-testid": `wr-coord-handover-engine-${r.id}-${eng}`,
+                onClick: () => actions.handoverCoordinatorNow(r.id, eng)
+              },
+              `用 ${eng} 接替`
+            )
+          )
+        ) : null
+      );
+    };
+    const renderRunCard = (r) => {
+      const isPendingPlaceholder = r.id.startsWith("pending-coordinator:");
+      const coordPinned = r.coordinatorPinned === true || r.coordinatorFailover?.pinned === true;
+      const coordBusy = Boolean(wr.pendingActions[`coord:${r.id}`]);
+      const failedOverChats = r.coordinatorFailover?.failedOverChats ?? [];
+      const agentLabel = r.coordinatorAgent || r.coordinatorFailover?.coordinatorAgent;
+      const gen = r.coordinatorGeneration ?? r.coordinatorFailover?.generation;
+      const showCoordControls = !r.legacy && !isPendingPlaceholder && (r.status === "running" || Boolean(r.coordinatorFailover));
+      return h(
+        "article",
+        { key: r.id, className: "fd-card", "data-testid": `wr-run-${r.id}` },
+        h(
+          "div",
+          { className: "fd-row-between" },
+          h("span", { className: "fd-card-title" }, h(Icon, { name: "layers", size: "sm" }), " ", r.title),
+          h("span", { className: `fd-pill is-${r.legacy ? "muted" : "info"}` }, r.legacy ? "历史" : r.wavesDone)
+        ),
+        h(
+          "div",
+          { className: "fd-card-sub" },
+          `领队：${r.coordinator}${agentLabel ? ` (${agentLabel})` : ""}${gen && gen > 1 ? ` · 第 ${gen} 代` : ""} · 活跃 Worker ${r.activeWorkers}`
+        ),
+        renderCoordinatorFailoverBanner(r),
+        failedOverChats.length > 0 ? h(
+          "div",
+          { className: "fd-hop-list", "data-testid": `wr-run-failed-over-chats-${r.id}` },
+          failedOverChats.map(
+            (oldChat) => h(
               "div",
-              { className: "fd-row-between" },
+              {
+                key: oldChat.chatRef,
+                className: "fd-row-between",
+                "data-testid": `wr-run-old-coord-${oldChat.chatRef}`
+              },
               h(
                 "span",
                 { className: "fd-muted fd-ellipsis" },
-                `${w.ticketKey ? `#${w.ticketKey} · ` : ""}${w.state} (${w.liveness})`
+                `${oldChat.title}${oldChat.agent ? ` (${oldChat.agent})` : ""}`
               ),
+              h("span", { className: "fd-pill is-muted" }, oldChat.statusLabel || "已故障转移")
+            )
+          )
+        ) : null,
+        showCoordControls ? h(
+          "div",
+          { className: "fd-card-actions", "data-testid": `wr-run-coord-actions-${r.id}` },
+          h(
+            "button",
+            {
+              type: "button",
+              className: `fd-btn is-sm${coordPinned ? " is-primary" : ""}`,
+              disabled: coordBusy,
+              "aria-pressed": coordPinned ? "true" : "false",
+              "data-testid": `wr-coord-pin-${r.id}`,
+              onClick: () => actions.pinCoordinatorEngine(r.id, !coordPinned)
+            },
+            coordPinned ? "已钉住当前引擎" : "钉住当前引擎"
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "fd-btn is-sm",
+              disabled: coordBusy,
+              "data-testid": `wr-coord-handover-${r.id}`,
+              onClick: () => actions.handoverCoordinatorNow(r.id)
+            },
+            "立即接替"
+          )
+        ) : null,
+        r.workers && r.workers.length > 0 ? h(
+          "div",
+          { className: "fd-hop-list" },
+          r.workers.map((w) => {
+            const workerBusy = Boolean(wr.pendingActions[`worker:${w.dispatchId}`]);
+            const showStopDialog = wr.confirmDanger?.kind === "stop-worker" && wr.confirmDanger.targetId === w.dispatchId;
+            return h(
+              "div",
+              { key: w.dispatchId, className: "fd-field" },
               h(
                 "div",
-                { className: "fd-row fd-no-shrink" },
+                { className: "fd-row-between" },
                 h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "fd-btn is-sm",
-                    disabled: workerBusy,
-                    "data-testid": `wr-worker-read-${w.dispatchId}`,
-                    onClick: () => actions.readOrchestrationWorker(w.dispatchId)
-                  },
-                  "预览"
+                  "span",
+                  { className: "fd-muted fd-ellipsis" },
+                  `${w.ticketKey ? `#${w.ticketKey} · ` : ""}${w.state} (${w.liveness})`
                 ),
-                w.liveness === "live" ? h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "fd-btn is-sm is-danger-outline",
-                    disabled: workerBusy,
-                    "data-testid": `wr-worker-stop-${w.dispatchId}`,
-                    onClick: () => actions.requestConfirmDanger({
-                      kind: "stop-worker",
-                      targetId: w.dispatchId,
-                      title: `确认停机 Worker ${w.ticketKey ? `#${w.ticketKey}` : w.dispatchId}？`,
-                      detail: `停机将终止 Worker ${w.dispatchId} 的运行进程，操作不可撤销。`
-                    })
-                  },
-                  "停机"
-                ) : h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "fd-btn is-sm",
-                    disabled: workerBusy,
-                    "data-testid": `wr-worker-release-${w.dispatchId}`,
-                    onClick: () => actions.releaseOrchestrationWorker(w.dispatchId)
-                  },
-                  "释放"
+                h(
+                  "div",
+                  { className: "fd-row fd-no-shrink" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "fd-btn is-sm",
+                      disabled: workerBusy,
+                      "data-testid": `wr-worker-read-${w.dispatchId}`,
+                      onClick: () => actions.readOrchestrationWorker(w.dispatchId)
+                    },
+                    "预览"
+                  ),
+                  w.liveness === "live" ? h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "fd-btn is-sm is-danger-outline",
+                      disabled: workerBusy,
+                      "data-testid": `wr-worker-stop-${w.dispatchId}`,
+                      onClick: () => actions.requestConfirmDanger({
+                        kind: "stop-worker",
+                        targetId: w.dispatchId,
+                        title: `确认停机 Worker ${w.ticketKey ? `#${w.ticketKey}` : w.dispatchId}？`,
+                        detail: `停机将终止 Worker ${w.dispatchId} 的运行进程，操作不可撤销。`
+                      })
+                    },
+                    "停机"
+                  ) : h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "fd-btn is-sm",
+                      disabled: workerBusy,
+                      "data-testid": `wr-worker-release-${w.dispatchId}`,
+                      onClick: () => actions.releaseOrchestrationWorker(w.dispatchId)
+                    },
+                    "释放"
+                  )
                 )
-              )
-            ),
-            showStopDialog && wr.confirmDanger ? renderInlineDangerConfirm(wr.confirmDanger, workerBusy, actions) : null
-          );
-        })
-      ) : null
-    );
+              ),
+              showStopDialog && wr.confirmDanger ? renderInlineDangerConfirm(wr.confirmDanger, workerBusy, actions) : null
+            );
+          })
+        ) : null
+      );
+    };
     const renderMainStream = () => {
       if (wr.runtimeStatus === "loading" && wr.tickets.length === 0 && wr.runs.length === 0 && wr.gates.length === 0) {
         return [renderSkeletonCards2()];
@@ -12862,6 +12971,71 @@ ${body}`;
           setWorkRoutePendingAction(actionKey, null);
           const msg = err instanceof Error && err.message ? err.message : "释放 Worker 请求异常";
           pushAutoToast(`释放 Worker 失败：${msg}`, "danger");
+        });
+      },
+      pinCoordinatorEngine(runId, pinned) {
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法钉住当前引擎", "danger");
+          return;
+        }
+        const cwd = store.getState().workspace.path;
+        const actionKey = `coord:${runId}`;
+        setWorkRoutePendingAction(actionKey, pinned ? "钉住中…" : "解除中…");
+        void rpc.invoke("flowdeck.orchestration.steer", {
+          runId,
+          kind: "pin_coordinator_engine",
+          pinned,
+          text: ""
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.ok) {
+            pushAutoToast(res.message || (res.pinned ? "已钉住当前协调者引擎" : "已取消钉住当前引擎"), "info");
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: "coordinator-pin" });
+            }
+            return;
+          }
+          pushAutoToast(`钉住当前引擎失败${res?.message ? `：${res.message}` : ""}`, "danger");
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "钉住当前引擎请求异常";
+          pushAutoToast(`钉住当前引擎失败：${msg}`, "danger");
+        });
+      },
+      handoverCoordinatorNow(runId, targetAgent) {
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法执行协调者立即接替", "danger");
+          return;
+        }
+        const cwd = store.getState().workspace.path;
+        const actionKey = `coord:${runId}`;
+        setWorkRoutePendingAction(actionKey, "接替中…");
+        void rpc.invoke("flowdeck.orchestration.steer", {
+          runId,
+          kind: "handover_coordinator_now",
+          ...targetAgent ? { targetAgent } : {},
+          text: ""
+        }).then((res) => {
+          setWorkRoutePendingAction(actionKey, null);
+          if (res?.ok) {
+            pushAutoToast(
+              res.message || `协调者已交接至 ${res.toAgent || "备用引擎"}（第 ${res.generation ?? 2} 代）`,
+              "success"
+            );
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: "coordinator-handover" });
+            }
+            return;
+          }
+          const tone = res?.status === "chain_exhausted" ? "warning" : "danger";
+          pushAutoToast(res?.message || "立即接替失败", tone);
+          if (cwd && res?.status === "chain_exhausted") {
+            void syncRuntimeFromWorker(cwd, { orchestration: true, reason: "coordinator-chain-exhausted" });
+          }
+        }).catch((err) => {
+          setWorkRoutePendingAction(actionKey, null);
+          const msg = err instanceof Error && err.message ? err.message : "立即接替请求异常";
+          pushAutoToast(`立即接替失败：${msg}`, "danger");
         });
       },
       closeWorkerPreview() {

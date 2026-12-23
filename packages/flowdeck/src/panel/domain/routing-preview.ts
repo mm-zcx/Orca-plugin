@@ -13,6 +13,7 @@
 import type {
   AgentConcurrencyStats,
   CooldownEntry,
+  CoordinatorFailoverSummary,
   DepartmentIndex,
   FlowDeckConfigV1,
   MemberSkillSummary,
@@ -227,6 +228,10 @@ export interface PanelRunItem {
   readonly status: 'running' | 'completed' | 'failed'
   readonly legacy?: boolean
   readonly coordinator: string
+  readonly coordinatorAgent?: string
+  readonly coordinatorGeneration?: number
+  readonly coordinatorPinned?: boolean
+  readonly coordinatorFailover?: CoordinatorFailoverSummary | null
   readonly wavesDone: string
   readonly activeWorkers: number
   readonly tasks?: readonly {

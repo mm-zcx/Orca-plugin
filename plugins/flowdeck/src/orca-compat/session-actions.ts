@@ -1175,13 +1175,160 @@ export async function sendChatMessage(
       message: res.message,
     }
   }
+  const mutationObj = isPlainObject(res.result.mutation) ? res.result.mutation : null
   const requestId =
-    nonEmptyString(res.result.requestId) || nonEmptyString(res.receipt.id) || undefined
+    nonEmptyString(mutationObj?.requestId)
+    || nonEmptyString(res.result.requestId)
+    || nonEmptyString(res.receipt.id)
+    || undefined
   return {
     ok: true,
     ...(requestId ? { requestId } : {}),
     ...(prepared.spilled ? { promptFile: prepared.promptFile } : {}),
     receipt: res.result,
+  }
+}
+
+export interface WaitForAgentRequestParams {
+  readonly requestId: string
+  readonly timeoutSeconds?: number
+  readonly hostId?: string | null
+}
+
+export type WaitForAgentRequestResult =
+  | {
+      readonly ok: true
+      readonly requestId: string
+      readonly status: string
+      readonly turn?: string
+      readonly outcome?: string
+      readonly receipt: Record<string, unknown>
+    }
+  | {
+      readonly ok: false
+      readonly code: 'relay_failed'
+      readonly reason: RelayFailureReason
+      readonly errorCode?: string
+      readonly message: string
+    }
+
+/**
+ * Wait for a Chat message turn submitted via `orca agent send` using T1-verified
+ * `orca agent wait <requestId> [--timeout <s>] --environment local --json`.
+ * Runs in sanitized ambient env (zero `ORCA_*` identity vars required).
+ */
+export async function waitForAgentRequest(
+  params: WaitForAgentRequestParams,
+  deps: OrcaCliTransportDeps = {},
+): Promise<WaitForAgentRequestResult> {
+  if (classifyHostKind(params.hostId) !== 'local') {
+    return {
+      ok: false,
+      code: 'relay_failed',
+      reason: 'remote_host',
+      message: `非本机宿主（${String(params.hostId)}）不支持本地 agent wait`,
+    }
+  }
+  const requestId = nonEmptyString(params.requestId)
+  if (!requestId) {
+    return {
+      ok: false,
+      code: 'relay_failed',
+      reason: 'invalid_params',
+      message: 'requestId is required',
+    }
+  }
+  const timeoutSec =
+    typeof params.timeoutSeconds === 'number' && Number.isFinite(params.timeoutSeconds) && params.timeoutSeconds > 0
+      ? Math.min(600, Math.max(1, Math.floor(params.timeoutSeconds)))
+      : undefined
+  const args = ['agent', 'wait', requestId]
+  if (timeoutSec !== undefined) {
+    args.push('--timeout', String(timeoutSec))
+  }
+  args.push('--json')
+  const cliTimeoutMs =
+    deps.timeoutMs ?? (timeoutSec !== undefined ? Math.max((timeoutSec + 5) * 1000, ORCA_CLI_TIMEOUT_LAUNCH_MS) : ORCA_CLI_TIMEOUT_LAUNCH_MS)
+
+  const res = await runOrcaCliJson(
+    {
+      args,
+      hostId: params.hostId,
+      timeoutMs: cliTimeoutMs,
+    },
+    deps,
+  )
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: 'relay_failed',
+      reason: res.reason,
+      errorCode: res.errorCode,
+      message: res.message,
+    }
+  }
+  return {
+    ok: true,
+    requestId,
+    status: nonEmptyString(res.result.status) || 'done',
+    ...(nonEmptyString(res.result.turn) ? { turn: nonEmptyString(res.result.turn) } : {}),
+    ...(nonEmptyString(res.result.outcome) ? { outcome: nonEmptyString(res.result.outcome) } : {}),
+    receipt: res.result,
+  }
+}
+
+export interface SendAndWaitChatMessageParams extends SendChatMessageParams {
+  readonly wait?: boolean
+  readonly waitTimeoutSeconds?: number
+}
+
+export type SendAndWaitChatMessageResult =
+  | {
+      readonly ok: true
+      readonly requestId?: string
+      readonly promptFile?: string
+      readonly receipt: Record<string, unknown>
+      readonly waitResult?: Extract<WaitForAgentRequestResult, { readonly ok: true }>
+      readonly waitError?: string
+    }
+  | {
+      readonly ok: false
+      readonly code: 'relay_failed'
+      readonly reason: RelayFailureReason
+      readonly errorCode?: string
+      readonly message: string
+    }
+
+/**
+ * T1-verified Coordinator instruction transport: `orca agent send` (reading `result.mutation.requestId`)
+ * followed by `orca agent wait <requestId>` when `wait !== false` and a request ID is returned.
+ */
+export async function sendAndWaitChatMessage(
+  params: SendAndWaitChatMessageParams,
+  deps: OrcaCliTransportDeps = {},
+): Promise<SendAndWaitChatMessageResult> {
+  const sent = await sendChatMessage(params, deps)
+  if (!sent.ok) return sent
+  if (params.wait === false || !sent.requestId) {
+    return sent
+  }
+  const waited = await waitForAgentRequest(
+    {
+      requestId: sent.requestId,
+      timeoutSeconds: params.waitTimeoutSeconds,
+      hostId: params.hostId,
+    },
+    deps,
+  )
+  if (!waited.ok) {
+    return {
+      ...sent,
+      waitError: waited.message,
+    }
+  }
+  return {
+    ...sent,
+    waitResult: waited,
   }
 }
 

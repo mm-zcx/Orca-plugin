@@ -1212,3 +1212,168 @@ test('U4-Edges: Unpinning follows hostFocusedCwd with zero old-scope residue, De
   assert.equal(store.getState().workroute.tickets[0]?.key, '601')
 })
 
+test('T9 (#170): WorkRoute renders coordinator failover banners, old coordinator 已故障转移 badge, and 钉住当前引擎 / 立即接替 / 选一个引擎接替 buttons via steer', async () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  store.setSlice('workspace', { path: '/tmp/repo-t9', name: 'repo-t9' })
+  store.setSlice('ui', { activeTab: 'workroute', booted: true })
+
+  const steerCalls: Array<Record<string, unknown>> = []
+  let pinnedState = false
+  const mockRpc = {
+    isConnected: true,
+    request: async () => ({ ok: true, data: {} }),
+    invoke: async (route: string, payload?: unknown) => {
+      if (route === 'flowdeck.orchestration.steer') {
+        const req = payload as Record<string, unknown>
+        steerCalls.push(req)
+        if (req.kind === 'pin_coordinator_engine') {
+          pinnedState = Boolean(req.pinned)
+          return {
+            ok: true,
+            status: 'pinned',
+            runId: req.runId,
+            mode: 'pin_coordinator_engine',
+            pinned: pinnedState,
+            message: pinnedState ? '已钉住当前协调者引擎（antigravity）' : '已取消钉住',
+          }
+        }
+        if (req.kind === 'handover_coordinator_now') {
+          return {
+            ok: true,
+            status: 'handed_over',
+            runId: req.runId,
+            mode: 'handover_coordinator_now',
+            generation: 3,
+            fromAgent: 'antigravity',
+            toAgent: String(req.targetAgent || 'dsh'),
+            message: `协调者已故障转移：antigravity → ${String(req.targetAgent || 'dsh')}（第 3 代）`,
+          }
+        }
+      }
+      if (route === 'flowdeck.workroute.snapshot') {
+        return makeWrSnap({ at: 91_000, scope: { cwd: '/tmp/repo-t9', workspaceId: 'ws-t9' }, tickets: [] })
+      }
+      if (route === 'flowdeck.orchestration.snapshot') {
+        return makeOrchSnap({ at: 91_000, runs: [] })
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  store.applyWorkRouteSnapshot(makeWrSnap({ at: 90_000, scope: { cwd: '/tmp/repo-t9', workspaceId: 'ws-t9' }, tickets: [] }))
+  store.applyOrchestrationSnapshot(
+    makeOrchSnap({
+      at: 90_000,
+      runs: [
+        {
+          runId: 'run-t9-ok',
+          objective: 'T9 Failover Succeeded',
+          coordinatorChatRef: 'chat_new_gen2',
+          coordinatorTitle: '编排(接替 #2): T9',
+          coordinatorState: 'working',
+          coordinatorAgent: 'antigravity',
+          coordinatorGeneration: 2,
+          coordinatorPinned: false,
+          coordinatorFailover: {
+            state: 'succeeded',
+            generation: 2,
+            coordinatorAgent: 'antigravity',
+            hopIndex: 1,
+            pinned: false,
+            reasonCode: '1308',
+            fromAgent: 'claude',
+            toAgent: 'antigravity',
+            fromChatRef: 'chat_old_gen1',
+            toChatRef: 'chat_new_gen2',
+            message: '已由 claude 故障转移至 antigravity（第 2 代）',
+            availableEngines: ['claude', 'antigravity', 'dsh'],
+            failedOverChats: [
+              {
+                chatRef: 'chat_old_gen1',
+                agent: 'claude',
+                title: '编排: T9',
+                statusLabel: '已故障转移',
+              },
+            ],
+          },
+          tasks: [{ id: 't1', title: '[#170] T9', status: 'in_progress', ticketKey: '170' }],
+          workers: [],
+          gates: [],
+          counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 0, pendingGates: 0 },
+        },
+        {
+          runId: 'run-t9-exhausted',
+          objective: 'T9 Chain Exhausted',
+          coordinatorChatRef: 'chat_ex_1',
+          coordinatorTitle: '编排: Exhausted',
+          coordinatorState: 'done',
+          coordinatorAgent: 'claude',
+          coordinatorGeneration: 1,
+          coordinatorPinned: false,
+          coordinatorFailover: {
+            state: 'chain_exhausted',
+            generation: 1,
+            coordinatorAgent: 'claude',
+            hopIndex: 0,
+            pinned: false,
+            reasonCode: '1308',
+            message: '协调者备用链已用尽，运行保持原样，请选一个引擎接替',
+            availableEngines: ['claude', 'antigravity', 'dsh'],
+          },
+          tasks: [{ id: 't2', title: '[#171] T10', status: 'pending', ticketKey: '171' }],
+          workers: [],
+          gates: [],
+          counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 0, pendingGates: 0 },
+        },
+      ],
+    }),
+  )
+
+  actions.setWorkRouteFilter('orchestration')
+  const tree = renderApp(store, actions)
+
+  // 1. Succeeded failover banner, old coordinator 「已故障转移」 badge, and the two buttons
+  const okBanner = findByTestId(tree, 'wr-run-failover-banner-run-t9-ok')
+  assert.ok(okBanner, 'must render succeeded coordinator failover banner')
+  assert.ok(textOfVNode(okBanner).includes('故障转移'))
+  assert.ok(textOfVNode(okBanner).includes('claude → antigravity'))
+
+  const oldCoordRow = findByTestId(tree, 'wr-run-old-coord-chat_old_gen1')
+  assert.ok(oldCoordRow, 'must render old coordinator entry')
+  assert.ok(textOfVNode(oldCoordRow).includes('已故障转移'))
+
+  const pinBtn = findByTestId(tree, 'wr-coord-pin-run-t9-ok')
+  const handoverBtn = findByTestId(tree, 'wr-coord-handover-run-t9-ok')
+  assert.ok(pinBtn, 'must render 钉住当前引擎 button')
+  assert.ok(handoverBtn, 'must render 立即接替 button')
+  assert.equal(textOfVNode(pinBtn), '钉住当前引擎')
+  assert.equal(textOfVNode(handoverBtn), '立即接替')
+
+  // 2. Chain exhausted banner + 「选一个引擎接替」 buttons
+  const exBanner = findByTestId(tree, 'wr-run-failover-banner-run-t9-exhausted')
+  assert.ok(exBanner, 'must render chain_exhausted banner')
+  assert.ok(textOfVNode(exBanner).includes('备用链已用尽'))
+  const pickDshBtn = findByTestId(tree, 'wr-coord-handover-engine-run-t9-exhausted-dsh')
+  assert.ok(pickDshBtn, 'must render per-engine handover button for configured engine')
+
+  // 3. Clicking 「钉住当前引擎」, 「立即接替」, and 「用 dsh 接替」 invokes flowdeck.orchestration.steer
+  triggerEvent(pinBtn, 'onClick')
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(steerCalls[0]?.kind, 'pin_coordinator_engine')
+  assert.equal(steerCalls[0]?.runId, 'run-t9-ok')
+  assert.equal(steerCalls[0]?.pinned, true)
+
+  triggerEvent(handoverBtn, 'onClick')
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(steerCalls[1]?.kind, 'handover_coordinator_now')
+  assert.equal(steerCalls[1]?.runId, 'run-t9-ok')
+
+  triggerEvent(pickDshBtn, 'onClick')
+  await new Promise((r) => setTimeout(r, 15))
+  assert.equal(steerCalls[2]?.kind, 'handover_coordinator_now')
+  assert.equal(steerCalls[2]?.runId, 'run-t9-exhausted')
+  assert.equal(steerCalls[2]?.targetAgent, 'dsh')
+})
+
+

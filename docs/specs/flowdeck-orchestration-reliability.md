@@ -214,7 +214,7 @@
 | --- | --- | --- |
 | 计划、协调者包、各票规格 | `<数据目录>/plans/<planId>/` | 原样可用 |
 | 任务、派发、决策门、邮件 | Orca 的运行数据库 | 不绑定就能读：`task-list`、`worker-list`、`gate-list` 都带 `--run` |
-| 运行标识 | 计划目录里新增的 `run.json`：`runId`、`planId`、协调者对话的标识、第几跳、开始时间 | 插件在 `run-create` 之后用 `run-show --full` 反查并写入 |
+| 运行标识 | 计划目录里新增的 `run.json`：`runId`、`planId`、协调者对话的标识、第几跳、开始时间 | 启动对话时从 `result.outcome.sessionId` 写入协调者会话 id（`run-show --full` 的 `coordinator_handle` 对结构化对话恒为 `null`，不再反查）；运行在快照中出现后对账补写 `runId` |
 | 每次交接 | 计划目录里的 `handoff.json`：`runId`、`planId`、`generation`、`fromChat`、`toChat`、`reasonCode`、`resetsAt`、时间、任务概况、未答的决策门 | 逐次追加 |
 | 维护者做过的决定 | 决策门记录，或票的评论 | 规则：问过维护者之后，协调者必须落盘（见 6.2 第 10 条） |
 
@@ -246,7 +246,7 @@
 
 ### 5.7 上线门槛
 
-T1 的五项真实启动验证全部通过，T9 才能上线（见 8.1 的 T1）。第 1 或第 2 项不通过就停下报告；方案 B 另行决定，不在本规格里。
+**已通过**（2026-12-23，票 #162，记录见 `docs/research/flowdeck-real-launch-verification.md`）：T1 的五项真实启动验证已全部通过，T9 按第 5 节实施，不需要走方案 B。实施时带上 T1 查实的宿主事实（以 `result.outcome.sessionId` 记协调者会话、`run-current` 按运行 id 判断、`check --json` 在交接提示词里只出现一次、插件给对话下指令用 `orca agent send` + `orca agent wait` 并从 `result.mutation.requestId` 取请求 id）。
 
 ## 6. 运行阶段与协调者手册（定稿 #152，调研 #159）
 
@@ -278,7 +278,7 @@ T1 的五项真实启动验证全部通过，T9 才能上线（见 8.1 的 T1）
 4. 走 4.4 的六步，走完停下等唤醒。
 5. 检查没过：不合回，不关票；交回同一个 Worker，最多两轮；然后停下报告。
 6. 冲突：先让原 Worker 合并集成分支并重跑检查。
-7. `run-current` 为空：你已经不是协调者，不建任务、不派发、不答决策门。
+7. `run-current` 里没有这次运行：你已经不是这次运行的协调者（`run-create` 不会解开会话的其他绑定，不能只看是否为空）；不建任务、不派发、不答决策门。
 
 问决定：
 

@@ -46,6 +46,7 @@ const SLOW_ROUTES: ReadonlySet<string> = new Set([
   'flowdeck.demand.dispatch',
   'flowdeck.deliver.send',
   'flowdeck.orchestration.launch',
+  'flowdeck.orchestration.steer',
 ])
 
 const FAST_READ_ROUTES: ReadonlySet<string> = new Set([

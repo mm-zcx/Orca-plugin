@@ -1508,11 +1508,20 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
   on('flowdeck.orchestration.steer', async (input) => {
     const req = inputOf(input) as OrchestrationSteerRequest
     const res = await deps.orchestration.steer(req)
-    if (req.kind === 'redispatch_assignment' || req.kind === 'skill_followup') {
+    if (
+      req.kind === 'redispatch_assignment'
+      || req.kind === 'skill_followup'
+      || req.kind === 'pin_coordinator_engine'
+      || req.kind === 'handover_coordinator_now'
+    ) {
       if (res.ok) {
         log(
           `[rpc] orchestration.steer kind=${req.kind} ok run=${res.runId} mode=${res.mode ?? '-'} ticket=${req.ticketKey ?? '-'}`,
         )
+        if (req.kind === 'pin_coordinator_engine' || req.kind === 'handover_coordinator_now') {
+          deps.workRouteRuntime.notifyOrchestrationChanged()
+          refreshStatusBar()
+        }
       } else {
         log(
           `[rpc] orchestration.steer kind=${req.kind} failed status=${res.status} run=${res.runId}: ${res.message ?? ''}`,

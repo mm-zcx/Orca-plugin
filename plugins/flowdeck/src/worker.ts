@@ -750,6 +750,10 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
       void refreshStatusBar()
     },
     onCooldownMutated: () => onCooldownChangedRef('orchestration_prelaunch'),
+    onCoordinatorFailoverChanged: async () => {
+      workRouteRuntimeRef?.notifyOrchestrationChanged()
+      await onCooldownChangedRef('coordinator_failover')
+    },
   })
 
   let workRouteRuntimeRef: WorkRouteRuntime | null = null
@@ -866,6 +870,9 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
       }).catch(() => {})
       // Zero desktop notifications on passive cooldown probe; refresh P0b status bar & panel only.
       await onCooldownChangedRef('passive_probe')
+    },
+    onProbeCompleted: async (res, payload) => {
+      await orchestration.handleCoordinatorProbeResult(res, payload).catch(() => {})
     },
   })
 
@@ -1336,6 +1343,12 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
         }
         if (rec?.mainAgent?.outcome === 'failure') {
           passiveCooldownProbe.handleAgentStatusChanged(rec)
+        } else if (
+          rec?.mainAgent?.outcome === 'unconfirmed'
+          || rec?.mainAgent?.outcome === 'interruption'
+          || rec?.mainAgent?.outcome === 'cancellation'
+        ) {
+          void orchestration.handleCoordinatorUncertainOutcome(rec).catch(() => {})
         }
         const status = typeof rec?.state === 'string'
           ? rec.state
