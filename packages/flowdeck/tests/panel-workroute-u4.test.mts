@@ -1376,4 +1376,51 @@ test('T9 (#170): WorkRoute renders coordinator failover banners, old coordinator
   assert.equal(steerCalls[2]?.targetAgent, 'dsh')
 })
 
+test('T11 (#172): store.applyOrchestrationSnapshot preserves mapped gate options ["A", "B"] and falls back when options are undefined', () => {
+  const store = createFlowDeckStore(createEmptyLiveState())
+  const applied = store.applyOrchestrationSnapshot(
+    makeOrchSnap({
+      at: 9200,
+      totalPendingGates: 2,
+      runs: [
+        {
+          runId: 'run_a4',
+          objective: 'fd-a4 drill',
+          tasks: [
+            { id: 'task_71ba3415bf51', title: '[#172] fd-a4 drill', status: 'in_progress', ticketKey: '172' },
+          ],
+          workers: [],
+          gates: [
+            {
+              id: 'gate_f9fd0b4c34b8',
+              taskId: 'task_71ba3415bf51',
+              runId: 'run_a4',
+              status: 'pending',
+              question: 'fd-a4 drill: answer A',
+              options: ['A', 'B'],
+            },
+            {
+              id: 'gate_fallback',
+              taskId: 'task_71ba3415bf51',
+              runId: 'run_a4',
+              status: 'pending',
+              question: 'fallback gate',
+            },
+          ],
+          counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 0, pendingGates: 2 },
+        },
+      ],
+    }),
+  )
+
+  assert.equal(applied, true)
+  const gates = store.getState().workroute.gates
+  const realGate = gates.find((g) => g.id === 'gate_f9fd0b4c34b8')
+  const fallbackGate = gates.find((g) => g.id === 'gate_fallback')
+  assert.ok(realGate, 'mapped gate must exist in store.workroute.gates')
+  assert.deepEqual(realGate.options, ['A', 'B'])
+  assert.ok(fallbackGate, 'fallback gate must exist in store.workroute.gates')
+  assert.deepEqual(fallbackGate.options, ['批准继续', '暂缓处理'])
+})
+
 

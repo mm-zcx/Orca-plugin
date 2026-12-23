@@ -138,6 +138,35 @@ export function extractTicketKeyFromTaskTitle(title: string): string | undefined
   return loose?.[1]
 }
 
+export function parseGateOptions(raw: unknown): string[] | undefined {
+  if (Array.isArray(raw)) {
+    return raw.map(String)
+  }
+  if (typeof raw !== 'string') {
+    return undefined
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(parsed)) {
+    return undefined
+  }
+  const normalized: string[] = []
+  for (const item of parsed) {
+    if (typeof item !== 'string') {
+      return undefined
+    }
+    const trimmed = item.trim()
+    if (trimmed.length > 0) {
+      normalized.push(trimmed)
+    }
+  }
+  return normalized.length > 0 ? normalized : undefined
+}
+
 interface PendingCoordinatorLaunch {
   readonly id: string
   readonly objective: string
@@ -560,12 +589,15 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     }).length
     const openGates: CoordinatorHandoffOpenGate[] = (gatesRes.ok ? gatesRes.gates : [])
       .filter((g) => (typeof g.status === 'string' ? g.status : 'pending') === 'pending')
-      .map((g) => ({
-        id: typeof g.id === 'string' ? g.id : '',
-        taskId: typeof g.taskId === 'string' ? g.taskId : '',
-        question: typeof g.question === 'string' ? g.question : '',
-        ...(Array.isArray(g.options) ? { options: g.options.map(String) } : {}),
-      }))
+      .map((g) => {
+        const options = parseGateOptions(g.options)
+        return {
+          id: typeof g.id === 'string' ? g.id : '',
+          taskId: typeof g.taskId === 'string' ? g.taskId : '',
+          question: typeof g.question === 'string' ? g.question : '',
+          ...(options ? { options } : {}),
+        }
+      })
     const tasksSummary: CoordinatorHandoffTaskSummary = {
       total: nonDecisionTasks.length,
       completed,
@@ -1227,11 +1259,10 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       .filter((r) => includeLegacy || r.legacy !== true)
       .slice(0, MAX_ACTIVE_RUNS_TO_EXPAND)
 
-    const expanded: OrchestrationRunSummary[] = []
-    await Promise.all(
-      filteredRuns.map(async (rawRun) => {
+    const expandedEntries = await Promise.all(
+      filteredRuns.map(async (rawRun): Promise<OrchestrationRunSummary | null> => {
         const runId = typeof rawRun.id === 'string' ? rawRun.id : ''
-        if (!runId) return
+        if (!runId) return null
         const objective = typeof rawRun.objective === 'string' ? rawRun.objective : runId
         const rawUpdatedAt =
           typeof rawRun.updated_at === 'string'
@@ -1242,8 +1273,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
 
         const cached = !forceRefresh ? settledRunCache.get(runId) : undefined
         if (cached && (!rawUpdatedAt || !cached.updatedAt || rawUpdatedAt === cached.updatedAt)) {
-          expanded.push(cached)
-          return
+          return cached
         }
 
         const [showRes, tasksRes, workersRes, gatesRes] = await Promise.all([
@@ -1296,14 +1326,17 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           }
         })
 
-        const gates: OrchestrationGateSummary[] = (gatesRes.ok ? gatesRes.gates : []).map((g) => ({
-          id: typeof g.id === 'string' ? g.id : '',
-          taskId: typeof g.taskId === 'string' ? g.taskId : '',
-          runId,
-          status: typeof g.status === 'string' ? g.status : 'pending',
-          question: typeof g.question === 'string' ? g.question : '',
-          ...(Array.isArray(g.options) ? { options: g.options.map(String) } : {}),
-        }))
+        const gates: OrchestrationGateSummary[] = (gatesRes.ok ? gatesRes.gates : []).map((g) => {
+          const options = parseGateOptions(g.options)
+          return {
+            id: typeof g.id === 'string' ? g.id : '',
+            taskId: typeof g.taskId === 'string' ? g.taskId : '',
+            runId,
+            status: typeof g.status === 'string' ? g.status : 'pending',
+            question: typeof g.question === 'string' ? g.question : '',
+            ...(options ? { options } : {}),
+          }
+        })
 
         const completedTasks = tasks.filter((t) => t.status === 'completed').length
         const failedTasks = tasks.filter((t) => t.status === 'failed').length
@@ -1398,8 +1431,11 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           settledRunCache.delete(runId)
         }
 
-        expanded.push(summary)
+        return summary
       }),
+    )
+    const expanded: OrchestrationRunSummary[] = expandedEntries.filter(
+      (entry): entry is OrchestrationRunSummary => entry !== null,
     )
 
     // Reconcile pending coordinator launches against newly appeared real runs
