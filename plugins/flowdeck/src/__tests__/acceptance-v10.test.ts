@@ -54,6 +54,7 @@ import type {
 } from '../orca-types.ts'
 import { createOrchestrationService } from '../orchestration.ts'
 import { runPassiveStructuredChatProbe } from '../passive-cooldown-probe.ts'
+import { maxCoordinatorPackChars } from '../routing/budgets.ts'
 import {
   classifyDemandTrack,
   classifyFailureForCooldown,
@@ -785,7 +786,11 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
       assert.ok(planRes.coordinatorPackPath, 'Path A must materialize plan artifacts')
 
       const packText = await fs.readFile(planRes.coordinatorPackPath, 'utf8')
-      assert.ok(packText.length <= 5_750, `5-ticket coordinator-pack.md ${packText.length} c exceeds 5,750 c`)
+      const maxPackChars5 = maxCoordinatorPackChars(5)
+      assert.ok(
+        packText.length <= maxPackChars5,
+        `5-ticket coordinator-pack.md ${packText.length} c exceeds ${maxPackChars5} c`,
+      )
       assert.ok(packText.includes('circuit_broken') || packText.includes('Decision Gate'), 'pack must embed Q3=A Gate rule')
       assert.ok(packText.includes('flowdeck_routing'), 'pack must reference flowdeck_routing failover commands')
       assert.ok((planRes.coordinatorPrompt ?? '').length <= 512, 'coordinator startup prompt <= 512 chars')

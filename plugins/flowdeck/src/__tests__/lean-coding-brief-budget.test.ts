@@ -604,15 +604,21 @@ describe('lean-coding-brief-budget: 1/5/10/20-ticket stress tests & 0 B coordina
         assert.equal(res.executionPath, 'path_a')
         assert.equal(res.effectiveLeanLevel, 'ultra')
 
-        // 1. Coordinator prompt strictly within ADR-0010 bounds
+        // 1. Coordinator prompt strictly within ADR-0010 bounds & points to Section 4 handbook
         const prompt = res.coordinatorPrompt!
         assert.ok(prompt.length <= COORDINATOR_PROMPT_MAX_CHARS)
         assert.ok(utf8ByteLength(prompt) <= COORDINATOR_PROMPT_MAX_BYTES)
         assert.ok(prompt.includes(res.coordinatorPackPath!))
+        assert.ok(prompt.includes('手册在包的第 4 节'))
 
-        // 2. coordinator-pack.md within ceiling AND 0 B of Lean Coding discipline prose
+        // 2. coordinator-pack.md within ceiling, fixed 4-section order, AND 0 B of Lean Coding discipline prose
         const packMd = await fs.readFile(res.coordinatorPackPath!, 'utf8')
         assert.ok(packMd.length <= maxCoordinatorPackChars(ticketCount))
+        const idx1 = packMd.indexOf('## 1. 计划自检结果')
+        const idx2 = packMd.indexOf('## 2. 集成分支与启动命令')
+        const idx3 = packMd.indexOf('## 3. 容灾 5 步铁律')
+        const idx4 = packMd.indexOf('## 4. 协调者手册')
+        assert.ok(idx1 >= 0 && idx2 > idx1 && idx3 > idx2 && idx4 > idx3)
         assert.ok(!packMd.includes(PERSONA_SENTINEL))
         assert.doesNotMatch(packMd, /## Lean Coding/i)
         assert.doesNotMatch(packMd, /revisit when <trigger>/i)

@@ -13,20 +13,31 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { DemandTicketInput, OrcaAgentCatalog } from '../orca-types.ts'
 import {
+  COORDINATOR_HANDBOOK_HEADING,
+  COORDINATOR_HANDBOOK_ITEMS,
+  COORDINATOR_HANDBOOK_MAX_CHARS,
+  COORDINATOR_PACK_ABS_MAX_CHARS,
+  COORDINATOR_PACK_BASE_CHARS,
+  COORDINATOR_PACK_PER_TICKET_CHARS,
   COORDINATOR_PROMPT_MAX_BYTES,
   COORDINATOR_PROMPT_MAX_CHARS,
+  EMBEDDED_FAILOVER_IRON_RULES,
   FLOWDECK_META_MAX_BYTES,
   PATH_B_ROLE_BRIEF_MAX_BYTES,
   READONLY_GUARDRAIL_LINE,
   READONLY_MANIFEST_MAX_BYTES,
   READONLY_MANIFEST_MAX_FILES,
   ROLE_BRIEF_MAX_PERSONA_BYTES,
+  SMART_ROUTING_OFF_FORBIDDEN_RE,
   SPEC_FILE_MAX_BYTES,
+  buildCoordinatorPack,
+  buildCoordinatorPrompt,
   buildPathBRoleBrief,
   buildPlanSpecFile,
   collectWorkspaceManifest,
   createConfigStore,
   createPromptRegistry,
+  formatCoordinatorHandbookSection,
   formatFlowDeckMetaComment,
   maxCoordinatorPackChars,
   normalizeFlowDeckConfigV1,
@@ -383,8 +394,9 @@ describe('brief-budget: ADR-0010 §4.1–§4.4 hard ceilings & 1/5/10/20-ticket 
           `N=${ticketCount} prompt bytes ${utf8ByteLength(prompt)} > ${COORDINATOR_PROMPT_MAX_BYTES}`,
         )
         assert.ok(prompt.includes(res.coordinatorPackPath!), 'coordinator-pack.md path must never be truncated')
+        assert.ok(prompt.includes('手册在包的第 4 节'), 'coordinator startup prompt must point to Section 4 handbook')
 
-        // 2. Compact `coordinator-pack.md` ceiling: <= min(16_000, 1_500 + 850 * N)
+        // 2. Compact `coordinator-pack.md` ceiling: <= min(16_000, 4_200 + 850 * N)
         const packMd = await fs.readFile(res.coordinatorPackPath!, 'utf8')
         const ceiling = maxCoordinatorPackChars(ticketCount)
         assert.ok(
@@ -392,8 +404,22 @@ describe('brief-budget: ADR-0010 §4.1–§4.4 hard ceilings & 1/5/10/20-ticket 
           `N=${ticketCount} coordinator-pack.md chars ${packMd.length} > ceiling ${ceiling}`,
         )
         if (ticketCount === 5) {
-          assert.ok(packMd.length <= 5_750, `5-ticket coordinator-pack.md ${packMd.length} > 5750`)
+          const maxPackChars5 = maxCoordinatorPackChars(5)
+          assert.ok(
+            packMd.length <= maxPackChars5,
+            `5-ticket coordinator-pack.md ${packMd.length} > ${maxPackChars5}`,
+          )
         }
+
+        // Fixed 4-section order: Section 1 < Section 2 < Section 3 < Section 4
+        const idx1 = packMd.indexOf('## 1. 计划自检结果')
+        const idx2 = packMd.indexOf('## 2. 集成分支与启动命令')
+        const idx3 = packMd.indexOf('## 3. 容灾 5 步铁律')
+        const idx4 = packMd.indexOf(COORDINATOR_HANDBOOK_HEADING)
+        assert.ok(idx1 >= 0, 'Section 1 missing')
+        assert.ok(idx2 > idx1, 'Section 2 must follow Section 1')
+        assert.ok(idx3 > idx2, 'Section 3 must follow Section 2')
+        assert.ok(idx4 > idx3, 'Section 4 handbook must follow Section 3 iron rules')
 
         // 3. ZERO Role Persona body bytes leaked into coordinator-pack.md
         assert.ok(
@@ -442,4 +468,256 @@ describe('brief-budget: ADR-0010 §4.1–§4.4 hard ceilings & 1/5/10/20-ticket 
       }
     })
   }
+})
+
+describe('T7: coordinator handbook (Section 4), updated budget, trimming priority & startup prompt', () => {
+  it('sets base budget to 4,200 while keeping 850/ticket and 16,000 cap unchanged', () => {
+    assert.equal(COORDINATOR_PACK_BASE_CHARS, 4_200)
+    assert.equal(COORDINATOR_PACK_PER_TICKET_CHARS, 850)
+    assert.equal(COORDINATOR_PACK_ABS_MAX_CHARS, 16_000)
+    assert.equal(COORDINATOR_HANDBOOK_MAX_CHARS, 2_400)
+    assert.equal(maxCoordinatorPackChars(1), 5_050)
+    assert.equal(maxCoordinatorPackChars(5), 8_450)
+    assert.equal(maxCoordinatorPackChars(10), 12_700)
+    assert.equal(maxCoordinatorPackChars(20), 16_000)
+  })
+
+  it('embeds 15 single-line handbook items <= 2,400 chars with T1 item-7 & acceptance-install item-13 and 0 routing keywords', () => {
+    assert.equal(COORDINATOR_HANDBOOK_ITEMS.length, 15)
+    COORDINATOR_HANDBOOK_ITEMS.forEach((line, idx) => {
+      assert.ok(line.startsWith(`${idx + 1}. `), `handbook item ${idx + 1} must start with "${idx + 1}. "`)
+      assert.equal(line.includes('\n'), false, `handbook item ${idx + 1} must be a single line`)
+    })
+
+    const sec = formatCoordinatorHandbookSection()
+    assert.equal(sec.trimmed, false)
+    const fullText = sec.lines.join('\n')
+    assert.ok(
+      fullText.length <= COORDINATOR_HANDBOOK_MAX_CHARS,
+      `handbook section ${fullText.length} chars > ${COORDINATOR_HANDBOOK_MAX_CHARS}`,
+    )
+
+    // Item 7 rewritten per T1 finding #2: check run-current for THIS run's id (not merely empty)
+    const item7 = COORDINATOR_HANDBOOK_ITEMS[6]
+    assert.ok(item7.includes('run-current'), 'item 7 must mention run-current')
+    assert.ok(item7.includes('没有这次运行的 id'), 'item 7 must check for this run id')
+    assert.ok(item7.includes('run-create'), 'item 7 must note run-create does not unbind other runs')
+
+    // Item 11 dependency install command & directory
+    const item11 = COORDINATOR_HANDBOOK_ITEMS[10]
+    assert.ok(item11.includes('cd packages/flowdeck && npm ci'))
+    assert.ok(item11.includes('EUSAGE'))
+
+    // Item 13 acceptance-install checklist (commands for coordinator; plugin itself never calls install)
+    const item13 = COORDINATOR_HANDBOOK_ITEMS[12]
+    assert.ok(item13.includes('orca plugin inspect'))
+    assert.ok(item13.includes('orca plugin list'))
+    assert.ok(item13.includes('orca plugin install'))
+    assert.ok(item13.includes('--approve'))
+    assert.ok(item13.includes('flowdeck_context'))
+
+    // Must remain routing-token-free so smartRouting=false packs stay clean
+    assert.equal(SMART_ROUTING_OFF_FORBIDDEN_RE.test(fullText), false)
+  })
+
+  it('fixes the 4-section order with Section 4 directly after Section 3 in both smartRouting ON and OFF modes', () => {
+    const baseInput = {
+      planId: 'plan_order_check',
+      objective: 'Verify fixed 4-section coordinator pack layout',
+      workspaceDir: '/tmp/repo',
+      hostKind: 'local' as const,
+      planJsonPath: '/tmp/data/plans/plan_order_check/plan.json',
+      integrationBranch: 'integrate/t7-order',
+      baseCommit: '6dfe9fc',
+      concurrencyCeiling: 2,
+      runCreateCommand: "orca orchestration run-create --objective 'Verify layout' --json --environment local",
+      tasks: [
+        {
+          ticketKey: '168',
+          taskTitle: '[#168] T7 handbook',
+          wave: 0,
+          track: 'execution' as const,
+          roleKey: 'builtin/implementer',
+          roleName: 'Implementer',
+          writeTools: true,
+          workspaceIsolation: 'new-child' as const,
+          selectedAgent: 'claude',
+          selectedModel: 'claude-opus-4-7',
+          selectedEffort: 'high',
+          routingDecision: 'primary' as const,
+          hopIndex: 0,
+          specFilePath: '/tmp/data/plans/plan_order_check/specs/168.md',
+          effectiveDependsOn: [],
+          taskCreateCommand: "orca orchestration task-create --run <run_id> --task-title '[#168] T7 handbook' --json",
+          workerStartCommand:
+            'orca orchestration worker-start --task-id <task_168> --worktree new-child --base-branch integrate/t7-order --spec-file /tmp/data/plans/plan_order_check/specs/168.md --json',
+          retryRecipes: [],
+        },
+      ],
+    }
+
+    const packOn = buildCoordinatorPack({ ...baseInput, smartRoutingEffective: true })
+    const on1 = packOn.markdown.indexOf('## 1. 计划自检结果')
+    const on2 = packOn.markdown.indexOf('## 2. 集成分支与启动命令')
+    const on3 = packOn.markdown.indexOf('## 3. 容灾 5 步铁律')
+    const on4 = packOn.markdown.indexOf('## 4. 协调者手册')
+    assert.ok(on1 >= 0 && on2 > on1 && on3 > on2 && on4 > on3, 'ON mode must follow fixed 1->2->3->4 order')
+    assert.equal(packOn.markdown.slice(on3, on4).includes(EMBEDDED_FAILOVER_IRON_RULES[4]), true)
+    assert.equal(packOn.markdown.slice(on4).includes(COORDINATOR_HANDBOOK_ITEMS[14]), true)
+
+    const packOff = buildCoordinatorPack({ ...baseInput, smartRoutingEffective: false })
+    const off1 = packOff.markdown.indexOf('## 1. 计划自检结果')
+    const off2 = packOff.markdown.indexOf('## 2. 集成分支与启动命令')
+    const off3 = packOff.markdown.indexOf('## 3. 执行纪律')
+    const off4 = packOff.markdown.indexOf('## 4. 协调者手册')
+    assert.ok(off1 >= 0 && off2 > off1 && off3 > off2 && off4 > off3, 'OFF mode must follow fixed 1->2->3->4 order')
+    assert.equal(SMART_ROUTING_OFF_FORBIDDEN_RE.test(packOff.markdown), false)
+  })
+
+  it('trims per-ticket fallback details FIRST, trims Section 4 handbook LAST, and NEVER trims Section 3 iron rules', () => {
+    const makeTask = (idx: number, padLen: number) => {
+      const key = String(700 + idx)
+      const longSpec = `/tmp/very-long-workspace-path/${'segment/'.repeat(padLen)}plans/plan_trim/specs/${key}.md`
+      const longRetryCmd =
+        `orca orchestration worker-start --task-id <task_${key}> --retry-of <prev_dispatch_${key}> --agent antigravity --model gemini-4-neon --effort high --environment local --spec-file ${longSpec} --json`
+      const longRecreateCmd =
+        `orca orchestration worker-start --task-id <task_${key}> --retry-of <prev_dispatch_${key}> --agent antigravity --worktree new-child --base-branch integrate/t7-trim --environment local --spec-file ${longSpec} --json`
+      return {
+        ticketKey: key,
+        taskTitle: `[#${key}] Trim test ticket ${idx}`,
+        wave: idx === 1 ? 0 : 1,
+        track: 'execution' as const,
+        roleKey: 'builtin/implementer',
+        roleName: 'Implementer',
+        writeTools: true,
+        workspaceIsolation: 'new-child' as const,
+        selectedAgent: 'claude',
+        selectedModel: 'claude-opus-4-7',
+        selectedEffort: 'high',
+        routingDecision: 'primary' as const,
+        hopIndex: 0,
+        specFilePath: longSpec,
+        effectiveDependsOn: idx === 1 ? [] : ['701'],
+        taskCreateCommand: `orca orchestration task-create --run <run_id> --task-title '[#${key}] Long ticket title ${'x'.repeat(30)}' --json`,
+        workerStartCommand: `orca orchestration worker-start --task-id <task_${key}> --worktree new-child --base-branch integrate/t7-trim --spec-file ${longSpec} --json`,
+        retryRecipes: [
+          {
+            hopIndex: 1,
+            sourceLayer: 'track_fallback' as const,
+            agent: 'antigravity',
+            model: 'gemini-4-neon',
+            effort: 'high',
+            statusAtPlanTime: 'healthy' as const,
+            retryCommand: longRetryCmd,
+            retryRecreateWorktreeCommand: longRecreateCmd,
+            fidelityAdjustments: [],
+          },
+        ],
+        note: `per-ticket note for ${key}`,
+      }
+    }
+
+    // Case A: Moderate budget overflow -> per-ticket fallback details trimmed FIRST; full 15-item handbook & all 5 iron rules preserved
+    const moderatePack = buildCoordinatorPack({
+      planId: 'plan_trim_moderate',
+      objective: 'Verify fallback details trimmed before handbook',
+      workspaceDir: '/tmp/repo',
+      hostKind: 'local',
+      smartRoutingEffective: true,
+      planJsonPath: '/tmp/plans/plan_trim_moderate/plan.json',
+      integrationBranch: 'integrate/t7-trim',
+      baseCommit: '6dfe9fc',
+      concurrencyCeiling: 2,
+      runCreateCommand: "orca orchestration run-create --objective 'Moderate trim' --json --environment local",
+      tasks: [makeTask(1, 20), makeTask(2, 20)],
+    })
+    assert.ok(moderatePack.chars <= moderatePack.maxChars, `moderate ${moderatePack.chars} > ${moderatePack.maxChars}`)
+    assert.equal(moderatePack.trimStageApplied, 1, 'moderate overflow should stop at Stage 1 (fallback details trimmed)')
+    const modIdx2 = moderatePack.markdown.indexOf('## 2. 集成分支与启动命令')
+    const modIdx3 = moderatePack.markdown.indexOf('## 3. 容灾 5 步铁律')
+    const modSec2 = moderatePack.markdown.slice(modIdx2, modIdx3)
+    assert.equal(modSec2.includes('retry-recreate'), false, 'per-ticket retry-recreate fallback detail must be trimmed first')
+    assert.ok(modSec2.includes('plan.json'), 'trimmed retries must point to plan.json')
+    for (const rule of EMBEDDED_FAILOVER_IRON_RULES) {
+      assert.ok(moderatePack.markdown.includes(rule), `iron rule must never be trimmed: ${rule}`)
+    }
+    for (const item of COORDINATOR_HANDBOOK_ITEMS) {
+      assert.ok(moderatePack.markdown.includes(item), `handbook item must stay intact during Stage 1: ${item}`)
+    }
+
+    // Case B: Extreme budget overflow -> all per-ticket fallback details dropped, handbook trimmed LAST, ALL 5 iron rules preserved verbatim
+    const extremeTasks = Array.from({ length: 20 }, (_, i) => makeTask(i + 1, 40))
+    const extremePack = buildCoordinatorPack({
+      planId: 'plan_trim_extreme',
+      objective: 'Verify handbook trimmed last and iron rules never trimmed',
+      workspaceDir: '/tmp/repo',
+      hostKind: 'local',
+      smartRoutingEffective: true,
+      planJsonPath: '/tmp/plans/plan_trim_extreme/plan.json',
+      integrationBranch: 'integrate/t7-trim',
+      baseCommit: '6dfe9fc',
+      concurrencyCeiling: 4,
+      runCreateCommand: "orca orchestration run-create --objective 'Extreme trim' --json --environment local",
+      tasks: extremeTasks,
+    })
+    assert.ok(extremePack.chars <= extremePack.maxChars, `extreme ${extremePack.chars} > ${extremePack.maxChars}`)
+    assert.equal(extremePack.trimStageApplied, 3)
+    const extIdx2 = extremePack.markdown.indexOf('## 2. 集成分支与启动命令')
+    const extIdx3 = extremePack.markdown.indexOf('## 3. 容灾 5 步铁律')
+    const extIdx4 = extremePack.markdown.indexOf('## 4. 协调者手册')
+    const extSec2 = extremePack.markdown.slice(extIdx2, extIdx3)
+    assert.equal(extSec2.includes('retry-1'), false, 'all per-ticket retry-1 must be trimmed before handbook')
+    assert.equal(extSec2.includes('retry-recreate'), false, 'all per-ticket retry-recreate must be trimmed before handbook')
+    assert.ok(extIdx3 > extIdx2 && extIdx4 > extIdx3, 'Section 4 must stay after Section 3 even after trimming')
+    assert.ok(
+      extremePack.markdown.slice(extIdx4).includes('协调者手册因预算裁剪'),
+      'handbook should be trimmed last when even Stage 3a exceeds maxChars',
+    )
+    assert.equal(
+      extremePack.markdown.slice(extIdx4).includes(COORDINATOR_HANDBOOK_ITEMS[14]),
+      false,
+      'tail handbook items should be trimmed under extreme overflow',
+    )
+    for (const rule of EMBEDDED_FAILOVER_IRON_RULES) {
+      assert.ok(extremePack.markdown.includes(rule), `iron rule must NEVER be trimmed under extreme overflow: ${rule}`)
+    }
+  })
+
+  it('includes 「手册在包的第 4 节」 in coordinator startup prompt across normal, terse, and fallback variants', () => {
+    const shortPath = '/Users/dev/.orca/flowdeck/plans/plan_123/coordinator-pack.md'
+    const normal = buildCoordinatorPrompt({
+      objective: '完成 T7 协调者手册与预算',
+      coordinatorPackPath: shortPath,
+      ticketCount: 5,
+      waveCount: 2,
+    })
+    assert.ok(normal.prompt.includes('手册在包的第 4 节'))
+    assert.ok(normal.prompt.includes(shortPath))
+    assert.ok(normal.chars <= COORDINATOR_PROMPT_MAX_CHARS)
+    assert.ok(normal.bytes <= COORDINATOR_PROMPT_MAX_BYTES)
+
+    const longPath = `/Users/dev/${'nested-dir/'.repeat(30)}coordinator-pack.md`
+    const terse = buildCoordinatorPrompt({
+      objective: '超长目标说明测试文本'.repeat(40),
+      coordinatorPackPath: longPath,
+      ticketCount: 12,
+      waveCount: 4,
+    })
+    assert.ok(terse.prompt.includes('手册在包的第 4 节'))
+    assert.ok(terse.prompt.includes(longPath))
+    assert.ok(terse.chars <= COORDINATOR_PROMPT_MAX_CHARS)
+    assert.ok(terse.bytes <= COORDINATOR_PROMPT_MAX_BYTES)
+
+    const ultraLongPath = `/Users/dev/${'deep/'.repeat(85)}coordinator-pack.md`
+    const fallback = buildCoordinatorPrompt({
+      objective: '超长目标',
+      coordinatorPackPath: ultraLongPath,
+      ticketCount: 20,
+      waveCount: 5,
+    })
+    assert.ok(fallback.prompt.includes('手册在包的第 4 节'))
+    assert.ok(fallback.prompt.includes(ultraLongPath))
+    assert.ok(fallback.chars <= COORDINATOR_PROMPT_MAX_CHARS)
+    assert.ok(fallback.bytes <= COORDINATOR_PROMPT_MAX_BYTES)
+  })
 })

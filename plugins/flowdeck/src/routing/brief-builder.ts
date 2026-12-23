@@ -25,6 +25,7 @@ import type {
 } from '../orca-types.ts'
 import { atomicWriteJson, atomicWriteText } from './atomic-fs.ts'
 import {
+  COORDINATOR_HANDBOOK_MAX_CHARS,
   COORDINATOR_OBJECTIVE_MAX_CHARS,
   COORDINATOR_PROMPT_MAX_BYTES,
   COORDINATOR_PROMPT_MAX_CHARS,
@@ -81,6 +82,66 @@ export const EMBEDDED_FAILOVER_IRON_RULES: readonly string[] = Object.freeze([
   '4. 先报冷却再重试：确认为额度/429/认证/不可用后先调 `flowdeck_routing(action="cooldown_set", ...)`，再执行 `retry-1`（仅 `worker_workspace_gone` 改用 `retry-recreate`；放弃或 `worker-abandon` 时显式 `worker-release`）。',
   '5. 耗尽/3次熔断硬门控(Q3=A)：`retry-1` 失败读 `plan.json`；备用链耗尽或 Orca Task 跨 Agent `failure_count>=3`(`circuit_broken`) 时，严禁切未配置随机 Agent 或新建替代 Task 绕过，须立即止损释放残留终端并通过 Decision Gate 等人工拍板；波间新冷却先查 `flowdeck_routing(action="health")`。',
 ])
+
+export const COORDINATOR_HANDBOOK_HEADING = '## 4. 协调者手册'
+
+/**
+ * Embedded 15-item Coordinator Handbook (one item per line, total section <= 2,400 chars).
+ * Spec §6.2 & §6.3, amended by T1 real-launch verification finding #2 (item 7) and
+ * acceptance-install command checklist (item 13; plugin never calls `orca plugin install`).
+ */
+export const COORDINATOR_HANDBOOK_ITEMS: readonly string[] = Object.freeze([
+  '1. 先读协调者包的第 1 节；有阻止项就什么都不跑。',
+  '2. 所有写入都在子工作树里做，不在已安装插件读取的工作区里写（以 `orca plugin list --json` 的 `source.reference` 为准）。',
+  '3. 开工顺序：集成分支和它的工作树、`run-create`、「等待裁决」任务、写 `run.json`，然后才启动第一批就绪票。',
+  '4. 每收到 `worker_done` 走六步：重跑声明的检查→通过才 `--no-ff` 合回集成分支并再跑检查→关地图票解锁下游→对照 `frontierOnly` 与 `task-list --ready`→启动无阻塞就绪票至并发上限→停下等唤醒。',
+  '5. 检查没过：不合回，不关票；用 `orca orchestration send --to dispatch:<id>` 把输出交回原 Worker，最多两轮；还不行就停下报告让维护者选。',
+  '6. 合并冲突：先让原 Worker 把集成分支合进它自己的分支并重跑检查；做不了才停下报告。',
+  '7. `orca orchestration run-current --json` 里没有这次运行的 id，就已经不是这次运行的协调者（`run-create` 不会解开会话的其他绑定，不能只看是否为空）；不建任务、不派发、不答决策门。',
+  '8. 问决定用选择题，一轮问完，每题带推荐答案；问题和结论放在这一轮最后一段文字里。',
+  '9. Worker 在跑时在对话里问维护者，记到「等待裁决」任务上；没有活动 Worker 时用 `gate-create` 再 `gate-resolve`。',
+  '10. 维护者做过的决定必须落盘（决策门记录或票的评论），交接后不再重复提问。',
+  '11. 新工作树第一步装依赖，命令写在票规格里且带目录（本仓为 `cd packages/flowdeck && npm ci`；根目录无依赖，跑 `npm ci` 会报 `EUSAGE`）；开工前先在一个新工作树里跑通一遍。',
+  '12. `AGENTS.md` 的规则块是插件生成的；发现意外改动先 `git status` 和 `git diff` 查来源，不提交也不还原，写进报告。',
+  '13. 先安装再请验收（只在内容哈希变化时装，不为改来源路径卸载）：在集成工作区跑 `npm run gen:contract -- --check`、`npm run build:panel`、`npm run test:scripts`、`npm run test:panel`、`npm run check`、`npm run inspect`、`orca plugin test plugins/flowdeck`（不带 `--environment local`）；比对 `orca plugin inspect plugins/flowdeck --json` 的 `result.contentHash` 与 `orca plugin list --json` 的 `source.contentHash`；不同则执行 `orca plugin install <集成工作区绝对路径>/plugins/flowdeck --json`，退出码 3 把 `--approve <指纹>` 原样交给维护者；核对 `status` 为 `running` 且哈希一致（面板未开则重新打开 FlowDeck 面板），确认 `flowdeck_context` 有应答后再发验收报告。',
+  '14. 合回 `main`、推送、清理工作树和分支，各自都要维护者明确要求（可合并成一次提问），清理放在合回 `main` 和验收安装之后。',
+  '15. 归错部门或 skill 加载不对：归错部门时停下该票并报告，不自己改归属、不自建替代任务，等维护者改归属重派（取消旧任务）；skill 加载不对只给原 Worker 补一句话（`orca orchestration send --to dispatch:<id>`），不新建任务。',
+])
+
+export function formatCoordinatorHandbookSection(maxChars?: number): {
+  lines: string[]
+  trimmed: boolean
+} {
+  const fullLines = [COORDINATOR_HANDBOOK_HEADING, ...COORDINATOR_HANDBOOK_ITEMS]
+  const cap =
+    typeof maxChars === 'number' && Number.isFinite(maxChars)
+      ? Math.min(COORDINATOR_HANDBOOK_MAX_CHARS, Math.max(0, Math.floor(maxChars)))
+      : COORDINATOR_HANDBOOK_MAX_CHARS
+  const fullText = fullLines.join('\n')
+  if (fullText.length <= cap) {
+    return { lines: fullLines, trimmed: false }
+  }
+
+  const notice = '> （协调者手册因预算裁剪，完整 15 条见规格 6.2）'
+  const kept: string[] = [COORDINATOR_HANDBOOK_HEADING]
+  let used = COORDINATOR_HANDBOOK_HEADING.length
+  const noticeCost = 1 + notice.length
+
+  for (const item of COORDINATOR_HANDBOOK_ITEMS) {
+    const nextUsed = used + 1 + item.length
+    if (nextUsed + noticeCost <= cap) {
+      kept.push(item)
+      used = nextUsed
+    } else {
+      break
+    }
+  }
+
+  if (used + noticeCost <= cap) {
+    kept.push(notice)
+  }
+  return { lines: kept, trimmed: true }
+}
 
 const BARE_SAFE_ARG_RE = /^[A-Za-z0-9_./:@+=,-]+$/
 
@@ -1244,7 +1305,7 @@ export function compileRetryRecipesForTask(input: {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Compact `coordinator-pack.md` (`<= min(16,000, 1,500 + 850*N) chars`, 0 Persona Body)
+// 5. Compact `coordinator-pack.md` (`<= min(16,000, 4,200 + 850*N) chars`, 0 Persona Body)
 //    & Ultra-Lean Coordinator Startup Prompt (`<= 512 c / 768 B`)
 // ---------------------------------------------------------------------------
 
@@ -1317,10 +1378,13 @@ function renderCoordinatorPackVariant(
     includeTaskNotes: boolean
     collapseDisclosures: boolean
     inlineRetriesFromWave: 'all' | 'wave0' | 'none'
+    includeRetryRecreate: boolean
     compactTaskMeta: boolean
     compactChecklist: boolean
     compactSixSteps: boolean
     ultraCompactHeader?: boolean
+    handbookMaxChars?: number
+    omitHandbook?: boolean
   },
 ): string {
   const N = Math.max(1, input.tasks.length)
@@ -1446,7 +1510,11 @@ function renderCoordinatorPackVariant(
         const retry1 = t.retryRecipes[0]
         lines.push(`  - retry-1 (${retry1.agent}): \`${retry1.retryCommand}\``)
         if (retry1.retryRecreateWorktreeCommand) {
-          lines.push(`  - retry-recreate (仅 worker_workspace_gone): \`${retry1.retryRecreateWorktreeCommand}\``)
+          if (opts.includeRetryRecreate) {
+            lines.push(`  - retry-recreate (仅 worker_workspace_gone): \`${retry1.retryRecreateWorktreeCommand}\``)
+          } else {
+            omittedRetries = true
+          }
         }
       } else {
         omittedRetries = true
@@ -1458,6 +1526,7 @@ function renderCoordinatorPackVariant(
     lines.push('', opts.ultraCompactHeader ? '> Retry: `plan.json`' : `> Retry commands: \`${input.planJsonPath}\``)
   }
 
+  // Section 3: 容灾 5 步铁律 / 执行纪律 (Spec §6.3 — NEVER trimmed)
   if (input.smartRoutingEffective) {
     lines.push('', '## 3. 容灾 5 步铁律', ...EMBEDDED_FAILOVER_IRON_RULES)
   } else {
@@ -1469,21 +1538,33 @@ function renderCoordinatorPackVariant(
     )
   }
 
+  // Section 4: 协调者手册 (Spec §6.2 & §6.3 — fixed 4th section after Section 3; trimmed last if over budget)
+  if (!opts.omitHandbook) {
+    const handbook = formatCoordinatorHandbookSection(opts.handbookMaxChars)
+    lines.push('', ...handbook.lines)
+  }
+
   return `${lines.join('\n')}\n`
 }
 
 /**
  * Compile compact `coordinator-pack.md` with deterministic budget trimming
- * strictly guaranteeing `chars <= min(16_000, 1_500 + 850 * N)` and 0 bytes of Role Persona body.
+ * strictly guaranteeing `chars <= min(16_000, 4_200 + 850 * N)` and 0 bytes of Role Persona body.
+ * Trimming priority (Spec §6.3):
+ *   1) Per-ticket fallback chain details (`retry-recreate` / `retry-1`) FIRST
+ *   2) Per-ticket notes, metadata, checklist, disclosures, 6-step loop & ultra-compact header/titles
+ *   3) Section 4 Coordinator Handbook LAST (keeping `## 4. 协调者手册` in place)
+ *   4) Section 3 Iron Rules NEVER trimmed
  */
 export function buildCoordinatorPack(input: BuildCoordinatorPackInput): BuiltCoordinatorPack {
   const maxChars = maxCoordinatorPackChars(input.tasks.length)
 
-  // Stage 0: Full compact layout (inline retry-1 + new-child retry-recreate + notes + disclosures + full 6 steps)
+  // Stage 0: Full 4-section layout (inline retry-1 + retry-recreate + notes + disclosures + full 6 steps + full handbook)
   let md = renderCoordinatorPackVariant(input, {
     includeTaskNotes: true,
     collapseDisclosures: false,
     inlineRetriesFromWave: 'all',
+    includeRetryRecreate: true,
     compactTaskMeta: false,
     compactChecklist: false,
     compactSixSteps: false,
@@ -1492,24 +1573,54 @@ export function buildCoordinatorPack(input: BuildCoordinatorPackInput): BuiltCoo
     return { markdown: md, chars: md.length, maxChars, trimStageApplied: 0 }
   }
 
-  // Stage 1: Compress per-ticket summary notes & compact metadata
+  // Stage 1a: Trim per-ticket fallback chain details FIRST (drop retry-recreate & non-wave-0 retry-1); handbook stays intact
   md = renderCoordinatorPackVariant(input, {
-    includeTaskNotes: false,
+    includeTaskNotes: true,
     collapseDisclosures: false,
-    inlineRetriesFromWave: 'all',
-    compactTaskMeta: true,
-    compactChecklist: true,
+    inlineRetriesFromWave: 'wave0',
+    includeRetryRecreate: false,
+    compactTaskMeta: false,
+    compactChecklist: false,
     compactSixSteps: false,
   })
   if (md.length <= maxChars) {
     return { markdown: md, chars: md.length, maxChars, trimStageApplied: 1 }
   }
 
-  // Stage 2: Collapse disclosures & use compact 1-line 6-step frontier loop
+  // Stage 1b: Move ALL per-ticket retry-1 / retry-recreate lines to plan.json; handbook stays intact
+  md = renderCoordinatorPackVariant(input, {
+    includeTaskNotes: true,
+    collapseDisclosures: false,
+    inlineRetriesFromWave: 'none',
+    includeRetryRecreate: false,
+    compactTaskMeta: false,
+    compactChecklist: false,
+    compactSixSteps: false,
+  })
+  if (md.length <= maxChars) {
+    return { markdown: md, chars: md.length, maxChars, trimStageApplied: 1 }
+  }
+
+  // Stage 2a: Compress per-ticket summary notes & compact metadata/checklist (handbook stays intact)
+  md = renderCoordinatorPackVariant(input, {
+    includeTaskNotes: false,
+    collapseDisclosures: false,
+    inlineRetriesFromWave: 'none',
+    includeRetryRecreate: false,
+    compactTaskMeta: true,
+    compactChecklist: true,
+    compactSixSteps: false,
+  })
+  if (md.length <= maxChars) {
+    return { markdown: md, chars: md.length, maxChars, trimStageApplied: 2 }
+  }
+
+  // Stage 2b: Collapse disclosures & use compact 1-line 6-step frontier loop (handbook stays intact)
   md = renderCoordinatorPackVariant(input, {
     includeTaskNotes: false,
     collapseDisclosures: true,
-    inlineRetriesFromWave: 'all',
+    inlineRetriesFromWave: 'none',
+    includeRetryRecreate: false,
     compactTaskMeta: true,
     compactChecklist: true,
     compactSixSteps: true,
@@ -1518,34 +1629,7 @@ export function buildCoordinatorPack(input: BuildCoordinatorPackInput): BuiltCoo
     return { markdown: md, chars: md.length, maxChars, trimStageApplied: 2 }
   }
 
-  // Stage 3a: Move non-initial-frontier retry-1 lines to plan.json (never truncating Section 1, branch, commands, or iron rules)
-  md = renderCoordinatorPackVariant(input, {
-    includeTaskNotes: false,
-    collapseDisclosures: true,
-    inlineRetriesFromWave: 'wave0',
-    compactTaskMeta: true,
-    compactChecklist: true,
-    compactSixSteps: true,
-  })
-  if (md.length <= maxChars) {
-    return { markdown: md, chars: md.length, maxChars, trimStageApplied: 3 }
-  }
-
-  // Stage 3b: Move all retry-1 lines to plan.json pointer when N is very large (e.g. 20 tickets)
-  md = renderCoordinatorPackVariant(input, {
-    includeTaskNotes: false,
-    collapseDisclosures: true,
-    inlineRetriesFromWave: 'none',
-    compactTaskMeta: true,
-    compactChecklist: true,
-    compactSixSteps: true,
-  })
-  if (md.length <= maxChars) {
-    return { markdown: md, chars: md.length, maxChars, trimStageApplied: 3 }
-  }
-
-  // Stage 3c: Shorten task titles & run-create objective & compact header if N=1/20 has huge paths/titles,
-  // preserving Section 1, integration branch, run-create, decision task, --base-branch, and Section 3 iron rules intact.
+  // Stage 3a: Shorten task titles & run-create objective & compact header (full handbook & iron rules still intact)
   const compactTasks = input.tasks.map((t) => ({
     ...t,
     taskCreateCommand: t.taskCreateCommand.replace(
@@ -1557,18 +1641,37 @@ export function buildCoordinatorPack(input: BuildCoordinatorPackInput): BuiltCoo
     /--objective\s+(?:'[^']*'|\S+)/,
     `--objective ${shellQuoteArg(sanitizeSingleLine(input.objective, 40) || 'FlowDeck run')}`,
   )
-  md = renderCoordinatorPackVariant(
-    { ...input, runCreateCommand: compactRunCreate, tasks: compactTasks },
-    {
-      includeTaskNotes: false,
-      collapseDisclosures: true,
-      inlineRetriesFromWave: 'none',
-      compactTaskMeta: true,
-      compactChecklist: true,
-      compactSixSteps: true,
-      ultraCompactHeader: true,
-    },
-  )
+  const compactInput: BuildCoordinatorPackInput = {
+    ...input,
+    runCreateCommand: compactRunCreate,
+    tasks: compactTasks,
+  }
+  const stage3Opts = {
+    includeTaskNotes: false,
+    collapseDisclosures: true,
+    inlineRetriesFromWave: 'none' as const,
+    includeRetryRecreate: false,
+    compactTaskMeta: true,
+    compactChecklist: true,
+    compactSixSteps: true,
+    ultraCompactHeader: true,
+  }
+  md = renderCoordinatorPackVariant(compactInput, stage3Opts)
+  if (md.length <= maxChars) {
+    return { markdown: md, chars: md.length, maxChars, trimStageApplied: 3 }
+  }
+
+  // Stage 3b (LAST RESORT): Trim Section 4 Coordinator Handbook while NEVER trimming Section 3 Iron Rules
+  const prefixWithoutHandbook = renderCoordinatorPackVariant(compactInput, {
+    ...stage3Opts,
+    omitHandbook: true,
+  })
+  // prefixWithoutHandbook ends with `\n`; adding Section 4 inserts `\n` before the handbook lines
+  const remainingForHandbook = maxChars - prefixWithoutHandbook.length - 1
+  md = renderCoordinatorPackVariant(compactInput, {
+    ...stage3Opts,
+    handbookMaxChars: Math.max(0, remainingForHandbook),
+  })
 
   return { markdown: md, chars: md.length, maxChars, trimStageApplied: 3 }
 }
@@ -1590,11 +1693,11 @@ export function buildCoordinatorPrompt(input: {
 
   const render = (obj: string, terse: boolean): string => {
     if (terse) {
-      return `Coordinator (${tickets}票): 读取 \`${packPath}\`，先看第 1 节自检结果，再按第 2 节集成分支与六步前沿执行，启动后停下等唤醒。`
+      return `Coordinator (${tickets}票): 读取 \`${packPath}\`，先看第 1 节自检结果，再按第 2 节集成分支与六步前沿执行，手册在包的第 4 节，启动后停下等唤醒。`
     }
     return [
       `你是本轮 Orca 编排 Coordinator（共 ${tickets} 票，目标：${obj}）。`,
-      `请先读取 \`${packPath}\`：确认第 1 节自检无阻止项后，按第 2 节建 Run、「等待裁决」任务并按集成分支与阻塞边启动就绪票。`,
+      `请先读取 \`${packPath}\`：确认第 1 节自检无阻止项后，按第 2 节建 Run、「等待裁决」任务并按集成分支与阻塞边启动就绪票；手册在包的第 4 节。`,
       '启动当前无阻塞就绪票后立即停止工具调用，等待 Orca 反应式唤醒。',
     ].join('\n')
   }
@@ -1614,7 +1717,7 @@ export function buildCoordinatorPrompt(input: {
 
   if (prompt.length > COORDINATOR_PROMPT_MAX_CHARS || utf8ByteLength(prompt) > COORDINATOR_PROMPT_MAX_BYTES) {
     // Absolute fallback preserving the full packPath untouched
-    prompt = `Read \`${packPath}\` (${tickets}t/${waves}w) and run commands.`
+    prompt = `Read \`${packPath}\` (${tickets}t/${waves}w); 手册在包的第 4 节.`
   }
 
   return {

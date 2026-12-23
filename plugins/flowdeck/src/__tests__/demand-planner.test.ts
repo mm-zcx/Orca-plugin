@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import type { OrcaAgentCatalog } from '../orca-types.ts'
+import { maxCoordinatorPackChars } from '../routing/budgets.ts'
 import {
   SMART_ROUTING_OFF_FORBIDDEN_RE,
   createDefaultFlowDeckConfigV1,
@@ -290,7 +291,8 @@ describe('demand-planner: 7-stage Path A pre-computation, Q4=A Coordinator failo
       assert.ok(spec113.includes('README.md')) // Readonly manifest injected for readonly ticket 113!
 
       const packText = await fs.readFile(res.coordinatorPackPath!, 'utf8')
-      assert.ok(packText.length <= 5_750, `5-ticket coordinator-pack.md ${packText.length} > 5750`)
+      const maxPackChars5 = maxCoordinatorPackChars(5)
+      assert.ok(packText.length <= maxPackChars5, `5-ticket coordinator-pack.md ${packText.length} > ${maxPackChars5}`)
       assert.ok(packText.includes('retry-1'))
       assert.ok(packText.includes('retry-recreate'))
       assert.ok(packText.includes('flowdeck_routing(action="cooldown_set"'))
