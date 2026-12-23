@@ -171,6 +171,8 @@ When `modules.smartRouting === true`, FlowDeck classifies every ticket/demand de
 
 Per maintainer ruling **`Q1=B`**, when `modules.smartRouting === true`, FlowDeck **does NOT apply a `>= 0.55` confidence gate**: every auto-dispatched ticket MUST be deterministically matched to a Role Persona from the active Role Roster (when `modules.smartRouting === false`, Role Persona lookup and injection are completely skipped).
 
+> **2026-12-23 修订（#153）**：Step 2 在计分之前先收窄候选集。候选角色必须与票的「角色类别」和「角色工种」相同，未归类的角色不参与自动匹配，候选集为空时才回到轨道默认角色。不设置信度门槛这一点（`Q1=B`）不变。
+
 1. **Step 1 — Explicit Role Pin**:
    - Check explicit `roleKey` argument (Confirm Dispatch / Map pre-flight edit) or ticket label `role:<roleKey>` / `role:<slug>`. If present and resolved in the active Role Roster, select it immediately (`matchSource: 'explicit'`).
 2. **Step 2 — BM25F Deterministic Scoring (`roster-index.js`)**:
@@ -330,6 +332,8 @@ Every materialized `<dataDir>/plans/<planId>/specs/<ticketKey>.md` strictly adhe
 - **Metadata Backward Compatibility**: `FLOWDECK-META` line 2 is single-line JSON `<= 1 KiB` (`v: 3`). FlowDeck's parser (`parseSpecMeta`) accepts legacy `<!-- TAR-META: {"v":1|2,...} -->` and `<!-- FLOWDECK-META: {"v":3,...} -->` seamlessly.
 
 ### 3.3 Compact `coordinator-pack.md` & Exhaustion Hard Gate (`Q3=A`)
+
+> _Revision (2026-12-23, `ADR-0015`, decided in [#154](https://github.com/mm-zcx/Orca-plugin/issues/154))_: the wave-by-wave execution described below is superseded. The pack's first section is the Plan Principle Checklist result; its task section carries the Integration Branch, an initial start order and per-ticket start commands with `--base-branch`. After each merge-back the Coordinator Chat re-reads the ready tasks; waves are only the first start order.
 
 To lock in `#110` §3.4's **~86% Coordinator token reduction** (`34,879 chars → ~4,701–5,000 chars` for a 5-ticket 3-wave Map) and **`0` routing MCP round-trips**:
 

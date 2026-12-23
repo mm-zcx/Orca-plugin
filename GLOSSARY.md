@@ -224,9 +224,21 @@ _Avoid_: 成员库, 提示词池, agent catalog
 The reusable domain instructions and behavioral guardrails assigned to a Worker for a specific specialty, independent of which Orca agent or model executes it.
 _Avoid_: 成员定义, 系统提示词模板, subagent prompt
 
+**Role Category (角色类别)**:
+The fixed group a Role Persona belongs to — `engineering`, `design`, `testing`, or `research` — assigned once when the role enters the Role Roster and used as the first narrowing step before any Role Persona is matched to a ticket. Orthogonal to Routing Track.
+_Avoid_: 部门, division, 分组, 技能标签
+
+**Role Kind (角色工种)**:
+What a Role Persona does within its Role Category — `implement`, `review`, `research`, `debug`, `document`, or `architect` — used as the second narrowing step after Role Category and before keyword scoring.
+_Avoid_: role type, 子类, 技能类型
+
 **Routing Track (路由轨道)**:
 A named capability tier (`deep`, `balanced`, or `execution`) that resolves a Role Persona or task division to a validated Orca agent, model, reasoning effort, and Workspace Isolation choice.
 _Avoid_: 复杂度档位, 模型预设, tier profile
+
+**Track Default Role (轨道默认角色)**:
+The built-in Role Persona used when no Role Persona qualifies for a ticket after Role Category and Role Kind narrowing: `builtin/architect` for `deep`, `builtin/researcher` for `balanced`, `builtin/implementer` for `execution`.
+_Avoid_: 兜底角色, 默认人设
 
 **Workspace Isolation (工作区隔离策略)**:
 Whether a Worker executes inside the current workspace or in a newly created child Git worktree, serving as the single canonical term for worktree isolation across planning and dispatch.
@@ -261,6 +273,10 @@ _Avoid_: 负载均衡, 自动排队, 强制切模型, overflow retry
 **Agent Cooldown (Agent 冷却熔断)**:
 A temporary, plugin-private exclusion window — scoped either to an entire Agent or to a specific `(agent, model)` pair — triggered by verified quota, 429 rate-limit, availability failures, or manual one-click circuit-breaking so subsequent routes bypass the impaired target until reset or manual recovery.
 _Avoid_: 黑名单, 永久禁用, 熔断器状态机, ban list
+
+**Coordinator Failover (协调者故障转移)**:
+The automatic replacement of a Coordinator Chat that can no longer continue — because its engine's quota or account is exhausted, or the engine is unavailable — with a new Coordinator Chat on the next hop of the same Fallback Chain, which rebinds the same Orchestration Run and continues it from the Run's own record without asking the person again.
+_Avoid_: 接管, 领队迁移, 会话迁移, coordinator takeover, coordinator migration, session handoff
 
 ### Unified plugin, modularity, and migration
 
@@ -313,8 +329,36 @@ The zero-LLM-token intake flow that deterministically classifies a submitted dem
 _Avoid_: 智能派单, LLM 自动路由, 盲派
 
 **Coordinator Execution Pack (编排执行包)**:
-The compact, Worker-precomputed markdown execution plan delivered to a Coordinator Chat containing topological waves, pre-compiled orchestration commands, primary retry recipes, and embedded failover rules so orchestration begins with zero routing MCP round-trips.
+The compact, Worker-precomputed markdown execution plan delivered to a Coordinator Chat containing the Plan Principle Checklist result, the Integration Branch, an initial start order, pre-compiled orchestration commands, primary retry recipes, and embedded failover rules so orchestration begins with zero routing MCP round-trips.
 _Avoid_: 编排大简报, tar_plan_team JSON, full plan dump
+
+**Integration Branch (集成分支)**:
+The single branch of one Orchestration Run that collects the work of its implementation tickets. Every ticket's isolated worktree starts from the branch's current tip, a ticket's work is merged into it after the Coordinator Chat has re-run its Declared Checks, and it is merged into the main branch only when the person explicitly asks.
+_Avoid_: 主分支, 临时分支, 工作分支, feature branch, staging branch, develop
+
+**Declared Checks (声明的检查)**:
+The commands and their expected results that an implementation ticket lists in its spec. The Worker runs them and reports the output; the Coordinator Chat runs them again before merging the ticket into the Integration Branch, so a ticket is never merged on the Worker's word alone.
+_Avoid_: 验收标准, 测试计划, 自报结果, acceptance criteria, self-report
+
+**Plan Principle Checklist (计划原则清单)**:
+The fixed list of rules a plan must satisfy before it can start. Each rule exists because of a specific past mistake, is checked automatically from what the plan already contains without a model call, and is either a block (the plan cannot start) or a warning (shown with its reason).
+_Avoid_: 编码规范, 最佳实践, 检查清单, lint, coding standards
+
+**Re-dispatch (重派)**:
+Starting a ticket again with a different Role Persona on the person's order after the first dispatch was found wrong. It keeps the ticket and its task text, cancels the first task, and leaves exactly one active task for the ticket. The Coordinator Chat never does it on its own.
+_Avoid_: 重试, 重跑, retry, reopen, 接管
+
+**Run Stage (运行阶段)**:
+One of the named phases of an Orchestration Run between plan and clean-up — implement, re-check, merge back, acceptance install, acceptance, merge to main, clean-up — each with a fixed entry condition and exit condition. The Coordinator Chat reports the stage it is in.
+_Avoid_: 波次, 里程碑, 阶段门, wave, milestone, phase gate
+
+**Acceptance Install (验收安装)**:
+Installing the plugin build the person is asked to accept. It happens after every ticket has been merged into the Integration Branch and before the acceptance report is sent, from the Integration Branch's worktree, and only when its content hash differs from the installed one.
+_Avoid_: 预览安装, 测试安装, 试运行, preview install, beta install
+
+**Coordinator Handbook (协调者手册)**:
+The fixed section of the Coordinator Execution Pack that tells the Coordinator Chat how to carry one Orchestration Run through its Run Stages: where work may be written, how each `worker_done` is handled, how the person is asked, how the Acceptance Install is done, and which actions need an explicit ask. Its text is the same across runs; only names and paths vary, and pack trimming never cuts it.
+_Avoid_: 协调者提示词, 系统提示, 工作流说明, system prompt, SOP
 
 ### Context and token governance
 
