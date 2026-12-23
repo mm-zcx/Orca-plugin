@@ -70,6 +70,7 @@ export interface FlowDeckPanelActions {
   openTicketDetail(ticketKey: string, sourceTab?: 'board' | 'map-v2'): void
   refreshTicketDetail(): void
   setMapTicketAgent(ticketKey: string, agent: string): void
+  setMapTicketAssignment(ticketKey: string, assignmentValue: string): void
   launchMapCoordinator(): void
 
   // WorkRoute & Orchestration & L4 Code Hygiene

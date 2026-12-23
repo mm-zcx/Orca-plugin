@@ -22,6 +22,7 @@ import {
   getActiveRoster,
   getAgentDescriptors,
   getEffectiveSmartRouting,
+  listMemberSkillsWithDepartment,
   TRACK_META,
 } from '../domain/routing-preview.ts'
 import {
@@ -44,6 +45,7 @@ function RoleRosterCard(props: {
 }): VNode {
   const { state, actions } = props
   const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive)
+  const memberSkills = listMemberSkillsWithDepartment(state.routing.departmentIndex, state.routing.memberSkills)
   const q = state.routing.rosterQuery.trim().toLowerCase()
   const filtered = roster.filter(
     (r) =>
@@ -52,6 +54,14 @@ function RoleRosterCard(props: {
       || r.roleKey.toLowerCase().includes(q)
       || r.summary.toLowerCase().includes(q)
       || r.keywords.some((k) => k.toLowerCase().includes(q)),
+  )
+  const filteredSkills = memberSkills.filter(
+    (s) =>
+      !q
+      || s.name.toLowerCase().includes(q)
+      || s.key.toLowerCase().includes(q)
+      || s.departmentName.toLowerCase().includes(q)
+      || s.scope.toLowerCase().includes(q),
   )
   const primarySource = state.routing.config.prompts.sources[0]
   const packEnabled = Boolean(primarySource?.enabled)
@@ -94,9 +104,9 @@ function RoleRosterCard(props: {
     h(
       'div',
       { className: 'fd-card-sub' },
-      '受 ',
+      '默认优先（3 个轨道默认角色），受 ',
       h('span', { className: 'fd-code-chip' }, 'modules.smartRouting'),
-      ' 统一纳管（Q2=C），日常静默生效（Q1=B 必选 Top-1），正文仅写 Worker 离线规格（≤3 KiB · 领队 0 B）。',
+      ' 统一纳管；导入角色作为成员 skill 按部门索引，正文不动（≤3 KiB · 领队 0 B）。',
     ),
     state.routing.rosterExpanded
       ? [
@@ -182,6 +192,51 @@ function RoleRosterCard(props: {
                   '未匹配到角色，可调整关键词或点击右上角「刷新」重新扫描。',
                 ),
               ]),
+          h(
+            'div',
+            { key: 'member-skills-section', className: 'fd-mt-4', 'data-testid': 'member-skills-list' },
+            h(
+              'div',
+              { className: 'fd-row-between' },
+              h('span', { className: 'fd-label' }, `成员 skill (${memberSkills.length})`),
+              h('span', { className: 'fd-muted' }, '不直接参与名录匹配，按部门或「其他」归类'),
+            ),
+            ...(filteredSkills.length > 0
+              ? filteredSkills.map((s) => {
+                  const safeSkillId = s.key.replace(/\//g, '-')
+                  const deptTone = s.departmentId ? 'purple' : 'muted'
+                  return h(
+                    'div',
+                    {
+                      key: s.key,
+                      className: 'fd-row-between fd-hop-row',
+                      'data-testid': `member-skill-row-${safeSkillId}`,
+                    },
+                    h(
+                      'span',
+                      { className: 'fd-ellipsis' },
+                      h('strong', { className: 'fd-fs-115' }, s.name),
+                      ' ',
+                      h('span', { className: 'fd-mono fd-muted' }, s.key),
+                    ),
+                    h(
+                      'span',
+                      {
+                        className: `fd-pill is-${deptTone} fd-nowrap`,
+                        'data-testid': `member-skill-dept-${safeSkillId}`,
+                      },
+                      s.departmentName || '其他',
+                    ),
+                  )
+                })
+              : [
+                  h(
+                    'div',
+                    { key: 'member-skills-empty', className: 'fd-muted' },
+                    memberSkills.length === 0 ? '暂无已导入成员 skill。' : '未匹配到成员 skill。',
+                  ),
+                ]),
+          ),
         ]
       : null,
   )

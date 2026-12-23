@@ -538,8 +538,8 @@ describe('Release Audit: sole orca-compat child_process gate & forbidden static 
   })
 })
 
-describe('Release Audit: bundle sizes, file count, skills tree & 7 built-in personas gate', () => {
-  test('all built artifacts, skills trees, skills-packs, 7 personas, and package totals sit strictly within v1.1.0 hard limits', async () => {
+describe('Release Audit: bundle sizes, file count, skills tree & 3 built-in default roles gate', () => {
+  test('all built artifacts, skills trees, skills-packs, 3 default personas, and package totals sit strictly within v1.1.0 hard limits', async () => {
     const ARTIFACT_LIMITS: Record<string, number> = {
       'bundle/core.mjs': 3_670_016, // 3.5 MiB
       'bundle/mcp-server.mjs': 358_400, // 350 KiB
@@ -599,15 +599,11 @@ describe('Release Audit: bundle sizes, file count, skills tree & 7 built-in pers
     assert.ok(packFiles > 0 && packFiles <= 32, `skills-packs/ file count ${packFiles} must be in 1..32`)
     assert.ok(packBytes > 0 && packBytes <= 524_288, `skills-packs/ bytes ${packBytes} exceeds 512 KiB`)
 
-    // 7 built-in fallback Role Personas exist and fit <= 3,072 B each
+    // 3 built-in Track Default Roles exist (ADR-0016) and fit <= 3,072 B each
     const expectedPersonas = [
       'architect.md',
-      'debugger.md',
       'implementer.md',
       'researcher.md',
-      'reviewer.md',
-      'tester.md',
-      'writer.md',
     ]
     const personasDir = path.join(PLUGIN_ROOT, 'prompts', 'default')
     const actualPersonas = (await fs.readdir(personasDir)).filter((n) => n.endsWith('.md')).sort()

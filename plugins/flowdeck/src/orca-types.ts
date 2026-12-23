@@ -479,6 +479,41 @@ export interface DivisionSummary {
   count: number
 }
 
+export type TicketAssignmentKind = 'default' | 'department' | 'member_skill'
+export type TicketAssignmentSource = 'explicit' | 'department_scope' | 'default'
+
+export interface DepartmentMemberEntry {
+  key: string
+  name: string
+  scope?: string
+  path?: string
+}
+
+export interface DepartmentDefinition {
+  id: string
+  roleKey: string
+  name: string
+  scopeTerms: readonly string[]
+  members: readonly DepartmentMemberEntry[]
+}
+
+export interface DepartmentIndex {
+  schemaVersion: 1
+  departments: readonly DepartmentDefinition[]
+  other: readonly DepartmentMemberEntry[]
+}
+
+export interface MemberSkillSummary {
+  key: string
+  name: string
+  departmentId: string | null
+  departmentName: string
+  scope: string
+  path: string
+  origin: string
+  personaBytes: number
+}
+
 export interface WorkspaceManifestSummary {
   injected?: boolean
   fileCount?: number
@@ -503,6 +538,8 @@ export interface DemandTicketInput {
   files?: string[]
   track?: TrackId
   roleKey?: string
+  departmentId?: string
+  ticketKind?: 'spec' | 'map'
   agent?: string
   model?: string
   effort?: string
@@ -531,7 +568,14 @@ export interface DemandPlannedTaskSummary {
   trackSource: 'explicit' | 'label' | 'keyword' | 'context_default'
   roleKey: string
   roleName: string
-  roleMatchSource: 'explicit' | 'bm25f_top1' | 'track_default_fallback'
+  roleMatchSource: 'explicit' | 'department_scope' | 'default' | 'bm25f_top1' | 'track_default_fallback'
+  assignmentKind?: TicketAssignmentKind
+  assignmentSource?: TicketAssignmentSource
+  assignmentReason?: string
+  departmentId?: string | null
+  departmentName?: string | null
+  matchedScopeTerms?: string[]
+  writeTools?: boolean
   workspaceIsolation: WorkspaceIsolation
   escalatedWorktreeCollision?: boolean
   escalatedWriteConflict?: boolean
@@ -1992,6 +2036,8 @@ export interface RosterSearchResult {
   totalCatalogMembers: number
   divisions: DivisionSummary[]
   members: MemberSummary[]
+  memberSkills?: MemberSkillSummary[]
+  departmentIndex?: DepartmentIndex
 }
 
 export interface RosterDetailRequest {

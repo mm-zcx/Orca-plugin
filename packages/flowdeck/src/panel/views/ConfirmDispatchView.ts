@@ -262,8 +262,11 @@ export function ConfirmDispatchView(props: {
                   'option',
                   { value: '' },
                   plan.roleMatch
-                    ? `自动：${plan.roleMatch.role.name} (${plan.roleMatch.role.personaBytes} B)`
-                    : '默认：工程实施专家 (builtin/implementer)',
+                    ? `自动：${plan.roleMatch.role.name} (${plan.roleMatch.matchSource})`
+                    : '默认：实现工程师 (builtin/implementer)',
+                ),
+                state.routing.departmentIndex.departments.map((d) =>
+                  h('option', { key: d.roleKey, value: d.roleKey }, `部门: ${d.name}`),
                 ),
                 roster.map((r) => h('option', { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.roleKey.replace('builtin/', '')} · ${r.personaBytes} B)`)),
               ),

@@ -11,6 +11,7 @@ import type {
   DemandPlanResult,
   DemandPlannedTaskSummary,
   DemandTicketInput,
+  DepartmentIndex,
   FailoverDisclosure,
   FlowDeckConfigV1,
   HostKind,
@@ -34,6 +35,10 @@ import {
   type CoordinatorPackTaskEntry,
 } from './brief-builder.ts'
 import { classifyDemandTrack, matchDemandRole } from './classifier.ts'
+import {
+  buildDepartmentRolePrompt,
+  inferTicketWriteTools as inferTicketWriteToolsByRule,
+} from './department-assignment.ts'
 import {
   allocateWaveConcurrencyAndFailover,
   type ConcurrencySnapshotInput,
@@ -337,6 +342,8 @@ export interface DemandPlannerDeps {
   concurrencySnapshot?: ConcurrencySnapshotInput
   cooldownSnapshot?: CooldownSnapshotLike
   promptRegistry?: PromptRegistry | null
+  /** Optional explicit department index override (for deterministic replay/tests; falls back to promptRegistry's index). */
+  departmentIndex?: DepartmentIndex | null
   manifestCache?: WorkspaceManifestCache | null
   commandBuilders?: CommandTemplateBuilders
   /** When false, skips writing `<dataDir>/plans/<planId>/` (useful for dry-run previews). Default `true`. */
@@ -374,12 +381,11 @@ function normalizeTicketDeps(ticket: DemandTicketInput, validKeys: Set<string>):
 
 function inferTicketWriteTools(
   ticket: DemandTicketInput,
-  matchedMember: RosterMemberRecord | null,
-  smartRoutingEffective: boolean,
+  _matchedMember: RosterMemberRecord | null,
+  _smartRoutingEffective: boolean,
 ): boolean {
-  if (typeof ticket.enableWriteTools === 'boolean') return ticket.enableWriteTools
-  if (smartRoutingEffective && matchedMember) return matchedMember.writeTools
-  return true
+  // ADR-0016 / Spec §2.5: workspace permission follows the ticket, NEVER inherited from the role's `writeTools`.
+  return inferTicketWriteToolsByRule(ticket)
 }
 
 /**
@@ -453,10 +459,11 @@ export async function planDemandExecution(
         config: cfg,
         workspaceDir: hostKind === 'local' ? workspaceDir : null,
         allowWorkspaceOverrides: hostKind === 'local',
+        ...(deps.departmentIndex !== undefined ? { departmentIndex: deps.departmentIndex } : {}),
       })
     : null
 
-  // Stage 2 (pre-DAG metadata): 0-Token 3-tier track + Q1=B unconditional role matching
+  // Stage 2 (pre-DAG metadata): 0-Token 3-tier track + Default-First role/department assignment (ADR-0016)
   const ticketKeysSet = new Set(request.tickets.map((t) => t.ticketKey.trim()))
   const classifiedTickets = request.tickets.map((ticket, idx) => {
     const ticketKey = ticket.ticketKey.trim()
@@ -470,6 +477,8 @@ export async function planDemandExecution(
             track: trackResult.track,
             members: roster.members,
             index: roster.index,
+            departmentIndex: roster.departmentIndex,
+            memberSkills: roster.memberSkills,
           })
         : null
     const writeTools = inferTicketWriteTools(ticket, roleResult?.member ?? null, smartRoutingEffective)
@@ -594,11 +603,18 @@ export async function planDemandExecution(
     }
   }
 
-  // Load personas lazily for matched roles (only when smartRoutingEffective === true)
+  // Load personas lazily for matched assignments (only when smartRoutingEffective === true)
   const personaByTicketKey = new Map<string, { markdown: string; personaPath: string }>()
   if (smartRoutingEffective) {
     for (const ct of classifiedTickets) {
-      if (ct.roleResult) {
+      if (!ct.roleResult) continue
+      const assignment = ct.roleResult.assignment
+      if (assignment.kind === 'department' && assignment.department) {
+        personaByTicketKey.set(ct.ticketKey, {
+          markdown: buildDepartmentRolePrompt(assignment.department),
+          personaPath: registry.departmentsIndexPath,
+        })
+      } else {
         const persona = await registry.readPersonaMarkdown(ct.roleResult.member)
         personaByTicketKey.set(ct.ticketKey, persona)
       }
@@ -637,7 +653,18 @@ export async function planDemandExecution(
       trackSource: single.trackResult.source,
       roleKey: single.roleResult?.roleKey ?? '',
       roleName: single.roleResult?.roleName ?? '',
-      roleMatchSource: single.roleResult?.matchSource ?? 'track_default_fallback',
+      roleMatchSource: single.roleResult?.matchSource ?? 'default',
+      ...(single.roleResult
+        ? {
+            assignmentKind: single.roleResult.assignment.kind,
+            assignmentSource: single.roleResult.assignment.source,
+            assignmentReason: single.roleResult.assignment.reason,
+            departmentId: single.roleResult.assignment.departmentId,
+            departmentName: single.roleResult.assignment.departmentName,
+            matchedScopeTerms: [...single.roleResult.assignment.matchedTerms],
+          }
+        : {}),
+      writeTools: single.writeTools,
       workspaceIsolation: dagDec.recommendedIsolation,
       escalatedWorktreeCollision: collisionEscalatedByKey.get(single.ticketKey) === true,
       escalatedWriteConflict: false,
@@ -845,7 +872,18 @@ export async function planDemandExecution(
       trackSource: ct.trackResult.source,
       roleKey: ct.roleResult?.roleKey ?? '',
       roleName: ct.roleResult?.roleName ?? '',
-      roleMatchSource: ct.roleResult?.matchSource ?? 'track_default_fallback',
+      roleMatchSource: ct.roleResult?.matchSource ?? 'default',
+      ...(ct.roleResult
+        ? {
+            assignmentKind: ct.roleResult.assignment.kind,
+            assignmentSource: ct.roleResult.assignment.source,
+            assignmentReason: ct.roleResult.assignment.reason,
+            departmentId: ct.roleResult.assignment.departmentId,
+            departmentName: ct.roleResult.assignment.departmentName,
+            matchedScopeTerms: [...ct.roleResult.assignment.matchedTerms],
+          }
+        : {}),
+      writeTools: ct.writeTools,
       workspaceIsolation: dagDec.recommendedIsolation,
       escalatedWorktreeCollision: false,
       escalatedWriteConflict: dagDec.escalatedWriteConflict,
@@ -879,6 +917,12 @@ export async function planDemandExecution(
       roleKey: ct.roleResult?.roleKey ?? null,
       roleName: ct.roleResult?.roleName ?? null,
       roleMatchSource: ct.roleResult?.matchSource ?? null,
+      assignmentKind: ct.roleResult?.assignment.kind ?? null,
+      assignmentSource: ct.roleResult?.assignment.source ?? null,
+      assignmentReason: ct.roleResult?.assignment.reason ?? null,
+      departmentId: ct.roleResult?.assignment.departmentId ?? null,
+      departmentName: ct.roleResult?.assignment.departmentName ?? null,
+      matchedScopeTerms: ct.roleResult ? [...ct.roleResult.assignment.matchedTerms] : [],
       isolation: dagDec.recommendedIsolation,
       writeTools: ct.writeTools,
       escalatedWriteConflict: dagDec.escalatedWriteConflict,

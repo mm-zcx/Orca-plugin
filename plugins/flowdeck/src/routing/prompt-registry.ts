@@ -10,8 +10,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type {
+  DepartmentDefinition,
+  DepartmentIndex,
+  DepartmentMemberEntry,
   DivisionSummary,
   FlowDeckConfigV1,
+  MemberSkillSummary,
   MemberSummary,
   PromptSource,
   TrackId,
@@ -24,6 +28,13 @@ import {
   normalizeFlowDeckConfigV1,
   type FlowDeckConfigStore,
 } from './config-store.ts'
+import {
+  EMPTY_DEPARTMENT_INDEX,
+  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+  isTrackDefaultRoleKey,
+  listMemberSkillsWithDepartment,
+  normalizeDepartmentIndex,
+} from './department-assignment.ts'
 import { normalizeTrack, normalizeWorktreeMode } from './fallback-router.ts'
 import { buildRosterIndex, type RosterIndex } from './roster-index.ts'
 
@@ -366,25 +377,34 @@ async function loadMembersFromDir(params: {
 }
 
 export interface LoadedRoster {
+  /** Strictly the 3 Track Default Roles (`builtin/architect`, `builtin/researcher`, `builtin/implementer`). No department roles or member skills. */
   members: RosterMemberRecord[]
   byKey: Map<string, RosterMemberRecord>
   index: RosterIndex<RosterMemberRecord>
   divisions: DivisionSummary[]
   sources: PromptSource[]
+  /** Imported role files & non-default overrides kept as Member Skills (original file bodies unchanged; excluded from Role Roster matching). */
+  memberSkills: RosterMemberRecord[]
+  memberSkillsByKey: Map<string, RosterMemberRecord>
+  /** Plugin-owned department index (`departments` + `other`). Never written back into role markdown files. */
+  departmentIndex: DepartmentIndex
 }
 
 export interface PromptRegistry {
+  readonly departmentsIndexPath: string
   loadRoster(options?: {
     config?: FlowDeckConfigV1 | null
     workspaceDir?: string | null
     allowWorkspaceOverrides?: boolean
     forceReload?: boolean
+    departmentIndex?: DepartmentIndex | null
   }): Promise<LoadedRoster>
   readPersonaMarkdown(member: Pick<RosterMemberRecord, 'personaPath' | 'name' | 'key'>): Promise<{
     markdown: string
     personaPath: string
   }>
   toMemberSummary(member: RosterMemberRecord, config?: FlowDeckConfigV1 | null): MemberSummary
+  toMemberSkillSummaries(loaded: Pick<LoadedRoster, 'memberSkills' | 'departmentIndex'>): MemberSkillSummary[]
   importSource(options: {
     sourcePath: string
     mode: 'snapshot' | 'link'
@@ -421,15 +441,122 @@ async function copyMarkdownTree(srcDir: string, destDir: string): Promise<number
   return relFiles.length
 }
 
+function hydrateDepartmentIndex(
+  baseIndex: DepartmentIndex,
+  memberSkills: readonly RosterMemberRecord[],
+): DepartmentIndex {
+  const skillByKey = new Map<string, RosterMemberRecord>()
+  for (const s of memberSkills) skillByKey.set(s.key, s)
+
+  const seenKeys = new Set<string>()
+  const departments: DepartmentDefinition[] = baseIndex.departments.map((dept) => {
+    const members: DepartmentMemberEntry[] = dept.members.map((m) => {
+      seenKeys.add(m.key)
+      const live = skillByKey.get(m.key)
+      return {
+        key: m.key,
+        name: live?.name || m.name,
+        ...(m.scope || live?.description ? { scope: m.scope || live?.description } : {}),
+        ...(live?.personaPath || m.path ? { path: live?.personaPath || m.path } : {}),
+      }
+    })
+    return {
+      ...dept,
+      members,
+    }
+  })
+
+  const other: DepartmentMemberEntry[] = []
+  for (const m of baseIndex.other) {
+    if (seenKeys.has(m.key)) continue
+    seenKeys.add(m.key)
+    const live = skillByKey.get(m.key)
+    other.push({
+      key: m.key,
+      name: live?.name || m.name,
+      ...(m.scope || live?.description ? { scope: m.scope || live?.description } : {}),
+      ...(live?.personaPath || m.path ? { path: live?.personaPath || m.path } : {}),
+    })
+  }
+
+  for (const s of memberSkills) {
+    if (seenKeys.has(s.key)) continue
+    seenKeys.add(s.key)
+    other.push({
+      key: s.key,
+      name: s.name,
+      ...(s.description ? { scope: s.description } : {}),
+      ...(s.personaPath ? { path: s.personaPath } : {}),
+    })
+  }
+
+  return {
+    schemaVersion: 1,
+    departments,
+    other,
+  }
+}
+
+function deriveFallbackDepartmentIndex(memberSkills: readonly RosterMemberRecord[]): DepartmentIndex {
+  if (memberSkills.length === 0) return EMPTY_DEPARTMENT_INDEX
+
+  const skillByKey = new Map<string, RosterMemberRecord>()
+  for (const s of memberSkills) skillByKey.set(s.key, s)
+
+  // T3 fixed sample index (Spec §2.7): populate 设计部 only when matching design member skills are present.
+  const matchedDepts: DepartmentDefinition[] = []
+  const assignedKeys = new Set<string>()
+  for (const sampleDept of SPEC_27_SAMPLE_DEPARTMENT_INDEX.departments) {
+    const presentMembers: DepartmentMemberEntry[] = []
+    for (const m of sampleDept.members) {
+      const live = skillByKey.get(m.key)
+      if (!live) continue
+      assignedKeys.add(m.key)
+      presentMembers.push({
+        key: m.key,
+        name: live.name || m.name,
+        ...(m.scope || live.description ? { scope: m.scope || live.description } : {}),
+        ...(live.personaPath ? { path: live.personaPath } : {}),
+      })
+    }
+    if (presentMembers.length > 0) {
+      matchedDepts.push({
+        ...sampleDept,
+        members: presentMembers,
+      })
+    }
+  }
+
+  const other: DepartmentMemberEntry[] = []
+  for (const s of memberSkills) {
+    if (assignedKeys.has(s.key)) continue
+    const sampleOther = SPEC_27_SAMPLE_DEPARTMENT_INDEX.other.find((o) => o.key === s.key)
+    other.push({
+      key: s.key,
+      name: s.name || sampleOther?.name || s.key,
+      ...(sampleOther?.scope || s.description ? { scope: sampleOther?.scope || s.description } : {}),
+      ...(s.personaPath ? { path: s.personaPath } : {}),
+    })
+  }
+
+  return {
+    schemaVersion: 1,
+    departments: matchedDepts,
+    other,
+  }
+}
+
 export function createPromptRegistry(options: {
   dataDir: string
   builtinDir?: string
   configStore?: FlowDeckConfigStore | null
+  defaultDepartmentIndex?: DepartmentIndex | null
 }): PromptRegistry {
   const dataDir = path.resolve(options.dataDir)
   const builtinDir = path.resolve(options.builtinDir ?? DEFAULT_BUILTIN_PROMPTS_DIR)
   const globalOverridesDir = path.join(dataDir, 'prompts', 'overrides')
   const packsDir = path.join(dataDir, 'prompts', 'packs')
+  const departmentsIndexPath = path.join(dataDir, 'prompts', 'departments.json')
 
   async function resolveConfig(explicit?: FlowDeckConfigV1 | null): Promise<FlowDeckConfigV1> {
     if (explicit) return normalizeFlowDeckConfigV1(explicit)
@@ -437,22 +564,39 @@ export function createPromptRegistry(options: {
     return normalizeFlowDeckConfigV1(null)
   }
 
+  async function readStoredDepartmentIndex(): Promise<DepartmentIndex | null> {
+    try {
+      const raw = await readTextWithRetry(departmentsIndexPath)
+      return normalizeDepartmentIndex(JSON.parse(raw))
+    } catch {
+      return null
+    }
+  }
+
   async function loadRoster(opts: {
     config?: FlowDeckConfigV1 | null
     workspaceDir?: string | null
     allowWorkspaceOverrides?: boolean
     forceReload?: boolean
+    departmentIndex?: DepartmentIndex | null
   } = {}): Promise<LoadedRoster> {
     const cfg = await resolveConfig(opts.config)
     const byKey = new Map<string, RosterMemberRecord>()
+    const memberSkillsByKey = new Map<string, RosterMemberRecord>()
 
-    const upsert = (list: RosterMemberRecord[]): void => {
+    // Role Roster strictly contains ONLY the 3 Track Default Roles;
+    // all imported role files & non-default overrides are held as Member Skills (bodies unchanged, excluded from matching).
+    const upsertLayered = (list: RosterMemberRecord[], isBuiltinLayer: boolean): void => {
       for (const m of list) {
-        byKey.set(m.key, m)
+        if (isTrackDefaultRoleKey(m.key)) {
+          byKey.set(m.key, m)
+        } else if (!isBuiltinLayer) {
+          memberSkillsByKey.set(m.key, m)
+        }
       }
     }
 
-    // Layer 0: Builtin default personas (lowest priority, always included)
+    // Layer 0: Builtin Track Default Roles only (`builtin/architect`, `builtin/researcher`, `builtin/implementer`)
     const builtins = await loadMembersFromDir({
       dir: builtinDir,
       origin: 'builtin',
@@ -460,9 +604,9 @@ export function createPromptRegistry(options: {
       defaultNamespace: 'builtin',
       explicitNamespace: 'builtin',
     })
-    upsert(builtins)
+    upsertLayered(builtins, true)
 
-    // Layer 1: Enabled user prompt packs (`snapshot` or `link`)
+    // Layer 1: Enabled user prompt packs (`snapshot` or `link`) -> Member Skills (original file bodies unchanged)
     for (const src of cfg.prompts.sources) {
       if (!src.enabled) continue
       if (isReservedSourceNamespace(src.namespace)) continue
@@ -475,7 +619,7 @@ export function createPromptRegistry(options: {
         defaultNamespace: src.namespace || src.id,
         explicitNamespace: src.namespace,
       })
-      upsert(packMembers)
+      upsertLayered(packMembers, false)
     }
 
     // Layer 2: Global overrides (`<dataDir>/prompts/overrides/`)
@@ -485,7 +629,7 @@ export function createPromptRegistry(options: {
       sourceId: 'global-override',
       defaultNamespace: 'custom',
     })
-    upsert(globalOverrides)
+    upsertLayered(globalOverrides, false)
 
     // Layer 3: Workspace overrides (`<workspaceDir>/.flowdeck/prompts/`, local only)
     if (opts.allowWorkspaceOverrides !== false && opts.workspaceDir) {
@@ -496,11 +640,20 @@ export function createPromptRegistry(options: {
         sourceId: 'workspace-override',
         defaultNamespace: 'workspace',
       })
-      upsert(wsOverrides)
+      upsertLayered(wsOverrides, false)
     }
 
     const members = [...byKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    const memberSkills = [...memberSkillsByKey.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
     const index = buildRosterIndex(members)
+
+    const storedIndex =
+      opts.departmentIndex !== undefined
+        ? opts.departmentIndex
+        : (await readStoredDepartmentIndex()) ?? options.defaultDepartmentIndex ?? null
+    const departmentIndex = storedIndex
+      ? hydrateDepartmentIndex(normalizeDepartmentIndex(storedIndex), memberSkills)
+      : deriveFallbackDepartmentIndex(memberSkills)
 
     const divCounts = new Map<string, number>()
     for (const m of members) {
@@ -522,6 +675,9 @@ export function createPromptRegistry(options: {
       index,
       divisions,
       sources: cfg.prompts.sources,
+      memberSkills,
+      memberSkillsByKey,
+      departmentIndex,
     }
   }
 
@@ -718,10 +874,28 @@ export function createPromptRegistry(options: {
     return { ok: true, filePath }
   }
 
+  function toMemberSkillSummaries(
+    loaded: Pick<LoadedRoster, 'memberSkills' | 'departmentIndex'>,
+  ): MemberSkillSummary[] {
+    const extras: MemberSkillSummary[] = loaded.memberSkills.map((s) => ({
+      key: s.key,
+      name: s.name,
+      departmentId: null,
+      departmentName: '其他',
+      scope: s.description || s.whenToUse || '',
+      path: s.personaPath,
+      origin: s.origin,
+      personaBytes: s.personaBytes,
+    }))
+    return listMemberSkillsWithDepartment(loaded.departmentIndex, extras)
+  }
+
   return {
+    departmentsIndexPath,
     loadRoster,
     readPersonaMarkdown,
     toMemberSummary,
+    toMemberSkillSummaries,
     importSource,
     toggleSource,
     removeSource,

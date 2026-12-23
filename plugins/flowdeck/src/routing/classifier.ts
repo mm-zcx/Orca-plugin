@@ -1,24 +1,26 @@
 /**
- * 0-Token 3-Tier Track Classifier & Unconditional Highest-Score BM25F Role Persona Matcher
- * (`Q1=B`, ADR-0009 §2.1 & §2.2).
+ * 0-Token 3-Tier Track Classifier & Default-First Role Assignment Entry (ADR-0016, Spec §2.2 & §2.5).
  *
- * Strictly zero LLM calls, zero confidence gate (>= 0.55 removed), deterministic 3-level
- * tie-breaking within `1e-6`, and track-mapped built-in zero-score fallbacks.
+ * Strictly zero LLM calls:
+ * - Track classification: explicit > label > keyword > context default.
+ * - Role assignment: explicit > department scope intersection > Track Default Role
+ *   (`deep -> builtin/architect`, `balanced -> builtin/researcher`, `execution -> builtin/implementer`).
  */
-import type { DemandTicketInput, TrackId } from '../orca-types.ts'
+import type { DepartmentIndex, DepartmentMemberEntry, DemandTicketInput, TrackId } from '../orca-types.ts'
+import {
+  TRACK_DEFAULT_ROLE_KEYS,
+  matchTicketAssignment,
+  type TicketAssignmentResult,
+} from './department-assignment.ts'
 import { normalizeTrack } from './fallback-router.ts'
-import { buildRosterIndex, type RosterIndex, type RosterIndexableMember } from './roster-index.ts'
+import type { RosterIndex, RosterIndexableMember } from './roster-index.ts'
 
 export const ROLE_TIE_EPSILON = 1e-6
 export const KEYWORD_BODY_SLICE_CHARS = 1_000
 export const TITLE_KEYWORD_WEIGHT = 2.0
 export const BODY_KEYWORD_WEIGHT = 1.0
 
-export const TRACK_DEFAULT_BUILTIN_ROLES: Readonly<Record<TrackId, string>> = Object.freeze({
-  deep: 'builtin/architect',
-  balanced: 'builtin/researcher',
-  execution: 'builtin/implementer',
-})
+export const TRACK_DEFAULT_BUILTIN_ROLES: Readonly<Record<TrackId, string>> = TRACK_DEFAULT_ROLE_KEYS
 
 export const DEEP_LABELS: ReadonlySet<string> = new Set([
   'wayfinder:grilling',
@@ -166,8 +168,9 @@ export interface RoleMatchResult<T extends RoleMatchCandidate = RoleMatchCandida
   roleKey: string
   roleName: string
   member: T
-  matchSource: 'explicit' | 'bm25f_top1' | 'track_default_fallback'
+  matchSource: 'explicit' | 'department_scope' | 'default' | 'bm25f_top1' | 'track_default_fallback'
   score: number
+  assignment: TicketAssignmentResult
 }
 
 function isNonEmptyString(v: unknown): v is string {
@@ -299,23 +302,6 @@ function getLayerRank(origin: string | undefined): number {
   return LAYER_RANK.builtin
 }
 
-function getCandidateTrack(member: RoleMatchCandidate): TrackId {
-  return normalizeTrack(member.track ?? member.recommendedTrack) ?? classifyMemberTrack(member)
-}
-
-function extractExplicitRoleLabel(labels: readonly string[] | undefined): string | null {
-  if (!Array.isArray(labels)) return null
-  for (const raw of labels) {
-    if (!isNonEmptyString(raw)) continue
-    const trimmed = raw.trim()
-    if (trimmed.toLowerCase().startsWith('role:')) {
-      const value = trimmed.slice('role:'.length).trim()
-      if (value) return value
-    }
-  }
-  return null
-}
-
 function lookupMemberByKeyOrSlug<T extends RoleMatchCandidate>(
   members: readonly T[],
   wantedRaw: string,
@@ -361,118 +347,98 @@ function synthesizeBuiltinFallback(track: TrackId): RoleMatchCandidate {
 }
 
 /**
- * Unconditional Highest-Score Role Persona Matching (`Q1=B`, ADR-0009 §2.2).
+ * Default-First Ticket Role Assignment (ADR-0016, Spec §2.5):
+ *   1. Explicit specification (`departmentId` / `roleKey` / `role:<key|slug>` label) -> `explicit`
+ *   2. Department scope intersection against ticket text -> `department_scope`
+ *   3. Default -> Track Default Role (`deep -> builtin/architect`, `balanced -> builtin/researcher`,
+ *      `execution -> builtin/implementer`) -> `default`
  *
- * Strictly zero confidence threshold:
- *   1. Explicit `roleKey` argument or `role:<key|slug>` label -> `explicit`
- *   2. BM25F scoring on `title` (2x) + normalized `labels` + `body.slice(0, 1000)` -> highest strictly positive score (`bm25f_top1`)
- *   3. Within `1e-6` epsilon tie tolerance:
- *        (a) Track alignment with resolved `track`
- *        (b) Layer precedence: `workspace-override > global-override > user-pack > builtin`
- *        (c) Canonical `roleKey` ascending ASCII order
- *   4. All-zero score fallback (`track_default_fallback`):
- *        `deep -> builtin/architect`, `balanced -> builtin/researcher`, `execution -> builtin/implementer`
- *      (resolving through overriding entry if shadowed, or first ASCII roster member, never empty!)
+ * Delegates to the shared `matchTicketAssignment` pure function so Worker planning and
+ * Panel preview execute the exact same algorithm.
  */
 export function matchDemandRole<T extends RoleMatchCandidate>(input: {
-  ticket: Pick<DemandTicketInput, 'title' | 'body' | 'labels' | 'roleKey'>
+  ticket: Pick<DemandTicketInput, 'title' | 'body' | 'labels' | 'roleKey' | 'departmentId'>
   track: TrackId
   members: readonly T[]
   index?: RosterIndex<T> | null
+  departmentIndex?: DepartmentIndex | null
+  memberSkills?: readonly T[]
 }): RoleMatchResult<T> {
   const { ticket, track, members } = input
+  const skillEntries: DepartmentMemberEntry[] | undefined = input.memberSkills?.map((s) => ({
+    key: s.key,
+    name: s.name || s.slug,
+    ...(s.description ? { scope: s.description } : {}),
+    ...(s.personaPath ? { path: s.personaPath } : {}),
+  }))
 
-  // Step 1: Explicit role pin (parameter > role:<key> label)
-  const explicitWanted = isNonEmptyString(ticket.roleKey)
-    ? ticket.roleKey.trim()
-    : extractExplicitRoleLabel(ticket.labels)
-  if (explicitWanted) {
-    const matched = lookupMemberByKeyOrSlug(members, explicitWanted)
-    if (matched) {
-      return {
-        roleKey: matched.key,
-        roleName: matched.name || matched.slug,
-        member: matched,
-        matchSource: 'explicit',
-        score: 100,
-      }
+  const assignment = matchTicketAssignment({
+    ticket,
+    track,
+    departmentIndex: input.departmentIndex,
+    defaultRoles: members,
+    memberSkills: skillEntries,
+  })
+
+  if (assignment.kind === 'department' && assignment.department) {
+    const syntheticDeptMember: RoleMatchCandidate = {
+      key: assignment.roleKey,
+      slug: assignment.department.id,
+      name: assignment.department.name,
+      division: assignment.department.id,
+      description: assignment.department.scopeTerms.join('、'),
+      track,
+      recommendedTrack: track,
+      origin: 'builtin',
+      personaPath: null,
+    }
+    return {
+      roleKey: assignment.roleKey,
+      roleName: assignment.roleName,
+      member: syntheticDeptMember as T,
+      matchSource: assignment.source,
+      score: assignment.source === 'explicit' ? 100 : assignment.matchedTerms.length,
+      assignment,
     }
   }
 
-  // Step 2: BM25F Top-1 scoring (title 2x + labels + first 1,000 chars of body)
-  if (members.length > 0) {
-    const index = input.index ?? buildRosterIndex(members)
-    const title = isNonEmptyString(ticket.title) ? ticket.title.trim() : ''
-    const labelTerms = Array.isArray(ticket.labels)
-      ? ticket.labels
-          .filter(isNonEmptyString)
-          .map((l) => l.replace(/^(?:track|role|wayfinder):/i, ' ').trim())
-          .filter(Boolean)
-          .join(' ')
-      : ''
-    const bodySlice = isNonEmptyString(ticket.body) ? ticket.body.slice(0, KEYWORD_BODY_SLICE_CHARS) : ''
-    const query = [title, title, labelTerms, bodySlice].filter(Boolean).join(' ').trim()
-
-    if (query) {
-      const searchRes = index.search(query, { limit: members.length })
-      if (searchRes.members.length > 0 && (searchRes.rawScores[0] ?? 0) > 0) {
-        const topScore = searchRes.rawScores[0]
-        // Collect all candidates within 1e-6 epsilon of topScore
-        const tied: Array<{ member: T; score: number }> = []
-        for (let i = 0; i < searchRes.members.length; i += 1) {
-          const s = searchRes.rawScores[i]
-          if (topScore - s <= ROLE_TIE_EPSILON) {
-            tied.push({ member: searchRes.members[i], score: s })
-          } else {
-            break
-          }
-        }
-
-        // Step 3: Deterministic 3-level tie-breaking
-        tied.sort((a, b) => {
-          // (a) Track alignment
-          const aAligned = getCandidateTrack(a.member) === track ? 0 : 1
-          const bAligned = getCandidateTrack(b.member) === track ? 0 : 1
-          if (aAligned !== bAligned) return aAligned - bAligned
-
-          // (b) Roster layer precedence
-          const aLayer = getLayerRank(a.member.origin)
-          const bLayer = getLayerRank(b.member.origin)
-          if (aLayer !== bLayer) return aLayer - bLayer
-
-          // (c) Canonical roleKey ASCII lexicographical order
-          return a.member.key < b.member.key ? -1 : a.member.key > b.member.key ? 1 : 0
-        })
-
-        const winner = tied[0]
-        if (winner) {
-          return {
-            roleKey: winner.member.key,
-            roleName: winner.member.name || winner.member.slug,
-            member: winner.member,
-            matchSource: 'bm25f_top1',
-            score: Number(winner.score.toFixed(3)),
-          }
-        }
-      }
+  if (assignment.kind === 'member_skill') {
+    const matchedSkill =
+      (input.memberSkills ? lookupMemberByKeyOrSlug(input.memberSkills, assignment.roleKey) : null) ??
+      lookupMemberByKeyOrSlug(members, assignment.roleKey)
+    const skillMember: RoleMatchCandidate = matchedSkill ?? {
+      key: assignment.roleKey,
+      slug: assignment.roleKey.split('/').pop() || assignment.roleKey,
+      name: assignment.roleName,
+      division: assignment.departmentId || 'other',
+      description: assignment.memberSkill?.scope || assignment.roleName,
+      track,
+      recommendedTrack: track,
+      origin: 'user-pack',
+      personaPath: assignment.memberSkill?.path ?? null,
+    }
+    return {
+      roleKey: assignment.roleKey,
+      roleName: assignment.roleName,
+      member: skillMember as T,
+      matchSource: assignment.source,
+      score: 100,
+      assignment,
     }
   }
 
-  // Step 4: Zero-score deterministic fallback
-  const defaultKey = TRACK_DEFAULT_BUILTIN_ROLES[track]
-  const defaultSlug = defaultKey.slice('builtin/'.length)
-  const fallbackMember =
-    lookupMemberByKeyOrSlug(members, defaultKey) ??
-    lookupMemberByKeyOrSlug(members, defaultSlug) ??
-    (members.length > 0
-      ? [...members].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))[0]
-      : (synthesizeBuiltinFallback(track) as T))
+  // Default: resolve Track Default Role from members (or synthesize if empty)
+  const resolvedMember =
+    lookupMemberByKeyOrSlug(members, assignment.roleKey) ??
+    lookupMemberByKeyOrSlug(members, TRACK_DEFAULT_BUILTIN_ROLES[track]) ??
+    (synthesizeBuiltinFallback(track) as T)
 
   return {
-    roleKey: fallbackMember.key,
-    roleName: fallbackMember.name || fallbackMember.slug,
-    member: fallbackMember,
-    matchSource: 'track_default_fallback',
-    score: 0,
+    roleKey: assignment.roleKey,
+    roleName: resolvedMember.name || assignment.roleName,
+    member: resolvedMember,
+    matchSource: assignment.source,
+    score: assignment.source === 'explicit' ? 100 : 0,
+    assignment,
   }
 }

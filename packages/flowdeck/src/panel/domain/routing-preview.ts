@@ -13,7 +13,9 @@
 import type {
   AgentConcurrencyStats,
   CooldownEntry,
+  DepartmentIndex,
   FlowDeckConfigV1,
+  MemberSkillSummary,
   MemberSummary,
   OrcaAgentCatalog,
   RosterSearchResult,
@@ -22,12 +24,28 @@ import type {
   WorkspaceIsolation,
 } from '../../../../../plugins/flowdeck/src/orca-types.ts'
 import {
+  EMPTY_DEPARTMENT_INDEX,
+  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+  inferTicketWriteTools,
+  listMemberSkillsWithDepartment,
+  matchTicketAssignment,
+  type TicketAssignmentResult,
+} from '../../../../../plugins/flowdeck/src/routing/department-assignment.ts'
+import {
   computeWorkRouteUrgencyCounts,
   isActiveWorkRouteTicket,
   type OrchestrationUrgencyRunLike,
 } from '../../shared/work-route-urgency.ts'
 
-export { isActiveWorkRouteTicket }
+export {
+  EMPTY_DEPARTMENT_INDEX,
+  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+  inferTicketWriteTools,
+  isActiveWorkRouteTicket,
+  listMemberSkillsWithDepartment,
+  matchTicketAssignment,
+  type TicketAssignmentResult,
+}
 
 export interface PanelAgentDescriptor {
   readonly id: string
@@ -118,96 +136,33 @@ export const BUILTIN_ROSTER: readonly PanelRoleItem[] = Object.freeze([
     track: 'deep',
     keywords: ['架构', 'adr', '兼容', '协议', '设计', '并发', '容灾', '安全', 'schema', 'contract', 'migration', '迁移'],
     summary: '负责高复杂度架构裁决、接口契约与风险隔离',
-    personaBytes: 1840,
+    personaBytes: 888,
   },
   {
     roleKey: 'builtin/researcher',
-    name: '调研与规划师',
+    name: '调研取证专员',
     layer: 'builtin',
     track: 'balanced',
-    keywords: ['调研', '实测', '原型', '设计', '信息架构', '窄侧栏', 'ui', '交互', 'spec', 'review', '预算', 'token', 'mcp'],
-    summary: '负责源码核查、交互原型验证、规格收口与 Token 预算评估',
-    personaBytes: 1620,
+    keywords: ['调研', '实测', '原型', '信息架构', '窄侧栏', 'ui', '交互', 'spec', 'review', '预算', 'token', 'mcp'],
+    summary: '只读检索代码库、文档与日志，提炼带文件路径与行号的一手事实证据',
+    personaBytes: 817,
   },
   {
     roleKey: 'builtin/implementer',
-    name: '工程实施专家',
+    name: '实现工程师',
     layer: 'builtin',
     track: 'execution',
     keywords: ['实现', '修复', '测试', '重构', '脚本', '构建', 'bug', 'fix', 'test', 'cli', '编译', '切片', '实施'],
-    summary: '负责确定性代码实现、单测补齐与构建验证',
-    personaBytes: 1490,
-  },
-  {
-    roleKey: 'builtin/tester',
-    name: '测试工程师',
-    layer: 'builtin',
-    track: 'execution',
-    keywords: ['单测', '集成测试', '回归', 'tdd', 'qa', '验收'],
-    summary: '负责 TDD 红绿测试先行、边界覆盖与回归防护',
-    personaBytes: 1410,
-  },
-  {
-    roleKey: 'builtin/reviewer',
-    name: '代码审查员',
-    layer: 'builtin',
-    track: 'balanced',
-    keywords: ['审查', '复核', 'code-review', '审计'],
-    summary: '负责 Standards + Spec 双轴并行评审与跨调用点风险核查',
-    personaBytes: 1520,
-  },
-  {
-    roleKey: 'builtin/debugger',
-    name: '缺陷诊断专家',
-    layer: 'builtin',
-    track: 'balanced',
-    keywords: ['排障', '诊断', '根因', '崩坏', '回归定位'],
-    summary: '负责硬 Bug 与性能退化的定位→假设→实证循环',
-    personaBytes: 1460,
-  },
-  {
-    roleKey: 'builtin/writer',
-    name: '技术文档专家',
-    layer: 'builtin',
-    track: 'balanced',
-    keywords: ['文档', '手册', 'readme', 'changelog', '发布说明'],
-    summary: '负责技术文档、规格说明与发布日志撰写',
-    personaBytes: 1320,
+    summary: '按 TDD 与既定接口契约编写高质量生产代码并完成本地构建与测试验证',
+    personaBytes: 826,
   },
 ])
 
-export const EXTRA_PACK_ROSTER: readonly PanelRoleItem[] = Object.freeze([
-  {
-    roleKey: 'agency/ui-narrow-specialist',
-    name: '窄侧栏 UI 体验专家',
-    layer: 'user-pack',
-    packName: 'agency-agents',
-    track: 'balanced',
-    keywords: ['窄侧栏', '原型', '深浅', '主题', 'ui', '交互', '溢出', '布局', '信息架构', '面板', 'popover', 'css'],
-    summary: '专注 280–380px 宿主侧栏信息密度、无障碍与渐进披露',
-    personaBytes: 2740,
-  },
-  {
-    roleKey: 'ws/orca-compat-guardian',
-    name: 'Orca 兼容红线守护者',
-    layer: 'workspace-override',
-    packName: 'workspace',
-    track: 'deep',
-    keywords: ['orca', '编排', 'compat', 'wsl', 'relayed-wsl', 'cooldown', '冷却', '容灾', 'fallback', '熔断', 'worktree'],
-    summary: '工作区覆盖角色：严守 Orca 1.4.315 零 WSL 唤醒与 --from 边界',
-    personaBytes: 2980,
-  },
-  {
-    roleKey: 'agency/token-optimizer',
-    name: 'MCP 与 Token 瘦身专家',
-    layer: 'user-pack',
-    packName: 'agency-agents',
-    track: 'balanced',
-    keywords: ['mcp', 'token', '预算', '收敛', '裁剪', 'schema', '技能', 'skill', '载荷', '简报'],
-    summary: '专注 MCP 工具面收敛与 Worker 离线预计算降本',
-    personaBytes: 2310,
-  },
-])
+/**
+ * Legacy placeholder pack kept empty under ADR-0016: imported role files are Member Skills
+ * indexed by department (not injected into the Role Roster).
+ */
+export const EXTRA_PACK_ROSTER: readonly PanelRoleItem[] = Object.freeze([])
 
 export interface PanelTicket {
   readonly key: string
@@ -282,6 +237,7 @@ export interface RoleMatchResult {
   readonly role: PanelRoleItem
   readonly score: number
   readonly matchSource: string
+  readonly assignment: TicketAssignmentResult
 }
 
 export interface HopFidelityEvaluation {
@@ -344,6 +300,8 @@ export interface MapPlannedItem {
   readonly ticket: PanelTicket
   readonly trackInfo: TrackClassification
   readonly roleMatch: RoleMatchResult | null
+  readonly assignment: TicketAssignmentResult | null
+  readonly writeTools: boolean
   readonly isolation: WorkspaceIsolation
   readonly writeConflictNote: string | null
   readonly syntheticSerialFrom: string | null
@@ -391,6 +349,8 @@ export interface RoutingPreviewContext {
   readonly workRouteTickets: readonly PanelWorkRouteItem[]
   readonly rosterExtra?: readonly PanelRoleItem[]
   readonly rosterLive?: readonly PanelRoleItem[] | null
+  readonly departmentIndex?: DepartmentIndex | null
+  readonly memberSkills?: readonly MemberSkillSummary[]
   readonly now: number
 }
 
@@ -482,10 +442,7 @@ export function getActiveRoster(
     })
   }
   const base: PanelRoleItem[] = [...BUILTIN_ROSTER]
-  const hasEnabledSource = config.prompts.sources.some((s) => s.enabled)
-  if (hasEnabledSource) {
-    base.push(...(extra && extra.length > 0 ? extra : EXTRA_PACK_ROSTER))
-  } else if (extra && extra.length > 0) {
+  if (extra && extra.length > 0) {
     for (const item of extra) {
       if (!base.some((b) => b.roleKey === item.roleKey)) {
         base.push(item)
@@ -546,39 +503,83 @@ export function matchRolePersona(
   track: TrackId,
   roster: readonly PanelRoleItem[],
   explicitRoleKey?: string,
+  departmentIndex?: DepartmentIndex | null,
+  explicitDepartmentId?: string,
+  memberSkills?: readonly MemberSkillSummary[],
 ): RoleMatchResult {
-  if (explicitRoleKey) {
-    const found = roster.find((r) => r.roleKey === explicitRoleKey)
-    if (found) return { role: found, score: 99, matchSource: '手动指定 (explicit)' }
-  }
-  const text = `${ticket.title || ''} ${ticket.title || ''} ${(ticket.labels || []).join(' ')} ${(ticket.body || '').slice(0, 1000)}`.toLowerCase()
-  const layerRank: Record<string, number> = { 'workspace-override': 4, 'global-override': 3, 'user-pack': 2, builtin: 1 }
+  const defaultRoleCandidates = roster.map((r) => ({
+    key: r.roleKey,
+    slug: r.roleKey.includes('/') ? r.roleKey.split('/').pop() : r.roleKey,
+    name: r.name,
+    track: r.track,
+  }))
+  const extraSkillEntries = memberSkills?.map((s) => ({
+    key: s.key,
+    name: s.name,
+    ...(s.scope ? { scope: s.scope } : {}),
+    ...(s.path ? { path: s.path } : {}),
+  }))
 
-  let best: { role: PanelRoleItem; score: number; trackMatch: number; layer: number } | null = null
-  for (const r of roster) {
-    let score = 0
-    for (const kw of r.keywords) {
-      if (text.includes(kw.toLowerCase())) score += 1.2
+  const assignment = matchTicketAssignment({
+    ticket: {
+      title: ticket.title,
+      body: ticket.body,
+      labels: ticket.labels,
+      ...(explicitRoleKey ? { roleKey: explicitRoleKey } : {}),
+      ...(explicitDepartmentId ? { departmentId: explicitDepartmentId } : {}),
+    },
+    track,
+    departmentIndex: departmentIndex ?? EMPTY_DEPARTMENT_INDEX,
+    defaultRoles: defaultRoleCandidates,
+    memberSkills: extraSkillEntries,
+  })
+
+  if (assignment.kind === 'department' && assignment.department) {
+    const deptRole: PanelRoleItem = {
+      roleKey: assignment.roleKey,
+      name: assignment.department.name,
+      layer: 'builtin',
+      packName: assignment.department.id,
+      track,
+      keywords: assignment.department.scopeTerms,
+      summary: `部门管辖：${assignment.department.scopeTerms.join('、')}`,
+      personaBytes: 0,
     }
-    if (score > 0) {
-      const cand = { role: r, score, trackMatch: r.track === track ? 1 : 0, layer: layerRank[r.layer] || 0 }
-      if (
-        !best
-        || cand.score > best.score + 1e-6
-        || (Math.abs(cand.score - best.score) <= 1e-6 && cand.trackMatch > best.trackMatch)
-        || (Math.abs(cand.score - best.score) <= 1e-6 && cand.trackMatch === best.trackMatch && cand.layer > best.layer)
-        || (Math.abs(cand.score - best.score) <= 1e-6 && cand.trackMatch === best.trackMatch && cand.layer === best.layer && cand.role.roleKey < best.role.roleKey)
-      ) {
-        best = cand
-      }
+    return {
+      role: deptRole,
+      score: assignment.source === 'explicit' ? 100 : assignment.matchedTerms.length,
+      matchSource: assignment.reason,
+      assignment,
     }
   }
-  if (best) {
-    return { role: best.role, score: Number(best.score.toFixed(1)), matchSource: 'BM25F Top-1 (Q1=B)' }
+
+  if (assignment.kind === 'member_skill') {
+    const skillRole: PanelRoleItem = {
+      roleKey: assignment.roleKey,
+      name: assignment.roleName,
+      layer: 'user-pack',
+      packName: assignment.departmentName || '其他',
+      track,
+      keywords: [],
+      summary: assignment.memberSkill?.scope || assignment.roleName,
+      personaBytes: 0,
+    }
+    return {
+      role: skillRole,
+      score: 100,
+      matchSource: assignment.reason,
+      assignment,
+    }
   }
-  const fallbackKey = TRACK_META[track]?.fallbackRole || 'builtin/researcher'
+
+  const fallbackKey = assignment.roleKey || TRACK_META[track]?.fallbackRole || 'builtin/researcher'
   const fb = roster.find((r) => r.roleKey === fallbackKey) || roster[0] || BUILTIN_ROSTER[1]!
-  return { role: fb, score: 0, matchSource: `0 分兜底 → ${fallbackKey} (Q1=B)` }
+  return {
+    role: fb,
+    score: assignment.source === 'explicit' ? 100 : 0,
+    matchSource: assignment.reason,
+    assignment,
+  }
 }
 
 export function evaluateRouteFidelity(
@@ -815,7 +816,15 @@ export function resolveSingleTicketDispatch(
   const trackInfo: TrackClassification = overrides.track
     ? { track: overrides.track, tier: 'Level 1 · 手动指定', reason: '用户覆盖轨道' }
     : classifyTrack(ticket)
-  const roleMatch = matchRolePersona(ticket, trackInfo.track, roster, overrides.roleKey)
+  const roleMatch = matchRolePersona(
+    ticket,
+    trackInfo.track,
+    roster,
+    overrides.roleKey,
+    ctx.departmentIndex,
+    undefined,
+    ctx.memberSkills,
+  )
   const chain = compileFallbackChain(ctx, trackInfo.track, roleMatch.role.roleKey, 'path-b', finalIso)
 
   let chosenHop = chain.selected
@@ -863,7 +872,7 @@ export function resolveSingleTicketDispatch(
 export function precomputeMapOrchestration(
   ctx: RoutingPreviewContext,
   mapTickets: readonly PanelTicket[],
-  ticketOverrides: Readonly<Record<string, { agent?: string; track?: TrackId; roleKey?: string }>> = {},
+  ticketOverrides: Readonly<Record<string, { agent?: string; track?: TrackId; roleKey?: string; departmentId?: string }>> = {},
 ): MapOrchestrationPreview {
   const smart = getEffectiveSmartRouting(ctx.config, ctx.workspacePreset)
   const roster = getActiveRoster(ctx.config, ctx.rosterExtra, ctx.rosterLive)
@@ -901,8 +910,22 @@ export function precomputeMapOrchestration(
       const trackInfo: TrackClassification = smart
         ? (ov.track ? { track: ov.track, tier: '手动', reason: '覆盖' } : classifyTrack(t))
         : { track: 'balanced', tier: '纯净态', reason: '单 Agent 默认' }
-      const roleMatch = smart ? matchRolePersona(t, trackInfo.track, roster, ov.roleKey) : null
-      return { ticket: t, ov, trackInfo, roleMatch }
+      const roleMatch = smart
+        ? matchRolePersona(
+            t,
+            trackInfo.track,
+            roster,
+            ov.roleKey,
+            ctx.departmentIndex,
+            ov.departmentId,
+            ctx.memberSkills,
+          )
+        : null
+      const writeTools = inferTicketWriteTools({
+        labels: t.labels,
+        readOnly: t.readOnly,
+      })
+      return { ticket: t, ov, trackInfo, roleMatch, writeTools }
     })
 
     items.sort((a, b) => (trackOrder[a.trackInfo.track] ?? 9) - (trackOrder[b.trackInfo.track] ?? 9))
@@ -941,6 +964,8 @@ export function precomputeMapOrchestration(
           ticket: t,
           trackInfo: item.trackInfo,
           roleMatch: null,
+          assignment: null,
+          writeTools: item.writeTools,
           isolation,
           writeConflictNote,
           syntheticSerialFrom,
@@ -995,6 +1020,8 @@ export function precomputeMapOrchestration(
         ticket: t,
         trackInfo: item.trackInfo,
         roleMatch: item.roleMatch,
+        assignment: item.roleMatch?.assignment ?? null,
+        writeTools: item.writeTools,
         isolation,
         writeConflictNote,
         syntheticSerialFrom,

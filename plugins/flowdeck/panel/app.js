@@ -479,6 +479,408 @@
     };
   }
 
+  // plugins/flowdeck/src/routing/department-assignment.ts
+  var TRACK_DEFAULT_ROLE_KEYS = Object.freeze({
+    deep: "builtin/architect",
+    balanced: "builtin/researcher",
+    execution: "builtin/implementer"
+  });
+  var TRACK_DEFAULT_ROLE_KEY_SET = /* @__PURE__ */ new Set([
+    TRACK_DEFAULT_ROLE_KEYS.deep,
+    TRACK_DEFAULT_ROLE_KEYS.balanced,
+    TRACK_DEFAULT_ROLE_KEYS.execution
+  ]);
+  var TRACK_DEFAULT_ROLE_NAMES = Object.freeze({
+    deep: "系统架构师",
+    balanced: "调研取证专员",
+    execution: "实现工程师"
+  });
+  function isTrackDefaultRoleKey(key) {
+    const clean = String(key ?? "").trim().toLowerCase();
+    return TRACK_DEFAULT_ROLE_KEY_SET.has(clean);
+  }
+  var EMPTY_DEPARTMENT_INDEX = Object.freeze({
+    schemaVersion: 1,
+    departments: Object.freeze([]),
+    other: Object.freeze([])
+  });
+  var SPEC_27_SAMPLE_DEPARTMENT_INDEX = Object.freeze({
+    schemaVersion: 1,
+    departments: Object.freeze([
+      Object.freeze({
+        id: "design",
+        roleKey: "dept/design",
+        name: "设计部",
+        scopeTerms: Object.freeze([
+          "视觉",
+          "视觉令牌",
+          "UI",
+          "UX",
+          "界面设计",
+          "视觉设计",
+          "交互设计",
+          "UI设计",
+          "UX设计",
+          "设计系统",
+          "设计稿",
+          "样式",
+          "主题",
+          "导航",
+          "布局",
+          "交互",
+          "品牌",
+          "配色",
+          "排版",
+          "原型"
+        ]),
+        members: Object.freeze([
+          Object.freeze({
+            key: "design/design-brand-guardian",
+            name: "品牌守护者",
+            scope: "品牌视觉一致性、配色与风格规范把关"
+          }),
+          Object.freeze({
+            key: "design/design-ui-designer",
+            name: "UI 设计师",
+            scope: "界面视觉、视觉令牌、组件样式与主题设计"
+          }),
+          Object.freeze({
+            key: "design/design-ui-finish-gate-reviewer",
+            name: "UI 完成度门禁评审",
+            scope: "界面视觉完成度、对比度与表面层级评审"
+          }),
+          Object.freeze({
+            key: "design/design-ux-architect",
+            name: "UX 架构师",
+            scope: "信息架构、导航结构、布局层级与交互流设计"
+          }),
+          Object.freeze({
+            key: "design/design-ux-researcher",
+            name: "UX 研究员",
+            scope: "用户旅程、可用性评估与交互体验调研"
+          })
+        ])
+      })
+    ]),
+    other: Object.freeze([
+      Object.freeze({
+        key: "custom/feishu-integration-developer",
+        name: "飞书集成开发工程师",
+        scope: "飞书开放平台、机器人、消息卡片与多维表格集成开发"
+      })
+    ])
+  });
+  function isNonEmptyString(v) {
+    return typeof v === "string" && v.trim().length > 0;
+  }
+  var ASCII_ALNUM_ONLY_RE = /^[A-Za-z0-9_-]+$/;
+  function escapeRegExp(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  function scopeTermMatchesText(term, text, textLower) {
+    const clean = term.trim();
+    if (!clean || !text) return false;
+    if (ASCII_ALNUM_ONLY_RE.test(clean)) {
+      const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(clean)}(?![A-Za-z0-9])`, "i");
+      return re.test(text);
+    }
+    return textLower.includes(clean.toLowerCase());
+  }
+  function extractExplicitRoleLabel(labels) {
+    if (!Array.isArray(labels)) return null;
+    for (const raw of labels) {
+      if (!isNonEmptyString(raw)) continue;
+      const trimmed = raw.trim();
+      if (trimmed.toLowerCase().startsWith("role:")) {
+        const value = trimmed.slice("role:".length).trim();
+        if (value) return value;
+      }
+    }
+    return null;
+  }
+  function resolveDefaultRole(track, defaultRoles) {
+    const targetKey = TRACK_DEFAULT_ROLE_KEYS[track];
+    const found = defaultRoles?.find(
+      (r) => r.key.toLowerCase() === targetKey || r.slug?.toLowerCase() === targetKey.slice("builtin/".length)
+    );
+    return {
+      key: found?.key || targetKey,
+      name: found?.name || TRACK_DEFAULT_ROLE_NAMES[track]
+    };
+  }
+  function findDepartment(departments, wantedRaw) {
+    const wanted = wantedRaw.trim().toLowerCase();
+    if (!wanted) return null;
+    const stripped = wanted.startsWith("dept/") ? wanted.slice("dept/".length) : wanted;
+    return departments.find(
+      (d) => d.id.toLowerCase() === stripped || d.roleKey.toLowerCase() === wanted || d.name.toLowerCase() === wanted
+    ) ?? null;
+  }
+  function findMemberSkill(departmentIndex, extraMemberSkills, wantedRaw) {
+    const wanted = wantedRaw.trim().toLowerCase();
+    if (!wanted) return null;
+    for (const dept of departmentIndex.departments) {
+      const hit = dept.members.find(
+        (m) => m.key.toLowerCase() === wanted || m.key.toLowerCase().endsWith(`/${wanted}`)
+      );
+      if (hit) return { entry: hit, department: dept };
+    }
+    const hitOther = departmentIndex.other.find(
+      (m) => m.key.toLowerCase() === wanted || m.key.toLowerCase().endsWith(`/${wanted}`)
+    );
+    if (hitOther) return { entry: hitOther, department: null };
+    if (extraMemberSkills) {
+      const hitExtra = extraMemberSkills.find(
+        (m) => m.key.toLowerCase() === wanted || m.key.toLowerCase().endsWith(`/${wanted}`)
+      );
+      if (hitExtra) return { entry: hitExtra, department: null };
+    }
+    return null;
+  }
+  function matchTicketAssignment(input) {
+    const index = input.departmentIndex ?? EMPTY_DEPARTMENT_INDEX;
+    const departments = index.departments;
+    const trackDefault = resolveDefaultRole(input.track, input.defaultRoles);
+    const explicitDeptRaw = isNonEmptyString(input.ticket.departmentId) ? input.ticket.departmentId.trim() : null;
+    if (explicitDeptRaw) {
+      if (explicitDeptRaw.toLowerCase() === "default") {
+        return {
+          kind: "default",
+          source: "explicit",
+          departmentId: null,
+          departmentName: null,
+          roleKey: trackDefault.key,
+          roleName: trackDefault.name,
+          matchedTerms: [],
+          reason: "显式指定：默认",
+          department: null,
+          memberSkill: null
+        };
+      }
+      const dept = findDepartment(departments, explicitDeptRaw);
+      if (dept) {
+        return {
+          kind: "department",
+          source: "explicit",
+          departmentId: dept.id,
+          departmentName: dept.name,
+          roleKey: dept.roleKey,
+          roleName: dept.name,
+          matchedTerms: [],
+          reason: `显式指定：${dept.name}`,
+          department: dept,
+          memberSkill: null
+        };
+      }
+    }
+    const explicitRoleRaw = isNonEmptyString(input.ticket.roleKey) ? input.ticket.roleKey.trim() : extractExplicitRoleLabel(input.ticket.labels);
+    if (explicitRoleRaw) {
+      const low = explicitRoleRaw.toLowerCase();
+      if (low === "default") {
+        return {
+          kind: "default",
+          source: "explicit",
+          departmentId: null,
+          departmentName: null,
+          roleKey: trackDefault.key,
+          roleName: trackDefault.name,
+          matchedTerms: [],
+          reason: "显式指定：默认",
+          department: null,
+          memberSkill: null
+        };
+      }
+      const dept = findDepartment(departments, explicitRoleRaw);
+      if (dept) {
+        return {
+          kind: "department",
+          source: "explicit",
+          departmentId: dept.id,
+          departmentName: dept.name,
+          roleKey: dept.roleKey,
+          roleName: dept.name,
+          matchedTerms: [],
+          reason: `显式指定：${dept.name}`,
+          department: dept,
+          memberSkill: null
+        };
+      }
+      const matchedDefault = (input.defaultRoles ?? []).find(
+        (r) => isTrackDefaultRoleKey(r.key) && (r.key.toLowerCase() === low || r.slug && r.slug.toLowerCase() === low)
+      );
+      if (matchedDefault) {
+        return {
+          kind: "default",
+          source: "explicit",
+          departmentId: null,
+          departmentName: null,
+          roleKey: matchedDefault.key,
+          roleName: matchedDefault.name,
+          matchedTerms: [],
+          reason: `显式指定：默认 (${matchedDefault.name})`,
+          department: null,
+          memberSkill: null
+        };
+      }
+      for (const tid of ["deep", "balanced", "execution"]) {
+        const defKey = TRACK_DEFAULT_ROLE_KEYS[tid];
+        const defSlug = defKey.slice("builtin/".length);
+        if (low === defKey || low === defSlug) {
+          const resolved = resolveDefaultRole(tid, input.defaultRoles);
+          return {
+            kind: "default",
+            source: "explicit",
+            departmentId: null,
+            departmentName: null,
+            roleKey: resolved.key,
+            roleName: resolved.name,
+            matchedTerms: [],
+            reason: `显式指定：默认 (${resolved.name})`,
+            department: null,
+            memberSkill: null
+          };
+        }
+      }
+      const skillHit = findMemberSkill(index, input.memberSkills, explicitRoleRaw);
+      if (skillHit) {
+        return {
+          kind: "member_skill",
+          source: "explicit",
+          departmentId: skillHit.department?.id ?? null,
+          departmentName: skillHit.department?.name ?? null,
+          roleKey: skillHit.entry.key,
+          roleName: skillHit.entry.name,
+          matchedTerms: [],
+          reason: `显式指定成员 skill：${skillHit.entry.name}`,
+          department: skillHit.department,
+          memberSkill: skillHit.entry
+        };
+      }
+    }
+    if (departments.length > 0) {
+      const title = isNonEmptyString(input.ticket.title) ? input.ticket.title.trim() : "";
+      const body = isNonEmptyString(input.ticket.body) ? input.ticket.body.trim() : "";
+      const labelText = Array.isArray(input.ticket.labels) ? input.ticket.labels.filter(isNonEmptyString).map((l) => l.trim()).join(" ") : "";
+      const haystack = [title, body, labelText].filter(Boolean).join("\n");
+      const haystackLower = haystack.toLowerCase();
+      if (haystack) {
+        const hits = [];
+        for (const dept of departments) {
+          const matchedTerms = [];
+          for (const term of dept.scopeTerms) {
+            if (scopeTermMatchesText(term, haystack, haystackLower)) {
+              matchedTerms.push(term);
+            }
+          }
+          if (matchedTerms.length > 0) {
+            hits.push({ dept, matchedTerms });
+          }
+        }
+        if (hits.length > 0) {
+          hits.sort((a, b) => {
+            if (b.matchedTerms.length !== a.matchedTerms.length) {
+              return b.matchedTerms.length - a.matchedTerms.length;
+            }
+            return a.dept.id < b.dept.id ? -1 : a.dept.id > b.dept.id ? 1 : 0;
+          });
+          const winner = hits[0];
+          return {
+            kind: "department",
+            source: "department_scope",
+            departmentId: winner.dept.id,
+            departmentName: winner.dept.name,
+            roleKey: winner.dept.roleKey,
+            roleName: winner.dept.name,
+            matchedTerms: winner.matchedTerms,
+            reason: `命中词：${winner.matchedTerms.join("、")}`,
+            department: winner.dept,
+            memberSkill: null
+          };
+        }
+      }
+    }
+    return {
+      kind: "default",
+      source: "default",
+      departmentId: null,
+      departmentName: null,
+      roleKey: trackDefault.key,
+      roleName: trackDefault.name,
+      matchedTerms: [],
+      reason: departments.length === 0 ? "默认（无部门）" : "默认（未命中部门范围）",
+      department: null,
+      memberSkill: null
+    };
+  }
+  var READONLY_MAP_LABELS = /* @__PURE__ */ new Set([
+    "wayfinder:research",
+    "wayfinder:grilling"
+  ]);
+  var WRITABLE_MAP_LABELS = /* @__PURE__ */ new Set([
+    "wayfinder:task",
+    "wayfinder:prototype"
+  ]);
+  function inferTicketWriteTools(ticket) {
+    if (typeof ticket.enableWriteTools === "boolean") return ticket.enableWriteTools;
+    if (ticket.readOnly === true) return false;
+    const labels = Array.isArray(ticket.labels) ? ticket.labels.filter(isNonEmptyString).map((l) => l.trim().toLowerCase()) : [];
+    if (labels.some((l) => READONLY_MAP_LABELS.has(l))) return false;
+    if (labels.some((l) => WRITABLE_MAP_LABELS.has(l))) return true;
+    if (ticket.ticketKind === "map") return false;
+    return true;
+  }
+  function listMemberSkillsWithDepartment(departmentIndex, extraSkills) {
+    const index = departmentIndex ?? EMPTY_DEPARTMENT_INDEX;
+    const extraByKey = /* @__PURE__ */ new Map();
+    for (const s of extraSkills ?? []) {
+      extraByKey.set(s.key, s);
+    }
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const dept of index.departments) {
+      for (const m of dept.members) {
+        if (seen.has(m.key)) continue;
+        seen.add(m.key);
+        const extra = extraByKey.get(m.key);
+        out.push({
+          key: m.key,
+          name: extra?.name || m.name,
+          departmentId: dept.id,
+          departmentName: dept.name,
+          scope: m.scope || extra?.scope || "",
+          path: m.path || extra?.path || "",
+          origin: extra?.origin || "user-pack",
+          personaBytes: extra?.personaBytes ?? 0
+        });
+      }
+    }
+    for (const m of index.other) {
+      if (seen.has(m.key)) continue;
+      seen.add(m.key);
+      const extra = extraByKey.get(m.key);
+      out.push({
+        key: m.key,
+        name: extra?.name || m.name,
+        departmentId: null,
+        departmentName: "其他",
+        scope: m.scope || extra?.scope || "",
+        path: m.path || extra?.path || "",
+        origin: extra?.origin || "global-override",
+        personaBytes: extra?.personaBytes ?? 0
+      });
+    }
+    for (const s of extraSkills ?? []) {
+      if (seen.has(s.key)) continue;
+      seen.add(s.key);
+      out.push({
+        ...s,
+        departmentId: s.departmentId ?? null,
+        departmentName: s.departmentName || "其他"
+      });
+    }
+    return out;
+  }
+
   // plugins/flowdeck/src/work-route-urgency.ts
   var SEVERITY_RANK = Object.freeze({
     blocked: 3,
@@ -644,95 +1046,28 @@
       track: "deep",
       keywords: ["架构", "adr", "兼容", "协议", "设计", "并发", "容灾", "安全", "schema", "contract", "migration", "迁移"],
       summary: "负责高复杂度架构裁决、接口契约与风险隔离",
-      personaBytes: 1840
+      personaBytes: 888
     },
     {
       roleKey: "builtin/researcher",
-      name: "调研与规划师",
+      name: "调研取证专员",
       layer: "builtin",
       track: "balanced",
-      keywords: ["调研", "实测", "原型", "设计", "信息架构", "窄侧栏", "ui", "交互", "spec", "review", "预算", "token", "mcp"],
-      summary: "负责源码核查、交互原型验证、规格收口与 Token 预算评估",
-      personaBytes: 1620
+      keywords: ["调研", "实测", "原型", "信息架构", "窄侧栏", "ui", "交互", "spec", "review", "预算", "token", "mcp"],
+      summary: "只读检索代码库、文档与日志，提炼带文件路径与行号的一手事实证据",
+      personaBytes: 817
     },
     {
       roleKey: "builtin/implementer",
-      name: "工程实施专家",
+      name: "实现工程师",
       layer: "builtin",
       track: "execution",
       keywords: ["实现", "修复", "测试", "重构", "脚本", "构建", "bug", "fix", "test", "cli", "编译", "切片", "实施"],
-      summary: "负责确定性代码实现、单测补齐与构建验证",
-      personaBytes: 1490
-    },
-    {
-      roleKey: "builtin/tester",
-      name: "测试工程师",
-      layer: "builtin",
-      track: "execution",
-      keywords: ["单测", "集成测试", "回归", "tdd", "qa", "验收"],
-      summary: "负责 TDD 红绿测试先行、边界覆盖与回归防护",
-      personaBytes: 1410
-    },
-    {
-      roleKey: "builtin/reviewer",
-      name: "代码审查员",
-      layer: "builtin",
-      track: "balanced",
-      keywords: ["审查", "复核", "code-review", "审计"],
-      summary: "负责 Standards + Spec 双轴并行评审与跨调用点风险核查",
-      personaBytes: 1520
-    },
-    {
-      roleKey: "builtin/debugger",
-      name: "缺陷诊断专家",
-      layer: "builtin",
-      track: "balanced",
-      keywords: ["排障", "诊断", "根因", "崩坏", "回归定位"],
-      summary: "负责硬 Bug 与性能退化的定位→假设→实证循环",
-      personaBytes: 1460
-    },
-    {
-      roleKey: "builtin/writer",
-      name: "技术文档专家",
-      layer: "builtin",
-      track: "balanced",
-      keywords: ["文档", "手册", "readme", "changelog", "发布说明"],
-      summary: "负责技术文档、规格说明与发布日志撰写",
-      personaBytes: 1320
+      summary: "按 TDD 与既定接口契约编写高质量生产代码并完成本地构建与测试验证",
+      personaBytes: 826
     }
   ]);
-  var EXTRA_PACK_ROSTER = Object.freeze([
-    {
-      roleKey: "agency/ui-narrow-specialist",
-      name: "窄侧栏 UI 体验专家",
-      layer: "user-pack",
-      packName: "agency-agents",
-      track: "balanced",
-      keywords: ["窄侧栏", "原型", "深浅", "主题", "ui", "交互", "溢出", "布局", "信息架构", "面板", "popover", "css"],
-      summary: "专注 280–380px 宿主侧栏信息密度、无障碍与渐进披露",
-      personaBytes: 2740
-    },
-    {
-      roleKey: "ws/orca-compat-guardian",
-      name: "Orca 兼容红线守护者",
-      layer: "workspace-override",
-      packName: "workspace",
-      track: "deep",
-      keywords: ["orca", "编排", "compat", "wsl", "relayed-wsl", "cooldown", "冷却", "容灾", "fallback", "熔断", "worktree"],
-      summary: "工作区覆盖角色：严守 Orca 1.4.315 零 WSL 唤醒与 --from 边界",
-      personaBytes: 2980
-    },
-    {
-      roleKey: "agency/token-optimizer",
-      name: "MCP 与 Token 瘦身专家",
-      layer: "user-pack",
-      packName: "agency-agents",
-      track: "balanced",
-      keywords: ["mcp", "token", "预算", "收敛", "裁剪", "schema", "技能", "skill", "载荷", "简报"],
-      summary: "专注 MCP 工具面收敛与 Worker 离线预计算降本",
-      personaBytes: 2310
-    }
-  ]);
+  var EXTRA_PACK_ROSTER = Object.freeze([]);
   var DEEP_RE = /架构|adr|兼容|容灾|并发|安全|性能退化|诊断|schema|migration|迁移|熔断/i;
   var BALANCED_RE = /调研|原型|信息架构|规格|预算|mcp|token|评审|审查|ui|交互|设计|spec|prototype|research/i;
   var EXEC_RE = /实现|修复|单测|重构|构建|打包|清理|fix|bug|test|refactor|chore|impl/i;
@@ -804,10 +1139,7 @@
       });
     }
     const base = [...BUILTIN_ROSTER];
-    const hasEnabledSource = config.prompts.sources.some((s) => s.enabled);
-    if (hasEnabledSource) {
-      base.push(...extra && extra.length > 0 ? extra : EXTRA_PACK_ROSTER);
-    } else if (extra && extra.length > 0) {
+    if (extra && extra.length > 0) {
       for (const item of extra) {
         if (!base.some((b) => b.roleKey === item.roleKey)) {
           base.push(item);
@@ -859,32 +1191,76 @@
     }
     return { track: "balanced", tier: "Tier 3 · 独立默认", reason: "无显著信号，默认均衡轨" };
   }
-  function matchRolePersona(ticket, track, roster, explicitRoleKey) {
-    if (explicitRoleKey) {
-      const found = roster.find((r) => r.roleKey === explicitRoleKey);
-      if (found) return { role: found, score: 99, matchSource: "手动指定 (explicit)" };
+  function matchRolePersona(ticket, track, roster, explicitRoleKey, departmentIndex, explicitDepartmentId, memberSkills) {
+    const defaultRoleCandidates = roster.map((r) => ({
+      key: r.roleKey,
+      slug: r.roleKey.includes("/") ? r.roleKey.split("/").pop() : r.roleKey,
+      name: r.name,
+      track: r.track
+    }));
+    const extraSkillEntries = memberSkills?.map((s) => ({
+      key: s.key,
+      name: s.name,
+      ...s.scope ? { scope: s.scope } : {},
+      ...s.path ? { path: s.path } : {}
+    }));
+    const assignment = matchTicketAssignment({
+      ticket: {
+        title: ticket.title,
+        body: ticket.body,
+        labels: ticket.labels,
+        ...explicitRoleKey ? { roleKey: explicitRoleKey } : {},
+        ...explicitDepartmentId ? { departmentId: explicitDepartmentId } : {}
+      },
+      track,
+      departmentIndex: departmentIndex ?? EMPTY_DEPARTMENT_INDEX,
+      defaultRoles: defaultRoleCandidates,
+      memberSkills: extraSkillEntries
+    });
+    if (assignment.kind === "department" && assignment.department) {
+      const deptRole = {
+        roleKey: assignment.roleKey,
+        name: assignment.department.name,
+        layer: "builtin",
+        packName: assignment.department.id,
+        track,
+        keywords: assignment.department.scopeTerms,
+        summary: `部门管辖：${assignment.department.scopeTerms.join("、")}`,
+        personaBytes: 0
+      };
+      return {
+        role: deptRole,
+        score: assignment.source === "explicit" ? 100 : assignment.matchedTerms.length,
+        matchSource: assignment.reason,
+        assignment
+      };
     }
-    const text = `${ticket.title || ""} ${ticket.title || ""} ${(ticket.labels || []).join(" ")} ${(ticket.body || "").slice(0, 1e3)}`.toLowerCase();
-    const layerRank = { "workspace-override": 4, "global-override": 3, "user-pack": 2, builtin: 1 };
-    let best = null;
-    for (const r of roster) {
-      let score = 0;
-      for (const kw of r.keywords) {
-        if (text.includes(kw.toLowerCase())) score += 1.2;
-      }
-      if (score > 0) {
-        const cand = { role: r, score, trackMatch: r.track === track ? 1 : 0, layer: layerRank[r.layer] || 0 };
-        if (!best || cand.score > best.score + 1e-6 || Math.abs(cand.score - best.score) <= 1e-6 && cand.trackMatch > best.trackMatch || Math.abs(cand.score - best.score) <= 1e-6 && cand.trackMatch === best.trackMatch && cand.layer > best.layer || Math.abs(cand.score - best.score) <= 1e-6 && cand.trackMatch === best.trackMatch && cand.layer === best.layer && cand.role.roleKey < best.role.roleKey) {
-          best = cand;
-        }
-      }
+    if (assignment.kind === "member_skill") {
+      const skillRole = {
+        roleKey: assignment.roleKey,
+        name: assignment.roleName,
+        layer: "user-pack",
+        packName: assignment.departmentName || "其他",
+        track,
+        keywords: [],
+        summary: assignment.memberSkill?.scope || assignment.roleName,
+        personaBytes: 0
+      };
+      return {
+        role: skillRole,
+        score: 100,
+        matchSource: assignment.reason,
+        assignment
+      };
     }
-    if (best) {
-      return { role: best.role, score: Number(best.score.toFixed(1)), matchSource: "BM25F Top-1 (Q1=B)" };
-    }
-    const fallbackKey = TRACK_META[track]?.fallbackRole || "builtin/researcher";
+    const fallbackKey = assignment.roleKey || TRACK_META[track]?.fallbackRole || "builtin/researcher";
     const fb = roster.find((r) => r.roleKey === fallbackKey) || roster[0] || BUILTIN_ROSTER[1];
-    return { role: fb, score: 0, matchSource: `0 分兜底 → ${fallbackKey} (Q1=B)` };
+    return {
+      role: fb,
+      score: assignment.source === "explicit" ? 100 : 0,
+      matchSource: assignment.reason,
+      assignment
+    };
   }
   function evaluateRouteFidelity(hop, execPath, isolation) {
     const notes = [];
@@ -1053,7 +1429,15 @@
       };
     }
     const trackInfo = overrides.track ? { track: overrides.track, tier: "Level 1 · 手动指定", reason: "用户覆盖轨道" } : classifyTrack(ticket);
-    const roleMatch = matchRolePersona(ticket, trackInfo.track, roster, overrides.roleKey);
+    const roleMatch = matchRolePersona(
+      ticket,
+      trackInfo.track,
+      roster,
+      overrides.roleKey,
+      ctx.departmentIndex,
+      void 0,
+      ctx.memberSkills
+    );
     const chain = compileFallbackChain(ctx, trackInfo.track, roleMatch.role.roleKey, "path-b", finalIso);
     let chosenHop = chain.selected;
     let precedence = "Level 3 · 智能路由生效跳";
@@ -1116,8 +1500,20 @@
       const items = (waveMap.get(waveNum) || []).map((t) => {
         const ov = ticketOverrides[t.key] || {};
         const trackInfo = smart ? ov.track ? { track: ov.track, tier: "手动", reason: "覆盖" } : classifyTrack(t) : { track: "balanced", tier: "纯净态", reason: "单 Agent 默认" };
-        const roleMatch = smart ? matchRolePersona(t, trackInfo.track, roster, ov.roleKey) : null;
-        return { ticket: t, ov, trackInfo, roleMatch };
+        const roleMatch = smart ? matchRolePersona(
+          t,
+          trackInfo.track,
+          roster,
+          ov.roleKey,
+          ctx.departmentIndex,
+          ov.departmentId,
+          ctx.memberSkills
+        ) : null;
+        const writeTools = inferTicketWriteTools({
+          labels: t.labels,
+          readOnly: t.readOnly
+        });
+        return { ticket: t, ov, trackInfo, roleMatch, writeTools };
       });
       items.sort((a, b) => (trackOrder[a.trackInfo.track] ?? 9) - (trackOrder[b.trackInfo.track] ?? 9));
       const writePathOwners = /* @__PURE__ */ new Map();
@@ -1151,6 +1547,8 @@
             ticket: t,
             trackInfo: item.trackInfo,
             roleMatch: null,
+            assignment: null,
+            writeTools: item.writeTools,
             isolation,
             writeConflictNote,
             syntheticSerialFrom,
@@ -1196,6 +1594,8 @@
           ticket: t,
           trackInfo: item.trackInfo,
           roleMatch: item.roleMatch,
+          assignment: item.roleMatch?.assignment ?? null,
+          writeTools: item.writeTools,
           isolation,
           writeConflictNote,
           syntheticSerialFrom,
@@ -2047,6 +2447,8 @@
         cooldowns,
         rosterExtra: [],
         rosterLive: null,
+        departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+        memberSkills: listMemberSkillsWithDepartment(SPEC_27_SAMPLE_DEPARTMENT_INDEX),
         rosterLoading: false,
         manualBreakOpen: false,
         manualBreakForm: {
@@ -2156,7 +2558,9 @@
           }
         },
         concurrency: {},
-        cooldowns: []
+        cooldowns: [],
+        departmentIndex: EMPTY_DEPARTMENT_INDEX,
+        memberSkills: []
       },
       ui: { ...base.ui, booted: false }
     };
@@ -2171,6 +2575,8 @@
       workRouteTickets: state.workroute.tickets,
       rosterExtra: state.routing.rosterExtra,
       rosterLive: state.routing.rosterLive,
+      departmentIndex: state.routing.departmentIndex,
+      memberSkills: state.routing.memberSkills,
       now: state.ui.now
     };
   }
@@ -2646,8 +3052,12 @@
       },
       applyRosterResult(res) {
         const items = mapRosterSearchToPanelItems(res);
+        const nextDeptIndex = res.departmentIndex ?? EMPTY_DEPARTMENT_INDEX;
+        const nextMemberSkills = Array.isArray(res.memberSkills) ? res.memberSkills : listMemberSkillsWithDepartment(nextDeptIndex);
         store.setSlice("routing", {
           rosterLive: items,
+          departmentIndex: nextDeptIndex,
+          memberSkills: nextMemberSkills,
           rosterLoading: false
         });
       },
@@ -7272,7 +7682,7 @@
             h(
               "div",
               { className: "fd-field" },
-              h("label", { className: "fd-label" }, "Top-1 角色 (Q1=B 必选)"),
+              h("label", { className: "fd-label" }, "归属角色（默认优先）"),
               h(
                 "select",
                 {
@@ -7282,6 +7692,9 @@
                   onChange: (ev) => actions.setDemandField("roleOverride", ev.target.value)
                 },
                 h("option", { value: "" }, `自动：${plan.roleMatch.role.name}`),
+                state.routing.departmentIndex.departments.map(
+                  (d) => h("option", { key: d.roleKey, value: d.roleKey }, `部门: ${d.name}`)
+                ),
                 roster.map((r) => h("option", { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.layer})`))
               )
             )
@@ -7582,7 +7995,10 @@
               h(
                 "option",
                 { value: "" },
-                plan.roleMatch ? `自动：${plan.roleMatch.role.name} (${plan.roleMatch.role.personaBytes} B)` : "默认：工程实施专家 (builtin/implementer)"
+                plan.roleMatch ? `自动：${plan.roleMatch.role.name} (${plan.roleMatch.matchSource})` : "默认：实现工程师 (builtin/implementer)"
+              ),
+              state.routing.departmentIndex.departments.map(
+                (d) => h("option", { key: d.roleKey, value: d.roleKey }, `部门: ${d.name}`)
               ),
               roster.map((r) => h("option", { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.roleKey.replace("builtin/", "")} · ${r.personaBytes} B)`))
             )
@@ -7688,6 +8104,8 @@
     const disabledReason = isArchived ? "当前容器已归档，无法启动编排领队。" : openMapTickets.length === 0 ? closedCount > 0 ? `已排除 ${closedCount} 张已关闭子票，当前无未关闭子票可编排。` : "当前容器暂无可编排子票。" : null;
     const preview = precomputeMapOrchestration(ctx, openMapTickets, state.map.overrides);
     const agents = Object.values(getAgentDescriptors(state.routing.catalog));
+    const departments = state.routing.departmentIndex.departments;
+    const memberSkills = listMemberSkillsWithDepartment(state.routing.departmentIndex, state.routing.memberSkills);
     const m = preview.metrics;
     const isLaunching = state.ui.busyAction === "launch-coordinator";
     return h(
@@ -7803,7 +8221,14 @@
                   "div",
                   { className: "fd-wrap" },
                   preview.smart ? h("span", { className: `fd-pill is-${TRACK_META[it.trackInfo.track].tone}` }, TRACK_META[it.trackInfo.track].short) : null,
-                  it.roleMatch ? h("span", { className: "fd-pill is-muted" }, it.roleMatch.role.name) : null,
+                  it.assignment ? h(
+                    "span",
+                    {
+                      className: `fd-pill is-${it.assignment.kind === "department" ? "purple" : it.assignment.kind === "member_skill" ? "info" : "muted"}`,
+                      "data-testid": `map-assignment-pill-${it.ticket.key}`
+                    },
+                    it.assignment.kind === "department" ? `部门: ${it.assignment.departmentName || it.assignment.roleName}` : it.assignment.kind === "member_skill" ? `成员: ${it.assignment.roleName}` : `默认 (${it.assignment.roleName})`
+                  ) : null,
                   h(
                     "span",
                     { className: `fd-pill is-${it.hopIndex > 0 ? "warning" : "info"}` },
@@ -7814,15 +8239,40 @@
                     { className: `fd-pill is-${it.isolation === "new-child" ? "purple" : "muted"}` },
                     it.isolation === "new-child" ? "Ticket Worktree" : "当前工作区"
                   ),
-                  it.ticket.readOnly ? h("span", { className: "fd-pill is-success" }, "只读清单 ≤80 文件") : null
+                  it.writeTools ? h("span", { className: "fd-pill is-muted", "data-testid": `map-perm-${it.ticket.key}` }, "可写") : h("span", { className: "fd-pill is-success", "data-testid": `map-perm-${it.ticket.key}` }, "只读清单 ≤80 文件")
                 ),
+                it.assignment ? h(
+                  "div",
+                  { className: "fd-muted", "data-testid": `map-assignment-reason-${it.ticket.key}` },
+                  `归属依据：${it.assignment.reason}`
+                ) : null,
                 it.writeConflictNote ? h("div", { className: "fd-muted fd-text-purple" }, it.writeConflictNote) : null,
                 it.concEdgeNote ? h("div", { className: "fd-muted fd-text-warning" }, it.concEdgeNote) : null,
                 it.fidelityNotes.length > 0 ? h("div", { className: "fd-muted" }, it.fidelityNotes[0]) : null,
                 h(
                   "div",
-                  { className: "fd-row-between" },
-                  h(
+                  { className: "fd-row-between fd-wrap" },
+                  preview.smart ? h(
+                    "select",
+                    {
+                      className: "fd-select fd-select-compact",
+                      "data-testid": `map-assignment-${it.ticket.key}`,
+                      value: state.map.overrides[it.ticket.key]?.roleKey || "",
+                      onChange: (ev) => actions.setMapTicketAssignment(it.ticket.key, ev.target.value)
+                    },
+                    h(
+                      "option",
+                      { value: "" },
+                      `归属: 自动 (${it.assignment?.kind === "department" ? it.assignment.departmentName : "默认"})`
+                    ),
+                    h("option", { value: "default" }, `指定: 默认 (${TRACK_META[it.trackInfo.track].short})`),
+                    departments.map(
+                      (d) => h("option", { key: d.roleKey, value: d.roleKey }, `指定部门: ${d.name}`)
+                    ),
+                    memberSkills.map(
+                      (s) => h("option", { key: s.key, value: s.key }, `指定成员: ${s.name} (${s.departmentName})`)
+                    )
+                  ) : h(
                     "span",
                     { className: "fd-muted fd-ellipsis" },
                     it.retry1 ? `内联 retry-1: ${it.retry1.agent}` : "无次级备用"
@@ -8224,9 +8674,13 @@
   function RoleRosterCard(props) {
     const { state, actions } = props;
     const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive);
+    const memberSkills = listMemberSkillsWithDepartment(state.routing.departmentIndex, state.routing.memberSkills);
     const q = state.routing.rosterQuery.trim().toLowerCase();
     const filtered = roster.filter(
       (r) => !q || r.name.toLowerCase().includes(q) || r.roleKey.toLowerCase().includes(q) || r.summary.toLowerCase().includes(q) || r.keywords.some((k) => k.toLowerCase().includes(q))
+    );
+    const filteredSkills = memberSkills.filter(
+      (s) => !q || s.name.toLowerCase().includes(q) || s.key.toLowerCase().includes(q) || s.departmentName.toLowerCase().includes(q) || s.scope.toLowerCase().includes(q)
     );
     const primarySource = state.routing.config.prompts.sources[0];
     const packEnabled = Boolean(primarySource?.enabled);
@@ -8268,9 +8722,9 @@
       h(
         "div",
         { className: "fd-card-sub" },
-        "受 ",
+        "默认优先（3 个轨道默认角色），受 ",
         h("span", { className: "fd-code-chip" }, "modules.smartRouting"),
-        " 统一纳管（Q2=C），日常静默生效（Q1=B 必选 Top-1），正文仅写 Worker 离线规格（≤3 KiB · 领队 0 B）。"
+        " 统一纳管；导入角色作为成员 skill 按部门索引，正文不动（≤3 KiB · 领队 0 B）。"
       ),
       state.routing.rosterExpanded ? [
         primarySource ? h(
@@ -8346,7 +8800,50 @@
             { key: "roster-empty", className: "fd-muted" },
             "未匹配到角色，可调整关键词或点击右上角「刷新」重新扫描。"
           )
-        ]
+        ],
+        h(
+          "div",
+          { key: "member-skills-section", className: "fd-mt-4", "data-testid": "member-skills-list" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-label" }, `成员 skill (${memberSkills.length})`),
+            h("span", { className: "fd-muted" }, "不直接参与名录匹配，按部门或「其他」归类")
+          ),
+          ...filteredSkills.length > 0 ? filteredSkills.map((s) => {
+            const safeSkillId = s.key.replace(/\//g, "-");
+            const deptTone = s.departmentId ? "purple" : "muted";
+            return h(
+              "div",
+              {
+                key: s.key,
+                className: "fd-row-between fd-hop-row",
+                "data-testid": `member-skill-row-${safeSkillId}`
+              },
+              h(
+                "span",
+                { className: "fd-ellipsis" },
+                h("strong", { className: "fd-fs-115" }, s.name),
+                " ",
+                h("span", { className: "fd-mono fd-muted" }, s.key)
+              ),
+              h(
+                "span",
+                {
+                  className: `fd-pill is-${deptTone} fd-nowrap`,
+                  "data-testid": `member-skill-dept-${safeSkillId}`
+                },
+                s.departmentName || "其他"
+              )
+            );
+          }) : [
+            h(
+              "div",
+              { key: "member-skills-empty", className: "fd-muted" },
+              memberSkills.length === 0 ? "暂无已导入成员 skill。" : "未匹配到成员 skill。"
+            )
+          ]
+        )
       ] : null
     );
   }
@@ -10561,8 +11058,41 @@
       setMapTicketAgent(ticketKey, agent) {
         store.setSlice("map", (prev) => {
           const next = { ...prev.overrides };
-          if (!agent) delete next[ticketKey];
-          else next[ticketKey] = { ...next[ticketKey] || {}, agent };
+          const cur = next[ticketKey] || {};
+          const updated = { ...cur, agent: agent || void 0 };
+          if (!updated.agent && !updated.track && !updated.roleKey && !updated.departmentId) {
+            delete next[ticketKey];
+          } else {
+            next[ticketKey] = updated;
+          }
+          return { ...prev, overrides: next };
+        });
+      },
+      setMapTicketAssignment(ticketKey, assignmentValue) {
+        store.setSlice("map", (prev) => {
+          const next = { ...prev.overrides };
+          const cur = next[ticketKey] || {};
+          const clean = assignmentValue.trim();
+          let updated;
+          if (!clean) {
+            updated = { agent: cur.agent, track: cur.track };
+          } else if (clean === "default") {
+            updated = { agent: cur.agent, track: cur.track, departmentId: "default", roleKey: "default" };
+          } else if (clean.startsWith("dept/")) {
+            updated = {
+              agent: cur.agent,
+              track: cur.track,
+              departmentId: clean.slice("dept/".length),
+              roleKey: clean
+            };
+          } else {
+            updated = { agent: cur.agent, track: cur.track, roleKey: clean };
+          }
+          if (!updated.agent && !updated.track && !updated.roleKey && !updated.departmentId) {
+            delete next[ticketKey];
+          } else {
+            next[ticketKey] = updated;
+          }
           return { ...prev, overrides: next };
         });
       },
@@ -10607,12 +11137,14 @@
           cwd,
           objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
           tickets: targetTickets.map((t) => {
-            const overrideAgent = st.map.overrides[t.key]?.agent;
+            const ov = st.map.overrides[t.key];
             return {
               ticketKey: t.key,
               title: t.title,
               deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
-              ...overrideAgent ? { agent: overrideAgent } : {}
+              ...ov?.agent ? { agent: ov.agent } : {},
+              ...ov?.track ? { track: ov.track } : {},
+              ...ov?.roleKey ? { roleKey: ov.roleKey } : {}
             };
           })
         };
