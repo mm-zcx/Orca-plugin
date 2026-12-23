@@ -34,15 +34,17 @@ const RECENT_DEDUP_MAX_KEYS = 256
 
 const MINUTE_MS = 60 * 1000
 
+export const USAGE_LIMIT_FALLBACK_TTL_MS = 60 * MINUTE_MS
+
 export const BACKOFF_LADDERS_MS: Readonly<Record<'rate_limit_429' | 'usage_limit', readonly number[]>> =
   Object.freeze({
     rate_limit_429: Object.freeze([2 * MINUTE_MS, 5 * MINUTE_MS, 15 * MINUTE_MS]),
-    usage_limit: Object.freeze([15 * MINUTE_MS, 30 * MINUTE_MS, 60 * MINUTE_MS]),
+    usage_limit: Object.freeze([USAGE_LIMIT_FALLBACK_TTL_MS]),
   })
 
-export const FIXED_COOLDOWN_TTL_MS: Readonly<Record<string, number>> = Object.freeze({
+export const FIXED_COOLDOWN_TTL_MS: Readonly<Record<string, number | null>> = Object.freeze({
   model_unavailable: 30 * MINUTE_MS,
-  auth_or_billing: 60 * MINUTE_MS,
+  auth_or_billing: null,
   cli_missing: 60 * MINUTE_MS,
 })
 
@@ -350,6 +352,14 @@ function computeCooldownWindow(params: {
 } {
   const { reasonKind, consecutiveHits, resetsAtMs, preset, ttlMs, currentNow } = params
 
+  if (reasonKind === 'auth_or_billing') {
+    if (typeof ttlMs === 'number' && Number.isFinite(ttlMs) && ttlMs > 0) {
+      const clamped = clampExplicitTtl(ttlMs)
+      return { expiresAt: currentNow + clamped, lastTtlMs: clamped, resetsAtSource: 'fixed' }
+    }
+    return { expiresAt: null, lastTtlMs: null, resetsAtSource: 'fixed' }
+  }
+
   const providerExpiresAt = computeProviderExpiresAt(resetsAtMs, currentNow)
   if (providerExpiresAt !== null) {
     return {
@@ -381,14 +391,22 @@ function computeCooldownWindow(params: {
     return { expiresAt: currentNow + clamped, lastTtlMs: clamped, resetsAtSource: 'fixed' }
   }
 
-  if (reasonKind === 'rate_limit_429' || reasonKind === 'usage_limit') {
-    const ladder = BACKOFF_LADDERS_MS[reasonKind]
+  if (reasonKind === 'usage_limit') {
+    return {
+      expiresAt: currentNow + USAGE_LIMIT_FALLBACK_TTL_MS,
+      lastTtlMs: USAGE_LIMIT_FALLBACK_TTL_MS,
+      resetsAtSource: 'fixed',
+    }
+  }
+
+  if (reasonKind === 'rate_limit_429') {
+    const ladder = BACKOFF_LADDERS_MS.rate_limit_429
     const idx = Math.min(Math.max(consecutiveHits - 1, 0), ladder.length - 1)
     const windowMs = ladder[idx]
     return { expiresAt: currentNow + windowMs, lastTtlMs: windowMs, resetsAtSource: 'backoff' }
   }
 
-  const fixedMs = FIXED_COOLDOWN_TTL_MS[reasonKind] ?? FIXED_COOLDOWN_TTL_MS.model_unavailable
+  const fixedMs = FIXED_COOLDOWN_TTL_MS[reasonKind] ?? FIXED_COOLDOWN_TTL_MS.model_unavailable ?? 30 * MINUTE_MS
   return { expiresAt: currentNow + fixedMs, lastTtlMs: fixedMs, resetsAtSource: 'fixed' }
 }
 
@@ -699,7 +717,10 @@ export function createCooldownStore(options: { dataDir: string; now?: () => numb
       )
 
       if (matchesDispatch || matchesSession || matchesTimeWindow) {
-        const providerExpiresAt = computeProviderExpiresAt(resolvedResetsAtMs, currentNow)
+        const providerExpiresAt =
+          resolvedReasonKind === 'auth_or_billing'
+            ? null
+            : computeProviderExpiresAt(resolvedResetsAtMs, currentNow)
         if (activeExisting && providerExpiresAt !== null && providerExpiresAt !== activeExisting.expiresAt) {
           activeExisting.expiresAt = providerExpiresAt
           activeExisting.lastTtlMs = providerExpiresAt - currentNow

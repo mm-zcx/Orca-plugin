@@ -38,6 +38,7 @@ export const DEFAULT_PASSIVE_PROBE_DEBOUNCE_MS = 500
 export const DEFAULT_PASSIVE_PROBE_TIMEOUT_MS = 5_000
 export const DEFAULT_PASSIVE_PROBE_LIMIT = 5
 const STRUCTURED_PANE_KEY_RE = /^structured-agent-session-([^:]+):/
+const API_ERROR_PREFIX_RE = /^API Error\b/
 
 export interface PassiveProbeEventPayload {
   readonly paneKey?: string | null
@@ -103,11 +104,63 @@ function extractSessionIdFromPaneKey(paneKey: string): string {
   return match?.[1] ?? ''
 }
 
+function extractEntryText(entry: Record<string, unknown>): string {
+  const direct = trimNonEmpty(entry.text)
+  if (direct) return direct
+  if (Array.isArray(entry.blocks)) {
+    const parts: string[] = []
+    for (const block of entry.blocks) {
+      if (!block || typeof block !== 'object') continue
+      const b = block as { text?: unknown; content?: unknown }
+      const text = trimNonEmpty(b.text) || trimNonEmpty(b.content)
+      if (text) parts.push(text)
+    }
+    if (parts.length > 0) return parts.join('\n')
+  }
+  const detail = entry.detail as { text?: unknown } | null | undefined
+  return trimNonEmpty(detail?.text) || trimNonEmpty(entry.message)
+}
+
+export function normalizeTranscriptEntryForFailureProbe(entry: unknown): unknown {
+  if (!entry || typeof entry !== 'object') return entry
+  const rec = entry as Record<string, unknown>
+  if (rec.role === 'system') return entry
+
+  const kind = trimNonEmpty(rec.kind).toLowerCase()
+  const role = trimNonEmpty(rec.role).toLowerCase()
+  const text = extractEntryText(rec)
+  const model = trimNonEmpty(rec.model)
+
+  if (kind === 'error') {
+    return {
+      role: 'system',
+      ...(model ? { model } : {}),
+      blocks: text ? [{ providerFrame: { tone: 'error', text } }] : [],
+    }
+  }
+
+  if (role === 'assistant' && text && API_ERROR_PREFIX_RE.test(text)) {
+    return {
+      role: 'system',
+      ...(model ? { model } : {}),
+      blocks: [{ providerFrame: { tone: 'error', text } }],
+    }
+  }
+
+  return entry
+}
+
+export function normalizeTranscriptEntriesForFailureProbe(entries: readonly unknown[]): unknown[] {
+  if (!Array.isArray(entries) || entries.length === 0) return []
+  return entries.map(normalizeTranscriptEntryForFailureProbe)
+}
+
 function extractTrailingSystemMessages(messages: readonly unknown[]): unknown[] {
-  if (!Array.isArray(messages) || messages.length === 0) return []
+  const normalized = normalizeTranscriptEntriesForFailureProbe(messages)
+  if (normalized.length === 0) return []
   const trailing: unknown[] = []
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const msg = messages[i] as { role?: unknown } | null
+  for (let i = normalized.length - 1; i >= 0; i -= 1) {
+    const msg = normalized[i] as { role?: unknown } | null
     if (!msg || typeof msg !== 'object') continue
     if (msg.role === 'system') {
       trailing.unshift(msg)
@@ -283,7 +336,7 @@ export async function runPassiveStructuredChatProbe(
     if (!workerRes.ok) {
       return { probed: true, applied: false, skippedReason: 'transcript_probe_failed', source: probeSource, entry: null }
     }
-    transcriptMessages = Array.isArray(workerRes.entries)
+    transcriptMessages = Array.isArray(workerRes.entries) && workerRes.entries.length > 0
       ? workerRes.entries
       : (Array.isArray(workerRes.messages) ? workerRes.messages : [])
   } else {
@@ -296,12 +349,13 @@ export async function runPassiveStructuredChatProbe(
     if (!chatRes.ok) {
       return { probed: true, applied: false, skippedReason: 'transcript_probe_failed', source: probeSource, entry: null }
     }
-    transcriptMessages = Array.isArray(chatRes.messages)
+    transcriptMessages = Array.isArray(chatRes.messages) && chatRes.messages.length > 0
       ? chatRes.messages
       : (Array.isArray(chatRes.entries) ? chatRes.entries : [])
   }
 
-  // Gate 5: Extract trailing `role === 'system'` structured `blocks[].failure` & pass unified classifier
+  // Gate 5: Normalize `kind: 'error'` and `API Error` assistant entries into trailing `role === 'system'`
+  // shape, extract structured failure, and pass unified classifier
   const trailingSystem = extractTrailingSystemMessages(transcriptMessages)
   const extracted = extractStructuredFailureFromTranscript(trailingSystem)
   if (!extracted) {
@@ -350,6 +404,7 @@ export async function runPassiveStructuredChatProbe(
 
   // Gate 6: Observe-and-cool only (idempotent by dispatchId / orcaSessionId; zero auto-retry, zero desktop popup)
   const dedupId = matchedWorker?.dispatchId || orcaSessionId
+  const effectiveResetsAt = extracted.resetsAt ?? classified.resetsAtMs
   const writeRes = await options.recordCooldown({
     agent: resolvedAgent,
     ...(resolvedModel ? { model: resolvedModel } : {}),
@@ -357,7 +412,7 @@ export async function runPassiveStructuredChatProbe(
     detailText: extracted.detailText,
     message: extracted.message,
     ...(typeof extracted.httpStatus === 'number' ? { httpStatus: extracted.httpStatus } : {}),
-    ...(extracted.resetsAt !== null && extracted.resetsAt !== undefined ? { resetsAt: extracted.resetsAt } : {}),
+    ...(effectiveResetsAt !== null && effectiveResetsAt !== undefined ? { resetsAt: effectiveResetsAt } : {}),
     ...(extracted.tone ? { tone: extracted.tone } : {}),
     dispatchId: dedupId,
     source: 'auto_structured',
