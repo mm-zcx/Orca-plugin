@@ -164,7 +164,7 @@ export const AGENTS_RULES_TEMPLATE_ON = [
   AGENTS_RULES_START_MARKER,
   '## Orca FlowDeck',
   '- Manage issues and maps via `flowdeck_*` MCP tools: call `flowdeck_context` first, report work start/finish via `flowdeck_issue_report`, and check `flowdeck_work_route` before touching shared tickets.',
-  '- Parallel work runs via Worker-precomputed `coordinator-pack.md` and Orca native `orca orchestration`; during failover, report verified rate/quota/auth faults via `flowdeck_routing(action="cooldown_set")` and check `flowdeck_routing(action="health")` between waves.',
+  '- Parallel work uses `coordinator-pack.md` (handbook in Section 4) and `orca orchestration`: merge and close each checked ticket to unblock the next batch; report verified faults via `flowdeck_routing(action="cooldown_set")` / `health`, and let coordinator failover rebind the run on quota/auth loss.',
   AGENTS_RULES_END_MARKER,
 ].join('\n')
 

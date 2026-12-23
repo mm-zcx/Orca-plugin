@@ -25,7 +25,7 @@ The maintainer's direction, in their words: 「这就是我为什么安排了一
 
 1. **One Integration Branch per run.** It is created from a recorded base commit before the first implementation ticket. Every implementation ticket starts with `--worktree new-child --base-branch <Integration Branch>`.
 2. **Declared Checks are mandatory.** An implementation ticket whose spec has no Declared Checks cannot be merged back, so the plan cannot start.
-3. **Six fixed steps per `worker_done`.** Re-run the ticket's Declared Checks; merge into the Integration Branch with `--no-ff` when they pass; close the ticket on the map, which unblocks what it blocks; read the next tickets from the map's frontier and `task-list --run`; start every unblocked task up to the concurrency ceiling; stop and wait for the next wake-up.
+3. **Six fixed steps per `worker_done`.** Re-run the ticket's Declared Checks in its worktree; merge into the Integration Branch with `--no-ff` when they pass and re-run checks in the integration worktree; close the ticket on the map, which unblocks what it blocks; read the next tickets from the map's frontier (`frontierOnly`) and `task-list --run <runId> --ready`; start every unblocked task up to the concurrency ceiling; stop and wait for the next wake-up.
 4. **Frontier, not waves.** Each task corresponds to one ticket and the plan's dependencies are written as blocking edges. Anything unblocked runs, and unblocked tickets run in parallel. A downstream ticket starts when its upstream tickets are merged and closed, not when their workers report done. The plan's waves are only the first start order.
 5. **Plan Principle Checklist.** A plan is checked inside `flowdeck.orchestration.launch` before the Coordinator Execution Pack is written; a blocking violation means no pack and no start.
 6. **Wrong department or Member Skill.** The Coordinator Chat stops that ticket and reports; it never changes the assignment on its own. A wrong department is corrected by a Re-dispatch ordered by the maintainer, which keeps one active task per ticket; a wrong or missing Member Skill is corrected by one message to the same worker.
@@ -45,8 +45,8 @@ The maintainer's direction, in their words: 「这就是我为什么安排了一
 
 ### Consequences & Downstream Handoff
 
-- Each wake-up costs a few more coordinator decisions (checks, merge, ready list). The five fixed steps keep that bounded.
+- Each wake-up costs a few more coordinator decisions (checks, merge, close, ready list). The six fixed steps keep that bounded.
 - Merge-back conflicts become the Coordinator Chat's job; the first move is always a follow-up to the same worker.
-- ADR-0009 §3.3's wave-by-wave wording is superseded; the pack's section 2 becomes the Integration Branch, the initial start order and per-ticket start commands.
+- ADR-0009 §3.3's wave-by-wave wording is superseded; the pack now has four fixed sections: (1) Plan Principle Checklist result, (2) Integration Branch, initial start order, and per-ticket `--base-branch` start commands, (3) 5-Step Failover Iron Rules, and (4) the Coordinator Handbook (`#167`/`#168`).
 - The Orca host needs no change for merging: it is plain Git run by the coordinator.
 - The host refuses a Decision Gate on a task with an active worker and cannot change a task's spec on retry; both are recorded as host-side requirements in the deciding tickets.

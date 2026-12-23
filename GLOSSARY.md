@@ -217,7 +217,7 @@ The planning-only role played by the Smart Routing Module (formerly standalone T
 _Avoid_: 领队代理, 团队调度器, 团队模式, Team Mode, 受监管派发执行器
 
 **Role Roster (角色名录)**:
-The layered catalog of specialist Role Personas — built-in fallbacks, user-imported packs, global overrides, and workspace overrides — searched to match work to the right expertise.
+The catalog of built-in Track Default Roles (`builtin/architect`, `builtin/researcher`, `builtin/implementer`, plus any explicit overrides of those three). Under default-first roles (`ADR-0016`), user-imported specialist roles live outside the Role Roster as Member Skills indexed in `<dataDir>/prompts/departments.json` and grouped into generated Department Roles.
 _Avoid_: 成员库, 提示词池, agent catalog
 
 **Role Persona (角色人设)**:
@@ -233,11 +233,11 @@ A role file that belongs to a department or to 其他 and is loaded into a Worke
 _Avoid_: 子角色, 子 Agent, 专家角色, subagent, expert persona
 
 **Role Classification (角色分类)**:
-The task that sorts newly imported roles into departments, run only when new roles arrive. Three or more roles of the same type with different functions form a department and get a Department Role; the rest stay in 其他. It runs off the planning path and never rewrites a role file.
+The bundled `role-classification` skill (`disable-model-invocation: true`) dispatched as an independent task off the planning path only when unclassified Member Skills exist (checked on import, worker startup, and a provisional 24-hour fallback). Three or more roles of the same domain with distinct functions form a department and get a Department Role; the rest stay in `other` (其他). It writes only to `<dataDir>/prompts/departments.json`, notifies the panel once, and never rewrites a user role file.
 _Avoid_: 归类确认, 人工分组, taxonomy editor
 
 **Role Selection (角色选择)**:
-The skill a Worker calls first to decide which Member Skills to load for a task. It returns zero or more Member Skills, each with one line of reason.
+The bundled `role-selection` skill (`disable-model-invocation: true`) a Worker calls first to decide which Member Skills to load for a task: a Department Role picks from its own department's members, while a Track Default Role picks from `other` only when explicitly relevant. It returns zero or more Member Skills, each with one sentence of reason; the Worker loads them directly without spawning sub-agents and names them in its report.
 _Avoid_: 角色匹配器, 二次路由, skill router
 
 **Routing Track (路由轨道)**:
@@ -256,12 +256,12 @@ _Avoid_: workspaceMode, worktreeMode, dispatchMode, workspaceStrategy, 工作区
 A pre-dispatch static analysis across planned tasks that detects overlapping write targets and recommends separating conflicting tasks into child worktrees or ordering them sequentially.
 _Avoid_: 并发锁, 文件锁表, 冲突检测器
 
-**Readonly Workspace Manifest (只读工作区文件清单)**:
-A bounded, ignore-aware summary of real workspace file paths injected into a read-only Role Brief so a Worker inspects existing files directly instead of guessing paths.
-_Avoid_: 文件树快照, 目录索引, repo dump
+**Readonly Workspace Map (只读工作区地图)**:
+A bounded (`<= 2,048 B`), ignore-aware workspace orientation map injected into read-only task specs and Role Briefs: it selects scope roots from ticket hints, path-like mentions, or package-root lexical overlap, renders a depth-2 directory map per scope root with recursive non-metadata file counts and common prefixes written once, fills remaining bytes with verified ticket-mentioned and entry files, and drops the weakest scope root with an explicit omission-rule line when over budget (keeping an exact-files fast path when all explicit hints are existing files). Its guardrail directs the Worker to locate files with the map and search for unlisted paths rather than treating it as a closed allowlist.
+_Avoid_: 只读工作区文件清单, 文件白名单, 完整文件清单, 文件树快照, repo dump
 
 **Role Brief (角色派发简报)**:
-The compiled task specification combining a Role Persona, guardrails, optional Readonly Workspace Manifest, and task context for a Coordinator Chat to pass directly into an Orchestration Run or for a person to launch via Quick Dispatch.
+The compiled task specification combining a Role Persona, guardrails, optional Readonly Workspace Map, and task context for a Coordinator Chat to pass directly into an Orchestration Run or for a person to launch via Quick Dispatch.
 _Avoid_: 派发包, prompt 包, worker spec
 
 ### Routing resilience and failover
@@ -283,7 +283,7 @@ A temporary, plugin-private exclusion window — scoped either to an entire Agen
 _Avoid_: 黑名单, 永久禁用, 熔断器状态机, ban list
 
 **Coordinator Failover (协调者故障转移)**:
-The automatic replacement of a Coordinator Chat that can no longer continue — because its engine's quota or account is exhausted, or the engine is unavailable — with a new Coordinator Chat on the next hop of the same Fallback Chain, which rebinds the same Orchestration Run and continues it from the Run's own record without asking the person again.
+The automatic replacement of a Coordinator Chat that can no longer continue — because its engine's quota or account is exhausted, or the engine is unavailable — with a new Coordinator Chat on the next hop of the same Fallback Chain, which rebinds the same Orchestration Run (`run-use`) and continues it from the Run's own record without asking the person again. The old chat is never stopped automatically and is marked `已故障转移`. Human controls in WorkRoute are `钉住当前引擎` (`pin_coordinator_engine`, blocking automatic failover), `立即接替` (`handover_coordinator_now`, manual failover or uncertain-error override), and `选一个引擎接替` (`handover_coordinator_now` with a chosen configured chain engine when the Fallback Chain is exhausted).
 _Avoid_: 接管, 领队迁移, 会话迁移, coordinator takeover, coordinator migration, session handoff
 
 ### Unified plugin, modularity, and migration
@@ -337,7 +337,7 @@ The zero-LLM-token intake flow that deterministically classifies a submitted dem
 _Avoid_: 智能派单, LLM 自动路由, 盲派
 
 **Coordinator Execution Pack (编排执行包)**:
-The compact, Worker-precomputed markdown execution plan delivered to a Coordinator Chat containing the Plan Principle Checklist result, the Integration Branch, an initial start order, pre-compiled orchestration commands, primary retry recipes, and embedded failover rules so orchestration begins with zero routing MCP round-trips.
+The compact, Worker-precomputed four-section markdown execution plan delivered to a Coordinator Chat containing: (1) the Plan Principle Checklist result, (2) the Integration Branch, initial start order, pre-compiled `--base-branch` orchestration commands, and primary retry recipes, (3) the embedded 5-Step Failover Iron Rules, and (4) the Coordinator Handbook, so orchestration begins with zero routing MCP round-trips.
 _Avoid_: 编排大简报, tar_plan_team JSON, full plan dump
 
 **Integration Branch (集成分支)**:
@@ -353,7 +353,7 @@ The fixed list of rules a plan must satisfy before it can start. Each rule exist
 _Avoid_: 编码规范, 最佳实践, 检查清单, lint, coding standards
 
 **Re-dispatch (重派)**:
-Starting a ticket again with a different assignment — a different department, the default, or a different agent, model or effort — on the person's order after the first dispatch was found wrong. It keeps the ticket and its task text except the assignment, cancels the first task, and leaves exactly one active task for the ticket. The Coordinator Chat never does it on its own.
+Starting a ticket again with a different assignment — a different department, the default, or an explicit Member Skill (via `redispatch_assignment`) — on the person's order after the first dispatch was found wrong. It keeps the ticket and its task text except the assignment, never relaxes write permission (to make a read-only ticket writable, the person must first mark the ticket as code-modifying), cancels the first task, creates a new task (never `--retry-of`), and leaves exactly one active task for the ticket. The Coordinator Chat never does it on its own.
 _Avoid_: 重试, 重跑, retry, reopen, 接管
 
 **Run Stage (运行阶段)**:
@@ -365,7 +365,7 @@ Installing the plugin build the person is asked to accept. It happens after ever
 _Avoid_: 预览安装, 测试安装, 试运行, preview install, beta install
 
 **Coordinator Handbook (协调者手册)**:
-The fixed section of the Coordinator Execution Pack that tells the Coordinator Chat how to carry one Orchestration Run through its Run Stages: where work may be written, how each `worker_done` is handled, how the person is asked, how the Acceptance Install is done, and which actions need an explicit ask. Its text is the same across runs; only names and paths vary, and pack trimming never cuts it.
+The fixed Section 4 of the Coordinator Execution Pack (`<= 2,400 chars`, 15 one-line items) that tells the Coordinator Chat how to carry one Orchestration Run through its Run Stages: where work may be written, how each `worker_done` is handled, how the person is asked, how the Acceptance Install is done, and which actions need an explicit ask. Its text is the same across runs; only names and paths vary. When the pack exceeds budget, per-ticket fallback details are trimmed first and the handbook is trimmed last (leaving a pointer to the full 15 items), while the 5-Step Failover Iron Rules are never cut.
 _Avoid_: 协调者提示词, 系统提示, 工作流说明, system prompt, SOP
 
 ### Context and token governance

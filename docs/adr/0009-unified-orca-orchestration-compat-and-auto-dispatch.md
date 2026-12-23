@@ -171,7 +171,7 @@ When `modules.smartRouting === true`, FlowDeck classifies every ticket/demand de
 
 Per maintainer ruling **`Q1=B`**, when `modules.smartRouting === true`, FlowDeck **does NOT apply a `>= 0.55` confidence gate**: every auto-dispatched ticket MUST be deterministically matched to a Role Persona from the active Role Roster (when `modules.smartRouting === false`, Role Persona lookup and injection are completely skipped).
 
-> **2026-12-23 修订（#153，按 ADR-0016）**：本节的 `Q1=B` 被取代。任务默认用轨道默认角色；只有票面落在某个部门的管辖范围内才归部门角色，Step 1 的显式指定仍然优先。Step 2 的全名录打分和 Step 3 的平局规则不再用于编排时的归属。成员 skill 不在角色名录里，由 Worker 开工时调「角色选择」skill 加载。
+> **2026-12-23 修订（#153，按 ADR-0016）**：本节的 `Q1=B` 被取代。任务默认用轨道默认角色；只有票面落在某个部门的管辖范围内才归部门角色，Step 1 的显式指定（部门、默认或单项成员 skill）仍然优先；工作区可写权限改由票本身决定，不再从角色继承。Step 2 的全名录打分和 Step 3 的平局规则不再用于编排时的归属。成员 skill 不在角色名录里，由 Worker 开工时调「角色选择」skill 加载。
 
 1. **Step 1 — Explicit Role Pin**:
    - Check explicit `roleKey` argument (Confirm Dispatch / Map pre-flight edit) or ticket label `role:<roleKey>` / `role:<slug>`. If present and resolved in the active Role Roster, select it immediately (`matchSource: 'explicit'`).
@@ -333,7 +333,7 @@ Every materialized `<dataDir>/plans/<planId>/specs/<ticketKey>.md` strictly adhe
 
 ### 3.3 Compact `coordinator-pack.md` & Exhaustion Hard Gate (`Q3=A`)
 
-> _Revision (2026-12-23, `ADR-0015`, decided in [#154](https://github.com/mm-zcx/Orca-plugin/issues/154))_: the wave-by-wave execution described below is superseded. The pack's first section is the Plan Principle Checklist result; its task section carries the Integration Branch, an initial start order and per-ticket start commands with `--base-branch`. After each merge-back the Coordinator Chat re-reads the ready tasks; waves are only the first start order.
+> _Revision (2026-12-23, `ADR-0015`, decided in [#154](https://github.com/mm-zcx/Orca-plugin/issues/154) & implemented in `#167`/`#168`)_: the wave-by-wave execution described below is superseded. `coordinator-pack.md` now has four fixed sections: (1) Plan Principle Checklist result, (2) Integration Branch, initial start order, and per-ticket start commands with `--base-branch`, (3) embedded 5-Step Failover Iron Rules, and (4) the 15-item Coordinator Handbook (`<= 2,400 chars`; base pack budget updated from `1,500` to `4,200` per Spec §6.3 and ADR-0010, with the startup prompt noting that the handbook is in Section 4). After each merge-back, the Coordinator Chat closes the ticket on the map and re-reads the ready tasks (`frontierOnly` + `task-list --ready`); waves are only the first start order.
 
 To lock in `#110` §3.4's **~86% Coordinator token reduction** (`34,879 chars → ~4,701–5,000 chars` for a 5-ticket 3-wave Map) and **`0` routing MCP round-trips**:
 

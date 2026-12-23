@@ -16,7 +16,7 @@
           "VERSION"
         ],
         "fileCount": 85,
-        "treeSha256": "3c517a0e3920059fd02a10124db665d435c40defa896e692fc2e5494fc4d9269",
+        "treeSha256": "5385923962c1369a2c69ecb1e2d496ac32dca7cda6a57b224fd66976b556635d",
         "skills": {
           "ask-matt": {
             "fileCount": 3,
@@ -84,7 +84,7 @@
           },
           "role-classification": {
             "fileCount": 1,
-            "sha256": "4ffb82dbe4c55420eeb867232e67114c94418369d4c0a02a7d52a6c7f7500550"
+            "sha256": "2954a7e05de61603f3c393f2f192ab84735496b976a2f94cf5539be072b794eb"
           },
           "role-selection": {
             "fileCount": 1,
@@ -143,7 +143,7 @@
           "README.md"
         ],
         "fileCount": 54,
-        "treeSha256": "6fed2eb8414ff4a59dcc846ec532d89d1e652523a913ea0b28b9b5eeac14a0d0",
+        "treeSha256": "00f2bce64111c3cd1f7875c2d4264c37aa95be2f3344348948d2a535be5c9153",
         "skills": {
           "ask-matt": {
             "fileCount": 2,
@@ -211,7 +211,7 @@
           },
           "role-classification": {
             "fileCount": 1,
-            "sha256": "ead3c7035e31f052d46af524c0ebcd07f41a77036179a145a96fa3983386c47d"
+            "sha256": "00c072f0bbe40d1d3580988f6b1916acfd6ea5b9ee271f5649bcf827e2045e65"
           },
           "role-selection": {
             "fileCount": 1,
@@ -264,7 +264,7 @@
         }
       }
     },
-    "combinedSha256": "644eb2895567ba9adc73a80e40963fdec3aa28f4944a2aa921db35fd18cd8bb8"
+    "combinedSha256": "b88e9122f1f78f093c76cce1719fc93ce0babcbcc29c116aaa433ba681de7b64"
   },
   "optionalPacks": [
     {

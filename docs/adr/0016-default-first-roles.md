@@ -23,10 +23,10 @@ The maintainer's direction, in their words: 「我们插件刚开启是不提供
 
 1. **Default first.** Every task goes to the Track Default Role of its Routing Track unless the ticket falls within a department's scope. The plugin ships only the three Track Default Roles; the four other built-in roles are no longer offered.
 2. **Three layers.** Track Default Roles; one Department Role per grown department, holding only its scope, its member list and the rule to load fitting members and name them in the report; and Member Skills, the original role files with their body unchanged, removed from the Role Roster.
-3. **Classification runs off the planning path.** A Role Classification task runs only when new roles arrive: three or more roles of the same type with different functions form a department, the rest stay in 其他. It is automatic and notifies once.
-4. **Selection is a skill.** A Role Selection skill is the entry point that department roles and the default agent call to decide which Member Skills to load.
+3. **Classification runs off the planning path.** The bundled `role-classification` skill (`disable-model-invocation: true`) runs as an independent task only when unclassified Member Skills exist (checked on import, worker startup, and a provisional 24-hour fallback): three or more roles of the same domain with distinct functions form a department, the rest stay in `other` (其他). It writes `<dataDir>/prompts/departments.json`, runs automatically, and notifies once.
+4. **Selection is a skill.** The bundled `role-selection` skill (`disable-model-invocation: true`) is the entry point that department roles and the default agent call to decide which Member Skills to load.
 5. **The ticket decides.** Department or default, Routing Track and workspace permission come from the ticket; permission is no longer inherited from the role.
-6. **Department matching is lexical and deterministic.** A ticket belongs to a department when its title, body or labels hit a word of that department's scope; body and labels are fed into planning.
+6. **Department matching is lexical and deterministic.** A ticket belongs to a department when its title, objective body section (skipping `## Parent`, `## Acceptance criteria`/`## 验收标准`, `## 声明的检查`, `## 进度`, URLs, and file paths), or labels hit a word of that department's `scopeTerms` (short ASCII terms `<= 2` chars like `UI`/`UX` match titles and labels only, with hyphen/underscore-safe boundaries); body and labels are fed into planning. Known language boundary: `scopeTerms` follow the language of the role files (calibrated in `docs/research/flowdeck-department-scope-calibration.md`).
 
 ## Terminology Alignment & Glossary Check
 
@@ -45,5 +45,5 @@ The maintainer's direction, in their words: 「我们插件刚开启是不提供
 
 - ADR-0009 §2.2's Steps 2 and 3 no longer apply to plan-time routing; its revision note says so.
 - The research note's measurements of the scoring stay valid as the record of why the old model failed.
-- Places that still reference the four removed built-ins are inventoried during implementation.
+- Places that referenced the four removed built-ins were inventoried and cleaned up in T3 (`#164`): the four persona files under `plugins/flowdeck/prompts/default/` and their Role Roster entries were removed, while Lean Coding differential budget helpers and legacy metadata tests keep backwards-compatible role-name bucket matching.
 - Role files are never rewritten; departments live in the plugin's own index.

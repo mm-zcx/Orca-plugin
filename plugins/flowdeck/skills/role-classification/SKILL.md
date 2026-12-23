@@ -30,6 +30,7 @@ This procedure is pure Markdown plus JSON index editing and works on engines wit
        - **Forbidden generic engineering words**: never include `卡片`, `构建`, `测试`, `修复`, `操作`, `同步`, `门禁`, `验收`, `矩阵`, `导航`, `build`, `test`, `fix`.
        - **Forbidden overly-broad 2-char umbrella words**: do not use bare `视觉`, `交互`, `原型`, `样式`, `布局` on their own (they routinely appear inside engineering prose like "运行态视觉映射表" or "交互操作闭环"); always qualify them into compound domain terms (`视觉设计`, `视觉令牌`, `交互原型`, `样式规范`, etc.).
        - Note on deterministic matcher behavior: short ASCII acronyms (`<= 2` chars like `UI`, `UX`) only match titles and labels (never body prose), and body matching reads the ticket's objective section (`## 目标` / `## What to build` / `## Question`) while ignoring `## Parent`, `## Acceptance criteria` / `## 验收标准`, `## 进度`, URLs, and file paths.
+       - **Known language boundary**: `scopeTerms` follow the language of the role files. A department whose `scopeTerms` are in Chinese (such as 设计部) will not match tickets written in English (for example, `visual design system` in `## Goal`), which stay on the default role; to match English tickets, the department needs a set of English `scopeTerms`.
      - `members`: array of `{ "key", "name", "scope", "path" }`
    - Place all remaining roles into `other` as `{ "key", "name", "scope", "path" }`.
 5. Write the updated index atomically to `<dataDir>/prompts/departments.json` matching this schema:
