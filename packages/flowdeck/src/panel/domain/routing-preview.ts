@@ -18,6 +18,7 @@ import type {
   MemberSkillSummary,
   MemberSummary,
   OrcaAgentCatalog,
+  PlanPrincipleChecklistResult,
   RosterSearchResult,
   TrackId,
   WorkspaceDispatchPresetV1,
@@ -34,6 +35,10 @@ import {
   type TicketAssignmentResult,
 } from '../../../../../plugins/flowdeck/src/routing/department-assignment.ts'
 import {
+  buildDefaultIntegrationBranch,
+  evaluatePlanPrinciples,
+} from '../../../../../plugins/flowdeck/src/routing/plan-principles.ts'
+import {
   computeWorkRouteUrgencyCounts,
   isActiveWorkRouteTicket,
   type OrchestrationUrgencyRunLike,
@@ -41,13 +46,16 @@ import {
 
 export {
   EMPTY_DEPARTMENT_INDEX,
+  buildDefaultIntegrationBranch,
   dissolveDepartmentInIndex,
+  evaluatePlanPrinciples,
   inferTicketWriteTools,
   isActiveWorkRouteTicket,
   listMemberSkillsWithDepartment,
   matchTicketAssignment,
   moveMemberInDepartmentIndex,
   renameDepartmentInIndex,
+  type PlanPrincipleChecklistResult,
   type TicketAssignmentResult,
 }
 
@@ -322,6 +330,9 @@ export interface MapPlannedItem {
 
 export interface MapOrchestrationPreview {
   readonly smart: boolean
+  readonly integrationBranch: string
+  readonly concurrencyCeiling: number
+  readonly checklist: PlanPrincipleChecklistResult
   readonly coordinator: {
     readonly hop: { readonly hopIndex: number; readonly agent: string; readonly model: string; readonly effort: string; readonly health: string }
     readonly chain: CompiledChain | null
@@ -1040,8 +1051,59 @@ export function precomputeMapOrchestration(
     waves.push({ waveNum, items: planned })
   }
 
+  const allPlannedItems = waves.flatMap((w) => w.items)
+  const parentHint = mapTickets[0]?.parentKey ? `map-${mapTickets[0].parentKey}` : 'plan'
+  const integrationBranch = buildDefaultIntegrationBranch(parentHint, mapTickets[0]?.title)
+  const maxWaveParallelism = waves.reduce((m, w) => Math.max(m, w.items.length), 1)
+  const uniqueAgents = [...new Set(allPlannedItems.map((it) => it.selectedAgent).filter(Boolean))]
+  const explicitCaps = uniqueAgents
+    .map((a) => ctx.config.routing.agentPolicies[a]?.maxConcurrent)
+    .filter((c): c is number => typeof c === 'number' && Number.isInteger(c) && c >= 1)
+  const concurrencyCeiling =
+    explicitCaps.length > 0 && explicitCaps.length === uniqueAgents.length
+      ? Math.max(1, Math.min(explicitCaps.reduce((a, b) => a + b, 0), Math.max(1, mapTickets.length)))
+      : Math.min(4, Math.max(1, maxWaveParallelism))
+
+  const activeTasksByTicket: Record<string, number> = {}
+  for (const wt of ctx.workRouteTickets) {
+    if (isActiveWorkRouteTicket(wt)) {
+      activeTasksByTicket[wt.key] = (activeTasksByTicket[wt.key] ?? 0) + 1
+    }
+  }
+
+  const checklist = evaluatePlanPrinciples({
+    tickets: allPlannedItems.map((it) => {
+      const implWorktree = it.writeTools && ctx.isGit
+      const workerStartCommand = implWorktree
+        ? `orca orchestration worker-start --run <run_id> --task <id_#${it.ticket.key}> --agent ${it.selectedAgent} --worktree new-child --base-branch ${integrationBranch} --json`
+        : `orca orchestration worker-start --run <run_id> --task <id_#${it.ticket.key}> --agent ${it.selectedAgent} --worktree ${it.isolation} --json`
+      return {
+        ticketKey: it.ticket.key,
+        title: it.ticket.title,
+        body: it.ticket.body,
+        labels: it.ticket.labels,
+        files: it.ticket.writeTargets,
+        roleKey: ticketOverrides[it.ticket.key]?.roleKey,
+        track: it.trackInfo.track,
+        readOnly: it.ticket.readOnly,
+        writeTools: it.writeTools,
+        workerStartCommand,
+        assignment: it.assignment,
+      }
+    }),
+    integrationBranch,
+    skipBaseCommitCheck: true,
+    isGitRepo: ctx.isGit,
+    concurrencyCeiling,
+    departmentIndex: ctx.departmentIndex,
+    activeTasksByTicket,
+  })
+
   return {
     smart,
+    integrationBranch,
+    concurrencyCeiling,
+    checklist,
     coordinator: {
       hop: coordHop,
       chain: coordChain,

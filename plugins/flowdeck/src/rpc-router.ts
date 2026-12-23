@@ -1435,8 +1435,14 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       const req = inputOf(input) as OrchestrationLaunchRequest
       const res = await deps.orchestration.launch(req)
       if (res.ok) {
-        log(`[rpc] orchestration.launch ok plan=${res.planId ?? '-'} chat=${res.chatRef ?? '-'} kind=${res.launchKind ?? '-'}`)
+        log(
+          `[rpc] orchestration.launch ok plan=${res.planId ?? '-'} branch=${res.integrationBranch ?? '-'} chat=${res.chatRef ?? '-'} kind=${res.launchKind ?? '-'}`,
+        )
         refreshStatusBar()
+      } else if (res.status === 'plan_blocked') {
+        log(
+          `[rpc] orchestration.launch blocked by plan principles plan=${res.planId ?? '-'} blocking=${res.principleChecklist?.blockingCount ?? 0}: ${res.message ?? ''}`,
+        )
       } else {
         log(`[rpc] orchestration.launch failed status=${res.status}: ${res.message ?? ''}`)
       }
@@ -2272,11 +2278,21 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         url: t.url,
         ...(t.body ? { body: t.body, summary: t.body } : {}),
         ...(t.labels && t.labels.length > 0 ? { labels: t.labels } : {}),
+        ...(t.files && t.files.length > 0 ? { files: t.files } : {}),
+        ...(t.declaredChecks !== undefined ? { declaredChecks: t.declaredChecks } : {}),
+        ...(t.installDepsCommand ? { installDepsCommand: t.installDepsCommand } : {}),
+        ...(typeof t.activeTaskCount === 'number' ? { activeTaskCount: t.activeTaskCount } : {}),
         ...(t.ticketKind ? { ticketKind: t.ticketKind } : {}),
+        ...(typeof t.enableWriteTools === 'boolean' ? { enableWriteTools: t.enableWriteTools } : {}),
         agent: t.agent,
         track: t.track,
         roleKey: t.roleKey,
       })),
+      ...(req.integrationBranch ? { integrationBranch: req.integrationBranch } : {}),
+      ...(req.baseCommit ? { baseCommit: req.baseCommit } : {}),
+      ...(req.concurrencyCeiling !== undefined ? { concurrencyCeiling: req.concurrencyCeiling } : {}),
+      ...(req.installDepsCommand ? { installDepsCommand: req.installDepsCommand } : {}),
+      ...(req.activeTasksByTicket ? { activeTasksByTicket: req.activeTasksByTicket } : {}),
       agent: req.coordinatorAgent,
       model: req.coordinatorModel,
       effort: req.coordinatorEffort as OrchestrationLaunchRequest['effort'],
@@ -2288,18 +2304,24 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       ok: launched.ok,
       status: launched.ok
         ? 'launched'
-        : launched.status === 'uncertain_halted'
-          ? 'uncertain_halted'
-          : launched.status === 'requires_confirmation'
-            ? 'requires_confirmation'
-            : launched.status === 'cycle_detected'
-              ? 'cycle_detected'
-              : launched.status === 'remote_host'
-                ? 'fail_closed_remote'
-                : 'failed',
+        : launched.status === 'plan_blocked'
+          ? 'plan_blocked'
+          : launched.status === 'uncertain_halted'
+            ? 'uncertain_halted'
+            : launched.status === 'requires_confirmation'
+              ? 'requires_confirmation'
+              : launched.status === 'cycle_detected'
+                ? 'cycle_detected'
+                : launched.status === 'remote_host'
+                  ? 'fail_closed_remote'
+                  : 'failed',
       executionPath: 'path_a',
       planId: launched.planId,
       coordinatorPackPath: launched.coordinatorPackPath,
+      integrationBranch: launched.integrationBranch,
+      baseCommit: launched.baseCommit,
+      runJsonPath: launched.runJsonPath,
+      principleChecklist: launched.principleChecklist,
       chatRef: launched.chatRef,
       chatTitle: launched.chatTitle,
       workspaceId: launched.workspaceId,

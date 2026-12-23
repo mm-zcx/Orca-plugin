@@ -15,7 +15,11 @@ import type {
   HostKind,
   LeanCodingLevel,
   OrcaAgentCatalog,
+  PlanDependencyEdge,
+  PlanPrincipleChecklistResult,
+  PlanRunRecord,
   RoutingDecision,
+  TicketAssignmentKind,
   TrackId,
   WorkspaceIsolation,
 } from '../orca-types.ts'
@@ -39,6 +43,13 @@ import {
   utf8ByteLength,
 } from './budgets.ts'
 import { evaluateRouteFidelity, type CompiledFallbackChain } from './fallback-router.ts'
+import {
+  DECISION_WAIT_TASK_TITLE,
+  EDGE_LABEL_ARTIFACT,
+  extractDeclaredChecks,
+  extractReadonlyWaypoints,
+  formatPlanPrinciplesSection,
+} from './plan-principles.ts'
 import type { WorkspaceManifestResult } from './workspace-manifest.ts'
 
 export const FLOWDECK_META_VERSION = 3 as const
@@ -586,10 +597,16 @@ export interface BuildPlanSpecFileInput {
   body?: string
   url?: string
   files?: string[]
+  declaredChecks?: string | readonly string[]
+  installDepsCommand?: string | null
+  integrationBranch?: string | null
+  baseCommit?: string | null
   smartRoutingEffective: boolean
   leanCodingLevel?: LeanCodingLevel
   roleKey?: string
   roleName?: string
+  assignmentKind?: TicketAssignmentKind
+  departmentName?: string | null
   personaMarkdown?: string
   personaPath?: string | null
   track?: TrackId
@@ -697,17 +714,79 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
     Math.max(256, SPEC_FILE_MAX_BYTES - usedStaticBytes),
   )
 
-  const ctxMetaLines = ['## 任务上下文与验收要求']
-  ctxMetaLines.push(
-    input.url ? `- 工单：#${safeKey}（${sanitizeSingleLine(input.url, 200)}）` : `- 工单：#${safeKey}`,
-  )
-  if (Array.isArray(input.files) && input.files.length > 0) {
-    const fileList = input.files
-      .slice(0, 20)
-      .map((f) => `\`${sanitizeSingleLine(f, 120)}\``)
-      .join('、')
-    ctxMetaLines.push(`- 范围：${fileList}`)
+  const isWritable = input.writeTools === true
+  const assignmentDisp =
+    input.assignmentKind === 'department'
+      ? `部门：${sanitizeSingleLine(input.departmentName || roleName || input.roleKey || '', 48)}`
+      : input.assignmentKind === 'member_skill'
+        ? `成员 skill：${sanitizeSingleLine(roleName || input.roleKey || '', 48)}`
+        : roleName
+          ? `默认（${roleName}）`
+          : '默认'
+
+  const ctxMetaLines: string[] = [
+    '## 目标',
+    input.url
+      ? `- [#${safeKey}] ${conciseTitle}（${sanitizeSingleLine(input.url, 200)}）`
+      : `- [#${safeKey}] ${conciseTitle}`,
+    '',
+    '## 改动范围',
+    Array.isArray(input.files) && input.files.length > 0
+      ? `- ${input.files.slice(0, 20).map((f) => `\`${sanitizeSingleLine(f, 120)}\``).join('、')}`
+      : '- 见下方工单正文范围说明',
+    '',
+    '## 归属',
+    `- ${assignmentDisp} · 权限：${isWritable ? '可写（改代码）' : '只读'}`,
+  ]
+
+  if (isWritable) {
+    const checksInfo = extractDeclaredChecks({
+      body: input.body,
+      declaredChecks: input.declaredChecks,
+    })
+    ctxMetaLines.push(
+      '',
+      '## 声明的检查',
+      checksInfo.valid
+        ? checksInfo.text
+        : '（未声明：开工前须补齐检查命令与预期结果）',
+      '',
+      '## 第一步装依赖',
+      input.installDepsCommand && input.installDepsCommand.trim()
+        ? `- \`${sanitizeSingleLine(input.installDepsCommand, 160)}\``
+        : '- 新工作树先进入对应依赖目录安装依赖后再跑检查。',
+      '',
+      '## 起点分支',
+      input.integrationBranch && input.integrationBranch.trim()
+        ? `- \`${sanitizeSingleLine(input.integrationBranch, 120)}\`${
+            input.baseCommit && input.baseCommit.trim()
+              ? `（起点提交：\`${sanitizeSingleLine(input.baseCommit, 40)}\`）`
+              : ''
+          }`
+        : '- 集成分支（由启动命令 `--base-branch` 指定）',
+      '',
+      '## 回报格式',
+      '- `worker_done` 正文按顺序写：做了什么；声明的检查每条命令真实结果（通过数/总数）；提交号；偏离规格的地方；没有验证的东西；交给协调者的事。',
+    )
+  } else {
+    const wp = extractReadonlyWaypoints({
+      title: input.title,
+      body: input.body,
+      files: input.files,
+    })
+    ctxMetaLines.push(
+      '',
+      '## 路标',
+      wp.hasWaypoints
+        ? `- ${wp.hints.slice(0, 12).map((h) => `\`${sanitizeSingleLine(h, 140)}\``).join('、')}`
+        : '- （未提供显式路标，请先参考下方只读工作区地图定位）',
+      '',
+      '## 回报格式',
+      '- `worker_done` 正文按顺序写：做了什么；核实到的事实与路径；未验证项；交给协调者的事。',
+    )
   }
+
+  ctxMetaLines.push('', '## 工单正文')
   const ctxPrefix = `${ctxMetaLines.join('\n')}\n\n`
   const bodyBudget = Math.max(128, availableForContext - utf8ByteLength(ctxPrefix))
   const rawBody = String(input.body ?? '').trim() || conciseTitle
@@ -856,6 +935,11 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
 
 export interface CommandTemplateBuilders {
   buildRunCreateCommand(opts: { objective: string; environment?: string; targetServer?: string }): string
+  buildDecisionTaskCreateCommand?(opts: {
+    title?: string
+    environment?: string
+    targetServer?: string
+  }): string
   buildTaskCreateCommand(opts: {
     taskTitle: string
     specFile: string
@@ -868,6 +952,7 @@ export interface CommandTemplateBuilders {
     model?: string | null
     effort?: string | null
     workspaceIsolation: WorkspaceIsolation
+    baseBranch?: string | null
     taskIdPlaceholder: string
     environment?: string
     targetServer?: string
@@ -885,6 +970,7 @@ export interface CommandTemplateBuilders {
     agent: string
     model?: string | null
     effort?: string | null
+    baseBranch?: string | null
     taskIdPlaceholder: string
     retryOfPlaceholder: string
     environment?: string
@@ -895,8 +981,25 @@ export interface CommandTemplateBuilders {
 export function createDefaultCommandBuilders(cliCommand = 'orca'): CommandTemplateBuilders {
   return {
     buildRunCreateCommand({ objective, environment = 'local' }) {
-      const args = ['orchestration', 'run-create', '--objective', objective, '--json']
+      const safeObj = sanitizeSingleLine(objective, COORDINATOR_OBJECTIVE_MAX_CHARS) || 'FlowDeck orchestration run'
+      const args = ['orchestration', 'run-create', '--objective', safeObj, '--json']
       if (environment) args.push('--environment', environment)
+      return formatShellCommand(cliCommand, args)
+    },
+    buildDecisionTaskCreateCommand({ title = DECISION_WAIT_TASK_TITLE, environment = 'local', targetServer }) {
+      const args = [
+        'orchestration',
+        'task-create',
+        '--run',
+        '<run_id>',
+        '--task-title',
+        title,
+        '--spec',
+        '裁决记录任务，运行开始时创建，永不派发。',
+        '--json',
+      ]
+      if (targetServer) args.push('--on', targetServer)
+      else if (environment) args.push('--environment', environment)
       return formatShellCommand(cliCommand, args)
     },
     buildTaskCreateCommand({ taskTitle, specFile, dependsOn = [], environment = 'local', targetServer }) {
@@ -923,10 +1026,12 @@ export function createDefaultCommandBuilders(cliCommand = 'orca'): CommandTempla
       model,
       effort,
       workspaceIsolation,
+      baseBranch,
       taskIdPlaceholder,
       environment = 'local',
       targetServer,
     }) {
+      const effectiveIsolation = targetServer ? 'new-child' : workspaceIsolation
       const args = [
         'orchestration',
         'worker-start',
@@ -937,9 +1042,12 @@ export function createDefaultCommandBuilders(cliCommand = 'orca'): CommandTempla
         '--agent',
         agent,
         '--worktree',
-        targetServer ? 'new-child' : workspaceIsolation,
-        '--json',
+        effectiveIsolation,
       ]
+      if (effectiveIsolation === 'new-child' && baseBranch && baseBranch.trim()) {
+        args.push('--base-branch', baseBranch.trim())
+      }
+      args.push('--json')
       if (model && model !== 'auto') args.push('--model', model)
       if (effort && effort !== 'auto' && model && model !== 'auto') args.push('--effort', effort)
       if (targetServer) args.push('--on', targetServer, '--repo', 'id:<repoId>')
@@ -982,6 +1090,7 @@ export function createDefaultCommandBuilders(cliCommand = 'orca'): CommandTempla
       agent,
       model,
       effort,
+      baseBranch,
       taskIdPlaceholder,
       retryOfPlaceholder,
       environment = 'local',
@@ -998,10 +1107,11 @@ export function createDefaultCommandBuilders(cliCommand = 'orca'): CommandTempla
         retryOfPlaceholder,
         '--worktree',
         'new-child',
-        '--agent',
-        agent,
-        '--json',
       ]
+      if (baseBranch && baseBranch.trim()) {
+        args.push('--base-branch', baseBranch.trim())
+      }
+      args.push('--agent', agent, '--json')
       if (!targetServer) {
         if (model && model !== 'auto') args.push('--model', model)
         if (effort && effort !== 'auto' && model && model !== 'auto') args.push('--effort', effort)
@@ -1040,6 +1150,7 @@ export function compileRetryRecipesForTask(input: {
   }>
   compiledChain?: CompiledFallbackChain | null
   isolation: WorkspaceIsolation
+  baseBranch?: string | null
   hostKind: HostKind
   serverName?: string | null
   agentCatalog?: OrcaAgentCatalog | null
@@ -1109,6 +1220,7 @@ export function compileRetryRecipesForTask(input: {
         agent: recreateFidelity.agent,
         model: recreateFidelity.effectiveCliModel,
         effort: recreateFidelity.effectiveCliEffort,
+        baseBranch: input.baseBranch,
         taskIdPlaceholder: taskPlaceholder,
         retryOfPlaceholder,
         environment,
@@ -1143,6 +1255,7 @@ export interface CoordinatorPackTaskEntry {
   track: TrackId
   roleKey?: string
   roleName?: string
+  writeTools?: boolean
   workspaceIsolation: WorkspaceIsolation
   selectedAgent: string
   selectedModel: string
@@ -1151,6 +1264,7 @@ export interface CoordinatorPackTaskEntry {
   hopIndex: number
   specFilePath: string
   effectiveDependsOn: string[]
+  dependencyEdges?: PlanDependencyEdge[]
   taskCreateCommand: string
   workerStartCommand: string
   retryRecipes: CompiledRetryRecipe[]
@@ -1164,7 +1278,15 @@ export interface BuildCoordinatorPackInput {
   hostKind: HostKind
   smartRoutingEffective: boolean
   planJsonPath: string
+  runJsonPath?: string
+  integrationBranch: string
+  baseCommit?: string | null
+  concurrencyCeiling: number
   runCreateCommand: string
+  decisionTaskTitle?: string
+  decisionTaskCreateCommand?: string
+  principleChecklist?: PlanPrincipleChecklistResult
+  dependencyEdges?: PlanDependencyEdge[]
   tasks: CoordinatorPackTaskEntry[]
   disclosures?: string[]
   writeConflictEdgeCount?: number
@@ -1178,6 +1300,17 @@ export interface BuiltCoordinatorPack {
   trimStageApplied: 0 | 1 | 2 | 3
 }
 
+function renderDependencyEdgeSuffix(task: CoordinatorPackTaskEntry): string {
+  const edges = Array.isArray(task.dependencyEdges) ? task.dependencyEdges : []
+  if (edges.length > 0) {
+    return edges.map((e) => `#${e.from}（${e.label}）`).join('、')
+  }
+  if (Array.isArray(task.effectiveDependsOn) && task.effectiveDependsOn.length > 0) {
+    return task.effectiveDependsOn.map((d) => `#${d}（${EDGE_LABEL_ARTIFACT}）`).join('、')
+  }
+  return ''
+}
+
 function renderCoordinatorPackVariant(
   input: BuildCoordinatorPackInput,
   opts: {
@@ -1185,84 +1318,144 @@ function renderCoordinatorPackVariant(
     collapseDisclosures: boolean
     inlineRetriesFromWave: 'all' | 'wave0' | 'none'
     compactTaskMeta: boolean
+    compactChecklist: boolean
+    compactSixSteps: boolean
+    ultraCompactHeader?: boolean
   },
 ): string {
   const N = Math.max(1, input.tasks.length)
-  const cleanObjective = sanitizeSingleLine(input.objective, 100)
-  const lines: string[] = [
-    `# FlowDeck Coordinator Pack (${input.planId})`,
-    `- 目标：${cleanObjective}`,
-    `- 工作区：\`${input.workspaceDir}\` · Host: \`${input.hostKind}\` · 票数: ${N}`,
-    `- 完整计划：\`${input.planJsonPath}\``,
-  ]
+  const cleanObjective = sanitizeSingleLine(input.objective, opts.ultraCompactHeader ? 48 : 100)
+  const branch = sanitizeSingleLine(input.integrationBranch, 120) || `integrate/${input.planId}`
+  const baseCommitDisp = input.baseCommit ? sanitizeSingleLine(input.baseCommit, 12) : '未记录'
+  const ceiling = Number.isInteger(input.concurrencyCeiling) && input.concurrencyCeiling >= 1
+    ? input.concurrencyCeiling
+    : 1
+  const runJsonPath = input.runJsonPath || path.join(path.dirname(input.planJsonPath), 'run.json')
+  const decisionTaskTitle = input.decisionTaskTitle || DECISION_WAIT_TASK_TITLE
+  const decisionTaskCmd =
+    input.decisionTaskCreateCommand ||
+    createDefaultCommandBuilders().buildDecisionTaskCreateCommand!({
+      title: decisionTaskTitle,
+      environment: 'local',
+    })
+
+  const lines: string[] = opts.ultraCompactHeader
+    ? [
+        `# FlowDeck Pack (${input.planId}) · 票:${N} · 并发上限:${ceiling}`,
+        `- 计划:\`plan.json\` · 运行记录:\`run.json\``,
+      ]
+    : [
+        `# FlowDeck Coordinator Pack (${input.planId})`,
+        `- 目标：${cleanObjective}`,
+        `- 工作区：\`${input.workspaceDir}\` · Host: \`${input.hostKind}\` · 票数: ${N} · 并发上限: ${ceiling}`,
+        `- 完整计划：\`${input.planJsonPath}\` · 运行记录：\`${runJsonPath}\``,
+      ]
 
   const disclosures = (input.disclosures ?? []).filter(Boolean)
-  if (disclosures.length > 0) {
+  if (disclosures.length > 0 && !opts.ultraCompactHeader) {
     if (opts.collapseDisclosures) {
-      lines.push(`- 预检披露：${disclosures.length} 项（详情见 \`${input.planJsonPath}\`）`)
+      lines.push(`- 预检披露：${disclosures.length} 项（见 \`plan.json\`）`)
     } else {
       lines.push(`- 预检披露：${disclosures.slice(0, 4).join('；')}`)
     }
   }
 
-  lines.push('', '## 1. 创建 Run', '```sh', input.runCreateCommand, '```')
-
-  // Group tasks by wave
-  const byWave = new Map<number, CoordinatorPackTaskEntry[]>()
-  for (const t of input.tasks) {
-    const list = byWave.get(t.wave) ?? []
-    list.push(t)
-    byWave.set(t.wave, list)
+  // Section 1: 计划自检结果 (Spec §4.2, §6.3)
+  lines.push('')
+  if (input.principleChecklist) {
+    lines.push(
+      ...formatPlanPrinciplesSection(input.principleChecklist, {
+        compact: opts.compactChecklist,
+        ultraCompact: opts.ultraCompactHeader === true,
+      }),
+    )
+  } else {
+    lines.push(
+      '## 1. 计划自检结果',
+      '- 结论：计划自检 7 项通过（包内若含阻止项禁止执行任何启动命令）',
+    )
   }
-  const waveNumbers = [...byWave.keys()].sort((a, b) => a - b)
 
-  lines.push('', '## 2. 分波次执行命令')
+  // Section 2: 集成分支与启动命令 (Spec §4.4, §4.5, §6.3, ADR-0015)
+  lines.push(
+    '',
+    '## 2. 集成分支与启动命令',
+    `- 集成分支：\`${branch}\`（起点提交：\`${baseCommitDisp}\`，并发上限：${ceiling}）`,
+    opts.ultraCompactHeader
+      ? `- Run：\`${input.runCreateCommand}\``
+      : `- 创建 Run：\`${input.runCreateCommand}\`（完成后将 \`runId\` 写入 \`${runJsonPath}\`）`,
+    `- 「${decisionTaskTitle}」（永不派发）：\`${decisionTaskCmd}\``,
+  )
+
+  if (opts.compactSixSteps) {
+    lines.push(
+      `- 六步（合回一张、解锁一批）：1.重跑声明检查→2.\`--no-ff\`合回\`${branch}\`→3.关地图票解锁下游→4.对照\`frontierOnly\`与\`task-list --ready\`→5.启动就绪票至上限(${ceiling})→6.停下等唤醒（活动时裁决记「${decisionTaskTitle}」）。`,
+    )
+  } else {
+    lines.push(
+      '### 合回一张、解锁一批（六步走向）',
+      '无阻塞就执行、互不阻塞可并行（不再按固定波次）；每收到 `worker_done` 走六步后停下等唤醒：',
+      '1. 在票的工作树重跑声明的检查（未过交回原 Worker 最多两轮，不关票）；',
+      `2. 通过才 \`--no-ff\` 合回 \`${branch}\`（冲突先让原 Worker 合入集成分支并重跑检查）；`,
+      '3. 关闭地图上对应的票（评论写提交与检查结果），解锁下游阻塞边；',
+      '4. 读 `flowdeck_map_snapshot(frontierOnly=true)` 对照 `task-list --run <run_id> --ready --json`；',
+      `5. 启动所有无阻塞就绪票至并发上限（${ceiling}）；`,
+      `6. 停下等唤醒（有活动 Worker 时裁决记在「${decisionTaskTitle}」任务上）。`,
+    )
+  }
+
+  // Order tasks by initial start order (topological wave ascending, preserving batch order within layer)
+  const orderedTasks = [...input.tasks].sort((a, b) => a.wave - b.wave)
+  if (!opts.ultraCompactHeader) {
+    lines.push('### 初始启动顺序与命令（任务与票一一对应，按阻塞边解锁）')
+  }
   let omittedRetries = false
 
-  for (const w of waveNumbers) {
-    const waveTasks = byWave.get(w) ?? []
-    lines.push(`### Wave ${w + 1}`)
-    for (const t of waveTasks) {
-      if (input.smartRoutingEffective) {
-        const roleTag = t.roleKey ? `${t.roleKey}` : ''
-        if (opts.compactTaskMeta) {
-          lines.push(`- **#${t.ticketKey}** (${t.track}|${roleTag}|${t.selectedAgent}|${t.workspaceIsolation})`)
-        } else {
-          const roleDisp = t.roleName && t.roleKey ? `${t.roleName} (\`${t.roleKey}\`)` : roleTag
-          const decisionSuffix = t.hopIndex > 0 ? ` [${t.routingDecision} hop#${t.hopIndex}]` : ''
-          lines.push(
-            `- **#${t.ticketKey}** · ${t.track} · ${roleDisp} · \`${t.selectedAgent}\` · \`${t.workspaceIsolation}\`${decisionSuffix}`,
-          )
-        }
-        if (opts.includeTaskNotes && t.note) {
-          lines.push(`  - 注：${sanitizeSingleLine(t.note, 100)}`)
+  for (const t of orderedTasks) {
+    const depStr = renderDependencyEdgeSuffix(t)
+    const permTag = t.writeTools === false ? '只读' : '可写'
+    if (input.smartRoutingEffective) {
+      const roleTag = t.roleKey ? `${t.roleKey}` : ''
+      if (opts.compactTaskMeta) {
+        lines.push(`- **#${t.ticketKey}** (${t.track}|${roleTag}|${t.selectedAgent}|${t.workspaceIsolation}|${permTag})`)
+      } else {
+        const roleDisp = t.roleName && t.roleKey ? `${t.roleName} (\`${t.roleKey}\`)` : roleTag
+        const decisionSuffix = t.hopIndex > 0 ? ` [${t.routingDecision} hop#${t.hopIndex}]` : ''
+        lines.push(
+          `- **#${t.ticketKey}** · ${t.track} · ${roleDisp} · \`${t.selectedAgent}\` · \`${t.workspaceIsolation}\` · ${permTag}${decisionSuffix}`,
+        )
+      }
+      if (opts.includeTaskNotes && t.note) {
+        lines.push(`  - 注：${sanitizeSingleLine(t.note, 100)}`)
+      }
+    } else {
+      lines.push(`- **#${t.ticketKey}** · \`${t.selectedAgent}\` · \`${t.workspaceIsolation}\` · ${permTag}`)
+    }
+
+    if (depStr) {
+      lines.push(`  - 依赖边：${depStr}`)
+    }
+    lines.push(`  - create: \`${t.taskCreateCommand}\``)
+    lines.push(`  - start: \`${t.workerStartCommand}\``)
+
+    if (input.smartRoutingEffective && t.retryRecipes.length > 0) {
+      const shouldInline =
+        opts.inlineRetriesFromWave === 'all' ||
+        (opts.inlineRetriesFromWave === 'wave0' && t.wave === 0)
+      if (shouldInline) {
+        const retry1 = t.retryRecipes[0]
+        lines.push(`  - retry-1 (${retry1.agent}): \`${retry1.retryCommand}\``)
+        if (retry1.retryRecreateWorktreeCommand) {
+          lines.push(`  - retry-recreate (仅 worker_workspace_gone): \`${retry1.retryRecreateWorktreeCommand}\``)
         }
       } else {
-        lines.push(`- **#${t.ticketKey}** · \`${t.selectedAgent}\` · \`${t.workspaceIsolation}\``)
-      }
-
-      lines.push(`  - create: \`${t.taskCreateCommand}\``)
-      lines.push(`  - start: \`${t.workerStartCommand}\``)
-
-      if (input.smartRoutingEffective && t.retryRecipes.length > 0) {
-        const shouldInline =
-          opts.inlineRetriesFromWave === 'all' ||
-          (opts.inlineRetriesFromWave === 'wave0' && w === 0)
-        if (shouldInline) {
-          const retry1 = t.retryRecipes[0]
-          lines.push(`  - retry-1 (${retry1.agent}): \`${retry1.retryCommand}\``)
-          if (retry1.retryRecreateWorktreeCommand) {
-            lines.push(`  - retry-recreate (仅 worker_workspace_gone): \`${retry1.retryRecreateWorktreeCommand}\``)
-          }
-        } else {
-          omittedRetries = true
-        }
+        omittedRetries = true
       }
     }
   }
 
   if (input.smartRoutingEffective && omittedRetries) {
-    lines.push('', `> Retry commands: \`${input.planJsonPath}\``)
+    lines.push('', opts.ultraCompactHeader ? '> Retry: `plan.json`' : `> Retry commands: \`${input.planJsonPath}\``)
   }
 
   if (input.smartRoutingEffective) {
@@ -1271,8 +1464,8 @@ function renderCoordinatorPackVariant(
     lines.push(
       '',
       '## 3. 执行纪律',
-      '1. 按波次依次执行 create 与 start；启动本波后即停止等待 Orca 反应式唤醒。',
-      '2. 遇阻塞或失败直接通过 Decision Gate / 对话回报人工拍板，不自造替代任务。',
+      '1. 先建 Run 与「等待裁决」任务，再按无阻塞前沿启动就绪票，启动后停止等待反应式唤醒。',
+      '2. 遇阻塞或失败直接通过裁决门或对话回报人工拍板，不自造替代任务。',
     )
   }
 
@@ -1280,18 +1473,20 @@ function renderCoordinatorPackVariant(
 }
 
 /**
- * Compile compact `coordinator-pack.md` with deterministic 3-step budget trimming
+ * Compile compact `coordinator-pack.md` with deterministic budget trimming
  * strictly guaranteeing `chars <= min(16_000, 1_500 + 850 * N)` and 0 bytes of Role Persona body.
  */
 export function buildCoordinatorPack(input: BuildCoordinatorPackInput): BuiltCoordinatorPack {
   const maxChars = maxCoordinatorPackChars(input.tasks.length)
 
-  // Stage 0: Full compact layout (inline retry-1 + new-child retry-recreate + notes + disclosures)
+  // Stage 0: Full compact layout (inline retry-1 + new-child retry-recreate + notes + disclosures + full 6 steps)
   let md = renderCoordinatorPackVariant(input, {
     includeTaskNotes: true,
     collapseDisclosures: false,
     inlineRetriesFromWave: 'all',
     compactTaskMeta: false,
+    compactChecklist: false,
+    compactSixSteps: false,
   })
   if (md.length <= maxChars) {
     return { markdown: md, chars: md.length, maxChars, trimStageApplied: 0 }
@@ -1303,28 +1498,34 @@ export function buildCoordinatorPack(input: BuildCoordinatorPackInput): BuiltCoo
     collapseDisclosures: false,
     inlineRetriesFromWave: 'all',
     compactTaskMeta: true,
+    compactChecklist: true,
+    compactSixSteps: false,
   })
   if (md.length <= maxChars) {
     return { markdown: md, chars: md.length, maxChars, trimStageApplied: 1 }
   }
 
-  // Stage 2: Collapse pre-flight disclosure notes to 1-line pointer to plan.json
+  // Stage 2: Collapse disclosures & use compact 1-line 6-step frontier loop
   md = renderCoordinatorPackVariant(input, {
     includeTaskNotes: false,
     collapseDisclosures: true,
     inlineRetriesFromWave: 'all',
     compactTaskMeta: true,
+    compactChecklist: true,
+    compactSixSteps: true,
   })
   if (md.length <= maxChars) {
     return { markdown: md, chars: md.length, maxChars, trimStageApplied: 2 }
   }
 
-  // Stage 3a: Move non-Wave-1 retry-1 lines to plan.json (never truncating run-create, task-create, worker-start, or 5-step rules)
+  // Stage 3a: Move non-initial-frontier retry-1 lines to plan.json (never truncating Section 1, branch, commands, or iron rules)
   md = renderCoordinatorPackVariant(input, {
     includeTaskNotes: false,
     collapseDisclosures: true,
     inlineRetriesFromWave: 'wave0',
     compactTaskMeta: true,
+    compactChecklist: true,
+    compactSixSteps: true,
   })
   if (md.length <= maxChars) {
     return { markdown: md, chars: md.length, maxChars, trimStageApplied: 3 }
@@ -1336,13 +1537,15 @@ export function buildCoordinatorPack(input: BuildCoordinatorPackInput): BuiltCoo
     collapseDisclosures: true,
     inlineRetriesFromWave: 'none',
     compactTaskMeta: true,
+    compactChecklist: true,
+    compactSixSteps: true,
   })
   if (md.length <= maxChars) {
     return { markdown: md, chars: md.length, maxChars, trimStageApplied: 3 }
   }
 
-  // Stage 3c: Shorten task titles inside task-create commands if 20 tickets have huge paths/titles,
-  // preserving run-create, spec paths, worker-start, and the 5-Step Failover Iron Rules intact.
+  // Stage 3c: Shorten task titles & run-create objective & compact header if N=1/20 has huge paths/titles,
+  // preserving Section 1, integration branch, run-create, decision task, --base-branch, and Section 3 iron rules intact.
   const compactTasks = input.tasks.map((t) => ({
     ...t,
     taskCreateCommand: t.taskCreateCommand.replace(
@@ -1350,13 +1553,20 @@ export function buildCoordinatorPack(input: BuildCoordinatorPackInput): BuiltCoo
       `--task-title '[#${t.ticketKey}]'`,
     ),
   }))
+  const compactRunCreate = input.runCreateCommand.replace(
+    /--objective\s+(?:'[^']*'|\S+)/,
+    `--objective ${shellQuoteArg(sanitizeSingleLine(input.objective, 40) || 'FlowDeck run')}`,
+  )
   md = renderCoordinatorPackVariant(
-    { ...input, tasks: compactTasks },
+    { ...input, runCreateCommand: compactRunCreate, tasks: compactTasks },
     {
       includeTaskNotes: false,
       collapseDisclosures: true,
       inlineRetriesFromWave: 'none',
       compactTaskMeta: true,
+      compactChecklist: true,
+      compactSixSteps: true,
+      ultraCompactHeader: true,
     },
   )
 
@@ -1380,12 +1590,12 @@ export function buildCoordinatorPrompt(input: {
 
   const render = (obj: string, terse: boolean): string => {
     if (terse) {
-      return `Coordinator (${tickets}票/${waves}波): 读取 \`${packPath}\` 并按波次执行预编译命令，启动后停止等待反应式唤醒。`
+      return `Coordinator (${tickets}票): 读取 \`${packPath}\`，先看第 1 节自检结果，再按第 2 节集成分支与六步前沿执行，启动后停下等唤醒。`
     }
     return [
-      `你是本轮 Orca 编排 Coordinator（共 ${tickets} 票 / ${waves} 波次，目标：${obj}）。`,
-      `请先读取 \`${packPath}\`，直接按波次执行其中预编译的 run-create / task-create / worker-start 命令（无需再做路由规划）。`,
-      '启动当前就绪波次后立即停止工具调用，等待 Orca 反应式唤醒。',
+      `你是本轮 Orca 编排 Coordinator（共 ${tickets} 票，目标：${obj}）。`,
+      `请先读取 \`${packPath}\`：确认第 1 节自检无阻止项后，按第 2 节建 Run、「等待裁决」任务并按集成分支与阻塞边启动就绪票。`,
+      '启动当前无阻塞就绪票后立即停止工具调用，等待 Orca 反应式唤醒。',
     ].join('\n')
   }
 
@@ -1566,4 +1776,14 @@ export async function materializePlanArtifacts(
     coordinatorPackPath,
     gcRemovedCount,
   }
+}
+
+/**
+ * Atomically writes `<planDir>/run.json` (`0600` / `0700`) recording the run identity,
+ * coordinator session ID (from `result.outcome.sessionId`), integration branch, and base commit.
+ */
+export async function writePlanRunJson(planDir: string, record: PlanRunRecord): Promise<string> {
+  const runJsonPath = path.join(path.resolve(planDir), 'run.json')
+  await atomicWriteJson(runJsonPath, record, { spaces: 2, mode: 0o600, dirMode: 0o700 })
+  return runJsonPath
 }

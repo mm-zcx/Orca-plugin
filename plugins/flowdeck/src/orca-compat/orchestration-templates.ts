@@ -652,6 +652,7 @@ export interface BuildWorkerStartCommandOptions {
   readonly workspaceIsolation?: WorkspaceIsolation | string | null
   readonly workspacePath?: string | null
   readonly branchName?: string | null
+  readonly baseBranch?: string | null
   readonly specFile?: string | null
   readonly taskId?: string | null
   readonly runId?: string | null
@@ -707,6 +708,8 @@ export function buildWorkerStartCommand(options: BuildWorkerStartCommandOptions)
 
   if (effectiveIsolation === 'new-child') {
     args.push('--worktree', 'new-child')
+    const baseBranch = nonEmptyString(options.baseBranch)
+    if (baseBranch) args.push('--base-branch', baseBranch)
     if (cleanServer) {
       const repoId = nonEmptyString(options.repoId)
       args.push('--repo', repoId ? `id:${repoId}` : 'id:<repoId>')
@@ -809,6 +812,7 @@ export function buildRetryCommand(options: BuildRetryCommandOptions): CompiledCl
 export interface BuildRetryRecreateWorktreeCommandOptions extends BuildRetryCommandOptions {
   readonly repoId?: string | null
   readonly branchName?: string | null
+  readonly baseBranch?: string | null
 }
 
 /**
@@ -860,6 +864,8 @@ export function buildRetryRecreateWorktreeCommand(
   if (effectiveModel) args.push('--model', effectiveModel)
   if (effectiveEffort) args.push('--effort', effectiveEffort)
   args.push('--worktree', 'new-child')
+  const baseBranch = nonEmptyString(options.baseBranch)
+  if (baseBranch) args.push('--base-branch', baseBranch)
   if (cleanServer) {
     const repoId = nonEmptyString(options.repoId)
     args.push('--repo', repoId ? `id:${repoId}` : 'id:<repoId>')

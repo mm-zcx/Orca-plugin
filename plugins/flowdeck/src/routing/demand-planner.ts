@@ -5,6 +5,7 @@
  *
  * Strictly ZERO `node:child_process` imports and ZERO LLM calls.
  */
+import fs from 'node:fs/promises'
 import path from 'node:path'
 import type {
   DemandPlanRequest,
@@ -16,6 +17,8 @@ import type {
   FlowDeckConfigV1,
   HostKind,
   OrcaAgentCatalog,
+  PlanDependencyEdge,
+  PlanPrincipleChecklistResult,
   WorkspaceDispatchPresetV1,
   WorkspaceIsolation,
 } from '../orca-types.ts'
@@ -39,6 +42,14 @@ import {
   buildDepartmentRolePrompt,
   inferTicketWriteTools as inferTicketWriteToolsByRule,
 } from './department-assignment.ts'
+import {
+  DECISION_WAIT_TASK_TITLE,
+  EDGE_LABEL_ARTIFACT,
+  EDGE_LABEL_CONFLICT,
+  buildDefaultIntegrationBranch,
+  evaluatePlanPrinciples,
+  type PlanPrincipleTicketEntry,
+} from './plan-principles.ts'
 import {
   allocateWaveConcurrencyAndFailover,
   type ConcurrencySnapshotInput,
@@ -337,6 +348,8 @@ export interface DemandPlannerDeps {
   isGitRepo?: boolean
   canScanLocalManifest?: boolean
   activeTicketKeysInWorkspace?: readonly string[]
+  /** Live active task counts per ticket key (for P7 single-active-task check). */
+  activeTasksByTicket?: Readonly<Record<string, number>>
   openChildCount?: number
   agentCatalog?: OrcaAgentCatalog | null
   concurrencySnapshot?: ConcurrencySnapshotInput
@@ -348,7 +361,130 @@ export interface DemandPlannerDeps {
   commandBuilders?: CommandTemplateBuilders
   /** When false, skips writing `<dataDir>/plans/<planId>/` (useful for dry-run previews). Default `true`. */
   materialize?: boolean
+  /** When true (e.g. `flowdeck.orchestration.launch`), blocking P1–P7 violations abort BEFORE writing any pack or artifacts. */
+  blockOnPrincipleViolation?: boolean
   now?: () => number
+}
+
+const COMMIT_HEX_RE = /^[0-9a-f]{40}$/i
+
+/**
+ * Pure filesystem Git HEAD resolver (ZERO `node:child_process`, ZERO Git CLI execution).
+ * Supports both regular `.git/` directories and Git worktree `.git` pointer files (`gitdir: ...` + `commondir` + `packed-refs`).
+ */
+export async function resolveGitHeadCommit(workspaceDir: string): Promise<string | null> {
+  if (!workspaceDir) return null
+  try {
+    const dotGitPath = path.join(workspaceDir, '.git')
+    const st = await fs.lstat(dotGitPath)
+    let gitDir: string
+    if (st.isDirectory()) {
+      gitDir = dotGitPath
+    } else if (st.isFile()) {
+      const content = await fs.readFile(dotGitPath, 'utf8')
+      const m = /^gitdir:\s*(.+)$/im.exec(content)
+      if (!m?.[1]) return null
+      gitDir = path.resolve(workspaceDir, m[1].trim())
+    } else {
+      return null
+    }
+
+    const headRaw = (await fs.readFile(path.join(gitDir, 'HEAD'), 'utf8')).trim()
+    if (COMMIT_HEX_RE.test(headRaw)) return headRaw
+    const refMatch = /^ref:\s*(.+)$/i.exec(headRaw)
+    if (!refMatch?.[1]) return null
+    const refRel = refMatch[1].trim()
+
+    // Try direct ref under gitDir first
+    try {
+      const direct = (await fs.readFile(path.join(gitDir, refRel), 'utf8')).trim()
+      if (COMMIT_HEX_RE.test(direct)) return direct
+    } catch {
+      // fall through to commondir / packed-refs
+    }
+
+    let commonDir = gitDir
+    try {
+      const commonRel = (await fs.readFile(path.join(gitDir, 'commondir'), 'utf8')).trim()
+      if (commonRel) commonDir = path.resolve(gitDir, commonRel)
+    } catch {
+      // not a linked worktree
+    }
+
+    if (commonDir !== gitDir) {
+      try {
+        const fromCommon = (await fs.readFile(path.join(commonDir, refRel), 'utf8')).trim()
+        if (COMMIT_HEX_RE.test(fromCommon)) return fromCommon
+      } catch {
+        // fall through to packed-refs
+      }
+    }
+
+    try {
+      const packed = await fs.readFile(path.join(commonDir, 'packed-refs'), 'utf8')
+      for (const line of packed.split(/\r?\n/)) {
+        const trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('^')) continue
+        const parts = trimmed.split(/\s+/)
+        if (parts.length >= 2 && parts[1] === refRel && COMMIT_HEX_RE.test(parts[0]!)) {
+          return parts[0]!
+        }
+      }
+    } catch {
+      // no packed-refs
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function detectInstallDepsCommand(workspaceDir: string): Promise<string | null> {
+  if (!workspaceDir) return null
+  const exists = async (rel: string): Promise<boolean> => {
+    try {
+      await fs.access(path.join(workspaceDir, rel))
+      return true
+    } catch {
+      return false
+    }
+  }
+  const hasRootLock = await exists('package-lock.json')
+  if (hasRootLock) return 'npm ci'
+  if (await exists('packages/flowdeck/package-lock.json')) {
+    return 'cd packages/flowdeck && npm ci'
+  }
+  return null
+}
+
+function computePlanConcurrencyCeiling(params: {
+  requestCeiling?: number
+  config: FlowDeckConfigV1
+  selectedAgents: readonly string[]
+  maxWaveParallelism: number
+  writeConflictEdgeCount: number
+  ticketCount: number
+}): number {
+  if (params.requestCeiling !== undefined) {
+    return params.requestCeiling
+  }
+  const uniqueAgents = [...new Set(params.selectedAgents.filter(Boolean))]
+  const explicitCaps: number[] = []
+  for (const agent of uniqueAgents) {
+    const cap = params.config.routing.agentPolicies[agent]?.maxConcurrent
+    if (typeof cap === 'number' && Number.isInteger(cap) && cap >= 1) {
+      explicitCaps.push(cap)
+    }
+  }
+  if (explicitCaps.length > 0 && explicitCaps.length === uniqueAgents.length) {
+    const sumCap = explicitCaps.reduce((a, b) => a + b, 0)
+    return Math.max(1, Math.min(sumCap, Math.max(1, params.ticketCount)))
+  }
+  const base = Math.min(4, Math.max(1, params.maxWaveParallelism || params.ticketCount))
+  if (params.writeConflictEdgeCount > 0 && base > 1) {
+    return Math.max(1, base - 1)
+  }
+  return base
 }
 
 export interface DemandPlanOutput extends DemandPlanResult {
@@ -494,6 +630,71 @@ export async function planDemandExecution(
     }
   })
 
+  // Check for duplicate ticket keys upfront when principle blocking is enabled so P7 reports it cleanly
+  if (isPathA && deps.blockOnPrincipleViolation) {
+    const seenKeys = new Set<string>()
+    let hasDuplicate = false
+    for (const ct of classifiedTickets) {
+      if (seenKeys.has(ct.ticketKey)) {
+        hasDuplicate = true
+        break
+      }
+      seenKeys.add(ct.ticketKey)
+    }
+    if (hasDuplicate) {
+      const planId = generatePlanId(currentNow)
+      const integrationBranch =
+        (typeof request.integrationBranch === 'string' && request.integrationBranch.trim()) ||
+        buildDefaultIntegrationBranch(planId, request.objective)
+      const baseCommit =
+        (typeof request.baseCommit === 'string' && request.baseCommit.trim()) ||
+        (workspaceDir && isGitRepo ? await resolveGitHeadCommit(workspaceDir) : null)
+      const mergedActiveTasks: Record<string, number> = {
+        ...(deps.activeTasksByTicket ?? {}),
+        ...(request.activeTasksByTicket ?? {}),
+      }
+      const checklist = evaluatePlanPrinciples({
+        tickets: classifiedTickets.map((ct) => ({
+          ticketKey: ct.ticketKey,
+          title: ct.ticket.title,
+          body: ct.ticket.body,
+          labels: ct.ticket.labels,
+          files: ct.ticket.files,
+          declaredChecks: ct.ticket.declaredChecks,
+          ticketKind: ct.ticket.ticketKind,
+          roleKey: ct.ticket.roleKey,
+          track: ct.trackResult.track,
+          enableWriteTools: ct.ticket.enableWriteTools,
+          writeTools: ct.writeTools,
+          assignment: ct.roleResult?.assignment ?? null,
+          activeTaskCount: ct.ticket.activeTaskCount,
+        })),
+        integrationBranch,
+        baseCommit,
+        isGitRepo,
+        concurrencyCeiling: request.concurrencyCeiling ?? Math.min(4, Math.max(1, classifiedTickets.length)),
+        departmentIndex: roster?.departmentIndex ?? deps.departmentIndex ?? null,
+        activeTasksByTicket: mergedActiveTasks,
+      })
+      const blockingDetails = checklist.items
+        .filter((i) => i.status === 'blocking')
+        .map((i) => `${i.id}(${i.details.join('；') || i.summary})`)
+      return {
+        ok: false,
+        status: 'plan_blocked',
+        executionPath: 'path_a',
+        smartRoutingEffective,
+        effectiveLeanLevel,
+        hostKind,
+        planId,
+        integrationBranch,
+        baseCommit,
+        principleChecklist: checklist,
+        message: `${checklist.summaryLine}：${blockingDetails.join('；')}`,
+      }
+    }
+  }
+
   // Stage 1 & 3: Kahn DAG topological layering + cycle gate + Write Conflict Matrix
   const dagResult = planTaskDag(
     classifiedTickets.map((ct) => ({
@@ -598,6 +799,9 @@ export async function planDemandExecution(
       const manifest = await manifestCache.getOrCollect(workspaceDir, {
         files: ct.ticket.files ?? [],
         manifestMode: 'auto',
+        title: ct.ticket.title,
+        body: ct.ticket.body,
+        labels: ct.ticket.labels,
       })
       manifestByTicketKey.set(ct.ticketKey, manifest)
     }
@@ -710,12 +914,23 @@ export async function planDemandExecution(
     }
   }
 
-  // Stage 6 & 7 (Path A): Materialize specs/<key>.md + plan.json v3 + coordinator-pack.md + prompt
+  // Stage 6 & 7 (Path A): Integration branch, specs/<key>.md, P1–P7 self-check, plan.json v3, coordinator-pack.md + prompt
   const planId = generatePlanId(currentNow)
   const planDir = path.join(path.resolve(deps.dataDir), 'plans', planId)
   const specsDir = path.join(planDir, 'specs')
   const planJsonPath = path.join(planDir, 'plan.json')
+  const runJsonPath = path.join(planDir, 'run.json')
   const coordinatorPackPath = path.join(planDir, 'coordinator-pack.md')
+
+  const integrationBranch =
+    (typeof request.integrationBranch === 'string' && request.integrationBranch.trim()) ||
+    buildDefaultIntegrationBranch(planId, request.objective)
+  const baseCommit =
+    (typeof request.baseCommit === 'string' && request.baseCommit.trim()) ||
+    (workspaceDir && isGitRepo ? await resolveGitHeadCommit(workspaceDir) : null)
+  const detectedInstallDeps =
+    (typeof request.installDepsCommand === 'string' && request.installDepsCommand.trim()) ||
+    (workspaceDir ? await detectInstallDepsCommand(workspaceDir) : null)
 
   const commandBuilders = deps.commandBuilders ?? createDefaultCommandBuilders()
   const isPaired = hostKind === 'paired-server'
@@ -748,10 +963,21 @@ export async function planDemandExecution(
     disclosures.push(`并发串行边 ${concurrencyApplied.concurrencySerializationEdges.length} 条`)
   }
 
+  const writeConflictEdgeIndex = new Map<string, string>()
+  for (const e of dagResult.writeConflictSerializationEdges) {
+    writeConflictEdgeIndex.set(`${e.from}->${e.to}`, e.reason)
+  }
+  const concurrencyEdgeIndex = new Map<string, string>()
+  for (const e of concurrencyApplied.concurrencySerializationEdges) {
+    concurrencyEdgeIndex.set(`${e.fromTaskId}->${e.toTaskId}`, `${e.reason}:${e.agent}`)
+  }
+
   const builtSpecs: Array<{ ticketKey: string; markdown: string; bytes: number; sha256: string; path: string }> = []
   const packEntries: CoordinatorPackTaskEntry[] = []
   const plannedTasks: DemandPlannedTaskSummary[] = []
   const planJsonTasks: Array<Record<string, unknown>> = []
+  const allDependencyEdges: PlanDependencyEdge[] = []
+  const principleTicketEntries: PlanPrincipleTicketEntry[] = []
 
   let anyTaskRequiresConfirmation = coordinatorRes.requiresConfirmation
 
@@ -761,6 +987,13 @@ export async function planDemandExecution(
     const persona = personaByTicketKey.get(ct.ticketKey)
     const manifest = manifestByTicketKey.get(ct.ticketKey) ?? null
     const specPath = path.join(specsDir, sanitizeSpecFilename(ct.ticketKey))
+
+    // Spec §4.1 P2 & ADR-0015: every implementation ticket starts in a new-child worktree off the Integration Branch
+    const effectiveIsolation: WorkspaceIsolation =
+      ct.writeTools && isGitRepo !== false && ct.ticket.workspaceIsolation !== 'current'
+        ? 'new-child'
+        : dagDec.recommendedIsolation
+    const taskBaseBranch = effectiveIsolation === 'new-child' ? integrationBranch : null
 
     if (dagDec.escalatedWriteConflict) {
       disclosures.push(`#${ct.ticketKey} 写冲突升格 new-child`)
@@ -782,14 +1015,20 @@ export async function planDemandExecution(
       body: ct.ticket.body,
       url: ct.ticket.url,
       files: ct.ticket.files,
+      declaredChecks: ct.ticket.declaredChecks,
+      installDepsCommand: ct.ticket.installDepsCommand ?? detectedInstallDeps,
+      integrationBranch: ct.writeTools ? integrationBranch : null,
+      baseCommit: ct.writeTools ? baseCommit : null,
       smartRoutingEffective,
       leanCodingLevel: effectiveLeanLevel,
       roleKey: ct.roleResult?.roleKey,
       roleName: ct.roleResult?.roleName,
+      assignmentKind: ct.roleResult?.assignment.kind,
+      departmentName: ct.roleResult?.assignment.departmentName,
       personaMarkdown: persona?.markdown,
       personaPath: persona?.personaPath,
       track: ct.trackResult.track,
-      isolation: dagDec.recommendedIsolation,
+      isolation: effectiveIsolation,
       writeTools: ct.writeTools,
       plannedPrimary: alloc.plannedPrimary.agent,
       selectedAgent: alloc.selectedHop.agent,
@@ -809,6 +1048,31 @@ export async function planDemandExecution(
     })
 
     const effectiveDeps = concurrencyApplied.effectiveDependsOnByTaskId[ct.ticketKey] ?? []
+    const explicitDepSet = new Set(ct.depsInBatch)
+    const taskDependencyEdges: PlanDependencyEdge[] = effectiveDeps.map((depKey) => {
+      const pairKey = `${depKey}->${ct.ticketKey}`
+      const isExplicit = explicitDepSet.has(depKey)
+      const conflictReason = writeConflictEdgeIndex.get(pairKey) ?? concurrencyEdgeIndex.get(pairKey)
+      const edge: PlanDependencyEdge =
+        !isExplicit && conflictReason
+          ? {
+              from: depKey,
+              to: ct.ticketKey,
+              kind: 'avoid_same_file_conflict',
+              label: EDGE_LABEL_CONFLICT,
+              reason: conflictReason,
+            }
+          : {
+              from: depKey,
+              to: ct.ticketKey,
+              kind: 'artifact_dependency',
+              label: EDGE_LABEL_ARTIFACT,
+              reason: isExplicit ? 'explicit_dependency' : 'default_artifact_dependency',
+            }
+      allDependencyEdges.push(edge)
+      return edge
+    })
+
     const depPlaceholders = effectiveDeps.map((d) => `<id_#${d}>`)
     const taskPlaceholder = `<id_#${ct.ticketKey}>`
 
@@ -824,7 +1088,8 @@ export async function planDemandExecution(
       agent: alloc.selectedHop.agent,
       model: alloc.selectedHop.effectiveCliModel,
       effort: alloc.selectedHop.effectiveCliEffort,
-      workspaceIsolation: dagDec.recommendedIsolation,
+      workspaceIsolation: effectiveIsolation,
+      baseBranch: taskBaseBranch,
       taskIdPlaceholder: taskPlaceholder,
       environment,
       targetServer,
@@ -835,13 +1100,32 @@ export async function planDemandExecution(
           ticketKey: ct.ticketKey,
           fallbackCandidates: alloc.fallbackCandidates,
           compiledChain: alloc.compiledChain,
-          isolation: dagDec.recommendedIsolation,
+          isolation: effectiveIsolation,
+          baseBranch: taskBaseBranch,
           hostKind,
           serverName: deps.serverName,
           agentCatalog: deps.agentCatalog,
           commandBuilders,
         })
       : []
+
+    principleTicketEntries.push({
+      ticketKey: ct.ticketKey,
+      title: ct.ticket.title,
+      body: ct.ticket.body,
+      labels: ct.ticket.labels,
+      files: ct.ticket.files,
+      declaredChecks: ct.ticket.declaredChecks,
+      ticketKind: ct.ticket.ticketKind,
+      roleKey: ct.ticket.roleKey,
+      track: ct.trackResult.track,
+      enableWriteTools: ct.ticket.enableWriteTools,
+      writeTools: ct.writeTools,
+      workerStartCommand,
+      specMarkdown: builtSpec.markdown,
+      assignment: ct.roleResult?.assignment ?? null,
+      activeTaskCount: ct.ticket.activeTaskCount,
+    })
 
     packEntries.push({
       ticketKey: ct.ticketKey,
@@ -850,7 +1134,8 @@ export async function planDemandExecution(
       track: ct.trackResult.track,
       roleKey: ct.roleResult?.roleKey,
       roleName: ct.roleResult?.roleName,
-      workspaceIsolation: dagDec.recommendedIsolation,
+      writeTools: ct.writeTools,
+      workspaceIsolation: effectiveIsolation,
       selectedAgent: alloc.selectedHop.agent,
       selectedModel: alloc.selectedHop.model,
       selectedEffort: alloc.selectedHop.effort,
@@ -858,6 +1143,7 @@ export async function planDemandExecution(
       hopIndex: alloc.selectedHopIndex,
       specFilePath: specPath,
       effectiveDependsOn: effectiveDeps,
+      dependencyEdges: taskDependencyEdges,
       taskCreateCommand,
       workerStartCommand,
       retryRecipes,
@@ -884,7 +1170,7 @@ export async function planDemandExecution(
           }
         : {}),
       writeTools: ct.writeTools,
-      workspaceIsolation: dagDec.recommendedIsolation,
+      workspaceIsolation: effectiveIsolation,
       escalatedWorktreeCollision: false,
       escalatedWriteConflict: dagDec.escalatedWriteConflict,
       selectedAgent: alloc.selectedHop.agent,
@@ -923,7 +1209,8 @@ export async function planDemandExecution(
       departmentId: ct.roleResult?.assignment.departmentId ?? null,
       departmentName: ct.roleResult?.assignment.departmentName ?? null,
       matchedScopeTerms: ct.roleResult ? [...ct.roleResult.assignment.matchedTerms] : [],
-      isolation: dagDec.recommendedIsolation,
+      isolation: effectiveIsolation,
+      baseBranch: taskBaseBranch,
       writeTools: ct.writeTools,
       escalatedWriteConflict: dagDec.escalatedWriteConflict,
       plannedPrimary: alloc.plannedPrimary.agent,
@@ -937,6 +1224,8 @@ export async function planDemandExecution(
       specSha256: builtSpec.sha256,
       dependsOn: ct.depsInBatch,
       effectiveDependsOn: effectiveDeps,
+      blockedBy: effectiveDeps,
+      dependencyEdges: taskDependencyEdges,
       taskCreateCommand,
       workerStartCommand,
       retryRecipes,
@@ -946,31 +1235,29 @@ export async function planDemandExecution(
     })
   }
 
-  const runCreateCommand = commandBuilders.buildRunCreateCommand({
-    objective: request.objective,
-    environment: 'local',
-    targetServer,
-  })
-
-  const packBuilt = buildCoordinatorPack({
-    planId,
-    objective: request.objective,
-    workspaceDir: workspaceDir || '(workspace)',
-    hostKind,
-    smartRoutingEffective,
-    planJsonPath,
-    runCreateCommand,
-    tasks: packEntries,
-    disclosures,
+  const concurrencyCeiling = computePlanConcurrencyCeiling({
+    requestCeiling: request.concurrencyCeiling,
+    config: cfg,
+    selectedAgents: plannedTasks.map((t) => t.selectedAgent),
+    maxWaveParallelism: dagResult.maxWaveParallelism,
     writeConflictEdgeCount: dagResult.writeConflictSerializationEdges.length,
-    concurrencyEdgeCount: concurrencyApplied.concurrencySerializationEdges.length,
+    ticketCount: classifiedTickets.length,
   })
 
-  const promptBuilt = buildCoordinatorPrompt({
-    objective: request.objective,
-    coordinatorPackPath,
-    ticketCount: classifiedTickets.length,
-    waveCount: dagResult.waveCount,
+  const mergedActiveTasks: Record<string, number> = {
+    ...(deps.activeTasksByTicket ?? {}),
+    ...(request.activeTasksByTicket ?? {}),
+  }
+
+  // Spec §4.1 & §4.2: Run deterministic 7-principle self-check AFTER plan generation and BEFORE writing pack!
+  const principleChecklist: PlanPrincipleChecklistResult = evaluatePlanPrinciples({
+    tickets: principleTicketEntries,
+    integrationBranch,
+    baseCommit,
+    isGitRepo,
+    concurrencyCeiling,
+    departmentIndex: roster?.departmentIndex ?? deps.departmentIndex ?? null,
+    activeTasksByTicket: mergedActiveTasks,
   })
 
   const writeConflictEdgesOut = dagResult.writeConflictSerializationEdges.map((e) => ({
@@ -984,6 +1271,79 @@ export async function planDemandExecution(
     reason: `${e.reason}:${e.agent}`,
   }))
 
+  // Blocking gate: if any blocking principle failed and enforcement is active, NEVER write pack or artifacts!
+  if (deps.blockOnPrincipleViolation && principleChecklist.hasBlocking) {
+    const blockingDetails = principleChecklist.items
+      .filter((i) => i.status === 'blocking')
+      .map((i) => `${i.id}(${i.details.join('；') || i.summary})`)
+    return {
+      ok: false,
+      status: 'plan_blocked',
+      executionPath: 'path_a',
+      smartRoutingEffective,
+      effectiveLeanLevel,
+      hostKind,
+      planId,
+      integrationBranch,
+      baseCommit,
+      concurrencyCeiling,
+      decisionTaskTitle: DECISION_WAIT_TASK_TITLE,
+      dependencyEdges: allDependencyEdges,
+      principleChecklist,
+      coordinatorCandidate: coordinatorRes.candidate,
+      waves: dagResult.waves.map((w) => w.taskIds),
+      tasks: plannedTasks,
+      writeConflictSerializationEdges: writeConflictEdgesOut,
+      concurrencySerializationEdges: concurrencyEdgesOut,
+      requiresConfirmation: anyTaskRequiresConfirmation,
+      message: `${principleChecklist.summaryLine}：${blockingDetails.join('；')}`,
+    }
+  }
+
+  const runCreateCommand = commandBuilders.buildRunCreateCommand({
+    objective: request.objective,
+    environment: 'local',
+    targetServer,
+  })
+
+  const decisionTaskCreateCommand = (
+    commandBuilders.buildDecisionTaskCreateCommand ??
+    createDefaultCommandBuilders().buildDecisionTaskCreateCommand!
+  )({
+    title: DECISION_WAIT_TASK_TITLE,
+    environment,
+    targetServer,
+  })
+
+  const packBuilt = buildCoordinatorPack({
+    planId,
+    objective: request.objective,
+    workspaceDir: workspaceDir || '(workspace)',
+    hostKind,
+    smartRoutingEffective,
+    planJsonPath,
+    runJsonPath,
+    integrationBranch,
+    baseCommit,
+    concurrencyCeiling,
+    runCreateCommand,
+    decisionTaskTitle: DECISION_WAIT_TASK_TITLE,
+    decisionTaskCreateCommand,
+    principleChecklist,
+    dependencyEdges: allDependencyEdges,
+    tasks: packEntries,
+    disclosures,
+    writeConflictEdgeCount: dagResult.writeConflictSerializationEdges.length,
+    concurrencyEdgeCount: concurrencyApplied.concurrencySerializationEdges.length,
+  })
+
+  const promptBuilt = buildCoordinatorPrompt({
+    objective: request.objective,
+    coordinatorPackPath,
+    ticketCount: classifiedTickets.length,
+    waveCount: dagResult.waveCount,
+  })
+
   const planJsonPayload: Record<string, unknown> = {
     schemaVersion: PLAN_SCHEMA_VERSION,
     planId,
@@ -993,6 +1353,13 @@ export async function planDemandExecution(
     hostKind,
     smartRoutingEffective,
     ...(effectiveLeanLevel !== 'off' ? { effectiveLeanLevel } : {}),
+    integrationBranch,
+    baseCommit,
+    concurrencyCeiling,
+    decisionTaskTitle: DECISION_WAIT_TASK_TITLE,
+    decisionTaskCreateCommand,
+    principleChecklist,
+    dependencyEdges: allDependencyEdges,
     waves: dagResult.waves.map((w) => w.taskIds),
     coordinatorCandidate: coordinatorRes.candidate,
     runCreateCommand,
@@ -1029,6 +1396,12 @@ export async function planDemandExecution(
     coordinatorPackPath,
     planJsonPath,
     coordinatorPrompt: promptBuilt.prompt,
+    integrationBranch,
+    baseCommit,
+    concurrencyCeiling,
+    decisionTaskTitle: DECISION_WAIT_TASK_TITLE,
+    dependencyEdges: allDependencyEdges,
+    principleChecklist,
     coordinatorCandidate: coordinatorRes.candidate,
     waves: dagResult.waves.map((w) => w.taskIds),
     tasks: plannedTasks,

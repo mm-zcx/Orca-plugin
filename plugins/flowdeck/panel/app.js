@@ -1004,6 +1004,444 @@
     };
   }
 
+  // plugins/flowdeck/src/routing/plan-principles.ts
+  var WRITABLE_MAP_LABELS2 = /* @__PURE__ */ new Set([
+    "wayfinder:task",
+    "wayfinder:prototype"
+  ]);
+  var DECLARED_CHECKS_HEADING_RE = /^#{1,4}\s*(?:声明的检查(?:$|[\s:：(\[（【-])|declared\s+checks?\b)/i;
+  var INLINE_DECLARED_CHECKS_RE = /^(?:[-*]\s*)?(?:声明的检查|declared\s+checks?)\s*[:：]\s*(.+)$/i;
+  var WAYPOINT_HEADING_RE = /^#{1,4}\s*(?:(?:路标|改动范围|范围)(?:$|[\s:：(\[（【-])|(?:waypoints?|scope|files?)\b)/i;
+  var PLACEHOLDER_CHECK_RE = /^(?:无|无检查|待定|待补|略|todo|tbd|none|n\/a|-+|（未声明[^）]*）|\(none\))$/i;
+  var COMMAND_IN_CHECKS_RE = /`[^`\r\n]+`|\b(?:npm|pnpm|yarn|bun|npx|node|orca|pytest|python3?|cargo|go\s+test|make|sh|bash|zsh|tsc|eslint|vitest|jest|playwright|curl|git|mvn|gradle|dotnet)\b|(?:^|[\s(])\.\/[A-Za-z0-9._/-]+/i;
+  var EXPECTED_RESULT_IN_CHECKS_RE = /通过|全部|成功|无错|无报错|零失败|无失败|一致|应答|返回|输出|预期|期望|退出码|正常|不报错|有效|pass(?:es|ed|ing)?|ok\b|green|exit\s*0|0\s*(?:fail|error)|zero\s*(?:fail|error)|succeed(?:s|ed)?|expect(?:ed|s)?|status\s+running|=>|->|>=|<=|==/i;
+  var PATH_LIKE_TOKEN_RE = /(?:`[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+(?::\d+(?:-\d+)?)?`|(?:^|[\s（(「【:：'"`])(?:packages|plugins|src|docs|scripts|tests|app|lib|cmd|internal)\/[A-Za-z0-9._/-]+|`[A-Za-z0-9._-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|json|md|yaml|yml|css|html|py|go|rs)`)/i;
+  var COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/i;
+  var VALID_GIT_BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{1,120}$/;
+  function isNonEmptyString2(v) {
+    return typeof v === "string" && v.trim().length > 0;
+  }
+  function buildDefaultIntegrationBranch(planId, objective) {
+    const safePlan = String(planId ?? "").trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+    const asciiSlug = String(objective ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28).replace(/-+$/g, "");
+    const shortSuffix = safePlan.slice(-12) || "run";
+    if (asciiSlug.length >= 3) {
+      return `integrate/${asciiSlug}-${shortSuffix}`;
+    }
+    return `integrate/${safePlan || "run"}`;
+  }
+  function extractDeclaredChecks(input) {
+    let rawText = "";
+    if (typeof input.declaredChecks === "string" && input.declaredChecks.trim()) {
+      rawText = input.declaredChecks.trim();
+    } else if (Array.isArray(input.declaredChecks)) {
+      rawText = input.declaredChecks.filter(isNonEmptyString2).map((s) => s.trim()).join("\n");
+    }
+    if (!rawText && isNonEmptyString2(input.body)) {
+      const lines = input.body.split(/\r?\n/);
+      let inSection = false;
+      const captured = [];
+      for (const line of lines) {
+        if (DECLARED_CHECKS_HEADING_RE.test(line.trim())) {
+          inSection = true;
+          continue;
+        }
+        if (inSection) {
+          if (/^#{1,4}\s+/.test(line.trim())) {
+            break;
+          }
+          captured.push(line);
+          continue;
+        }
+        const inlineMatch = INLINE_DECLARED_CHECKS_RE.exec(line.trim());
+        if (inlineMatch?.[1]) {
+          captured.push(inlineMatch[1].trim());
+        }
+      }
+      rawText = captured.join("\n").trim();
+    }
+    if (!rawText || PLACEHOLDER_CHECK_RE.test(rawText.replace(/\s+/g, " ").trim())) {
+      return {
+        present: false,
+        text: "",
+        hasCommand: false,
+        hasExpectedResult: false,
+        valid: false,
+        missingReason: "缺少「声明的检查」一节"
+      };
+    }
+    const hasCommand = COMMAND_IN_CHECKS_RE.test(rawText);
+    const hasExpectedResult = EXPECTED_RESULT_IN_CHECKS_RE.test(rawText);
+    if (!hasCommand && !hasExpectedResult) {
+      return {
+        present: true,
+        text: rawText,
+        hasCommand: false,
+        hasExpectedResult: false,
+        valid: false,
+        missingReason: "「声明的检查」缺少可执行命令和预期结果"
+      };
+    }
+    if (!hasCommand) {
+      return {
+        present: true,
+        text: rawText,
+        hasCommand: false,
+        hasExpectedResult: true,
+        valid: false,
+        missingReason: "「声明的检查」缺少可执行命令"
+      };
+    }
+    if (!hasExpectedResult) {
+      return {
+        present: true,
+        text: rawText,
+        hasCommand: true,
+        hasExpectedResult: false,
+        valid: false,
+        missingReason: "「声明的检查」缺少预期结果说明"
+      };
+    }
+    return {
+      present: true,
+      text: rawText,
+      hasCommand: true,
+      hasExpectedResult: true,
+      valid: true,
+      missingReason: null
+    };
+  }
+  function extractReadonlyWaypoints(input) {
+    const hints = [];
+    const seen = /* @__PURE__ */ new Set();
+    const addHint = (h2) => {
+      const clean = h2.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      hints.push(clean);
+    };
+    if (Array.isArray(input.files)) {
+      for (const f of input.files) {
+        if (isNonEmptyString2(f)) addHint(f);
+      }
+    }
+    const body = isNonEmptyString2(input.body) ? input.body : "";
+    const title = isNonEmptyString2(input.title) ? input.title : "";
+    if (body) {
+      const lines = body.split(/\r?\n/);
+      let inWaypointSection = false;
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (WAYPOINT_HEADING_RE.test(trimmed)) {
+          inWaypointSection = true;
+          continue;
+        }
+        if (inWaypointSection) {
+          if (/^#{1,4}\s+/.test(trimmed)) {
+            inWaypointSection = false;
+          } else if (trimmed && !PLACEHOLDER_CHECK_RE.test(trimmed)) {
+            addHint(trimmed.replace(/^[-*]\s*/, ""));
+          }
+        }
+      }
+    }
+    const combined = `${title}
+${body}`;
+    if (hints.length === 0 && PATH_LIKE_TOKEN_RE.test(combined)) {
+      const matches = combined.match(
+        /`[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+(?::\d+(?:-\d+)?)?`|(?:packages|plugins|src|docs|scripts|tests|app|lib)\/[A-Za-z0-9._/-]+|`[A-Za-z0-9._-]+\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|json|md|yaml|yml|css|html|py|go|rs)`/g
+      );
+      if (matches) {
+        for (const m of matches.slice(0, 8)) {
+          addHint(m.replace(/^`|`$/g, ""));
+        }
+      }
+    }
+    return {
+      hasWaypoints: hints.length > 0,
+      hints
+    };
+  }
+  function extractBaseBranchesFromCommand(command) {
+    if (!command) return [];
+    const out = [];
+    const re = /--base-branch(?:\s+|=)(?:'([^']+)'|"([^"]+)"|(\S+))/g;
+    let m;
+    while ((m = re.exec(command)) !== null) {
+      const val = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+      if (val) out.push(val);
+    }
+    return out;
+  }
+  function hasWritableMapLabel(labels) {
+    if (!Array.isArray(labels)) return false;
+    return labels.some((l) => isNonEmptyString2(l) && WRITABLE_MAP_LABELS2.has(l.trim().toLowerCase()));
+  }
+  function evaluatePlanPrinciples(input) {
+    const tickets = Array.isArray(input.tickets) ? input.tickets : [];
+    const items = [];
+    {
+      const badKeys = [];
+      const details = [];
+      for (const t of tickets) {
+        const expectedWritable = inferTicketWriteTools({
+          labels: t.labels,
+          ticketKind: t.ticketKind,
+          enableWriteTools: t.enableWriteTools,
+          readOnly: t.readOnly
+        });
+        const explicitCodeLabel = hasWritableMapLabel(t.labels);
+        if ((expectedWritable || explicitCodeLabel) && t.writeTools !== true) {
+          badKeys.push(t.ticketKey);
+          details.push(`#${t.ticketKey} 是改代码票，但计划只给了只读权限（权限必须跟着票，不从角色继承）`);
+        }
+      }
+      items.push({
+        id: "P1",
+        name: "改代码的票必须拿到可写权限",
+        severity: "blocking",
+        status: badKeys.length > 0 ? "blocking" : "pass",
+        summary: badKeys.length > 0 ? `${badKeys.length} 张改代码票未拿到可写权限` : "所有改代码票均已获得可写权限",
+        details,
+        ticketKeys: badKeys,
+        quickFixHint: badKeys.length > 0 ? "确认票面标签与可写权限一致，不从角色继承只读属性" : null
+      });
+    }
+    {
+      const branch = isNonEmptyString2(input.integrationBranch) ? input.integrationBranch.trim() : "";
+      const baseCommit = isNonEmptyString2(input.baseCommit) ? input.baseCommit.trim() : "";
+      const details = [];
+      const badKeys = [];
+      const distinctBranches = /* @__PURE__ */ new Set();
+      if (branch) distinctBranches.add(branch);
+      if (Array.isArray(input.integrationBranches)) {
+        for (const b of input.integrationBranches) {
+          if (isNonEmptyString2(b)) distinctBranches.add(b.trim());
+        }
+      }
+      if (!branch || !VALID_GIT_BRANCH_RE.test(branch)) {
+        details.push("计划未写明有效的集成分支（每次运行必须有且只有一条集成分支）");
+      }
+      if (distinctBranches.size > 1) {
+        details.push(`检测到多条集成分支（${[...distinctBranches].join("、")}），一次运行只能有一条集成分支`);
+      }
+      if (!input.skipBaseCommitCheck) {
+        if (!baseCommit || !COMMIT_SHA_RE.test(baseCommit)) {
+          details.push("集成分支的起点提交（baseCommit）未记录");
+        }
+      }
+      const implTickets = tickets.filter((t) => t.writeTools === true);
+      const enforceBaseBranch = input.isGitRepo !== false;
+      if (enforceBaseBranch) {
+        for (const t of implTickets) {
+          const cmd = isNonEmptyString2(t.workerStartCommand) ? t.workerStartCommand : "";
+          const foundBranches = extractBaseBranchesFromCommand(cmd);
+          if (!cmd || foundBranches.length === 0) {
+            badKeys.push(t.ticketKey);
+            details.push(`#${t.ticketKey} 启动命令缺少 --base-branch ${branch || "<集成分支>"}`);
+          } else if (branch && !foundBranches.every((b) => b === branch)) {
+            badKeys.push(t.ticketKey);
+            details.push(
+              `#${t.ticketKey} 启动命令的 --base-branch（${foundBranches.join("、")}）与计划集成分支（${branch}）不一致`
+            );
+          } else if (!/--worktree(?:\s+|=)new-child\b/.test(cmd)) {
+            badKeys.push(t.ticketKey);
+            details.push(`#${t.ticketKey} 启动命令缺少 --worktree new-child`);
+          }
+        }
+      }
+      items.push({
+        id: "P2",
+        name: "依赖票建立在集成分支与起点提交之上",
+        severity: "blocking",
+        status: details.length > 0 ? "blocking" : "pass",
+        summary: details.length > 0 ? `集成分支或启动命令缺少 --base-branch（${details.length} 项）` : `集成分支 ${branch}${baseCommit ? ` @ ${baseCommit.slice(0, 7)}` : ""}，全部实现票均带 --base-branch`,
+        details,
+        ticketKeys: badKeys,
+        quickFixHint: details.length > 0 ? "确认计划写明唯一集成分支、起点提交与每张实现票的 --base-branch 参数" : null
+      });
+    }
+    {
+      const badKeys = [];
+      const details = [];
+      for (const t of tickets) {
+        if (t.writeTools !== true) continue;
+        const extracted = extractDeclaredChecks({
+          body: t.body,
+          declaredChecks: t.declaredChecks
+        });
+        if (!extracted.valid) {
+          badKeys.push(t.ticketKey);
+          details.push(`#${t.ticketKey}：${extracted.missingReason ?? "缺少「声明的检查」"}`);
+        } else if (isNonEmptyString2(t.specMarkdown) && !t.specMarkdown.includes("声明的检查")) {
+          badKeys.push(t.ticketKey);
+          details.push(`#${t.ticketKey}：生成的规格文件缺少「声明的检查」一节`);
+        }
+      }
+      items.push({
+        id: "P3",
+        name: "每张实现票声明检查",
+        severity: "blocking",
+        status: badKeys.length > 0 ? "blocking" : "pass",
+        summary: badKeys.length > 0 ? `${badKeys.length} 张实现票缺少有效的「声明的检查」（命令与预期结果）` : "所有实现票均已声明检查命令与预期结果",
+        details,
+        ticketKeys: badKeys,
+        quickFixHint: badKeys.length > 0 ? "在票正文补充「## 声明的检查」一节，写明检查命令与预期结果" : null
+      });
+    }
+    {
+      const warnKeys = [];
+      const details = [];
+      for (const t of tickets) {
+        const assignment = t.assignment ?? matchTicketAssignment({
+          ticket: {
+            title: t.title,
+            body: t.body,
+            labels: t.labels,
+            roleKey: t.roleKey,
+            ticketKind: t.ticketKind,
+            enableWriteTools: t.enableWriteTools
+          },
+          track: t.track ?? "balanced",
+          departmentIndex: input.departmentIndex,
+          defaultRoles: input.defaultRoles,
+          memberSkills: input.memberSkills
+        });
+        if (assignment.source === "explicit" && assignment.kind === "department" && assignment.department) {
+          const dept = assignment.department;
+          const titleText = isNonEmptyString2(t.title) ? t.title.trim() : "";
+          const labelText = Array.isArray(t.labels) ? t.labels.filter(isNonEmptyString2).map((l) => l.trim()).join(" ") : "";
+          const titleAndLabels = [titleText, labelText].filter(Boolean).join("\n");
+          const titleAndLabelsLower = titleAndLabels.toLowerCase();
+          const bodyFocus = extractTicketBodyForMatching(t.body);
+          const bodyFocusLower = bodyFocus.toLowerCase();
+          const intersects = dept.scopeTerms.some((term) => {
+            const hitHead = scopeTermMatchesText(term, titleAndLabels, titleAndLabelsLower);
+            const hitBody = !isShortAsciiScopeTerm(term) && scopeTermMatchesText(term, bodyFocus, bodyFocusLower);
+            return hitHead || hitBody;
+          });
+          if (!intersects) {
+            warnKeys.push(t.ticketKey);
+            const scopeDesc = dept.scopeTerms.length > 0 ? dept.scopeTerms.join("、") : "空范围";
+            details.push(
+              `#${t.ticketKey} 显式指定了「${dept.name}」，但票面与管辖范围（${scopeDesc}）无词项相交`
+            );
+          }
+        }
+      }
+      items.push({
+        id: "P4",
+        name: "部门归属与票对得上",
+        severity: "warning",
+        status: warnKeys.length > 0 ? "warning" : "pass",
+        summary: warnKeys.length > 0 ? `${warnKeys.length} 张票的显式部门归属与票面词项无交集` : "部门归属均与票面相符",
+        details,
+        ticketKeys: warnKeys,
+        quickFixHint: warnKeys.length > 0 ? "可一键改为默认归属，或核对显式指定的部门" : null
+      });
+    }
+    {
+      const warnKeys = [];
+      const details = [];
+      for (const t of tickets) {
+        if (t.writeTools !== false) continue;
+        const wp = extractReadonlyWaypoints({
+          title: t.title,
+          body: t.body,
+          files: t.files
+        });
+        if (!wp.hasWaypoints) {
+          warnKeys.push(t.ticketKey);
+          details.push(`#${t.ticketKey} 是只读票但缺少文件路径或范围路标`);
+        }
+      }
+      items.push({
+        id: "P5",
+        name: "只读票带路标",
+        severity: "warning",
+        status: warnKeys.length > 0 ? "warning" : "pass",
+        summary: warnKeys.length > 0 ? `${warnKeys.length} 张只读票缺少文件或范围路标` : "只读票均带路标（或本批无只读票）",
+        details,
+        ticketKeys: warnKeys,
+        quickFixHint: warnKeys.length > 0 ? "在只读票中补充 files 或正文文件/目录路径提示" : null
+      });
+    }
+    {
+      const cap = input.concurrencyCeiling;
+      const validCap = typeof cap === "number" && Number.isInteger(cap) && cap >= 1;
+      items.push({
+        id: "P6",
+        name: "并发上限写在计划里",
+        severity: "blocking",
+        status: validCap ? "pass" : "blocking",
+        summary: validCap ? `计划并发上限：${cap}` : "计划缺少有效的并发上限（需为 >= 1 的整数）",
+        details: validCap ? [] : ["计划未写明正整数并发上限（concurrencyCeiling）"],
+        ticketKeys: [],
+        quickFixHint: validCap ? null : "在计划或路由配置中指定正整数并发上限"
+      });
+    }
+    {
+      const badKeys = [];
+      const details = [];
+      const seenCounts = /* @__PURE__ */ new Map();
+      for (const t of tickets) {
+        const k = t.ticketKey.trim();
+        seenCounts.set(k, (seenCounts.get(k) ?? 0) + 1);
+      }
+      for (const [k, count] of seenCounts.entries()) {
+        if (count > 1) {
+          badKeys.push(k);
+          details.push(`#${k} 在本计划中重复出现 ${count} 次，违反「一张票同时只有一条活动任务」`);
+        }
+      }
+      const checkedLive = /* @__PURE__ */ new Set();
+      for (const t of tickets) {
+        const k = t.ticketKey.trim();
+        if (checkedLive.has(k)) continue;
+        checkedLive.add(k);
+        const fromMap = input.activeTasksByTicket?.[k] ?? 0;
+        const fromTicket = typeof t.activeTaskCount === "number" ? t.activeTaskCount : 0;
+        const activeCount = Math.max(fromMap, fromTicket);
+        if (activeCount >= 1) {
+          if (!badKeys.includes(k)) badKeys.push(k);
+          details.push(
+            `#${k} 已有 ${activeCount} 条未取消的活动任务，请先取消旧任务后再重派或启动`
+          );
+        }
+      }
+      items.push({
+        id: "P7",
+        name: "一张票同时只有一条活动任务",
+        severity: "blocking",
+        status: badKeys.length > 0 ? "blocking" : "pass",
+        summary: badKeys.length > 0 ? `${badKeys.length} 张票存在重复或未取消的旧活动任务` : "每张票均只对应一条活动任务",
+        details,
+        ticketKeys: badKeys,
+        quickFixHint: badKeys.length > 0 ? "先取消旧任务并去除计划内重复票号" : null
+      });
+    }
+    let blockingCount = 0;
+    let warningCount = 0;
+    let passedCount = 0;
+    for (const item of items) {
+      if (item.status === "blocking") blockingCount += 1;
+      else if (item.status === "warning") warningCount += 1;
+      else passedCount += 1;
+    }
+    const hasBlocking = blockingCount > 0;
+    const passed = !hasBlocking;
+    const summaryLine = hasBlocking ? `计划自检未通过（${blockingCount} 项阻止，${warningCount} 项提示，禁止启动）` : warningCount > 0 ? `计划自检通过（${passedCount}/7 通过，${warningCount} 项提示）` : "计划自检 7 项通过";
+    return {
+      passed,
+      hasBlocking,
+      blockingCount,
+      warningCount,
+      passedCount,
+      summaryLine,
+      items
+    };
+  }
+
   // plugins/flowdeck/src/work-route-urgency.ts
   var SEVERITY_RANK = Object.freeze({
     blocked: 3,
@@ -1732,8 +2170,49 @@
       }
       waves.push({ waveNum, items: planned });
     }
+    const allPlannedItems = waves.flatMap((w) => w.items);
+    const parentHint = mapTickets[0]?.parentKey ? `map-${mapTickets[0].parentKey}` : "plan";
+    const integrationBranch = buildDefaultIntegrationBranch(parentHint, mapTickets[0]?.title);
+    const maxWaveParallelism = waves.reduce((m, w) => Math.max(m, w.items.length), 1);
+    const uniqueAgents = [...new Set(allPlannedItems.map((it) => it.selectedAgent).filter(Boolean))];
+    const explicitCaps = uniqueAgents.map((a) => ctx.config.routing.agentPolicies[a]?.maxConcurrent).filter((c) => typeof c === "number" && Number.isInteger(c) && c >= 1);
+    const concurrencyCeiling = explicitCaps.length > 0 && explicitCaps.length === uniqueAgents.length ? Math.max(1, Math.min(explicitCaps.reduce((a, b) => a + b, 0), Math.max(1, mapTickets.length))) : Math.min(4, Math.max(1, maxWaveParallelism));
+    const activeTasksByTicket = {};
+    for (const wt of ctx.workRouteTickets) {
+      if (isActiveWorkRouteTicket(wt)) {
+        activeTasksByTicket[wt.key] = (activeTasksByTicket[wt.key] ?? 0) + 1;
+      }
+    }
+    const checklist = evaluatePlanPrinciples({
+      tickets: allPlannedItems.map((it) => {
+        const implWorktree = it.writeTools && ctx.isGit;
+        const workerStartCommand = implWorktree ? `orca orchestration worker-start --run <run_id> --task <id_#${it.ticket.key}> --agent ${it.selectedAgent} --worktree new-child --base-branch ${integrationBranch} --json` : `orca orchestration worker-start --run <run_id> --task <id_#${it.ticket.key}> --agent ${it.selectedAgent} --worktree ${it.isolation} --json`;
+        return {
+          ticketKey: it.ticket.key,
+          title: it.ticket.title,
+          body: it.ticket.body,
+          labels: it.ticket.labels,
+          files: it.ticket.writeTargets,
+          roleKey: ticketOverrides[it.ticket.key]?.roleKey,
+          track: it.trackInfo.track,
+          readOnly: it.ticket.readOnly,
+          writeTools: it.writeTools,
+          workerStartCommand,
+          assignment: it.assignment
+        };
+      }),
+      integrationBranch,
+      skipBaseCommitCheck: true,
+      isGitRepo: ctx.isGit,
+      concurrencyCeiling,
+      departmentIndex: ctx.departmentIndex,
+      activeTasksByTicket
+    });
     return {
       smart,
+      integrationBranch,
+      concurrencyCeiling,
+      checklist,
       coordinator: {
         hop: coordHop,
         chain: coordChain,
@@ -8241,6 +8720,83 @@
   }
 
   // packages/flowdeck/src/panel/views/MapOrchestrationView.ts
+  function renderPlanPrincipleChecklist(checklist, options = {}) {
+    const testId = options.testId || "plan-principles-checklist";
+    if (!checklist.hasBlocking && checklist.warningCount === 0) {
+      return h(
+        "section",
+        {
+          className: "fd-card",
+          "data-testid": testId,
+          "data-status": "pass"
+        },
+        h(
+          "div",
+          { className: "fd-row-between" },
+          h("span", { className: "fd-card-title" }, checklist.summaryLine),
+          h("span", { className: "fd-pill is-success" }, "7/7 通过")
+        )
+      );
+    }
+    const toneClass = checklist.hasBlocking ? "is-danger" : "is-warning";
+    const statusAttr = checklist.hasBlocking ? "blocking" : "warning";
+    const flaggedItems = checklist.items.filter((i) => i.status !== "pass");
+    return h(
+      "div",
+      {
+        className: `fd-callout ${toneClass}`,
+        "data-testid": testId,
+        "data-status": statusAttr
+      },
+      h(
+        "div",
+        { className: "fd-callout-head" },
+        h("span", null, checklist.summaryLine),
+        h(
+          "span",
+          { className: `fd-pill ${checklist.hasBlocking ? "is-danger" : "is-warning"}` },
+          checklist.hasBlocking ? `${checklist.blockingCount} 项阻止` : `${checklist.warningCount} 项提示`
+        )
+      ),
+      flaggedItems.map(
+        (item) => h(
+          "div",
+          {
+            key: item.id,
+            className: "fd-row-between fd-wrap",
+            "data-testid": `plan-principle-item-${item.id.toLowerCase()}`
+          },
+          h(
+            "div",
+            { className: "fd-flex-1" },
+            h(
+              "strong",
+              null,
+              `${item.id} [${item.status === "blocking" ? "阻止" : "提示"}] ${item.name}：`
+            ),
+            item.details.length > 0 ? item.details.join("；") : item.summary
+          ),
+          item.id === "P4" && item.status === "warning" && options.onFixP4ToDefault && item.ticketKeys.length > 0 ? h(
+            "div",
+            { className: "fd-wrap" },
+            item.ticketKeys.map(
+              (tk) => h(
+                "button",
+                {
+                  key: tk,
+                  type: "button",
+                  className: "fd-btn is-sm",
+                  "data-testid": `plan-principle-fix-p4-${tk}`,
+                  onClick: () => options.onFixP4ToDefault?.(tk)
+                },
+                `一键改默认 (#${tk})`
+              )
+            )
+          ) : null
+        )
+      )
+    );
+  }
   function MapOrchestrationView(props) {
     const { state, actions } = props;
     const ctx = previewContextFromState(state);
@@ -8256,6 +8812,8 @@
     const memberSkills = listMemberSkillsWithDepartment(state.routing.departmentIndex, state.routing.memberSkills);
     const m = preview.metrics;
     const isLaunching = state.ui.busyAction === "launch-coordinator";
+    const blockedByPrinciples = canLaunch && preview.checklist.hasBlocking;
+    const effectiveDisabledReason = blockedByPrinciples ? preview.checklist.summaryLine : disabledReason;
     return h(
       Fragment,
       null,
@@ -8288,6 +8846,9 @@
           h("div", { className: "fd-callout-head" }, h("span", null, "编排入口已禁用")),
           h("div", null, disabledReason)
         ) : null,
+        canLaunch ? renderPlanPrincipleChecklist(preview.checklist, {
+          onFixP4ToDefault: (ticketKey) => actions.setMapTicketAssignment(ticketKey, "default")
+        }) : null,
         h(
           "section",
           { className: "fd-card", "data-testid": "map-precompute-summary" },
@@ -8456,8 +9017,8 @@
             type: "button",
             className: "fd-btn is-primary is-lg is-flex",
             "data-testid": "launch-coordinator-btn",
-            disabled: isLaunching || !canLaunch,
-            title: disabledReason || void 0,
+            disabled: isLaunching || !canLaunch || blockedByPrinciples,
+            title: effectiveDisabledReason || void 0,
             onClick: () => actions.launchMapCoordinator()
           },
           h(Icon, { name: "play", size: "sm" }),
@@ -11350,6 +11911,7 @@
               title: t.title,
               ...body ? { body } : {},
               ...labels ? { labels } : {},
+              ...Array.isArray(t.writeTargets) && t.writeTargets.length > 0 ? { files: [...t.writeTargets] } : {},
               ...t.url ? { url: t.url } : {},
               deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
               ...ov?.agent ? { agent: ov.agent } : {},
@@ -11362,16 +11924,20 @@
           store.setSlice("ui", { busyAction: null });
           if (!res || !res.ok) {
             const reason = res?.message || "启动编排领队失败，请查看 FlowDeck 日志";
+            const isPlanBlocked = res?.status === "plan_blocked";
             const bannerKind = res?.uncertain || res?.status === "uncertain_halted" ? "uncertain" : res?.requiresConfirmation || res?.status === "requires_confirmation" ? "all_cooled" : "info";
             store.setSlice("ui", {
               dispatchBanner: {
                 tone: "danger",
                 kind: bannerKind,
-                title: "启动编排领队失败",
+                title: isPlanBlocked ? "计划自检未通过，已阻止启动" : "启动编排领队失败",
                 detail: reason
               }
             });
-            pushAutoToast(`启动编排领队失败：${reason}`, "danger");
+            pushAutoToast(
+              isPlanBlocked ? `计划自检阻止启动：${reason}` : `启动编排领队失败：${reason}`,
+              "danger"
+            );
             return;
           }
           const orchSnap = await rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null);

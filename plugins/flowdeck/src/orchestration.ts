@@ -63,8 +63,10 @@ import type {
   OrchestrationWorkerReadRequest,
   OrchestrationWorkerReadResult,
   OrchestrationWorkerSummary,
+  PlanRunRecord,
   WorkspaceDispatchPresetV1,
 } from './orca-types.ts'
+import { writePlanRunJson } from './routing/brief-builder.ts'
 import {
   createDefaultFlowDeckConfigV1,
   resolveEffectiveSmartRouting,
@@ -72,6 +74,7 @@ import {
 import type { CooldownStore } from './routing/cooldown-store.ts'
 import { planDemandExecution, type DemandPlanOutput } from './routing/demand-planner.ts'
 import { compileFallbackChain, type CompiledFallbackHop } from './routing/fallback-router.ts'
+import { DECISION_WAIT_TASK_TITLE } from './routing/plan-principles.ts'
 import type { PromptRegistry } from './routing/prompt-registry.ts'
 import type { WorkspaceManifestCache } from './routing/workspace-manifest.ts'
 
@@ -101,6 +104,52 @@ interface PendingCoordinatorLaunch {
   readonly workspaceId: string
   readonly ticketKeys: readonly string[]
   readonly launchedAt: number
+  readonly planDir?: string
+  readonly runRecord?: PlanRunRecord
+}
+
+function extractCoordinatorSessionIdFromLaunch(launch: {
+  readonly orcaSessionId?: string
+  readonly raw?: Record<string, unknown>
+}): string | undefined {
+  const raw = launch.raw
+  const asObj = (v: unknown): Record<string, unknown> | null =>
+    v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+
+  const rootOutcome = asObj(raw?.outcome)
+  const nestedLaunch = asObj(raw?.launch)
+  const nestedOutcome = asObj(nestedLaunch?.outcome)
+  const directSessionId =
+    (typeof rootOutcome?.sessionId === 'string' && rootOutcome.sessionId.trim()) ||
+    (typeof nestedOutcome?.sessionId === 'string' && nestedOutcome.sessionId.trim()) ||
+    ''
+  if (directSessionId) {
+    return stripOrcaSessionPrefix(directSessionId) || directSessionId
+  }
+  if (launch.orcaSessionId && launch.orcaSessionId.trim()) {
+    return stripOrcaSessionPrefix(launch.orcaSessionId) || launch.orcaSessionId.trim()
+  }
+  return undefined
+}
+
+const SETTLED_TASK_STATUSES = new Set(['completed', 'failed', 'cancelled', 'canceled'])
+
+function collectActiveTasksByTicketFromSnapshot(
+  snap: OrchestrationSnapshotData | null,
+): Record<string, number> {
+  const counts: Record<string, number> = {}
+  if (!snap || !snap.available) return counts
+  for (const run of snap.runs) {
+    if (run.legacy === true || run.runId.startsWith(PENDING_COORDINATOR_RUN_PREFIX)) continue
+    for (const task of run.tasks) {
+      if (!task.ticketKey) continue
+      if (task.title.trim() === DECISION_WAIT_TASK_TITLE) continue
+      const status = String(task.status ?? '').trim().toLowerCase()
+      if (SETTLED_TASK_STATUSES.has(status)) continue
+      counts[task.ticketKey] = (counts[task.ticketKey] ?? 0) + 1
+    }
+  }
+  return counts
 }
 
 export interface OrchestrationServiceDeps {
@@ -125,7 +174,14 @@ export interface OrchestrationServiceDeps {
 }
 
 export interface OrchestrationService {
-  planDemand(req: DemandPlanRequest, opts?: { readonly materialize?: boolean }): Promise<DemandPlanOutput>
+  planDemand(
+    req: DemandPlanRequest,
+    opts?: {
+      readonly materialize?: boolean
+      readonly blockOnPrincipleViolation?: boolean
+      readonly activeTasksByTicket?: Readonly<Record<string, number>>
+    },
+  ): Promise<DemandPlanOutput>
   launch(req: OrchestrationLaunchRequest): Promise<OrchestrationLaunchResult>
   snapshot(req?: OrchestrationSnapshotRequest & { readonly forceRefresh?: boolean }): Promise<OrchestrationSnapshotData>
   getCachedSnapshot(): OrchestrationSnapshotData | null
@@ -298,7 +354,11 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
 
   async function planDemand(
     req: DemandPlanRequest,
-    opts?: { readonly materialize?: boolean },
+    opts?: {
+      readonly materialize?: boolean
+      readonly blockOnPrincipleViolation?: boolean
+      readonly activeTasksByTicket?: Readonly<Record<string, number>>
+    },
   ): Promise<DemandPlanOutput> {
     const workspace = resolveTargetWorkspace(req.workspaceId, req.cwd)
     const cwd = req.cwd || workspace?.path || ''
@@ -346,7 +406,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         cooldownSnapshot: cooldownSnapshot ?? undefined,
         promptRegistry: deps.promptRegistry ?? null,
         manifestCache: deps.manifestCache ?? null,
+        activeTasksByTicket: opts?.activeTasksByTicket,
         materialize: opts?.materialize !== false,
+        blockOnPrincipleViolation: opts?.blockOnPrincipleViolation === true,
         now,
       },
     )
@@ -399,6 +461,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       const labels = Array.isArray(t.labels)
         ? t.labels.filter((l): l is string => typeof l === 'string' && l.trim().length > 0)
         : undefined
+      const files = Array.isArray(t.files)
+        ? t.files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
+        : undefined
       return {
         ticketKey: t.ticketKey,
         title: t.title,
@@ -406,10 +471,15 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         ...(t.url ? { url: t.url } : {}),
         ...(body ? { body } : {}),
         ...(labels && labels.length > 0 ? { labels } : {}),
+        ...(files && files.length > 0 ? { files } : {}),
+        ...(t.declaredChecks !== undefined ? { declaredChecks: t.declaredChecks } : {}),
+        ...(t.installDepsCommand ? { installDepsCommand: t.installDepsCommand } : {}),
+        ...(typeof t.activeTaskCount === 'number' ? { activeTaskCount: t.activeTaskCount } : {}),
         ...(t.ticketKind ? { ticketKind: t.ticketKind } : {}),
         ...(t.agent ? { agent: t.agent } : {}),
         ...(t.track ? { track: t.track } : {}),
         ...(t.roleKey ? { roleKey: t.roleKey } : {}),
+        ...(typeof t.enableWriteTools === 'boolean' ? { enableWriteTools: t.enableWriteTools } : {}),
       }
     })
 
@@ -419,7 +489,12 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       : null
     const { enabled: smartRoutingEffective } = resolveEffectiveSmartRouting(config, workspacePreset)
 
-    // Run 7-stage deterministic pre-computation (materializing specs/<key>.md, plan.json, coordinator-pack.md)
+    const mergedActiveTasks: Record<string, number> = {
+      ...collectActiveTasksByTicketFromSnapshot(cachedSnapshot),
+      ...(req.activeTasksByTicket ?? {}),
+    }
+
+    // Run deterministic pre-computation + P1-P7 self-check BEFORE writing coordinator-pack.md (Spec §4.1, §4.2)
     const plan = await planDemand(
       {
         cwd: workspace.path,
@@ -428,14 +503,35 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         tickets: demandTickets,
         forceOrchestration: true,
         workspaceIsolation: req.workspaceIsolation ?? (workspace.kind === 'folder' ? 'current' : 'new-child'),
+        ...(req.integrationBranch ? { integrationBranch: req.integrationBranch } : {}),
+        ...(req.baseCommit ? { baseCommit: req.baseCommit } : {}),
+        ...(req.concurrencyCeiling !== undefined ? { concurrencyCeiling: req.concurrencyCeiling } : {}),
+        ...(req.installDepsCommand ? { installDepsCommand: req.installDepsCommand } : {}),
         coordinatorAgent: req.agent,
         coordinatorModel: req.model,
         coordinatorEffort: req.effort,
       },
-      { materialize: true },
+      {
+        materialize: true,
+        blockOnPrincipleViolation: true,
+        activeTasksByTicket: mergedActiveTasks,
+      },
     )
 
     if (!plan.ok) {
+      if (plan.status === 'plan_blocked') {
+        return {
+          ok: false,
+          status: 'plan_blocked',
+          planId: plan.planId,
+          integrationBranch: plan.integrationBranch,
+          baseCommit: plan.baseCommit,
+          principleChecklist: plan.principleChecklist,
+          waves: plan.waves,
+          workspaceId: workspace.id,
+          message: plan.message || '计划自检未通过，已阻止写包与启动',
+        }
+      }
       if (plan.status === 'cycle_detected') {
         return {
           ok: false,
@@ -565,9 +661,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         const desiredTitle = `编排: ${objective}`.slice(0, 48)
         let chatRef: string | undefined
         let chatTitle: string | undefined
-        let normalizedSessionId: string | undefined
-        if (launched.launch.kind === 'chat' && launched.launch.orcaSessionId) {
-          normalizedSessionId = stripOrcaSessionPrefix(launched.launch.orcaSessionId) || launched.launch.orcaSessionId
+        // T1 verified: read coordinator session ID directly from `result.outcome.sessionId` (never via `run-show --full`)
+        const normalizedSessionId = extractCoordinatorSessionIdFromLaunch(launched.launch)
+        if (launched.launch.kind === 'chat' && normalizedSessionId) {
           const renamed = await renameChatTab(
             { orcaSessionId: normalizedSessionId, title: desiredTitle, hostId: workspace.hostId },
             deps.cliDeps,
@@ -587,6 +683,25 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         }
 
         const launchedAt = now()
+        const runRecord: PlanRunRecord = {
+          schemaVersion: 1,
+          runId: null,
+          planId: plan.planId ?? '',
+          coordinatorSessionId: normalizedSessionId ?? null,
+          coordinatorChatRef: chatRef ?? null,
+          coordinatorAgent: hop.agent,
+          hopIndex: hop.hopIndex,
+          generation: 1,
+          integrationBranch: plan.integrationBranch ?? '',
+          baseCommit: plan.baseCommit ?? null,
+          decisionTaskTitle: plan.decisionTaskTitle ?? DECISION_WAIT_TASK_TITLE,
+          startedAt: new Date(launchedAt).toISOString(),
+        }
+        let runJsonPath: string | undefined
+        if (plan.planDir) {
+          runJsonPath = await writePlanRunJson(plan.planDir, runRecord).catch(() => undefined)
+        }
+
         pruneExpiredPendingLaunches(launchedAt)
         const pendingId = chatRef ?? `${Math.floor(launchedAt)}-${plan.planId ?? 'plan'}`
         const existingIdx = pendingLaunches.findIndex((p) => p.id === pendingId)
@@ -600,6 +715,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           workspaceId: workspace.id,
           ticketKeys: demandTickets.map((t) => t.ticketKey),
           launchedAt,
+          ...(plan.planDir ? { planDir: plan.planDir, runRecord } : {}),
         })
         if (pendingLaunches.length > MAX_PENDING_LAUNCHES) {
           pendingLaunches.splice(0, pendingLaunches.length - MAX_PENDING_LAUNCHES)
@@ -648,10 +764,14 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           planId: plan.planId,
           briefPath: plan.coordinatorPackPath,
           coordinatorPackPath: plan.coordinatorPackPath,
+          integrationBranch: plan.integrationBranch,
+          baseCommit: plan.baseCommit,
+          ...(runJsonPath ? { runJsonPath } : {}),
+          principleChecklist: plan.principleChecklist,
           waves: plan.waves,
           workspaceId: workspace.id,
           failoverDisclosure,
-          message: `已拉起编排领队（${plan.waves?.length ?? 1} 个波次，共 ${demandTickets.length} 张工单）`,
+          message: `已拉起编排领队（集成分支 ${plan.integrationBranch ?? ''}，共 ${demandTickets.length} 张工单）`,
         }
       }
 
@@ -903,12 +1023,18 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     // Reconcile pending coordinator launches against newly appeared real runs
     for (let i = pendingLaunches.length - 1; i >= 0; i -= 1) {
       const p = pendingLaunches[i]!
-      const matched = expanded.some(
+      const matchedRun = expanded.find(
         (r) =>
           (p.chatRef && r.coordinatorChatRef === p.chatRef)
           || r.objective.trim().toLowerCase() === p.objective.trim().toLowerCase(),
       )
-      if (matched) {
+      if (matchedRun) {
+        if (p.planDir && p.runRecord) {
+          await writePlanRunJson(p.planDir, {
+            ...p.runRecord,
+            runId: matchedRun.runId,
+          }).catch(() => undefined)
+        }
         pendingLaunches.splice(i, 1)
       }
     }

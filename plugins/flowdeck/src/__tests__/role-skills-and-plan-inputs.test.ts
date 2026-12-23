@@ -377,11 +377,12 @@ describe('T5 Role Classification & Role Selection Skills + Plan Input Completion
       const launched = await service.launch({
         cwd: tmpWs,
         objective: '验证正文与标签进入编排计划',
+        baseCommit: '0123456789abcdef0123456789abcdef01234567',
         tickets: [
           {
             ticketKey: '501',
             title: '重构侧栏头部组件',
-            body: '需要按照最新的视觉令牌与组件样式规范调整顶栏高度和配色对比度。',
+            body: '需要按照最新的视觉令牌与组件样式规范调整顶栏高度和配色对比度。\n\n## 声明的检查\n运行 `npm run test:panel`，全部通过。',
             labels: ['ready-for-agent', 'wayfinder:task'],
             ticketKind: 'map',
           },
