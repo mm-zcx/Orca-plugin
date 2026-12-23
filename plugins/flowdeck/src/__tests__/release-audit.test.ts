@@ -128,8 +128,8 @@ describe('Release Audit: FlowDeck v1.1.0 manifest exact counts & toolchain contr
     assert.equal(manifest.manifestVersion, 2)
     assert.equal(manifest.id, 'flowdeck')
     assert.equal(manifest.name, 'Orca FlowDeck')
-    assert.equal(manifest.version, '1.1.0')
-    assert.equal(pluginPkg.version, '1.1.0')
+    assert.equal(manifest.version, '1.1.1')
+    assert.equal(pluginPkg.version, '1.1.1')
     assert.equal(pluginPkg.type, 'module')
     assert.equal(manifest.engines.orca, '>=1.4.314')
     assert.equal(manifest.execution, 'trusted-worker')
@@ -258,7 +258,7 @@ describe('Release Audit: FlowDeck v1.1.0 manifest exact counts & toolchain contr
         dependencies?: Record<string, string>
         devDependencies?: Record<string, string>
       }
-      assert.equal(workspacePkg.version, '1.1.0')
+      assert.equal(workspacePkg.version, '1.1.1')
       const allDeps = { ...workspacePkg.dependencies, ...workspacePkg.devDependencies }
       for (const banned of ['react', 'react-dom', '@types/react', '@types/react-dom', 'vite', '@vitejs/plugin-react']) {
         assert.equal(Object.hasOwn(allDeps, banned), false, `packages/flowdeck/package.json must not depend on ${banned}`)

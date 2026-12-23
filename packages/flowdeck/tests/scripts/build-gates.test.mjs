@@ -49,7 +49,7 @@ test('plugins/flowdeck/orca-plugin.json satisfies all manifest zero-increment re
   assert.equal(manifest.pluginApi, 1)
   assert.equal(manifest.id, 'flowdeck')
   assert.equal(manifest.name, 'Orca FlowDeck')
-  assert.equal(manifest.version, '1.1.0')
+  assert.equal(manifest.version, '1.1.1')
   assert.equal(manifest.engines?.orca, '>=1.4.314')
   assert.equal(manifest.execution, 'trusted-worker')
   assert.equal(manifest.main, 'src/worker.ts')

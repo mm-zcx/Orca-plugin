@@ -36,6 +36,10 @@ describe('rules-opt-in: ADR-0010 character budgets & zero-routing-word OFF guara
       `ON snippet length ${onSnippet.length} exceeds ${AGENTS_RULES_MAX_CHARS_ON}`,
     )
     assert.match(onSnippet, /flowdeck_routing\(action="cooldown_set"\)/)
+    assert.match(onSnippet, /handbook in Section 4/)
+    assert.match(onSnippet, /merge and close each checked ticket to unblock/i)
+    assert.match(onSnippet, /coordinator failover/i)
+    assert.doesNotMatch(onSnippet, /between waves/i)
 
     assert.ok(offSnippet.startsWith(FLOWDECK_RULES_START_MARKER))
     assert.ok(offSnippet.endsWith(FLOWDECK_RULES_END_MARKER))
