@@ -1,6 +1,6 @@
 # ADR-0014: FlowDeck Coordinator Failover — A Successor Chat Rebinds the Same Run
 
-- **Status**: Accepted on Recommendation (decided under `/goal 慢慢推进到地图结束`; the maintainer may overturn any part by editing the deciding ticket)
+- **Status**: Accepted (signed by the maintainer on 2026-12-23; any part may still be changed by editing the deciding ticket and this ADR)
 - **Date**: 2026-12-23
 - **Context**: `mm-zcx/Orca-plugin` (single-context domain layout per `docs/agents/domain.md`; canonical terms per `GLOSSARY.md`)
 - **Deciding Ticket**: [定稿 协调者故障转移规则](https://github.com/mm-zcx/Orca-plugin/issues/151)
@@ -10,7 +10,7 @@
   - [调研 依赖票走集成分支时 Orca 编排命令的能力边界](https://github.com/mm-zcx/Orca-plugin/issues/157)（`docs/research/flowdeck-integration-branch-frontier.md`：决定门只能开在未开始的任务上）
   - ADR-0007（冷却阶梯、Worker 被动探针）与 ADR-0009 的 "Pre-Flight & Pre-Launch Failover"（协调者只在启动前故障转移）
   - 2026-12-15 的成员侧跨引擎切换设计（仅在 Orca 检查点 `f9edf48:.scratch/engine-failover/`，未实现）
-- **Maintainer Sign-off**: pending review（按推荐方案定稿，2026-12-23）
+- **Maintainer Sign-off**: 2026-12-23，「剩下的全部同意」
 
 ---
 

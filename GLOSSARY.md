@@ -224,21 +224,29 @@ _Avoid_: 成员库, 提示词池, agent catalog
 The reusable domain instructions and behavioral guardrails assigned to a Worker for a specific specialty, independent of which Orca agent or model executes it.
 _Avoid_: 成员定义, 系统提示词模板, subagent prompt
 
-**Role Category (角色类别)**:
-The fixed group a Role Persona belongs to — `engineering`, `design`, `testing`, or `research` — assigned once when the role enters the Role Roster and used as the first narrowing step before any Role Persona is matched to a ticket. Orthogonal to Routing Track.
-_Avoid_: 部门, division, 分组, 技能标签
+**Department Role (部门角色)**:
+The generated role that stands for one department of Member Skills, such as 设计部. Its prompt holds only the department's scope, its member list, and the rule to load the fitting members for a task and name them in the report. A task goes to a Department Role only when its ticket falls within the department's scope; otherwise it goes to the Track Default Role. A Department Role is itself one Worker and spawns no sub-agents.
+_Avoid_: 领导角色, 主管, 分类角色, team lead, manager agent
 
-**Role Kind (角色工种)**:
-What a Role Persona does within its Role Category — `implement`, `review`, `research`, `debug`, `document`, or `architect` — used as the second narrowing step after Role Category and before keyword scoring.
-_Avoid_: role type, 子类, 技能类型
+**Member Skill (成员 skill)**:
+A role file that belongs to a department or to 其他 and is loaded into a Worker's session by the Role Selection skill when a task needs it. Its body is the original role's text, unchanged. A Member Skill is not in the Role Roster and is never assigned to a ticket directly.
+_Avoid_: 子角色, 子 Agent, 专家角色, subagent, expert persona
+
+**Role Classification (角色分类)**:
+The task that sorts newly imported roles into departments, run only when new roles arrive. Three or more roles of the same type with different functions form a department and get a Department Role; the rest stay in 其他. It runs off the planning path and never rewrites a role file.
+_Avoid_: 归类确认, 人工分组, taxonomy editor
+
+**Role Selection (角色选择)**:
+The skill a Worker calls first to decide which Member Skills to load for a task. It returns zero or more Member Skills, each with one line of reason.
+_Avoid_: 角色匹配器, 二次路由, skill router
 
 **Routing Track (路由轨道)**:
 A named capability tier (`deep`, `balanced`, or `execution`) that resolves a Role Persona or task division to a validated Orca agent, model, reasoning effort, and Workspace Isolation choice.
 _Avoid_: 复杂度档位, 模型预设, tier profile
 
 **Track Default Role (轨道默认角色)**:
-The built-in Role Persona used when no Role Persona qualifies for a ticket after Role Category and Role Kind narrowing: `builtin/architect` for `deep`, `builtin/researcher` for `balanced`, `builtin/implementer` for `execution`.
-_Avoid_: 兜底角色, 默认人设
+The built-in Role Persona every task gets by default, unless the ticket falls within a department's scope: `builtin/architect` for `deep`, `builtin/researcher` for `balanced`, `builtin/implementer` for `execution`. These three are the only roles the plugin ships.
+_Avoid_: 兜底角色, 回退角色, fallback persona
 
 **Workspace Isolation (工作区隔离策略)**:
 Whether a Worker executes inside the current workspace or in a newly created child Git worktree, serving as the single canonical term for worktree isolation across planning and dispatch.
@@ -345,7 +353,7 @@ The fixed list of rules a plan must satisfy before it can start. Each rule exist
 _Avoid_: 编码规范, 最佳实践, 检查清单, lint, coding standards
 
 **Re-dispatch (重派)**:
-Starting a ticket again with a different Role Persona on the person's order after the first dispatch was found wrong. It keeps the ticket and its task text, cancels the first task, and leaves exactly one active task for the ticket. The Coordinator Chat never does it on its own.
+Starting a ticket again with a different assignment — a different department, the default, or a different agent, model or effort — on the person's order after the first dispatch was found wrong. It keeps the ticket and its task text except the assignment, cancels the first task, and leaves exactly one active task for the ticket. The Coordinator Chat never does it on its own.
 _Avoid_: 重试, 重跑, retry, reopen, 接管
 
 **Run Stage (运行阶段)**:

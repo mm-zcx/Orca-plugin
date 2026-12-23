@@ -171,7 +171,7 @@ When `modules.smartRouting === true`, FlowDeck classifies every ticket/demand de
 
 Per maintainer ruling **`Q1=B`**, when `modules.smartRouting === true`, FlowDeck **does NOT apply a `>= 0.55` confidence gate**: every auto-dispatched ticket MUST be deterministically matched to a Role Persona from the active Role Roster (when `modules.smartRouting === false`, Role Persona lookup and injection are completely skipped).
 
-> **2026-12-23 修订（#153）**：Step 2 在计分之前先收窄候选集。候选角色必须与票的「角色类别」和「角色工种」相同，未归类的角色不参与自动匹配，候选集为空时才回到轨道默认角色。不设置信度门槛这一点（`Q1=B`）不变。
+> **2026-12-23 修订（#153，按 ADR-0016）**：本节的 `Q1=B` 被取代。任务默认用轨道默认角色；只有票面落在某个部门的管辖范围内才归部门角色，Step 1 的显式指定仍然优先。Step 2 的全名录打分和 Step 3 的平局规则不再用于编排时的归属。成员 skill 不在角色名录里，由 Worker 开工时调「角色选择」skill 加载。
 
 1. **Step 1 — Explicit Role Pin**:
    - Check explicit `roleKey` argument (Confirm Dispatch / Map pre-flight edit) or ticket label `role:<roleKey>` / `role:<slug>`. If present and resolved in the active Role Roster, select it immediately (`matchSource: 'explicit'`).

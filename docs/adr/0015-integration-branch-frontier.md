@@ -1,17 +1,17 @@
 # ADR-0015: An Integration Branch and a Re-evaluated Frontier Replace Wave-by-Wave Execution
 
-- **Status**: Accepted on Recommendation (decided under `/goal 慢慢推进到地图结束`; the maintainer may overturn any part by editing the deciding ticket)
+- **Status**: Accepted (signed by the maintainer on 2026-12-23; any part may still be changed by editing the deciding ticket and this ADR)
 - **Date**: 2026-12-23
 - **Context**: `mm-zcx/Orca-plugin` (single-context domain layout per `docs/agents/domain.md`; canonical terms per `GLOSSARY.md`)
 - **Deciding Ticket**: [定稿 计划原则清单与派错后的处理](https://github.com/mm-zcx/Orca-plugin/issues/154)
 - **Parent Map**: [Orca FlowDeck 编排可靠性规划地图：角色按类别匹配、依赖票走集成分支、协调者额度耗尽自动接替](https://github.com/mm-zcx/Orca-plugin/issues/150)
 - **Prerequisite Decisions & Primary Research**:
   - [调研 依赖票走集成分支时 Orca 编排命令的能力边界](https://github.com/mm-zcx/Orca-plugin/issues/157)（`docs/research/flowdeck-integration-branch-frontier.md`，含抛弃式仓库上的原型）
-  - [定稿 角色类别模型与匹配规则](https://github.com/mm-zcx/Orca-plugin/issues/153)（P1 和 P4 依据它的第 9、11 条）
+  - [定稿 角色类别模型与匹配规则](https://github.com/mm-zcx/Orca-plugin/issues/153)（P1 和 P4 依据它；它于 2026-12-23 改为默认优先，见 ADR-0016）
   - [调研 只读工作区清单的截断根因与设计](https://github.com/mm-zcx/Orca-plugin/issues/155)（P5）
   - ADR-0009 §3.3 "Compact `coordinator-pack.md`"（按波次执行的约定，本 ADR 部分取代）
   - 参考实现：`FeatherHunter/dsh-mattpocock-skills-deck` 的 `implement-spec` 技能（集成分支、合回后重估前沿）
-- **Maintainer Sign-off**: pending review（按推荐方案定稿，2026-12-23）
+- **Maintainer Sign-off**: 2026-12-23，「剩下的全部同意」；走向一条由维护者改写为「只要没有阻塞，那任务就行执行，而且还能并行」，每张票的任务结束后关闭地图上对应的票
 
 ---
 
@@ -25,10 +25,10 @@ The maintainer's direction, in their words: 「这就是我为什么安排了一
 
 1. **One Integration Branch per run.** It is created from a recorded base commit before the first implementation ticket. Every implementation ticket starts with `--worktree new-child --base-branch <Integration Branch>`.
 2. **Declared Checks are mandatory.** An implementation ticket whose spec has no Declared Checks cannot be merged back, so the plan cannot start.
-3. **Five fixed steps per `worker_done`.** Re-run the ticket's Declared Checks; merge into the Integration Branch with `--no-ff` when they pass; read the ready tasks with `task-list --run`; start every ready task up to the concurrency ceiling; stop and wait for the next wake-up.
-4. **Frontier, not waves.** A downstream ticket starts when its upstream tickets are merged into the Integration Branch, not when their workers report done. The plan's waves are only the first start order.
+3. **Six fixed steps per `worker_done`.** Re-run the ticket's Declared Checks; merge into the Integration Branch with `--no-ff` when they pass; close the ticket on the map, which unblocks what it blocks; read the next tickets from the map's frontier and `task-list --run`; start every unblocked task up to the concurrency ceiling; stop and wait for the next wake-up.
+4. **Frontier, not waves.** Each task corresponds to one ticket and the plan's dependencies are written as blocking edges. Anything unblocked runs, and unblocked tickets run in parallel. A downstream ticket starts when its upstream tickets are merged and closed, not when their workers report done. The plan's waves are only the first start order.
 5. **Plan Principle Checklist.** A plan is checked inside `flowdeck.orchestration.launch` before the Coordinator Execution Pack is written; a blocking violation means no pack and no start.
-6. **Wrong role.** The Coordinator Chat stops that ticket and reports; it never re-roles on its own. A Re-dispatch is ordered by the maintainer and keeps one active task per ticket.
+6. **Wrong department or Member Skill.** The Coordinator Chat stops that ticket and reports; it never changes the assignment on its own. A wrong department is corrected by a Re-dispatch ordered by the maintainer, which keeps one active task per ticket; a wrong or missing Member Skill is corrected by one message to the same worker.
 7. **Concurrency ceiling** comes from the plan. The Coordinator Chat may lower it temporarily; raising it needs the maintainer.
 
 ## Terminology Alignment & Glossary Check
