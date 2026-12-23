@@ -11,6 +11,10 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type {
   ActiveLeanCodingLevel,
+  CoordinatorHandoffFile,
+  CoordinatorHandoffOpenGate,
+  CoordinatorHandoffRecord,
+  CoordinatorHandoffTaskSummary,
   FidelityAdjustment,
   HostKind,
   LeanCodingLevel,
@@ -87,7 +91,7 @@ export const EMBEDDED_FAILOVER_IRON_RULES: readonly string[] = Object.freeze([
   '2. uncertain 硬停：命中 `starting`/`outcome_unknown`/`unverifiable`/`providerRetrying`/`modelWait` 严禁 `--retry-of` 与写冷却。',
   '3. 业务失败不冷却：`worker_done --outcome failed`/`contextFull`/`cancelled`/`agentWait` 属业务结果，不切备用、不写冷却。',
   '4. 先报冷却再重试：确认为额度/429/认证/不可用后先调 `flowdeck_routing(action="cooldown_set", ...)`，再执行 `retry-1`（仅 `worker_workspace_gone` 改用 `retry-recreate`；放弃或 `worker-abandon` 时显式 `worker-release`）。',
-  '5. 耗尽/3次熔断硬门控(Q3=A)：`retry-1` 失败读 `plan.json`；备用链耗尽或 Orca Task 跨 Agent `failure_count>=3`(`circuit_broken`) 时，严禁切未配置随机 Agent 或新建替代 Task 绕过，须立即止损释放残留终端并通过 Decision Gate 等人工拍板；波间新冷却先查 `flowdeck_routing(action="health")`。',
+  '5. 耗尽/3次熔断硬门控(Q3=A)：`retry-1` 失败读 `plan.json`；备用链耗尽或 Orca Task 跨 Agent `failure_count>=3`(`circuit_broken`) 时，严禁切未配置随机 Agent 或新建替代 Task 绕过（协调者备用链用尽同样止损停等，绝不切未配置引擎），须立即止损释放残留终端并通过 Decision Gate 等人工拍板；波间新冷却先查 `flowdeck_routing(action="health")`。',
 ])
 
 export const COORDINATOR_HANDBOOK_HEADING = '## 4. 协调者手册'
@@ -2035,4 +2039,126 @@ export async function writePlanRunJson(planDir: string, record: PlanRunRecord): 
   const runJsonPath = path.join(path.resolve(planDir), 'run.json')
   await atomicWriteJson(runJsonPath, record, { spaces: 2, mode: 0o600, dirMode: 0o700 })
   return runJsonPath
+}
+
+export async function readPlanRunJson(planDir: string): Promise<PlanRunRecord | null> {
+  const runJsonPath = path.join(path.resolve(planDir), 'run.json')
+  try {
+    const raw = await fs.readFile(runJsonPath, 'utf8')
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const rec = parsed as Record<string, unknown>
+    if (rec.schemaVersion !== 1 || typeof rec.planId !== 'string') return null
+    return {
+      schemaVersion: 1,
+      runId: typeof rec.runId === 'string' && rec.runId.trim() ? rec.runId.trim() : null,
+      planId: rec.planId.trim(),
+      coordinatorSessionId:
+        typeof rec.coordinatorSessionId === 'string' && rec.coordinatorSessionId.trim()
+          ? rec.coordinatorSessionId.trim()
+          : null,
+      coordinatorChatRef:
+        typeof rec.coordinatorChatRef === 'string' && rec.coordinatorChatRef.trim()
+          ? rec.coordinatorChatRef.trim()
+          : null,
+      coordinatorAgent: typeof rec.coordinatorAgent === 'string' && rec.coordinatorAgent.trim() ? rec.coordinatorAgent.trim() : 'claude',
+      hopIndex: typeof rec.hopIndex === 'number' && Number.isInteger(rec.hopIndex) ? rec.hopIndex : 0,
+      generation: typeof rec.generation === 'number' && Number.isInteger(rec.generation) && rec.generation >= 1 ? rec.generation : 1,
+      integrationBranch: typeof rec.integrationBranch === 'string' ? rec.integrationBranch : '',
+      baseCommit: typeof rec.baseCommit === 'string' && rec.baseCommit.trim() ? rec.baseCommit.trim() : null,
+      decisionTaskTitle:
+        typeof rec.decisionTaskTitle === 'string' && rec.decisionTaskTitle.trim()
+          ? rec.decisionTaskTitle.trim()
+          : DECISION_WAIT_TASK_TITLE,
+      startedAt: typeof rec.startedAt === 'string' ? rec.startedAt : '',
+      ...(typeof rec.pinned === 'boolean' ? { pinned: rec.pinned } : {}),
+      ...(typeof rec.pinnedAgent === 'string' || rec.pinnedAgent === null ? { pinnedAgent: rec.pinnedAgent } : {}),
+      ...(typeof rec.lastFailoverAt === 'string' || rec.lastFailoverAt === null ? { lastFailoverAt: rec.lastFailoverAt } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function readPlanHandoffJson(planDir: string): Promise<CoordinatorHandoffFile | null> {
+  const handoffPath = path.join(path.resolve(planDir), 'handoff.json')
+  try {
+    const raw = await fs.readFile(handoffPath, 'utf8')
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const rec = parsed as Record<string, unknown>
+    const handoffs = Array.isArray(rec.handoffs) ? (rec.handoffs as CoordinatorHandoffRecord[]) : []
+    return {
+      schemaVersion: 1,
+      runId: typeof rec.runId === 'string' ? rec.runId : '',
+      planId: typeof rec.planId === 'string' ? rec.planId : '',
+      handoffs,
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Atomically appends a Coordinator Failover generation record to `<planDir>/handoff.json` (`0600` / `0700`)
+ * per Spec §5.2 & ADR-0014 #4.
+ */
+export async function appendPlanHandoffJson(
+  planDir: string,
+  record: CoordinatorHandoffRecord,
+): Promise<{ readonly handoffPath: string; readonly file: CoordinatorHandoffFile }> {
+  const handoffPath = path.join(path.resolve(planDir), 'handoff.json')
+  const existing = await readPlanHandoffJson(planDir)
+  const file: CoordinatorHandoffFile = {
+    schemaVersion: 1,
+    runId: record.runId,
+    planId: record.planId,
+    handoffs: [...(existing?.handoffs ?? []), record],
+  }
+  await atomicWriteJson(handoffPath, file, { spaces: 2, mode: 0o600, dirMode: 0o700 })
+  return { handoffPath, file }
+}
+
+/**
+ * Builds the Coordinator Failover handoff prompt (Spec §5.3, ADR-0014 #3, T1 finding #3).
+ * Invariants:
+ *   1. First command is strictly `orca orchestration run-use --id <runId> --json`.
+ *   2. `check --json` appears EXACTLY ONCE (because `check --json` acknowledges messages on delivery).
+ *   3. Directs the successor to read plan directory files, inspect `--run` lists, and never re-ask resolved gates.
+ */
+export function buildCoordinatorHandoffPrompt(input: {
+  readonly runId: string
+  readonly planId: string
+  readonly planDir: string
+  readonly objective?: string
+  readonly generation: number
+  readonly fromAgent: string
+  readonly toAgent: string
+  readonly reasonCode: string
+  readonly tasksSummary?: CoordinatorHandoffTaskSummary
+  readonly openGates?: readonly CoordinatorHandoffOpenGate[]
+}): string {
+  const runId = String(input.runId ?? '').trim()
+  const planDir = path.resolve(input.planDir)
+  const packPath = path.join(planDir, 'coordinator-pack.md')
+  const planJsonPath = path.join(planDir, 'plan.json')
+  const runJsonPath = path.join(planDir, 'run.json')
+  const handoffJsonPath = path.join(planDir, 'handoff.json')
+  const objective = sanitizeSingleLine(input.objective ?? '', 100)
+  const summary = input.tasksSummary
+  const summaryLine = summary
+    ? `任务概况：共 ${summary.total} 项（完成 ${summary.completed}、失败 ${summary.failed}、未完成 ${summary.open}）`
+    : ''
+  const openGateCount = Array.isArray(input.openGates) ? input.openGates.length : 0
+
+  return [
+    `你是接替本次 Orca 编排的新协调者（第 ${input.generation} 代 · ${input.fromAgent} → ${input.toAgent} · 原因：${input.reasonCode}${objective ? ` · 目标：${objective}` : ''}）。`,
+    '请严格按以下顺序接过同一个运行，不要跳过第一步：',
+    `1. 先绑定本次运行（头一条命令）：\`orca orchestration run-use --id ${runId} --json\``,
+    `2. 读取计划目录文件：\`${packPath}\`（含第 1 节自检、第 2 节集成分支与六步前沿、第 4 节手册）、\`${planJsonPath}\`、\`${runJsonPath}\`、\`${handoffJsonPath}\`。`,
+    `3. 读取当前运行状态：\`orca orchestration task-list --run ${runId} --json\`、\`orca orchestration worker-list --run ${runId} --json\`、\`orca orchestration gate-list --run ${runId} --json\`。`,
+    '4. 读取并一次性处理运行邮箱里的全部未读消息（取出即确认，不要重复拉取收件箱）：`orca orchestration check --json`',
+    ...(summaryLine ? [`- 交接快照：${summaryLine}；待裁决门 ${openGateCount} 项。`] : []),
+    '- 已答过的决策门不再重复提问（先核对 `gate-list` 与 `handoff.json`）；确认本会话仍在运行绑定中后，按第 2 节六步前沿继续推进，启动就绪票后立即停下等唤醒。',
+  ].join('\n')
 }

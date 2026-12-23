@@ -2648,6 +2648,77 @@ export function createPanelActions(
         })
     },
 
+    pinCoordinatorEngine(runId: string, pinned: boolean) {
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法钉住当前引擎', 'danger')
+        return
+      }
+      const cwd = store.getState().workspace.path
+      const actionKey = `coord:${runId}`
+      setWorkRoutePendingAction(actionKey, pinned ? '钉住中…' : '解除中…')
+      void rpc.invoke<OrchestrationSteerResult>('flowdeck.orchestration.steer', {
+        runId,
+        kind: 'pin_coordinator_engine',
+        pinned,
+        text: '',
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.ok) {
+            pushAutoToast(res.message || (res.pinned ? '已钉住当前协调者引擎' : '已取消钉住当前引擎'), 'info')
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: 'coordinator-pin' })
+            }
+            return
+          }
+          pushAutoToast(`钉住当前引擎失败${res?.message ? `：${res.message}` : ''}`, 'danger')
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '钉住当前引擎请求异常'
+          pushAutoToast(`钉住当前引擎失败：${msg}`, 'danger')
+        })
+    },
+
+    handoverCoordinatorNow(runId: string, targetAgent?: string) {
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法执行协调者立即接替', 'danger')
+        return
+      }
+      const cwd = store.getState().workspace.path
+      const actionKey = `coord:${runId}`
+      setWorkRoutePendingAction(actionKey, '接替中…')
+      void rpc.invoke<OrchestrationSteerResult>('flowdeck.orchestration.steer', {
+        runId,
+        kind: 'handover_coordinator_now',
+        ...(targetAgent ? { targetAgent } : {}),
+        text: '',
+      })
+        .then((res) => {
+          setWorkRoutePendingAction(actionKey, null)
+          if (res?.ok) {
+            pushAutoToast(
+              res.message || `协调者已交接至 ${res.toAgent || '备用引擎'}（第 ${res.generation ?? 2} 代）`,
+              'success',
+            )
+            if (cwd) {
+              void syncRuntimeFromWorker(cwd, { orchestration: true, reason: 'coordinator-handover' })
+            }
+            return
+          }
+          const tone = res?.status === 'chain_exhausted' ? 'warning' : 'danger'
+          pushAutoToast(res?.message || '立即接替失败', tone)
+          if (cwd && res?.status === 'chain_exhausted') {
+            void syncRuntimeFromWorker(cwd, { orchestration: true, reason: 'coordinator-chain-exhausted' })
+          }
+        })
+        .catch((err) => {
+          setWorkRoutePendingAction(actionKey, null)
+          const msg = err instanceof Error && err.message ? err.message : '立即接替请求异常'
+          pushAutoToast(`立即接替失败：${msg}`, 'danger')
+        })
+    },
+
     closeWorkerPreview() {
       store.setSlice('workroute', { workerReadPreview: null })
     },

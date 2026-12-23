@@ -27,11 +27,12 @@ import {
   type OrchestrationObserverDeps,
 } from './orca-compat/orchestration-observer.ts'
 import { stripOrcaSessionPrefix } from './orca-compat/session-actions.ts'
-import type { CooldownEntry } from './orca-types.ts'
+import type { CooldownEntry, CooldownReasonKind } from './orca-types.ts'
 import type { CooldownStore } from './routing/cooldown-store.ts'
 import {
   classifyFailureForCooldown,
   extractStructuredFailureFromTranscript,
+  parseGlmQuotaSignal,
 } from './routing/failover-classifier.ts'
 
 export const DEFAULT_PASSIVE_PROBE_DEBOUNCE_MS = 500
@@ -48,7 +49,7 @@ export interface PassiveProbeEventPayload {
   readonly hostId?: string | null
   readonly agent?: string | null
   readonly state?: string | null
-  readonly mainAgent?: { readonly outcome?: string | null } | null
+  readonly mainAgent?: { readonly state?: string | null; readonly outcome?: string | null } | null
 }
 
 export interface PassiveProbeLocalAgentRow {
@@ -93,6 +94,14 @@ export interface PassiveProbeResult {
   readonly skippedReason: string | null
   readonly source: 'worker-read' | 'agent-read' | null
   readonly entry: CooldownEntry | null
+  readonly sessionId?: string | null
+  readonly agent?: string | null
+  readonly failureKind?: string | null
+  readonly detailText?: string | null
+  readonly reasonKind?: CooldownReasonKind | null
+  readonly glmCode?: string | null
+  readonly resetsAtMs?: number | null
+  readonly classificationScope?: 'agent' | 'model' | null
 }
 
 function trimNonEmpty(value: unknown): string {
@@ -334,7 +343,14 @@ export async function runPassiveStructuredChatProbe(
       timeoutMs,
     }).catch(() => ({ ok: false, entries: [] }))
     if (!workerRes.ok) {
-      return { probed: true, applied: false, skippedReason: 'transcript_probe_failed', source: probeSource, entry: null }
+      return {
+        probed: true,
+        applied: false,
+        skippedReason: 'transcript_probe_failed',
+        source: probeSource,
+        entry: null,
+        sessionId: orcaSessionId,
+      }
     }
     transcriptMessages = Array.isArray(workerRes.entries) && workerRes.entries.length > 0
       ? workerRes.entries
@@ -347,7 +363,14 @@ export async function runPassiveStructuredChatProbe(
       timeoutMs,
     }).catch(() => ({ ok: false, messages: [] }))
     if (!chatRes.ok) {
-      return { probed: true, applied: false, skippedReason: 'transcript_probe_failed', source: probeSource, entry: null }
+      return {
+        probed: true,
+        applied: false,
+        skippedReason: 'transcript_probe_failed',
+        source: probeSource,
+        entry: null,
+        sessionId: orcaSessionId,
+      }
     }
     transcriptMessages = Array.isArray(chatRes.messages) && chatRes.messages.length > 0
       ? chatRes.messages
@@ -358,10 +381,6 @@ export async function runPassiveStructuredChatProbe(
   // shape, extract structured failure, and pass unified classifier
   const trailingSystem = extractTrailingSystemMessages(transcriptMessages)
   const extracted = extractStructuredFailureFromTranscript(trailingSystem)
-  if (!extracted) {
-    return { probed: true, applied: false, skippedReason: 'no_structured_failure', source: probeSource, entry: null }
-  }
-
   const resolvedAgent = trimNonEmpty(
     matchedRow.agent
       ?? matchedRow.agentId
@@ -370,8 +389,29 @@ export async function runPassiveStructuredChatProbe(
       ?? payload.agent
       ?? options.fallbackAgent,
   )
+  if (!extracted) {
+    return {
+      probed: true,
+      applied: false,
+      skippedReason: 'no_structured_failure',
+      source: probeSource,
+      entry: null,
+      sessionId: orcaSessionId,
+      agent: resolvedAgent || null,
+    }
+  }
+
   if (!resolvedAgent) {
-    return { probed: true, applied: false, skippedReason: 'missing_agent_id', source: probeSource, entry: null }
+    return {
+      probed: true,
+      applied: false,
+      skippedReason: 'missing_agent_id',
+      source: probeSource,
+      entry: null,
+      sessionId: orcaSessionId,
+      failureKind: extracted.failureKind ?? null,
+      detailText: extracted.detailText ?? extracted.message ?? null,
+    }
   }
 
   const resolvedModel = trimNonEmpty(
@@ -392,6 +432,8 @@ export async function runPassiveStructuredChatProbe(
     tone: extracted.tone ?? null,
     source: 'auto_structured',
   })
+  const combinedDetail = [extracted.detailText, extracted.message].filter(Boolean).join(' ').trim()
+  const glmSignal = combinedDetail ? parseGlmQuotaSignal(combinedDetail) : null
   if (!classified.applied) {
     return {
       probed: true,
@@ -399,6 +441,14 @@ export async function runPassiveStructuredChatProbe(
       skippedReason: classified.skippedReason ?? 'classifier_rejected',
       source: probeSource,
       entry: null,
+      sessionId: orcaSessionId,
+      agent: resolvedAgent,
+      failureKind: extracted.failureKind ?? null,
+      detailText: combinedDetail || null,
+      reasonKind: null,
+      glmCode: glmSignal?.code ?? null,
+      resetsAtMs: null,
+      classificationScope: null,
     }
   }
 
@@ -425,6 +475,14 @@ export async function runPassiveStructuredChatProbe(
     skippedReason: writeRes?.skippedReason ?? null,
     source: probeSource,
     entry: writeRes?.entry ?? null,
+    sessionId: orcaSessionId,
+    agent: resolvedAgent,
+    failureKind: extracted.failureKind ?? null,
+    detailText: combinedDetail || null,
+    reasonKind: classified.reasonKind,
+    glmCode: glmSignal?.code ?? null,
+    resetsAtMs: classified.resetsAtMs,
+    classificationScope: classified.scope,
   }
 }
 
@@ -437,6 +495,7 @@ export interface PassiveCooldownProbeControllerDeps {
   readonly debounceMs?: number
   readonly timeoutMs?: number
   readonly onCooldownApplied?: (result: PassiveProbeResult) => void | Promise<void>
+  readonly onProbeCompleted?: (result: PassiveProbeResult, payload: PassiveProbeEventPayload) => void | Promise<void>
   readonly probeOverride?: (payload: PassiveProbeEventPayload) => Promise<PassiveProbeResult>
 }
 
@@ -473,6 +532,9 @@ export function createPassiveCooldownProbeController(
       const res = await deps.probeOverride(payload)
       if (res.applied && !disposed) {
         await Promise.resolve(deps.onCooldownApplied?.(res)).catch(() => {})
+      }
+      if (!disposed) {
+        await Promise.resolve(deps.onProbeCompleted?.(res, payload)).catch(() => {})
       }
       return res
     }
@@ -521,6 +583,9 @@ export function createPassiveCooldownProbeController(
 
     if (res.applied && !disposed) {
       await Promise.resolve(deps.onCooldownApplied?.(res)).catch(() => {})
+    }
+    if (!disposed) {
+      await Promise.resolve(deps.onProbeCompleted?.(res, payload)).catch(() => {})
     }
     return res
   }

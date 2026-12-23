@@ -14,6 +14,7 @@
  *   - Uses shared `<= 2s` single-flight CLI snapshot (`getRawConcurrencySnapshot`) for live agents.
  *   - Strictly zero `node:child_process` imports.
  */
+import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { ChatRegistry, RegisteredChatRecord } from './chat-registry.ts'
 import { appendFlowDeckEvent } from './flowdeck-log.ts'
@@ -35,13 +36,20 @@ import {
 import {
   launchAgent,
   renameChatTab,
+  sendAndWaitChatMessage,
   sendChatMessage,
   stripOrcaSessionPrefix,
+  type SendAndWaitChatMessageResult,
   type SessionActionDeps,
 } from './orca-compat/session-actions.ts'
 import type {
   CandidateHopStatus,
   ConcurrencyReport,
+  CoordinatorFailedOverChatSummary,
+  CoordinatorFailoverSummary,
+  CoordinatorHandoffOpenGate,
+  CoordinatorHandoffRecord,
+  CoordinatorHandoffTaskSummary,
   DemandPlanRequest,
   DemandTicketInput,
   FailoverDisclosure,
@@ -66,12 +74,17 @@ import type {
   PlanRunRecord,
   WorkspaceDispatchPresetV1,
 } from './orca-types.ts'
+import type { PassiveProbeEventPayload, PassiveProbeResult } from './passive-cooldown-probe.ts'
 import {
+  appendPlanHandoffJson,
   buildCancelTaskCommand,
+  buildCoordinatorHandoffPrompt,
   buildPlanSpecFile,
   buildSkillFollowUpCommand,
   createDefaultCommandBuilders,
   generatePlanId,
+  readPlanHandoffJson,
+  readPlanRunJson,
   sanitizeSpecFilename,
   writePlanRunJson,
 } from './routing/brief-builder.ts'
@@ -82,7 +95,7 @@ import {
   resolveEffectiveLeanCodingLevel,
   resolveEffectiveSmartRouting,
 } from './routing/config-store.ts'
-import type { CooldownStore } from './routing/cooldown-store.ts'
+import { checkHopCooldownFromSnapshot, type CooldownStore } from './routing/cooldown-store.ts'
 import {
   planDemandExecution,
   resolveGitHeadCommit,
@@ -92,6 +105,10 @@ import {
   buildDepartmentRolePrompt,
   inferTicketWriteTools,
 } from './routing/department-assignment.ts'
+import {
+  classifyCoordinatorFailoverDecision,
+  parseGlmQuotaSignal,
+} from './routing/failover-classifier.ts'
 import { compileFallbackChain, type CompiledFallbackHop } from './routing/fallback-router.ts'
 import {
   DECISION_WAIT_TASK_TITLE,
@@ -196,7 +213,31 @@ export interface OrchestrationServiceDeps {
   readonly onActiveSnapshot?: () => void
   readonly onSnapshotChanged?: (snapshot: OrchestrationSnapshotData) => void
   readonly onCooldownMutated?: () => void | Promise<void>
+  readonly onCoordinatorFailoverChanged?: (runId: string) => void | Promise<void>
   readonly now?: () => number
+}
+
+export interface CoordinatorFailoverHandleResult {
+  readonly handled: boolean
+  readonly action:
+    | 'skipped'
+    | 'cooldown_only'
+    | 'notify_uncertain'
+    | 'pinned_blocked'
+    | 'handed_over'
+    | 'chain_exhausted'
+    | 'uncertain_halted'
+    | 'relay_failed'
+  readonly runId?: string
+  readonly skippedReason?: string
+  readonly reasonCode?: string
+  readonly generation?: number
+  readonly fromAgent?: string
+  readonly toAgent?: string
+  readonly chatRef?: string
+  readonly handoffPath?: string
+  readonly availableEngines?: readonly string[]
+  readonly message?: string
 }
 
 export interface OrchestrationService {
@@ -215,6 +256,20 @@ export interface OrchestrationService {
   workerStop(dispatchId: string): Promise<OrchestrationWorkerActionResult>
   workerRelease(dispatchId: string): Promise<OrchestrationWorkerActionResult>
   steer(req: OrchestrationSteerRequest): Promise<OrchestrationSteerResult>
+  handleCoordinatorProbeResult(
+    probeResult: PassiveProbeResult,
+    payload: PassiveProbeEventPayload,
+  ): Promise<CoordinatorFailoverHandleResult>
+  handleCoordinatorUncertainOutcome(
+    payload: PassiveProbeEventPayload,
+  ): Promise<CoordinatorFailoverHandleResult>
+  sendCoordinatorInstruction(params: {
+    readonly runId: string
+    readonly text: string
+    readonly wait?: boolean
+    readonly waitTimeoutSeconds?: number
+    readonly now?: boolean
+  }): Promise<SendAndWaitChatMessageResult>
   hasBackgroundWatchNeed(): boolean
 }
 
@@ -273,12 +328,259 @@ function parseWorkerMessages(raw: Record<string, unknown>, entries?: readonly Re
   return out
 }
 
+const STRUCTURED_PANE_KEY_RE = /^structured-agent-session-([^:]+):/
+
+interface IndexedPlanRun {
+  readonly planDir: string
+  readonly record: PlanRunRecord
+}
+
 export function createOrchestrationService(deps: OrchestrationServiceDeps): OrchestrationService {
   const now = deps.now ?? (() => Date.now())
   const pendingLaunches: PendingCoordinatorLaunch[] = []
   const settledRunCache = new Map<string, OrchestrationRunSummary>()
+  const runRecordsByRunId = new Map<string, IndexedPlanRun>()
+  const runRecordsBySessionId = new Map<string, IndexedPlanRun>()
+  const failoverStateByRunId = new Map<string, CoordinatorFailoverSummary>()
+  const inFlightFailovers = new Set<string>()
   let lastSnapshotHadActive = false
   let cachedSnapshot: OrchestrationSnapshotData | null = null
+
+  function indexRunRecord(planDir: string, record: PlanRunRecord): void {
+    const entry: IndexedPlanRun = { planDir: path.resolve(planDir), record }
+    if (record.runId) {
+      runRecordsByRunId.set(record.runId, entry)
+    }
+    if (record.coordinatorSessionId) {
+      const cleanSid = stripOrcaSessionPrefix(record.coordinatorSessionId)
+      if (cleanSid) {
+        runRecordsBySessionId.set(cleanSid, entry)
+      }
+    }
+  }
+
+  async function scanPlansForRunRecord(
+    predicate: (record: PlanRunRecord) => boolean,
+  ): Promise<IndexedPlanRun | null> {
+    const plansRoot = path.join(path.resolve(deps.dataDir), 'plans')
+    let entries
+    try {
+      entries = await fs.readdir(plansRoot, { withFileTypes: true })
+    } catch {
+      return null
+    }
+    const matches: IndexedPlanRun[] = []
+    for (const ent of entries) {
+      if (!ent.isDirectory() || ent.isSymbolicLink()) continue
+      const planDir = path.join(plansRoot, ent.name)
+      const record = await readPlanRunJson(planDir)
+      if (!record) continue
+      indexRunRecord(planDir, record)
+      if (predicate(record)) {
+        matches.push({ planDir, record })
+      }
+    }
+    if (matches.length === 0) return null
+    matches.sort((a, b) => {
+      const ta = Date.parse(a.record.startedAt) || 0
+      const tb = Date.parse(b.record.startedAt) || 0
+      return tb - ta
+    })
+    return matches[0] ?? null
+  }
+
+  async function findRunRecordBySessionId(rawSessionId: string): Promise<IndexedPlanRun | null> {
+    const clean = stripOrcaSessionPrefix(rawSessionId)
+    if (!clean) return null
+    const cached = runRecordsBySessionId.get(clean)
+    if (cached) {
+      const fresh = await readPlanRunJson(cached.planDir)
+      if (fresh) {
+        indexRunRecord(cached.planDir, fresh)
+        if (fresh.coordinatorSessionId && stripOrcaSessionPrefix(fresh.coordinatorSessionId) === clean) {
+          return { planDir: cached.planDir, record: fresh }
+        }
+        runRecordsBySessionId.delete(clean)
+      } else {
+        return cached
+      }
+    }
+    return scanPlansForRunRecord(
+      (rec) => Boolean(rec.coordinatorSessionId && stripOrcaSessionPrefix(rec.coordinatorSessionId) === clean),
+    )
+  }
+
+  async function findRunRecordByRunId(runId: string): Promise<IndexedPlanRun | null> {
+    const clean = runId.trim()
+    if (!clean) return null
+    const cached = runRecordsByRunId.get(clean)
+    if (cached) {
+      const fresh = await readPlanRunJson(cached.planDir)
+      if (fresh) {
+        indexRunRecord(cached.planDir, fresh)
+        if (fresh.runId === clean) {
+          return { planDir: cached.planDir, record: fresh }
+        }
+      } else {
+        return cached
+      }
+    }
+    return scanPlansForRunRecord((rec) => rec.runId === clean)
+  }
+
+  async function readPlanMetaBestEffort(planDir: string): Promise<{ objective?: string; workspaceDir?: string }> {
+    try {
+      const raw = await fs.readFile(path.join(path.resolve(planDir), 'plan.json'), 'utf8')
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      return {
+        ...(typeof parsed.objective === 'string' && parsed.objective.trim() ? { objective: parsed.objective.trim() } : {}),
+        ...(typeof parsed.workspaceDir === 'string' && parsed.workspaceDir.trim()
+          ? { workspaceDir: parsed.workspaceDir.trim() }
+          : {}),
+      }
+    } catch {
+      return {}
+    }
+  }
+
+  function extractSessionIdFromPayload(
+    payload: PassiveProbeEventPayload,
+    probeResult?: PassiveProbeResult,
+  ): string {
+    const fromProbe = typeof probeResult?.sessionId === 'string' ? stripOrcaSessionPrefix(probeResult.sessionId) : ''
+    if (fromProbe) return fromProbe
+    const fromSession = typeof payload.sessionId === 'string' ? stripOrcaSessionPrefix(payload.sessionId) : ''
+    if (fromSession) return fromSession
+    const paneKey = typeof payload.paneKey === 'string' ? payload.paneKey.trim() : ''
+    if (paneKey) {
+      const m = STRUCTURED_PANE_KEY_RE.exec(paneKey)
+      if (m?.[1]) return stripOrcaSessionPrefix(m[1])
+      const reg = deps.chatRegistry.resolveChatByHandle(paneKey)
+      if (reg?.orcaSessionId) return stripOrcaSessionPrefix(reg.orcaSessionId)
+    }
+    return ''
+  }
+
+  function buildFailedOverChatSummaries(runId: string): CoordinatorFailedOverChatSummary[] {
+    return deps.chatRegistry.listFailedOverChatsForRun(runId).map((c) => ({
+      chatRef: c.chatRef,
+      agent: c.agent,
+      title: c.title || '旧协调者',
+      ...(c.failedOverAt !== undefined ? { failedOverAt: c.failedOverAt } : {}),
+      statusLabel: '已故障转移' as const,
+    }))
+  }
+
+  async function compileCoordinatorFallbackHops(workspacePath?: string): Promise<{
+    readonly hops: CompiledFallbackHop[]
+    readonly availableEngines: string[]
+    readonly config: FlowDeckConfigV1
+  }> {
+    const config = deps.getConfig ? await Promise.resolve(deps.getConfig()) : createDefaultFlowDeckConfigV1()
+    const workspacePreset = workspacePath && deps.getWorkspacePreset
+      ? await Promise.resolve(deps.getWorkspacePreset(workspacePath)).catch(() => null)
+      : null
+    const agentCatalog = deps.getAgentCatalog ? await deps.getAgentCatalog().catch(() => null) : null
+    const compiled = compileFallbackChain({
+      track: 'balanced',
+      workspaceIsolationOverride: 'current',
+      executionPath: 'quick-dispatch',
+      createsWorktree: false,
+      taskId: 'coordinator',
+      config,
+      workspacePreset,
+      isMultiTicketOrchestration: true,
+      agentCatalog,
+    })
+    const hops: CompiledFallbackHop[] = compiled.hops.length > 0
+      ? compiled.hops
+      : [{
+          hopIndex: 0,
+          sourceLayer: 'primary',
+          agent: config.dispatch.agent || 'claude',
+          model: config.dispatch.model || 'auto',
+          effort: config.dispatch.effort || 'auto',
+          effectiveCliModel: config.dispatch.model && config.dispatch.model !== 'auto' ? config.dispatch.model : null,
+          effectiveCliEffort: config.dispatch.effort && config.dispatch.effort !== 'auto' ? config.dispatch.effort : null,
+          recommendedSurface: 'chat',
+          effortSurface: null,
+          fidelityAdjustments: [],
+        }]
+    const seen = new Set<string>()
+    const availableEngines: string[] = []
+    for (const h of hops) {
+      const id = h.agent.trim()
+      if (id && !seen.has(id)) {
+        seen.add(id)
+        availableEngines.push(id)
+      }
+    }
+    return { hops, availableEngines, config }
+  }
+
+  async function inspectRunOpenWork(runId: string): Promise<{
+    readonly ok: boolean
+    readonly hasOpenWork: boolean
+    readonly tasksSummary: CoordinatorHandoffTaskSummary
+    readonly openGates: CoordinatorHandoffOpenGate[]
+    readonly activeWorkers: number
+  }> {
+    const [tasksRes, workersRes, gatesRes] = await Promise.all([
+      listTasks(runId, deps.cliDeps),
+      listWorkers({ runId, includeRemote: true, limit: 50 }, deps.cliDeps),
+      listGates(runId, deps.cliDeps),
+    ])
+    if (!tasksRes.ok) {
+      return {
+        ok: false,
+        hasOpenWork: false,
+        tasksSummary: { total: 0, completed: 0, failed: 0, open: 0 },
+        openGates: [],
+        activeWorkers: 0,
+      }
+    }
+    const nonDecisionTasks = tasksRes.tasks.filter((t) => {
+      const title = typeof t.title === 'string' ? t.title.trim() : ''
+      return title !== DECISION_WAIT_TASK_TITLE
+    })
+    let completed = 0
+    let failed = 0
+    let open = 0
+    for (const t of nonDecisionTasks) {
+      const status = typeof t.status === 'string' ? t.status.trim().toLowerCase() : ''
+      if (status === 'completed') completed += 1
+      else if (status === 'failed' || status === 'cancelled' || status === 'canceled') failed += 1
+      else open += 1
+    }
+    const activeWorkers = (workersRes.ok ? workersRes.workers : []).filter((w) => {
+      const liveness = typeof w.liveness === 'string' ? w.liveness : ''
+      const state = typeof w.state === 'string' ? w.state : ''
+      const terminalState = typeof w.terminalState === 'string' ? w.terminalState : ''
+      return liveness === 'live' || (state !== 'succeeded' && state !== 'failed' && terminalState === 'active')
+    }).length
+    const openGates: CoordinatorHandoffOpenGate[] = (gatesRes.ok ? gatesRes.gates : [])
+      .filter((g) => (typeof g.status === 'string' ? g.status : 'pending') === 'pending')
+      .map((g) => ({
+        id: typeof g.id === 'string' ? g.id : '',
+        taskId: typeof g.taskId === 'string' ? g.taskId : '',
+        question: typeof g.question === 'string' ? g.question : '',
+        ...(Array.isArray(g.options) ? { options: g.options.map(String) } : {}),
+      }))
+    const tasksSummary: CoordinatorHandoffTaskSummary = {
+      total: nonDecisionTasks.length,
+      completed,
+      failed,
+      open,
+    }
+    const hasOpenWork = open > 0 || activeWorkers > 0 || openGates.length > 0
+    return {
+      ok: true,
+      hasOpenWork,
+      tasksSummary,
+      openGates,
+      activeWorkers,
+    }
+  }
 
   function pruneExpiredPendingLaunches(at: number): void {
     for (let i = pendingLaunches.length - 1; i >= 0; i -= 1) {
@@ -313,22 +615,32 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     coordinatorHandle: string,
     objective: string,
   ): RegisteredChatRecord | null {
+    const indexed = runRecordsByRunId.get(runId)
+    if (indexed?.record.coordinatorSessionId) {
+      const byRunRecord = deps.chatRegistry.resolveChatByHandle(indexed.record.coordinatorSessionId)
+      if (byRunRecord && !byRunRecord.failedOver) return byRunRecord
+    }
+    if (indexed?.record.coordinatorChatRef) {
+      const byRunRef = deps.chatRegistry.resolveChatByRef(indexed.record.coordinatorChatRef)
+      if (byRunRef && !byRunRef.failedOver) return byRunRef
+    }
+
     const byRun = deps.chatRegistry.resolveChatByRun(runId)
-    if (byRun) return byRun
+    if (byRun && !byRun.failedOver) return byRun
 
     const cleanUuid = coordinatorHandle ? stripOrcaSessionPrefix(coordinatorHandle) : ''
     if (cleanUuid) {
       const byClean = deps.chatRegistry.resolveChatByHandle(cleanUuid)
-      if (byClean) return byClean
+      if (byClean && !byClean.failedOver) return byClean
     }
     if (coordinatorHandle) {
       const byRaw = deps.chatRegistry.resolveChatByHandle(coordinatorHandle)
-      if (byRaw) return byRaw
+      if (byRaw && !byRaw.failedOver) return byRaw
     }
     if (cleanUuid) {
       const byNormalizedScan = deps.chatRegistry
         .listAllChats()
-        .find((c) => stripOrcaSessionPrefix(c.orcaSessionId) === cleanUuid)
+        .find((c) => !c.failedOver && stripOrcaSessionPrefix(c.orcaSessionId) === cleanUuid)
       if (byNormalizedScan) return byNormalizedScan
     }
 
@@ -340,7 +652,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       const objMatch = Boolean(objNorm && pending.objective.trim().toLowerCase() === objNorm)
       if (uuidMatch || objMatch) {
         const resolved = deps.chatRegistry.resolveChatByRef(pending.chatRef)
-        if (resolved) return resolved
+        if (resolved && !resolved.failedOver) return resolved
       }
     }
 
@@ -348,7 +660,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       const prefix = objNorm.slice(0, 20)
       const byTitle = deps.chatRegistry
         .listAllChats()
-        .find((c) => c.title.toLowerCase().includes(prefix))
+        .find((c) => !c.failedOver && c.title.toLowerCase().includes(prefix))
       if (byTitle) return byTitle
     }
 
@@ -726,6 +1038,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         let runJsonPath: string | undefined
         if (plan.planDir) {
           runJsonPath = await writePlanRunJson(plan.planDir, runRecord).catch(() => undefined)
+          indexRunRecord(plan.planDir, runRecord)
         }
 
         pruneExpiredPendingLaunches(launchedAt)
@@ -1010,6 +1323,43 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
             ? runObj.updated_at
             : rawUpdatedAt
 
+        const indexedRun = await findRunRecordByRunId(runId)
+        const handoffFile = indexedRun ? await readPlanHandoffJson(indexedRun.planDir) : null
+        const latestHandoff = handoffFile && handoffFile.handoffs.length > 0
+          ? handoffFile.handoffs[handoffFile.handoffs.length - 1]
+          : null
+        const existingFailover = failoverStateByRunId.get(runId) ?? null
+        const failedOverChats = buildFailedOverChatSummaries(runId)
+
+        let coordinatorFailover: CoordinatorFailoverSummary | null = existingFailover
+        if (!coordinatorFailover && indexedRun) {
+          coordinatorFailover = {
+            state: latestHandoff ? 'succeeded' : 'active',
+            generation: indexedRun.record.generation,
+            coordinatorAgent: indexedRun.record.coordinatorAgent,
+            hopIndex: indexedRun.record.hopIndex,
+            pinned: indexedRun.record.pinned === true,
+            ...(latestHandoff
+              ? {
+                  reasonCode: latestHandoff.reasonCode,
+                  resetsAt: latestHandoff.resetsAt,
+                  fromAgent: latestHandoff.fromAgent ?? null,
+                  toAgent: latestHandoff.toAgent ?? indexedRun.record.coordinatorAgent,
+                  fromChatRef: latestHandoff.fromChat,
+                  toChatRef: latestHandoff.toChat,
+                  updatedAt: latestHandoff.at,
+                }
+              : {}),
+            ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+          }
+        } else if (coordinatorFailover) {
+          coordinatorFailover = {
+            ...coordinatorFailover,
+            pinned: indexedRun ? indexedRun.record.pinned === true : coordinatorFailover.pinned,
+            ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+          }
+        }
+
         const summary: OrchestrationRunSummary = {
           runId,
           objective,
@@ -1024,6 +1374,12 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
                 ...(coordChat.workspaceId ? { coordinatorWorkspaceId: coordChat.workspaceId } : {}),
               }
             : {}),
+          ...(indexedRun?.record.coordinatorAgent || coordChat?.agent
+            ? { coordinatorAgent: indexedRun?.record.coordinatorAgent || coordChat?.agent || undefined }
+            : {}),
+          ...(indexedRun ? { coordinatorGeneration: indexedRun.record.generation } : {}),
+          ...(indexedRun ? { coordinatorPinned: indexedRun.record.pinned === true } : {}),
+          ...(coordinatorFailover ? { coordinatorFailover } : {}),
           tasks,
           workers,
           gates,
@@ -1056,10 +1412,24 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       )
       if (matchedRun) {
         if (p.planDir && p.runRecord) {
-          await writePlanRunJson(p.planDir, {
+          const reconciledRecord: PlanRunRecord = {
             ...p.runRecord,
             runId: matchedRun.runId,
-          }).catch(() => undefined)
+          }
+          await writePlanRunJson(p.planDir, reconciledRecord).catch(() => undefined)
+          indexRunRecord(p.planDir, reconciledRecord)
+          matchedRun.coordinatorAgent = reconciledRecord.coordinatorAgent
+          matchedRun.coordinatorGeneration = reconciledRecord.generation
+          matchedRun.coordinatorPinned = reconciledRecord.pinned === true
+          if (!matchedRun.coordinatorFailover) {
+            matchedRun.coordinatorFailover = {
+              state: 'active',
+              generation: reconciledRecord.generation,
+              coordinatorAgent: reconciledRecord.coordinatorAgent,
+              hopIndex: reconciledRecord.hopIndex,
+              pinned: reconciledRecord.pinned === true,
+            }
+          }
         }
         pendingLaunches.splice(i, 1)
       }
@@ -1172,11 +1542,761 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     return { ok: true, dispatchId: clean, action: 'release', status: 'released' }
   }
 
+  async function performCoordinatorFailover(args: {
+    readonly runId: string
+    readonly planDir: string
+    readonly runRecord: PlanRunRecord
+    readonly reasonCode: string
+    readonly resetsAtMs: number | null
+    readonly tasksSummary: CoordinatorHandoffTaskSummary
+    readonly openGates: readonly CoordinatorHandoffOpenGate[]
+    readonly trigger: 'auto' | 'manual'
+    readonly targetAgent?: string
+  }): Promise<CoordinatorFailoverHandleResult> {
+    const { runId, planDir, runRecord, reasonCode, resetsAtMs, tasksSummary, openGates, trigger } = args
+    if (inFlightFailovers.has(runId)) {
+      return {
+        handled: false,
+        action: 'skipped',
+        runId,
+        skippedReason: 'failover_in_flight',
+      }
+    }
+    inFlightFailovers.add(runId)
+    try {
+      const planMeta = await readPlanMetaBestEffort(planDir)
+      const oldChat =
+        (runRecord.coordinatorChatRef ? deps.chatRegistry.resolveChatByRef(runRecord.coordinatorChatRef) : null)
+        || (runRecord.coordinatorSessionId ? deps.chatRegistry.resolveChatByHandle(runRecord.coordinatorSessionId) : null)
+        || deps.chatRegistry.resolveChatByRun(runId)
+      const cachedRun = cachedSnapshot?.runs.find((r) => r.runId === runId)
+      const objective = planMeta.objective || cachedRun?.objective || runRecord.planId || runId
+
+      const workspace = resolveTargetWorkspace(oldChat?.workspaceId, planMeta.workspaceDir)
+      if (!workspace) {
+        return {
+          handled: false,
+          action: 'relay_failed',
+          runId,
+          reasonCode,
+          message: '未找到可用的本机工作区，无法启动接替协调者',
+        }
+      }
+      if (classifyHostKind(workspace.hostId) !== 'local') {
+        return {
+          handled: false,
+          action: 'relay_failed',
+          runId,
+          reasonCode,
+          message: `非本机工作区（${String(workspace.hostId)}）不支持自动启动接替协调者`,
+        }
+      }
+
+      const { hops: allChainHops, availableEngines } = await compileCoordinatorFallbackHops(workspace.path)
+      const coolSnap = deps.cooldownStore ? await deps.cooldownStore.getSnapshot().catch(() => null) : null
+      const at = now()
+      const currentAgent = (runRecord.coordinatorAgent || oldChat?.agent || '').trim().toLowerCase()
+      const requestedTarget = typeof args.targetAgent === 'string' ? args.targetAgent.trim().toLowerCase() : ''
+
+      let hopsToTry: CompiledFallbackHop[]
+      if (trigger === 'manual' && requestedTarget) {
+        hopsToTry = allChainHops.filter((h) => h.agent.trim().toLowerCase() === requestedTarget)
+        if (hopsToTry.length === 0) {
+          return {
+            handled: false,
+            action: 'skipped',
+            runId,
+            reasonCode,
+            availableEngines,
+            skippedReason: 'unconfigured_target_agent',
+            message: `引擎 ${args.targetAgent} 不在协调者备用链配置中，绝不切至未配置引擎`,
+          }
+        }
+      } else {
+        hopsToTry = allChainHops.filter((hop) => {
+          const hopAgent = hop.agent.trim().toLowerCase()
+          if (hopAgent === currentAgent) return false
+          const coolCheck = checkHopCooldownFromSnapshot(
+            coolSnap,
+            { agent: hop.agent, model: hop.model },
+            at,
+          )
+          return !coolCheck.cooled
+        })
+      }
+
+      const resetsAtIso =
+        typeof resetsAtMs === 'number' && Number.isFinite(resetsAtMs) && resetsAtMs > 0
+          ? new Date(resetsAtMs).toISOString()
+          : null
+
+      const markChainExhausted = async (detailMsg: string): Promise<CoordinatorFailoverHandleResult> => {
+        const failedOverChats = buildFailedOverChatSummaries(runId)
+        failoverStateByRunId.set(runId, {
+          state: 'chain_exhausted',
+          generation: runRecord.generation,
+          coordinatorAgent: runRecord.coordinatorAgent,
+          hopIndex: runRecord.hopIndex,
+          pinned: runRecord.pinned === true,
+          reasonCode,
+          resetsAt: resetsAtIso,
+          message: detailMsg,
+          availableEngines,
+          ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+          updatedAt: new Date(now()).toISOString(),
+        })
+        void appendFlowDeckEvent(deps.dataDir, {
+          event: 'coordinator_failover_exhausted',
+          runId,
+          planId: runRecord.planId,
+          fromAgent: runRecord.coordinatorAgent,
+          reasonCode,
+          availableEngines,
+        }).catch(() => {})
+        if (deps.notifications) {
+          await deps.notifications.notifyCoordinatorFailoverAttention({
+            runId,
+            kind: 'chain_exhausted',
+            agent: runRecord.coordinatorAgent,
+            reasonCode,
+            detail: detailMsg,
+            objective,
+          }).catch(() => {})
+        }
+        await Promise.resolve(deps.onCoordinatorFailoverChanged?.(runId)).catch(() => {})
+        return {
+          handled: true,
+          action: 'chain_exhausted',
+          runId,
+          reasonCode,
+          availableEngines,
+          message: detailMsg,
+        }
+      }
+
+      if (hopsToTry.length === 0) {
+        return markChainExhausted('协调者备用链已用尽，运行保持原样，请选一个引擎接替')
+      }
+
+      const nextGeneration = (Number.isInteger(runRecord.generation) ? runRecord.generation : 1) + 1
+      let lastFailMessage = '启动接替协调者失败'
+
+      for (const hop of hopsToTry) {
+        const hopModel = hop.effectiveCliModel || (hop.model && hop.model !== 'auto' ? hop.model : undefined)
+        const hopEffort = hop.effectiveCliEffort || (hop.effort && hop.effort !== 'auto' ? hop.effort : undefined)
+        const handoffPrompt = buildCoordinatorHandoffPrompt({
+          runId,
+          planId: runRecord.planId,
+          planDir,
+          objective,
+          generation: nextGeneration,
+          fromAgent: runRecord.coordinatorAgent,
+          toAgent: hop.agent,
+          reasonCode,
+          tasksSummary,
+          openGates,
+        })
+
+        const launched = await launchAgent(
+          {
+            agent: hop.agent,
+            worktreeSelector: `path:${workspace.path}`,
+            workspacePath: workspace.path,
+            prompt: handoffPrompt,
+            surface: 'chat',
+            effortSurface: hop.effortSurface,
+            model: hopModel,
+            effort: hopEffort,
+            focus: false,
+            hostId: workspace.hostId,
+            workspaceKind: workspace.kind,
+            promptSpillDir: path.join(deps.dataDir, 'prompts'),
+          },
+          deps.cliDeps,
+        )
+
+        if (launched.ok) {
+          const doneAt = now()
+          const newSessionId = extractCoordinatorSessionIdFromLaunch(launched.launch)
+          const desiredTitle = `编排(接替 #${nextGeneration}): ${objective}`.slice(0, 48)
+          let newChatRef: string | undefined
+          if (newSessionId) {
+            const renamed = await renameChatTab(
+              { orcaSessionId: newSessionId, title: desiredTitle, hostId: workspace.hostId },
+              deps.cliDeps,
+            ).catch(() => ({ ok: false as const }))
+            const chatTitle = renamed.ok && renamed.title ? renamed.title : desiredTitle
+            const registered = deps.chatRegistry.registerChat({
+              orcaSessionId: newSessionId,
+              title: chatTitle,
+              agent: hop.agent,
+              state: 'working',
+              workspaceId: workspace.id,
+              workspaceName: workspace.name,
+              runId,
+              updatedAt: doneAt,
+            })
+            newChatRef = registered.chatRef
+            deps.chatRegistry.bindChatToRun(registered.chatRef, runId)
+          }
+
+          // Mark OLD coordinator chat as 「已故障转移」 without stopping or deleting it (Spec §5.4)
+          let oldChatRef = oldChat?.chatRef ?? runRecord.coordinatorChatRef ?? undefined
+          if (!oldChat && runRecord.coordinatorSessionId) {
+            const oldReg = deps.chatRegistry.registerChat({
+              orcaSessionId: runRecord.coordinatorSessionId,
+              title: `编排: ${objective}`.slice(0, 48),
+              agent: runRecord.coordinatorAgent,
+              state: 'done',
+              workspaceId: workspace.id,
+              workspaceName: workspace.name,
+              updatedAt: doneAt,
+            })
+            oldChatRef = oldReg.chatRef
+          }
+          if (oldChatRef) {
+            deps.chatRegistry.markChatFailedOver(oldChatRef, {
+              toChatRef: newChatRef,
+              runId,
+              at: doneAt,
+            })
+          }
+
+          if (runRecord.coordinatorSessionId) {
+            runRecordsBySessionId.delete(stripOrcaSessionPrefix(runRecord.coordinatorSessionId))
+          }
+
+          const updatedRunRecord: PlanRunRecord = {
+            ...runRecord,
+            coordinatorSessionId: newSessionId ?? runRecord.coordinatorSessionId,
+            coordinatorChatRef: newChatRef ?? null,
+            coordinatorAgent: hop.agent,
+            hopIndex: hop.hopIndex,
+            generation: nextGeneration,
+            pinned: false,
+            pinnedAgent: null,
+            lastFailoverAt: new Date(doneAt).toISOString(),
+          }
+          await writePlanRunJson(planDir, updatedRunRecord)
+          indexRunRecord(planDir, updatedRunRecord)
+
+          const handoffRecord: CoordinatorHandoffRecord = {
+            runId,
+            planId: runRecord.planId,
+            generation: nextGeneration,
+            fromChat: oldChatRef || runRecord.coordinatorSessionId || 'unknown',
+            toChat: newChatRef || newSessionId || 'unknown',
+            fromAgent: runRecord.coordinatorAgent,
+            toAgent: hop.agent,
+            fromHopIndex: runRecord.hopIndex,
+            toHopIndex: hop.hopIndex,
+            reasonCode,
+            resetsAt: resetsAtIso,
+            at: new Date(doneAt).toISOString(),
+            tasksSummary,
+            openGates,
+            trigger,
+          }
+          const { handoffPath } = await appendPlanHandoffJson(planDir, handoffRecord)
+
+          settledRunCache.delete(runId)
+          const failedOverChats = buildFailedOverChatSummaries(runId)
+          failoverStateByRunId.set(runId, {
+            state: 'succeeded',
+            generation: nextGeneration,
+            coordinatorAgent: hop.agent,
+            hopIndex: hop.hopIndex,
+            pinned: false,
+            reasonCode,
+            resetsAt: resetsAtIso,
+            fromAgent: runRecord.coordinatorAgent,
+            toAgent: hop.agent,
+            fromChatRef: oldChatRef ?? null,
+            toChatRef: newChatRef ?? null,
+            message: `已由 ${runRecord.coordinatorAgent} 故障转移至 ${hop.agent}（第 ${nextGeneration} 代）`,
+            availableEngines,
+            ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+            updatedAt: new Date(doneAt).toISOString(),
+          })
+
+          void appendFlowDeckEvent(deps.dataDir, {
+            event: 'coordinator_succeeded',
+            runId,
+            planId: runRecord.planId,
+            generation: nextGeneration,
+            fromAgent: runRecord.coordinatorAgent,
+            toAgent: hop.agent,
+            reasonCode,
+            trigger,
+          }).catch(() => {})
+
+          if (deps.notifications) {
+            await deps.notifications.notifyCoordinatorSucceeded({
+              runId,
+              generation: nextGeneration,
+              fromAgent: runRecord.coordinatorAgent,
+              toAgent: hop.agent,
+              reasonCode,
+              objective,
+            }).catch(() => {})
+          }
+
+          deps.onLaunched?.()
+          await Promise.resolve(deps.onCoordinatorFailoverChanged?.(runId)).catch(() => {})
+
+          return {
+            handled: true,
+            action: 'handed_over',
+            runId,
+            reasonCode,
+            generation: nextGeneration,
+            fromAgent: runRecord.coordinatorAgent,
+            toAgent: hop.agent,
+            ...(newChatRef ? { chatRef: newChatRef } : {}),
+            handoffPath,
+            availableEngines,
+            message: `协调者已故障转移：${runRecord.coordinatorAgent} → ${hop.agent}（第 ${nextGeneration} 代）`,
+          }
+        }
+
+        lastFailMessage = launched.message
+        if (launched.classification.uncertain || launched.pathBDecision.action === 'halt_uncertain') {
+          const failedOverChats = buildFailedOverChatSummaries(runId)
+          failoverStateByRunId.set(runId, {
+            state: 'uncertain_attention',
+            generation: runRecord.generation,
+            coordinatorAgent: runRecord.coordinatorAgent,
+            hopIndex: runRecord.hopIndex,
+            pinned: runRecord.pinned === true,
+            reasonCode: launched.pathBDecision.reasonCode || 'uncertain',
+            message: `启动接替协调者结果不确定（已硬停）：${launched.message}`,
+            availableEngines,
+            ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+            updatedAt: new Date(now()).toISOString(),
+          })
+          if (deps.notifications) {
+            await deps.notifications.notifyCoordinatorFailoverAttention({
+              runId,
+              kind: 'uncertain',
+              agent: hop.agent,
+              reasonCode: launched.pathBDecision.reasonCode || 'uncertain',
+              detail: launched.message,
+              objective,
+            }).catch(() => {})
+          }
+          await Promise.resolve(deps.onCoordinatorFailoverChanged?.(runId)).catch(() => {})
+          return {
+            handled: true,
+            action: 'uncertain_halted',
+            runId,
+            reasonCode,
+            availableEngines,
+            message: `接替协调者启动结果不确定（已硬停）：${launched.message}`,
+          }
+        }
+
+        if (launched.pathBDecision.shouldAdvance) {
+          if (launched.pathBDecision.writeCooldown && launched.pathBDecision.cooldownFailureKind && deps.cooldownStore) {
+            await deps.cooldownStore.setCooldown({
+              agent: hop.agent,
+              model: hopModel ?? null,
+              failureKind: launched.pathBDecision.cooldownFailureKind,
+              detailText: launched.message,
+              source: 'auto_prelaunch',
+            }).catch(() => {})
+            await Promise.resolve(deps.onCooldownMutated?.()).catch(() => {})
+          }
+          continue
+        }
+        break
+      }
+
+      return markChainExhausted(`协调者备用链已用尽：${lastFailMessage}`)
+    } finally {
+      inFlightFailovers.delete(runId)
+    }
+  }
+
+  async function handleCoordinatorProbeResult(
+    probeResult: PassiveProbeResult,
+    payload: PassiveProbeEventPayload,
+  ): Promise<CoordinatorFailoverHandleResult> {
+    const cleanSessionId = extractSessionIdFromPayload(payload, probeResult)
+    if (!cleanSessionId) {
+      return { handled: false, action: 'skipped', skippedReason: 'missing_session_id' }
+    }
+
+    const indexed = await findRunRecordBySessionId(cleanSessionId)
+    if (!indexed) {
+      return { handled: false, action: 'skipped', skippedReason: 'not_registered_coordinator' }
+    }
+    const { planDir, record } = indexed
+
+    // Spec §5.1 + T6 boundary: NEVER trigger failover while `run.json` still has `runId: null`
+    if (!record.runId) {
+      return { handled: false, action: 'skipped', skippedReason: 'run_id_unreconciled' }
+    }
+
+    const existingChat = deps.chatRegistry.resolveChatByHandle(cleanSessionId)
+    if (existingChat?.failedOver) {
+      return { handled: false, action: 'skipped', runId: record.runId, skippedReason: 'already_failed_over' }
+    }
+
+    // Verify run still has open work (Spec §5.1) without ever reading Run inbox/check
+    const openCheck = await inspectRunOpenWork(record.runId)
+    if (!openCheck.ok) {
+      return { handled: false, action: 'skipped', runId: record.runId, skippedReason: 'run_status_unavailable' }
+    }
+    if (!openCheck.hasOpenWork) {
+      return { handled: false, action: 'skipped', runId: record.runId, skippedReason: 'no_open_work' }
+    }
+
+    const decision = classifyCoordinatorFailoverDecision({
+      outcome: payload?.mainAgent?.outcome ?? 'failure',
+      mainAgentState: payload?.mainAgent?.state ?? null,
+      reasonKind: probeResult.reasonKind ?? probeResult.entry?.reasonKind ?? null,
+      scope: probeResult.classificationScope ?? probeResult.entry?.scope ?? null,
+      glmCode: probeResult.glmCode ?? null,
+      resetsAtMs: probeResult.resetsAtMs ?? null,
+      detailText: probeResult.detailText ?? probeResult.entry?.message ?? null,
+      skippedReason: probeResult.skippedReason,
+      applied: probeResult.applied || probeResult.deduplicated === true,
+    })
+
+    if (decision.action === 'ignore') {
+      return { handled: false, action: 'skipped', runId: record.runId, skippedReason: decision.reasonCode }
+    }
+
+    if (decision.action === 'cooldown_only') {
+      return {
+        handled: true,
+        action: 'cooldown_only',
+        runId: record.runId,
+        reasonCode: decision.reasonCode,
+        message: decision.detail,
+      }
+    }
+
+    const planMeta = await readPlanMetaBestEffort(planDir)
+    const objective = planMeta.objective || cachedSnapshot?.runs.find((r) => r.runId === record.runId)?.objective || record.planId
+    const workspace = resolveTargetWorkspace(existingChat?.workspaceId, planMeta.workspaceDir)
+    const { availableEngines } = await compileCoordinatorFallbackHops(workspace?.path)
+
+    if (decision.action === 'notify_uncertain') {
+      const failedOverChats = buildFailedOverChatSummaries(record.runId)
+      failoverStateByRunId.set(record.runId, {
+        state: 'uncertain_attention',
+        generation: record.generation,
+        coordinatorAgent: record.coordinatorAgent,
+        hopIndex: record.hopIndex,
+        pinned: record.pinned === true,
+        reasonCode: decision.reasonCode,
+        message: decision.detail,
+        availableEngines,
+        ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+        updatedAt: new Date(now()).toISOString(),
+      })
+      if (deps.notifications) {
+        await deps.notifications.notifyCoordinatorFailoverAttention({
+          runId: record.runId,
+          kind: 'uncertain',
+          agent: record.coordinatorAgent,
+          reasonCode: decision.reasonCode,
+          detail: decision.detail,
+          objective,
+        }).catch(() => {})
+      }
+      await Promise.resolve(deps.onCoordinatorFailoverChanged?.(record.runId)).catch(() => {})
+      return {
+        handled: true,
+        action: 'notify_uncertain',
+        runId: record.runId,
+        reasonCode: decision.reasonCode,
+        availableEngines,
+        message: decision.detail,
+      }
+    }
+
+    // Action === 'failover': ensure cooldown is written FIRST before selecting the next hop (Spec §5.1, ADR-0014 #2)
+    if (deps.cooldownStore && !probeResult.applied && !probeResult.deduplicated) {
+      const glmSig = probeResult.detailText ? parseGlmQuotaSignal(probeResult.detailText) : null
+      await deps.cooldownStore.setCooldown({
+        agent: probeResult.agent || record.coordinatorAgent,
+        failureKind: probeResult.failureKind || 'providerFrame',
+        detailText: probeResult.detailText || decision.detail,
+        resetsAt: decision.resetsAtMs ?? glmSig?.resetsAtMs ?? null,
+        orcaSessionId: cleanSessionId,
+        source: 'auto_structured',
+      }).catch(() => {})
+      await Promise.resolve(deps.onCooldownMutated?.()).catch(() => {})
+    }
+
+    if (record.pinned === true) {
+      const failedOverChats = buildFailedOverChatSummaries(record.runId)
+      failoverStateByRunId.set(record.runId, {
+        state: 'pinned_blocked',
+        generation: record.generation,
+        coordinatorAgent: record.coordinatorAgent,
+        hopIndex: record.hopIndex,
+        pinned: true,
+        reasonCode: decision.reasonCode,
+        resetsAt: decision.resetsAtMs ? new Date(decision.resetsAtMs).toISOString() : null,
+        message: `当前引擎 ${record.coordinatorAgent} 已钉住，未自动故障转移（${decision.reasonCode}）`,
+        availableEngines,
+        ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+        updatedAt: new Date(now()).toISOString(),
+      })
+      if (deps.notifications) {
+        await deps.notifications.notifyCoordinatorFailoverAttention({
+          runId: record.runId,
+          kind: 'pinned_blocked',
+          agent: record.coordinatorAgent,
+          reasonCode: decision.reasonCode,
+          detail: decision.detail,
+          objective,
+        }).catch(() => {})
+      }
+      await Promise.resolve(deps.onCoordinatorFailoverChanged?.(record.runId)).catch(() => {})
+      return {
+        handled: true,
+        action: 'pinned_blocked',
+        runId: record.runId,
+        reasonCode: decision.reasonCode,
+        availableEngines,
+        message: `当前引擎 ${record.coordinatorAgent} 已钉住，未自动故障转移`,
+      }
+    }
+
+    return performCoordinatorFailover({
+      runId: record.runId,
+      planDir,
+      runRecord: record,
+      reasonCode: decision.reasonCode,
+      resetsAtMs: decision.resetsAtMs,
+      tasksSummary: openCheck.tasksSummary,
+      openGates: openCheck.openGates,
+      trigger: 'auto',
+    })
+  }
+
+  async function handleCoordinatorUncertainOutcome(
+    payload: PassiveProbeEventPayload,
+  ): Promise<CoordinatorFailoverHandleResult> {
+    const outcome = typeof payload?.mainAgent?.outcome === 'string' ? payload.mainAgent.outcome.trim().toLowerCase() : ''
+    if (outcome !== 'unconfirmed' && outcome !== 'interruption' && outcome !== 'cancellation') {
+      return { handled: false, action: 'skipped', skippedReason: 'outcome_not_uncertain' }
+    }
+    return handleCoordinatorProbeResult(
+      {
+        probed: false,
+        applied: false,
+        skippedReason: outcome,
+        source: null,
+        entry: null,
+        sessionId: extractSessionIdFromPayload(payload) || null,
+      },
+      payload,
+    )
+  }
+
+  async function sendCoordinatorInstruction(params: {
+    readonly runId: string
+    readonly text: string
+    readonly wait?: boolean
+    readonly waitTimeoutSeconds?: number
+    readonly now?: boolean
+  }): Promise<SendAndWaitChatMessageResult> {
+    const runId = typeof params.runId === 'string' ? params.runId.trim() : ''
+    const text = typeof params.text === 'string' ? params.text.trim() : ''
+    if (!runId || !text) {
+      return {
+        ok: false,
+        code: 'relay_failed',
+        reason: 'invalid_params',
+        message: 'runId and non-empty text are required',
+      }
+    }
+    const indexed = await findRunRecordByRunId(runId)
+    const coordChat = deps.chatRegistry.resolveChatByRun(runId)
+    const targetSessionId = indexed?.record.coordinatorSessionId || coordChat?.orcaSessionId || ''
+    if (!targetSessionId) {
+      return {
+        ok: false,
+        code: 'relay_failed',
+        reason: 'invalid_params',
+        message: '未找到该 Run 关联的协调者会话 ID',
+      }
+    }
+    return sendAndWaitChatMessage(
+      {
+        orcaSessionId: targetSessionId,
+        text,
+        now: params.now !== false,
+        wait: params.wait !== false,
+        waitTimeoutSeconds: params.waitTimeoutSeconds,
+        promptSpillDir: path.join(deps.dataDir, 'prompts'),
+      },
+      deps.cliDeps,
+    )
+  }
+
   async function steer(req: OrchestrationSteerRequest): Promise<OrchestrationSteerResult> {
     const runId = typeof req?.runId === 'string' ? req.runId.trim() : ''
     const rawText = typeof req?.text === 'string' ? req.text.trim() : ''
     if (!runId) {
       return { ok: false, status: 'invalid_input', runId, message: 'runId 不能为空' }
+    }
+
+    // Spec §5.4 & ADR-0014 #8: 「钉住当前引擎」 (zero `--from`, zero CLI calls)
+    if (req.kind === 'pin_coordinator_engine') {
+      if (runId.startsWith(PENDING_COORDINATOR_RUN_PREFIX)) {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          mode: 'pin_coordinator_engine',
+          message: '运行尚未对账出真实 runId，请稍后再钉住协调者引擎',
+        }
+      }
+      const indexed = await findRunRecordByRunId(runId)
+      const prevState = failoverStateByRunId.get(runId)
+      const currentPinned = indexed ? indexed.record.pinned === true : prevState?.pinned === true
+      const nextPinned = typeof req.pinned === 'boolean' ? req.pinned : !currentPinned
+      const coordAgent =
+        indexed?.record.coordinatorAgent
+        || prevState?.coordinatorAgent
+        || deps.chatRegistry.resolveChatByRun(runId)?.agent
+        || 'claude'
+
+      if (indexed) {
+        const updatedRecord: PlanRunRecord = {
+          ...indexed.record,
+          pinned: nextPinned,
+          pinnedAgent: nextPinned ? coordAgent : null,
+        }
+        await writePlanRunJson(indexed.planDir, updatedRecord)
+        indexRunRecord(indexed.planDir, updatedRecord)
+      }
+
+      const failedOverChats = buildFailedOverChatSummaries(runId)
+      failoverStateByRunId.set(runId, {
+        ...(prevState ?? {
+          state: 'active',
+          generation: indexed?.record.generation ?? 1,
+          coordinatorAgent: coordAgent,
+          hopIndex: indexed?.record.hopIndex ?? 0,
+        }),
+        pinned: nextPinned,
+        ...(prevState?.state === 'pinned_blocked' && !nextPinned ? { state: 'active' } : {}),
+        ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+        updatedAt: new Date(now()).toISOString(),
+      })
+      settledRunCache.delete(runId)
+      await Promise.resolve(deps.onCoordinatorFailoverChanged?.(runId)).catch(() => {})
+
+      return {
+        ok: true,
+        status: 'pinned',
+        runId,
+        mode: 'pin_coordinator_engine',
+        pinned: nextPinned,
+        message: nextPinned
+          ? `已钉住当前协调者引擎（${coordAgent}），不会自动故障转移`
+          : `已取消钉住（${coordAgent}），恢复自动故障转移`,
+      }
+    }
+
+    // Spec §5.1 & §5.4 & ADR-0014 #8: 「立即接替」 / 「选一个引擎接替」 (zero `--from`)
+    if (req.kind === 'handover_coordinator_now') {
+      if (runId.startsWith(PENDING_COORDINATOR_RUN_PREFIX)) {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          mode: 'handover_coordinator_now',
+          message: '运行尚未对账出真实 runId，暂不能执行协调者交接',
+        }
+      }
+      const indexed = await findRunRecordByRunId(runId)
+      if (!indexed || !indexed.record.runId) {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          mode: 'handover_coordinator_now',
+          message: '未找到已绑定 runId 的运行记录（run.json），无法执行协调者交接',
+        }
+      }
+
+      const openCheck = await inspectRunOpenWork(runId)
+      const handover = await performCoordinatorFailover({
+        runId,
+        planDir: indexed.planDir,
+        runRecord: indexed.record,
+        reasonCode: (typeof req.reasonCode === 'string' && req.reasonCode.trim()) || 'manual_handover',
+        resetsAtMs: null,
+        tasksSummary: openCheck.tasksSummary,
+        openGates: openCheck.openGates,
+        trigger: 'manual',
+        targetAgent: typeof req.targetAgent === 'string' && req.targetAgent.trim() ? req.targetAgent.trim() : undefined,
+      })
+
+      if (handover.action === 'handed_over') {
+        return {
+          ok: true,
+          status: 'handed_over',
+          runId,
+          mode: 'handover_coordinator_now',
+          ...(handover.chatRef ? { chatRef: handover.chatRef } : {}),
+          generation: handover.generation,
+          fromAgent: handover.fromAgent,
+          toAgent: handover.toAgent,
+          handoffPath: handover.handoffPath,
+          ...(handover.availableEngines ? { availableEngines: [...handover.availableEngines] } : {}),
+          message: handover.message,
+        }
+      }
+
+      if (handover.action === 'chain_exhausted') {
+        return {
+          ok: false,
+          status: 'chain_exhausted',
+          runId,
+          mode: 'handover_coordinator_now',
+          ...(handover.availableEngines ? { availableEngines: [...handover.availableEngines] } : {}),
+          message: handover.message || '协调者备用链已用尽，请选一个已配置引擎接替',
+        }
+      }
+
+      if (handover.action === 'uncertain_halted') {
+        return {
+          ok: false,
+          status: 'uncertain_halted',
+          runId,
+          mode: 'handover_coordinator_now',
+          ...(handover.availableEngines ? { availableEngines: [...handover.availableEngines] } : {}),
+          message: handover.message || '接替协调者启动结果不确定，已硬停',
+        }
+      }
+
+      if (handover.skippedReason === 'unconfigured_target_agent') {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          mode: 'handover_coordinator_now',
+          ...(handover.availableEngines ? { availableEngines: [...handover.availableEngines] } : {}),
+          message: handover.message || '目标引擎不在协调者备用链中',
+        }
+      }
+
+      return {
+        ok: false,
+        status: 'relay_failed',
+        runId,
+        mode: 'handover_coordinator_now',
+        message: handover.message || '执行协调者交接失败',
+      }
     }
 
     let coordChat = deps.chatRegistry.resolveChatByRun(runId)
@@ -1674,6 +2794,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     workerStop,
     workerRelease,
     steer,
+    handleCoordinatorProbeResult,
+    handleCoordinatorUncertainOutcome,
+    sendCoordinatorInstruction,
     hasBackgroundWatchNeed,
   }
 }

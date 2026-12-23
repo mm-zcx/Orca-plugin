@@ -110,6 +110,8 @@ export interface FlowDeckPanelActions {
   readOrchestrationWorker(dispatchId: string): void
   stopOrchestrationWorker(dispatchId: string): void
   releaseOrchestrationWorker(dispatchId: string): void
+  pinCoordinatorEngine(runId: string, pinned: boolean): void
+  handoverCoordinatorNow(runId: string, targetAgent?: string): void
   closeWorkerPreview(): void
   toggleWorkRouteMenu(key: string): void
   closeWorkRouteMenu(): void

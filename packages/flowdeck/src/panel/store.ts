@@ -1757,6 +1757,10 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
           status: isRunning ? 'running' : (r.counts.failedTasks > 0 ? 'failed' : 'completed'),
           ...(r.legacy === true ? { legacy: true } : {}),
           coordinator: r.coordinatorTitle || r.coordinatorChatRef || 'Coordinator',
+          ...(r.coordinatorAgent ? { coordinatorAgent: r.coordinatorAgent } : {}),
+          ...(typeof r.coordinatorGeneration === 'number' ? { coordinatorGeneration: r.coordinatorGeneration } : {}),
+          ...(typeof r.coordinatorPinned === 'boolean' ? { coordinatorPinned: r.coordinatorPinned } : {}),
+          ...(r.coordinatorFailover ? { coordinatorFailover: r.coordinatorFailover } : {}),
           wavesDone: `${r.counts.completedTasks}/${r.counts.totalTasks}`,
           activeWorkers: r.counts.activeWorkers,
           tasks: r.tasks?.map((t) => ({

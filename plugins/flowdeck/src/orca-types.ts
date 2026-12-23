@@ -570,6 +570,81 @@ export interface PlanRunRecord {
   readonly baseCommit: string | null
   readonly decisionTaskTitle: string
   readonly startedAt: string
+  readonly pinned?: boolean
+  readonly pinnedAgent?: string | null
+  readonly lastFailoverAt?: string | null
+}
+
+export interface CoordinatorHandoffTaskSummary {
+  readonly total: number
+  readonly completed: number
+  readonly failed: number
+  readonly open: number
+}
+
+export interface CoordinatorHandoffOpenGate {
+  readonly id: string
+  readonly taskId: string
+  readonly question: string
+  readonly options?: readonly string[]
+}
+
+export interface CoordinatorHandoffRecord {
+  readonly runId: string
+  readonly planId: string
+  readonly generation: number
+  readonly fromChat: string
+  readonly toChat: string
+  readonly fromAgent?: string
+  readonly toAgent?: string
+  readonly fromHopIndex?: number
+  readonly toHopIndex?: number
+  readonly reasonCode: string
+  readonly resetsAt: string | null
+  readonly at: string
+  readonly tasksSummary: CoordinatorHandoffTaskSummary
+  readonly openGates: readonly CoordinatorHandoffOpenGate[]
+  readonly trigger?: 'auto' | 'manual'
+}
+
+export interface CoordinatorHandoffFile {
+  readonly schemaVersion: 1
+  readonly runId: string
+  readonly planId: string
+  readonly handoffs: readonly CoordinatorHandoffRecord[]
+}
+
+export type CoordinatorFailoverState =
+  | 'active'
+  | 'succeeded'
+  | 'uncertain_attention'
+  | 'chain_exhausted'
+  | 'pinned_blocked'
+
+export interface CoordinatorFailedOverChatSummary {
+  readonly chatRef: string
+  readonly agent: string | null
+  readonly title: string
+  readonly failedOverAt?: number
+  readonly statusLabel: '已故障转移'
+}
+
+export interface CoordinatorFailoverSummary {
+  readonly state: CoordinatorFailoverState
+  readonly generation: number
+  readonly coordinatorAgent: string
+  readonly hopIndex: number
+  readonly pinned: boolean
+  readonly reasonCode?: string | null
+  readonly resetsAt?: string | null
+  readonly message?: string | null
+  readonly fromAgent?: string | null
+  readonly toAgent?: string | null
+  readonly fromChatRef?: string | null
+  readonly toChatRef?: string | null
+  readonly updatedAt?: string | null
+  readonly availableEngines?: readonly string[]
+  readonly failedOverChats?: readonly CoordinatorFailedOverChatSummary[]
 }
 
 // ---------------------------------------------------------------------------
@@ -1384,6 +1459,8 @@ export interface WorkRouteLiveChat {
   workspaceName?: string
   updatedAt: number
   ticketKey?: string
+  failedOver?: boolean
+  failedOverLabel?: '已故障转移'
 }
 
 export interface WorkRouteIdleTerminal {
@@ -1872,6 +1949,10 @@ export interface OrchestrationRunSummary {
   coordinatorTitle?: string
   coordinatorState?: string
   coordinatorWorkspaceId?: string
+  coordinatorAgent?: string
+  coordinatorGeneration?: number
+  coordinatorPinned?: boolean
+  coordinatorFailover?: CoordinatorFailoverSummary | null
   tasks: OrchestrationTaskSummary[]
   workers: OrchestrationWorkerSummary[]
   gates: OrchestrationGateSummary[]
@@ -1944,6 +2025,8 @@ export interface OrchestrationSteerRequest {
     | 'coordinator_note'
     | 'redispatch_assignment'
     | 'skill_followup'
+    | 'pin_coordinator_engine'
+    | 'handover_coordinator_now'
   gateId?: string
   dispatchId?: string
   taskId?: string
@@ -1962,17 +2045,42 @@ export interface OrchestrationSteerRequest {
   cwd?: string
   /** Concurrency ceiling for P6 check on `redispatch_assignment`. */
   concurrencyCeiling?: number
-  text: string
+  /** Pin toggle for `pin_coordinator_engine` (defaults to toggling current pin state when omitted). */
+  pinned?: boolean
+  /** Optional configured fallback-chain agent ID for `handover_coordinator_now`. */
+  targetAgent?: string
+  /** Optional reason code for `handover_coordinator_now`. */
+  reasonCode?: string
+  text?: string
   now?: boolean
 }
 
 export interface OrchestrationSteerResult {
   ok: boolean
-  status: 'sent' | 'no_coordinator' | 'relay_failed' | 'invalid_input' | 'plan_blocked'
+  status:
+    | 'sent'
+    | 'no_coordinator'
+    | 'relay_failed'
+    | 'invalid_input'
+    | 'plan_blocked'
+    | 'pinned'
+    | 'handed_over'
+    | 'chain_exhausted'
+    | 'uncertain_halted'
   runId: string
   chatRef?: string
   requestId?: string
-  mode?: 'redispatch_new_task' | 'skill_followup_same_worker'
+  mode?:
+    | 'redispatch_new_task'
+    | 'skill_followup_same_worker'
+    | 'pin_coordinator_engine'
+    | 'handover_coordinator_now'
+  pinned?: boolean
+  generation?: number
+  fromAgent?: string
+  toAgent?: string
+  handoffPath?: string
+  availableEngines?: string[]
   cancelledTaskId?: string
   stoppedDispatchId?: string
   newSpecPath?: string

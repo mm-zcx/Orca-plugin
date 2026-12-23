@@ -631,8 +631,82 @@ export function WorkRouteView(props: {
     )
   }
 
-  const renderRunCard = (r: PanelRunItem): VNode =>
-    h(
+  const renderCoordinatorFailoverBanner = (r: PanelRunItem): VNode | null => {
+    const cf = r.coordinatorFailover
+    if (!cf || cf.state === 'active') return null
+    const coordBusy = Boolean(wr.pendingActions[`coord:${r.id}`])
+    const toneClass =
+      cf.state === 'succeeded'
+        ? 'is-info'
+        : cf.state === 'chain_exhausted'
+          ? 'is-danger'
+          : 'is-warning'
+    const heading =
+      cf.state === 'succeeded'
+        ? `协调者已故障转移（第 ${cf.generation} 代${cf.fromAgent && cf.toAgent ? `：${cf.fromAgent} → ${cf.toAgent}` : ''}）`
+        : cf.state === 'chain_exhausted'
+          ? '协调者备用链已用尽'
+          : cf.state === 'pinned_blocked'
+            ? '协调者引擎已钉住（未自动转移）'
+            : '协调者上一轮异常（原因未确认，未自动转移）'
+    const detail =
+      cf.message
+      || (cf.state === 'succeeded'
+        ? `原协调者已标为「已故障转移」，新对话已启动并接续运行${cf.reasonCode ? `（${cf.reasonCode}）` : ''}。`
+        : cf.state === 'chain_exhausted'
+          ? '备用链无可用引擎，运行保持原样（Worker 照常运行，结果排在邮箱中），请选一个引擎接替。'
+          : cf.state === 'pinned_blocked'
+            ? `当前引擎 ${cf.coordinatorAgent} 已钉住，如需切换请点击「立即接替」。`
+            : `未能确认错误类别${cf.reasonCode ? `（${cf.reasonCode}）` : ''}，如需切换请点击「立即接替」。`)
+    const engines = cf.availableEngines ?? []
+    return h(
+      'div',
+      {
+        className: `fd-callout ${toneClass}`,
+        'data-testid': `wr-run-failover-banner-${r.id}`,
+        'data-failover-state': cf.state,
+      },
+      h(
+        'div',
+        { className: 'fd-callout-head' },
+        h('span', null, heading),
+        cf.reasonCode ? h('span', { className: 'fd-pill is-muted' }, cf.reasonCode) : null,
+      ),
+      h('div', null, detail),
+      cf.state === 'chain_exhausted' && engines.length > 0
+        ? h(
+            'div',
+            { className: 'fd-row fd-wrap fd-mt-2', 'data-testid': `wr-run-engine-pick-${r.id}` },
+            h('span', { className: 'fd-muted' }, '选一个引擎接替：'),
+            ...engines.map((eng) =>
+              h(
+                'button',
+                {
+                  key: eng,
+                  type: 'button',
+                  className: 'fd-btn is-xs',
+                  disabled: coordBusy,
+                  'data-testid': `wr-coord-handover-engine-${r.id}-${eng}`,
+                  onClick: () => actions.handoverCoordinatorNow(r.id, eng),
+                },
+                `用 ${eng} 接替`,
+              ),
+            ),
+          )
+        : null,
+    )
+  }
+
+  const renderRunCard = (r: PanelRunItem): VNode => {
+    const isPendingPlaceholder = r.id.startsWith('pending-coordinator:')
+    const coordPinned = r.coordinatorPinned === true || r.coordinatorFailover?.pinned === true
+    const coordBusy = Boolean(wr.pendingActions[`coord:${r.id}`])
+    const failedOverChats = r.coordinatorFailover?.failedOverChats ?? []
+    const agentLabel = r.coordinatorAgent || r.coordinatorFailover?.coordinatorAgent
+    const gen = r.coordinatorGeneration ?? r.coordinatorFailover?.generation
+    const showCoordControls = !r.legacy && !isPendingPlaceholder && (r.status === 'running' || Boolean(r.coordinatorFailover))
+
+    return h(
       'article',
       { key: r.id, className: 'fd-card', 'data-testid': `wr-run-${r.id}` },
       h(
@@ -641,7 +715,63 @@ export function WorkRouteView(props: {
         h('span', { className: 'fd-card-title' }, h(Icon, { name: 'layers', size: 'sm' }), ' ', r.title),
         h('span', { className: `fd-pill is-${r.legacy ? 'muted' : 'info'}` }, r.legacy ? '历史' : r.wavesDone),
       ),
-      h('div', { className: 'fd-card-sub' }, `领队：${r.coordinator} · 活跃 Worker ${r.activeWorkers}`),
+      h(
+        'div',
+        { className: 'fd-card-sub' },
+        `领队：${r.coordinator}${agentLabel ? ` (${agentLabel})` : ''}${gen && gen > 1 ? ` · 第 ${gen} 代` : ''} · 活跃 Worker ${r.activeWorkers}`,
+      ),
+      renderCoordinatorFailoverBanner(r),
+      failedOverChats.length > 0
+        ? h(
+            'div',
+            { className: 'fd-hop-list', 'data-testid': `wr-run-failed-over-chats-${r.id}` },
+            failedOverChats.map((oldChat) =>
+              h(
+                'div',
+                {
+                  key: oldChat.chatRef,
+                  className: 'fd-row-between',
+                  'data-testid': `wr-run-old-coord-${oldChat.chatRef}`,
+                },
+                h(
+                  'span',
+                  { className: 'fd-muted fd-ellipsis' },
+                  `${oldChat.title}${oldChat.agent ? ` (${oldChat.agent})` : ''}`,
+                ),
+                h('span', { className: 'fd-pill is-muted' }, oldChat.statusLabel || '已故障转移'),
+              ),
+            ),
+          )
+        : null,
+      showCoordControls
+        ? h(
+            'div',
+            { className: 'fd-card-actions', 'data-testid': `wr-run-coord-actions-${r.id}` },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `fd-btn is-sm${coordPinned ? ' is-primary' : ''}`,
+                disabled: coordBusy,
+                'aria-pressed': coordPinned ? 'true' : 'false',
+                'data-testid': `wr-coord-pin-${r.id}`,
+                onClick: () => actions.pinCoordinatorEngine(r.id, !coordPinned),
+              },
+              coordPinned ? '已钉住当前引擎' : '钉住当前引擎',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'fd-btn is-sm',
+                disabled: coordBusy,
+                'data-testid': `wr-coord-handover-${r.id}`,
+                onClick: () => actions.handoverCoordinatorNow(r.id),
+              },
+              '立即接替',
+            ),
+          )
+        : null,
       r.workers && r.workers.length > 0
         ? h(
             'div',
@@ -713,6 +843,7 @@ export function WorkRouteView(props: {
           )
         : null,
     )
+  }
 
   const renderMainStream = (): VNode[] => {
     if (wr.runtimeStatus === 'loading' && wr.tickets.length === 0 && wr.runs.length === 0 && wr.gates.length === 0) {

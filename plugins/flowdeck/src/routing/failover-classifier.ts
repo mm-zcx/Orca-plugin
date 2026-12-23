@@ -87,6 +87,9 @@ export const BILLING_EXHAUSTED_RE =
 
 export const GLM_ERROR_CODE_RE = /\[(\d{4})\]\s*\[/
 export const GLM_RESET_RE = /(?:您的)?限额将在\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s*重置/
+export const DSH_QUOTA_RE = /(?:^|\b)(?:dsh:\s*)?QUOTA:\s*/
+export const ACCOUNT_USAGE_LIMIT_RE =
+  /all available accounts have exhausted|isAccountSpent|account\s+(?:quota|usage\s+limit|limit)\s+(?:exhausted|reached|exceeded)|Claude AI usage limit reached|You(?:'|\u2019)ve hit your (?:[\w-]+ )?limit\b/i
 
 export type GlmQuotaReasonKind = 'usage_limit' | 'rate_limit_429' | 'auth_or_billing'
 
@@ -405,6 +408,16 @@ export function classifyFailureForCooldown(
         message: displayMessage || `Zhipu error ${glmSignal.code}`,
       })
     }
+    if (DSH_QUOTA_RE.test(combinedText) || ACCOUNT_USAGE_LIMIT_RE.test(combinedText)) {
+      return acceptResult({
+        agent,
+        concreteModel,
+        scope: 'agent',
+        reasonKind: 'usage_limit',
+        resetsAtMs: resetsAtMs ?? parseGlmResetTimeMs(combinedText),
+        message: displayMessage || 'Account usage limit reached',
+      })
+    }
     if (httpStatus === 402 || BILLING_EXHAUSTED_RE.test(combinedText)) {
       return acceptResult({
         agent,
@@ -565,4 +578,120 @@ export function extractStructuredFailureFromTranscript(
   }
 
   return null
+}
+
+export type CoordinatorFailoverAction = 'failover' | 'cooldown_only' | 'notify_uncertain' | 'ignore'
+
+export interface CoordinatorFailoverDecision {
+  readonly action: CoordinatorFailoverAction
+  readonly reasonCode: string
+  readonly resetsAtMs: number | null
+  readonly detail: string
+}
+
+const UNCERTAIN_COORDINATOR_OUTCOMES = new Set(['unconfirmed', 'interruption', 'cancellation'])
+const SETTLED_TURN_STATES = new Set(['settled', 'done', 'failed', 'idle', 'completed'])
+
+/**
+ * Pure Spec §5.1 / ADR-0014 #1 Coordinator Failover trigger classifier:
+ * - Zhipu 1308/1310, 1309/1316/1317/1113, Antigravity account spent, dsh QUOTA:,
+ *   engine unavailable / login invalid -> `failover` (cooldown first, then launch successor)
+ * - Zhipu 1302/1305 & generic 429 rate limits -> `cooldown_only` (short cooldown, NEVER failover)
+ * - `unconfirmed`, `interruption`, `cancellation`, or unrecognized/uncertain errors ->
+ *   `notify_uncertain` (NEVER failover, NEVER cooldown; notify once & show 「立即接替」)
+ */
+export function classifyCoordinatorFailoverDecision(input: {
+  readonly outcome?: string | null
+  readonly mainAgentState?: string | null
+  readonly reasonKind?: CooldownReasonKind | null
+  readonly scope?: 'agent' | 'model' | null
+  readonly glmCode?: string | null
+  readonly resetsAtMs?: number | null
+  readonly detailText?: string | null
+  readonly skippedReason?: string | null
+  readonly applied?: boolean
+}): CoordinatorFailoverDecision {
+  const outcome = normalizeKindKey(input.outcome)
+  const turnState = normalizeKindKey(input.mainAgentState)
+  const detail = sanitizeCooldownMessage(input.detailText ?? '', '')
+
+  if (UNCERTAIN_COORDINATOR_OUTCOMES.has(outcome)) {
+    return {
+      action: 'notify_uncertain',
+      reasonCode: outcome,
+      resetsAtMs: null,
+      detail: detail || `协调者上一轮结束状态不确定（${outcome}）`,
+    }
+  }
+
+  if (outcome !== 'failure') {
+    return {
+      action: 'ignore',
+      reasonCode: outcome || 'not_failure',
+      resetsAtMs: null,
+      detail: '',
+    }
+  }
+
+  if (turnState && !SETTLED_TURN_STATES.has(turnState)) {
+    return {
+      action: 'ignore',
+      reasonCode: 'turn_not_settled',
+      resetsAtMs: null,
+      detail: '',
+    }
+  }
+
+  const glmSignal = detail ? parseGlmQuotaSignal(detail) : null
+  const glmCode = input.glmCode || glmSignal?.code || null
+  const resetsAtMs =
+    typeof input.resetsAtMs === 'number' && Number.isFinite(input.resetsAtMs)
+      ? input.resetsAtMs
+      : (glmSignal?.resetsAtMs ?? (detail ? parseGlmResetTimeMs(detail) : null))
+
+  if (input.applied && input.reasonKind) {
+    if (input.reasonKind === 'rate_limit_429') {
+      return {
+        action: 'cooldown_only',
+        reasonCode: glmCode || 'rate_limit_429',
+        resetsAtMs,
+        detail: detail || '速率/并发限制，仅短冷却不转移',
+      }
+    }
+
+    if (
+      input.reasonKind === 'usage_limit'
+      || input.reasonKind === 'auth_or_billing'
+      || input.reasonKind === 'cli_missing'
+    ) {
+      if (input.reasonKind === 'usage_limit' && input.scope === 'model' && !glmCode) {
+        return {
+          action: 'notify_uncertain',
+          reasonCode: 'model_usage_limit',
+          resetsAtMs,
+          detail: detail || '仅单个模型受限，未自动切换协调者引擎',
+        }
+      }
+      return {
+        action: 'failover',
+        reasonCode: glmCode || input.reasonKind,
+        resetsAtMs,
+        detail: detail || `协调者触发 ${glmCode || input.reasonKind}`,
+      }
+    }
+
+    return {
+      action: 'notify_uncertain',
+      reasonCode: input.reasonKind,
+      resetsAtMs,
+      detail: detail || `协调者异常（${input.reasonKind}），未自动转移`,
+    }
+  }
+
+  return {
+    action: 'notify_uncertain',
+    reasonCode: normalizeKindKey(input.skippedReason) || 'unrecognized_error',
+    resetsAtMs: null,
+    detail: detail || '协调者失败原因无法确认，未自动转移',
+  }
 }

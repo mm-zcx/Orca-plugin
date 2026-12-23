@@ -35,6 +35,8 @@ export type FlowDeckNotificationKind =
   | 'ticket_blocked'
   | 'ticket_waiting'
   | 'routing_failover_switched'
+  | 'coordinator_succeeded'
+  | 'coordinator_failover_attention'
 
 export function formatWorkerStateLabel(state: string): string {
   if (state === 'failed') return '已失败'
@@ -105,6 +107,53 @@ export function formatFailoverSwitchedNotification(input: {
   }
 }
 
+export function formatCoordinatorSucceededNotification(input: {
+  readonly runId: string
+  readonly generation: number
+  readonly fromAgent: string
+  readonly toAgent: string
+  readonly reasonCode: string
+  readonly objective?: string
+}): { readonly kind: 'coordinator_succeeded'; readonly title: string; readonly body: string } {
+  const scopePrefix = input.objective ? `${sanitizeNotificationText(input.objective).slice(0, 40)}：` : ''
+  const reason = sanitizeNotificationText(input.reasonCode) || 'failover'
+  return {
+    kind: 'coordinator_succeeded',
+    title: `协调者已故障转移（第 ${input.generation} 代）`,
+    body: `${scopePrefix}${input.fromAgent} → ${input.toAgent}（${reason}），新对话已启动并接续同一运行`.slice(0, 240),
+  }
+}
+
+export function formatCoordinatorFailoverAttentionNotification(input: {
+  readonly kind: 'uncertain' | 'chain_exhausted' | 'pinned_blocked'
+  readonly agent: string
+  readonly reasonCode?: string | null
+  readonly detail?: string | null
+  readonly objective?: string
+}): { readonly kind: 'coordinator_failover_attention'; readonly title: string; readonly body: string } {
+  const scopePrefix = input.objective ? `${sanitizeNotificationText(input.objective).slice(0, 40)}：` : ''
+  const detail = sanitizeNotificationText(input.detail ?? '') || sanitizeNotificationText(input.reasonCode ?? '')
+  if (input.kind === 'chain_exhausted') {
+    return {
+      kind: 'coordinator_failover_attention',
+      title: '协调者备用链已用尽',
+      body: `${scopePrefix}${input.agent} 不可用且无可用备用引擎，运行保持原样，请在面板选一个引擎接替`.slice(0, 240),
+    }
+  }
+  if (input.kind === 'pinned_blocked') {
+    return {
+      kind: 'coordinator_failover_attention',
+      title: '协调者引擎已钉住，未自动接替',
+      body: `${scopePrefix}${input.agent} 触发 ${detail || '额度/不可用'}，可在面板点击「立即接替」`.slice(0, 240),
+    }
+  }
+  return {
+    kind: 'coordinator_failover_attention',
+    title: '协调者上一轮异常（未自动转移）',
+    body: `${scopePrefix}${input.agent} 原因未确认（${detail || 'uncertain'}），如需切换请在面板点击「立即接替」`.slice(0, 240),
+  }
+}
+
 export function isTicketCoveredByOrchestration(
   ticketKey: string,
   orchestration: OrchestrationSnapshotData | null | undefined,
@@ -166,6 +215,22 @@ export interface NotificationController {
     readonly disclosure: FailoverDisclosure | null | undefined
     readonly key: string
     readonly scopeLabel?: string
+  }): Promise<SendNotificationResult>
+  notifyCoordinatorSucceeded(input: {
+    readonly runId: string
+    readonly generation: number
+    readonly fromAgent: string
+    readonly toAgent: string
+    readonly reasonCode: string
+    readonly objective?: string
+  }): Promise<SendNotificationResult>
+  notifyCoordinatorFailoverAttention(input: {
+    readonly runId: string
+    readonly kind: 'uncertain' | 'chain_exhausted' | 'pinned_blocked'
+    readonly agent: string
+    readonly reasonCode?: string | null
+    readonly detail?: string | null
+    readonly objective?: string
   }): Promise<SendNotificationResult>
   observeOrchestrationSnapshot(snapshot: OrchestrationSnapshotData): Promise<number>
   reset(): void
@@ -243,6 +308,40 @@ export function createNotificationController(deps: NotificationControllerDeps): 
     return notify({
       kind: formatted.kind,
       key: input.key,
+      title: formatted.title,
+      body: formatted.body,
+    })
+  }
+
+  async function notifyCoordinatorSucceeded(input: {
+    readonly runId: string
+    readonly generation: number
+    readonly fromAgent: string
+    readonly toAgent: string
+    readonly reasonCode: string
+    readonly objective?: string
+  }): Promise<SendNotificationResult> {
+    const formatted = formatCoordinatorSucceededNotification(input)
+    return notify({
+      kind: formatted.kind,
+      key: `${input.runId}:gen:${input.generation}`,
+      title: formatted.title,
+      body: formatted.body,
+    })
+  }
+
+  async function notifyCoordinatorFailoverAttention(input: {
+    readonly runId: string
+    readonly kind: 'uncertain' | 'chain_exhausted' | 'pinned_blocked'
+    readonly agent: string
+    readonly reasonCode?: string | null
+    readonly detail?: string | null
+    readonly objective?: string
+  }): Promise<SendNotificationResult> {
+    const formatted = formatCoordinatorFailoverAttentionNotification(input)
+    return notify({
+      kind: formatted.kind,
+      key: `${input.runId}:${input.kind}:${input.reasonCode || 'default'}`,
       title: formatted.title,
       body: formatted.body,
     })
@@ -393,6 +492,8 @@ export function createNotificationController(deps: NotificationControllerDeps): 
   return {
     notify,
     notifyFailoverSwitched,
+    notifyCoordinatorSucceeded,
+    notifyCoordinatorFailoverAttention,
     observeOrchestrationSnapshot,
     reset(): void {
       lastByKey.clear()

@@ -37,6 +37,10 @@ export interface RegisteredChatRecord {
   paneKey?: string
   ticketKey?: string
   runId?: string
+  failedOver?: boolean
+  failedOverToChatRef?: string
+  failedOverRunId?: string
+  failedOverAt?: number
   updatedAt: number
 }
 
@@ -74,6 +78,11 @@ export interface ChatRegistry {
   resolveChatByHandle(handle: string): RegisteredChatRecord | null
   bindChatToRun(chatRef: string, runId: string): void
   bindChatToTicket(chatRef: string, ticketKey: string): void
+  markChatFailedOver(
+    chatRef: string,
+    opts?: { readonly toChatRef?: string; readonly runId?: string; readonly at?: number },
+  ): RegisteredChatRecord | null
+  listFailedOverChatsForRun(runId: string): RegisteredChatRecord[]
   listLiveChats(workspaceId?: string | null): WorkRouteLiveChat[]
   listAllChats(): RegisteredChatRecord[]
   recordResumableSession(input: {
@@ -306,11 +315,15 @@ export function createChatRegistry(options?: ChatRegistryOptions): ChatRegistry 
       paneKey: input.paneKey ?? existing?.paneKey,
       ticketKey: normalizedTicket ?? existing?.ticketKey,
       runId: input.runId ?? existing?.runId,
+      ...(existing?.failedOver ? { failedOver: existing.failedOver } : {}),
+      ...(existing?.failedOverToChatRef ? { failedOverToChatRef: existing.failedOverToChatRef } : {}),
+      ...(existing?.failedOverRunId ? { failedOverRunId: existing.failedOverRunId } : {}),
+      ...(existing?.failedOverAt !== undefined ? { failedOverAt: existing.failedOverAt } : {}),
       updatedAt: typeof input.updatedAt === 'number' && Number.isFinite(input.updatedAt) ? input.updatedAt : Date.now(),
     }
     byRef.set(chatRef, next)
     refBySessionId.set(cleanSessionId, chatRef)
-    if (next.runId) refByRunId.set(next.runId, chatRef)
+    if (next.runId && !next.failedOver) refByRunId.set(next.runId, chatRef)
     pruneOldestChats()
     return next
   }
@@ -364,7 +377,7 @@ export function createChatRegistry(options?: ChatRegistryOptions): ChatRegistry 
   function bindChatToRun(chatRef: string, runId: string): void {
     const rec = byRef.get(chatRef.trim())
     const cleanRun = runId.trim()
-    if (!rec || !cleanRun) return
+    if (!rec || !cleanRun || rec.failedOver) return
     rec.runId = cleanRun
     refByRunId.set(cleanRun, rec.chatRef)
   }
@@ -374,6 +387,36 @@ export function createChatRegistry(options?: ChatRegistryOptions): ChatRegistry 
     const norm = normalizeTicket(ticketKey)
     if (!rec || !norm) return
     rec.ticketKey = norm
+  }
+
+  function markChatFailedOver(
+    chatRef: string,
+    opts?: { readonly toChatRef?: string; readonly runId?: string; readonly at?: number },
+  ): RegisteredChatRecord | null {
+    const rec = byRef.get(chatRef.trim())
+    if (!rec) return null
+    const runId = (opts?.runId && opts.runId.trim()) || rec.runId || rec.failedOverRunId
+    rec.failedOver = true
+    rec.failedOverAt = typeof opts?.at === 'number' && Number.isFinite(opts.at) ? opts.at : Date.now()
+    if (opts?.toChatRef && opts.toChatRef.trim()) {
+      rec.failedOverToChatRef = opts.toChatRef.trim()
+    }
+    if (runId) {
+      rec.failedOverRunId = runId
+      if (refByRunId.get(runId) === rec.chatRef) {
+        refByRunId.delete(runId)
+      }
+    }
+    rec.runId = undefined
+    return rec
+  }
+
+  function listFailedOverChatsForRun(runId: string): RegisteredChatRecord[] {
+    const clean = runId.trim()
+    if (!clean) return []
+    return [...byRef.values()]
+      .filter((r) => r.failedOver === true && r.failedOverRunId === clean)
+      .sort((a, b) => (a.failedOverAt ?? a.updatedAt) - (b.failedOverAt ?? b.updatedAt))
   }
 
   function listLiveChats(workspaceId?: string | null): WorkRouteLiveChat[] {
@@ -389,6 +432,7 @@ export function createChatRegistry(options?: ChatRegistryOptions): ChatRegistry 
         ...(rec.workspaceName ? { workspaceName: rec.workspaceName } : {}),
         updatedAt: rec.updatedAt,
         ...(rec.ticketKey ? { ticketKey: rec.ticketKey } : {}),
+        ...(rec.failedOver ? { failedOver: true, failedOverLabel: '已故障转移' as const } : {}),
       })
     }
     out.sort((a, b) => b.updatedAt - a.updatedAt)
@@ -492,6 +536,8 @@ export function createChatRegistry(options?: ChatRegistryOptions): ChatRegistry 
     resolveChatByHandle,
     bindChatToRun,
     bindChatToTicket,
+    markChatFailedOver,
+    listFailedOverChatsForRun,
     listLiveChats,
     listAllChats: () => [...byRef.values()],
     recordResumableSession,
