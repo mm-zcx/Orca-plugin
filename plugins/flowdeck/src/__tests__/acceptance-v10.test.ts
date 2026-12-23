@@ -614,7 +614,7 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
         builtinDir: path.join(PLUGIN_ROOT, 'prompts', 'default'),
       })
       const roster = await registry.loadRoster()
-      assert.equal(roster.members.length, 7)
+      assert.equal(roster.members.length, 3)
 
       const zeroScoreRole = matchDemandRole({
         ticket: { title: 'zzzzz qqqqq xxxxx' },
@@ -622,7 +622,7 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
         members: roster.members,
       })
       assert.equal(zeroScoreRole.roleKey, TRACK_DEFAULT_BUILTIN_ROLES.deep)
-      assert.equal(zeroScoreRole.matchSource, 'track_default_fallback')
+      assert.equal(zeroScoreRole.matchSource, 'default')
 
       // 2. Q2=A Path B local Git collision auto-escalates to new-child Ticket Worktree with --reference
       const cliArgs: string[][] = []

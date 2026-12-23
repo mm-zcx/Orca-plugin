@@ -16,6 +16,7 @@ import type {
   CodeHygieneSnapshot,
   CooldownEntry,
   DemandPlanResult,
+  DepartmentIndex,
   ExternalPonytailCoexistenceStatus,
   FlowDeckBootstrapData,
   FlowDeckConfigV1,
@@ -26,6 +27,7 @@ import type {
   LeanCodingRulesStatusResult,
   LegacyCoexistenceStatus,
   LocalOrcaWorkspace,
+  MemberSkillSummary,
   NavigationIntent,
   OnboardingStateData,
   OrcaAgentCatalog,
@@ -45,7 +47,10 @@ import type {
   TicketsMapDetailData,
 } from '../shared/api-contract/index.ts'
 import {
+  EMPTY_DEPARTMENT_INDEX,
+  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
   getEffectiveSmartRouting,
+  listMemberSkillsWithDepartment,
   mapRosterSearchToPanelItems,
   type PanelGateItem,
   type PanelRoleItem,
@@ -235,7 +240,17 @@ export interface MapSlice {
   readonly syncingLive: boolean
   readonly feedSource: string | null
   readonly error: string | null
-  readonly overrides: Readonly<Record<string, { readonly agent?: string; readonly track?: TrackId; readonly roleKey?: string }>>
+  readonly overrides: Readonly<
+    Record<
+      string,
+      {
+        readonly agent?: string
+        readonly track?: TrackId
+        readonly roleKey?: string
+        readonly departmentId?: string
+      }
+    >
+  >
   readonly serverPlan: DemandPlanResult | null
 }
 
@@ -300,6 +315,8 @@ export interface RoutingSlice {
   readonly cooldowns: readonly CooldownEntry[]
   readonly rosterExtra: readonly PanelRoleItem[]
   readonly rosterLive: readonly PanelRoleItem[] | null
+  readonly departmentIndex: DepartmentIndex
+  readonly memberSkills: readonly MemberSkillSummary[]
   readonly rosterLoading: boolean
   readonly manualBreakOpen: boolean
   readonly manualBreakForm: ManualBreakFormState
@@ -907,6 +924,8 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       cooldowns,
       rosterExtra: [],
       rosterLive: null,
+      departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+      memberSkills: listMemberSkillsWithDepartment(SPEC_27_SAMPLE_DEPARTMENT_INDEX),
       rosterLoading: false,
       manualBreakOpen: false,
       manualBreakForm: {
@@ -1018,6 +1037,8 @@ export function createEmptyLiveState(now = Date.now()): FlowDeckPanelState {
       },
       concurrency: {},
       cooldowns: [],
+      departmentIndex: EMPTY_DEPARTMENT_INDEX,
+      memberSkills: [],
     },
     ui: { ...base.ui, booted: false },
   }
@@ -1033,6 +1054,8 @@ export function previewContextFromState(state: FlowDeckPanelState): RoutingPrevi
     workRouteTickets: state.workroute.tickets,
     rosterExtra: state.routing.rosterExtra,
     rosterLive: state.routing.rosterLive,
+    departmentIndex: state.routing.departmentIndex,
+    memberSkills: state.routing.memberSkills,
     now: state.ui.now,
   }
 }
@@ -1622,8 +1645,14 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
 
     applyRosterResult(res: RosterSearchResult) {
       const items = mapRosterSearchToPanelItems(res)
+      const nextDeptIndex = res.departmentIndex ?? EMPTY_DEPARTMENT_INDEX
+      const nextMemberSkills = Array.isArray(res.memberSkills)
+        ? res.memberSkills
+        : listMemberSkillsWithDepartment(nextDeptIndex)
       store.setSlice('routing', {
         rosterLive: items,
+        departmentIndex: nextDeptIndex,
+        memberSkills: nextMemberSkills,
         rosterLoading: false,
       })
     },

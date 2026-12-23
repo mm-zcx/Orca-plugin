@@ -16,6 +16,7 @@ import path from 'node:path'
 import type { PluginRequests } from 'orca'
 import type { Disposable, OrcaWorkerApi, PanelRequestContext } from 'orca/worker'
 import type { ChatRegistry } from './chat-registry.ts'
+import { buildDepartmentRolePrompt } from './routing/department-assignment.ts'
 import type { DeckCoreModule, DeckCoreRuntime } from './core-facade.ts'
 import {
   DeliveryError,
@@ -1926,6 +1927,8 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       totalCatalogMembers: loaded.members.length,
       divisions: loaded.divisions,
       members: matched.map((m) => promptRegistry.toMemberSummary(m, config)),
+      memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
+      departmentIndex: loaded.departmentIndex,
     }
   })
 
@@ -1935,14 +1938,48 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     if (!roleKey) return { ok: false, error: 'roleKey is required' }
     const config = await configStore.load()
     const loaded = await promptRegistry.loadRoster({ config, workspaceDir: workspaceSync.getFocusedCwd() })
-    const member = loaded.byKey.get(roleKey) ?? loaded.members.find((m) => m.slug === roleKey)
-    if (!member) return { ok: false, error: `Role not found: ${roleKey}` }
-    const persona = await promptRegistry.readPersonaMarkdown(member)
-    return {
-      ok: true,
-      member: promptRegistry.toMemberSummary(member, config),
-      personaMarkdown: persona.markdown,
+    const member =
+      loaded.byKey.get(roleKey) ??
+      loaded.members.find((m) => m.slug === roleKey) ??
+      loaded.memberSkillsByKey.get(roleKey) ??
+      loaded.memberSkills.find((m) => m.slug === roleKey)
+    if (member) {
+      const persona = await promptRegistry.readPersonaMarkdown(member)
+      return {
+        ok: true,
+        member: promptRegistry.toMemberSummary(member, config),
+        personaMarkdown: persona.markdown,
+      }
     }
+    const dept = loaded.departmentIndex.departments.find(
+      (d) => d.roleKey === roleKey || d.id === roleKey,
+    )
+    if (dept) {
+      const promptText = buildDepartmentRolePrompt(dept)
+      return {
+        ok: true,
+        member: {
+          key: dept.roleKey,
+          roleKey: dept.roleKey,
+          slug: dept.id,
+          name: dept.name,
+          division: dept.id,
+          description: dept.scopeTerms.join('、'),
+          origin: 'department',
+          layer: 'department',
+          implementation: true,
+          recommendedTrack: 'balanced',
+          recommendedAgent: config.dispatch.agent || 'claude',
+          recommendedModel: config.dispatch.model || 'auto',
+          recommendedEffort: config.dispatch.effort || 'auto',
+          workspaceIsolation: config.dispatch.workspaceIsolation,
+          writeTools: true,
+          personaBytes: Buffer.byteLength(promptText, 'utf8'),
+        },
+        personaMarkdown: promptText,
+      }
+    }
+    return { ok: false, error: `Role not found: ${roleKey}` }
   })
 
   on('flowdeck.roster.manage', async (input) => {

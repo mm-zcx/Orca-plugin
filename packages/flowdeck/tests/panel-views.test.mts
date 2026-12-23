@@ -240,13 +240,22 @@ test('WorkRoute P0a > P0b tie-break, dual-granularity cooldown recover, 2-step m
   tree = renderApp(store, actions)
   assert.ok(findByTestId(tree, 'track-editor-deep'))
 
-  // Role Roster preset
+  // Role Roster preset: 3 default roles + Spec 2.7 member skills (5 设计部 + 1 飞书 in 其他)
   store.replaceState(createPresetState('role_roster_open'))
   tree = renderApp(store, actions)
   const rosterText = textOfVNode(findByTestId(tree, 'role-roster-card'))
-  assert.ok(rosterText.includes('窄侧栏 UI 体验专家'))
-  assert.ok(rosterText.includes('Orca 兼容红线守护者'))
+  assert.ok(rosterText.includes('角色名录 (3)'))
+  assert.ok(rosterText.includes('系统架构师'))
+  assert.ok(rosterText.includes('调研取证专员'))
+  assert.ok(rosterText.includes('实现工程师'))
+  assert.ok(rosterText.includes('成员 skill (6)'))
+  assert.ok(rosterText.includes('UI 设计师'))
+  assert.ok(rosterText.includes('设计部'))
+  assert.ok(rosterText.includes('飞书集成开发工程师'))
+  assert.ok(rosterText.includes('其他'))
   assert.ok(rosterText.includes('≤3 KiB'))
+  assert.equal(textOfVNode(findByTestId(tree, 'member-skill-dept-design-design-ui-designer')), '设计部')
+  assert.equal(textOfVNode(findByTestId(tree, 'member-skill-dept-custom-feishu-integration-developer')), '其他')
 
   // Coexistence banner & post-migration onboarding card on Board
   store.replaceState(createPresetState('failover_spillover'))
@@ -347,6 +356,106 @@ test('Role Roster card refreshes via flowdeck.roster.search(forceReload) and ren
   assert.ok(rosterText.includes('global-override'))
   assert.ok(rosterText.includes('2585 B'))
   assert.equal(rosterText.includes('窄侧栏 UI 体验专家'), false, 'live roster must replace static placeholder pack')
+})
+
+test('T3: MapOrchestrationView displays Spec 2.7 department/default + basis, allows manual assignment, and EnvSettingsView lists member skills one per line', async () => {
+  const store = createFlowDeckStore(createPresetState('routing_normal'))
+  let launchedPayload: unknown = null
+  const mockRpc = {
+    isConnected: true,
+    invoke: async (route: string, payload?: unknown) => {
+      if (route === 'flowdeck.orchestration.launch') {
+        launchedPayload = payload
+        return { ok: true, status: 'launched', chatTitle: 'Coordinator' }
+      }
+      if (route === 'flowdeck.orchestration.snapshot') {
+        return { available: true, runs: [], totalActiveWorkers: 0, totalPendingGates: 0, at: Date.now() }
+      }
+      if (route === 'flowdeck.workroute.snapshot') {
+        return { tickets: [], updatedAt: Date.now() }
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+  const actions = createPanelActions(store, mockRpc)
+
+  store.setSlice('map', {
+    mapKey: '150',
+    mapTitle: 'UI 贴合实施',
+    mapState: 'open',
+    tickets: [
+      { key: '145', title: '[U1] 宿主视觉令牌、五层 Surface Tier、卡片网格与 4 条新构建门禁', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '146', title: '[U2] Worker 运行态作用域推送、共享紧急度计数与 Preset 持久化 RPC 底座', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '147', title: '[U3] Workbench 导航返回栈、卡片式工单/子票墙、零假状态派发与 Preset UI 闭环', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '148', title: '[U4] WorkRoute 实时同步守卫、跨视图行内 Takeover 与诚实卡片操作闭环', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '149', title: '[U5] 78 格同屏验收矩阵、宽屏卡片网格校验、零假状态 E2E 与真机 Experience Pass', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+    ],
+    overrides: {},
+  })
+
+  actions.openMapOrchestration()
+  let tree = renderApp(store, actions)
+
+  // Spec 2.7: #145 & #147 -> 设计部; #146, #148, #149 -> 默认; all 5 writable
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-pill-145')).includes('设计部'))
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-reason-145')).includes('命中词'))
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-pill-147')).includes('设计部'))
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-reason-147')).includes('命中词'))
+
+  for (const key of ['146', '148', '149']) {
+    assert.ok(textOfVNode(findByTestId(tree, `map-assignment-pill-${key}`)).includes('默认'), `#${key} must default`)
+    assert.ok(textOfVNode(findByTestId(tree, `map-assignment-reason-${key}`)).includes('默认'))
+  }
+  for (const key of ['145', '146', '147', '148', '149']) {
+    assert.equal(textOfVNode(findByTestId(tree, `map-perm-${key}`)), '可写')
+  }
+
+  // Manual override on #145 -> 默认, and on #148 -> dept/design
+  actions.setMapTicketAssignment('145', 'default')
+  actions.setMapTicketAssignment('148', 'dept/design')
+  tree = renderApp(store, actions)
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-pill-145')).includes('默认'))
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-reason-145')).includes('显式指定'))
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-pill-148')).includes('设计部'))
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-reason-148')).includes('显式指定'))
+
+  // Launch forwards manual roleKey overrides
+  triggerEvent(findByTestId(tree, 'launch-coordinator-btn'), 'onClick')
+  await new Promise((r) => setTimeout(r, 15))
+  const sentTickets = (launchedPayload as { tickets: Array<{ ticketKey: string; roleKey?: string }> }).tickets
+  assert.equal(sentTickets.find((t) => t.ticketKey === '145')?.roleKey, 'default')
+  assert.equal(sentTickets.find((t) => t.ticketKey === '148')?.roleKey, 'dept/design')
+
+  // Without departments, every ticket falls back to default in confirmation view
+  store.setSlice('map', (prev) => ({ ...prev, overrides: {} }))
+  store.setSlice('routing', (prev) => ({
+    ...prev,
+    departmentIndex: { schemaVersion: 1, departments: [], other: [] },
+    memberSkills: [],
+  }))
+  actions.openMapOrchestration()
+  tree = renderApp(store, actions)
+  for (const key of ['145', '146', '147', '148', '149']) {
+    assert.ok(textOfVNode(findByTestId(tree, `map-assignment-pill-${key}`)).includes('默认'))
+    assert.ok(textOfVNode(findByTestId(tree, `map-assignment-reason-${key}`)).includes('默认（无部门）'))
+  }
+
+  // Settings page: member skills render one item per line with 设计部 or 其他
+  store.replaceState(createPresetState('role_roster_open'))
+  tree = renderApp(store, actions)
+  const designSkillIds = [
+    'design-design-brand-guardian',
+    'design-design-ui-designer',
+    'design-design-ui-finish-gate-reviewer',
+    'design-design-ux-architect',
+    'design-design-ux-researcher',
+  ]
+  for (const sid of designSkillIds) {
+    assert.ok(findByTestId(tree, `member-skill-row-${sid}`), `missing row for ${sid}`)
+    assert.equal(textOfVNode(findByTestId(tree, `member-skill-dept-${sid}`)), '设计部')
+  }
+  assert.ok(findByTestId(tree, 'member-skill-row-custom-feishu-integration-developer'))
+  assert.equal(textOfVNode(findByTestId(tree, 'member-skill-dept-custom-feishu-integration-developer')), '其他')
 })
 
 test('Board & Map hydrate real tickets from flowdeck.snapshot.read and support open/closed state filters', async () => {

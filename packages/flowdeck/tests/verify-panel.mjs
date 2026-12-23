@@ -618,7 +618,7 @@ async function run() {
 
     await loadPreset('role_roster_open')
     const rosterText = await evalJs(`document.querySelector('[data-testid="role-roster-card"]').textContent`)
-    assert(rosterText.includes('窄侧栏 UI 体验专家') && rosterText.includes('Orca 兼容红线守护者') && rosterText.includes('≤3 KiB'), 'Role Roster preset must show layered roles and byte budget')
+    assert(rosterText.includes('角色名录 (3)') && rosterText.includes('UI 设计师') && rosterText.includes('设计部') && rosterText.includes('飞书集成开发工程师') && rosterText.includes('其他') && rosterText.includes('≤3 KiB'), 'Role Roster preset must show 3 default roles, member skills with department/其他, and byte budget')
 
     // 6. v1.1 Lean Coding Interactive Flows (Flow A – Flow E)
     await setWidth(320)
@@ -662,8 +662,8 @@ async function run() {
     await evalJs(`window.__FLOWDECK_PANEL__.actions.openConfirmDispatch('108'); window.__FLOWDECK_PANEL__.flush();`)
     await evalJs(`(() => { const s = document.querySelector('[data-testid="confirm-role-select"]'); s.value = 'builtin/implementer'; s.dispatchEvent(new Event('change', { bubbles: true })); window.__FLOWDECK_PANEL__.flush(); })()`)
     assert(await evalJs(`document.querySelector('[data-testid="confirm-lean-budget-label"]').textContent.includes('implementer <=600B (TDD 优先)')`), 'Expected implementer <=600B (TDD 优先)')
-    await evalJs(`(() => { const s = document.querySelector('[data-testid="confirm-role-select"]'); s.value = 'builtin/reviewer'; s.dispatchEvent(new Event('change', { bubbles: true })); window.__FLOWDECK_PANEL__.flush(); })()`)
-    assert(await evalJs(`document.querySelector('[data-testid="confirm-lean-budget-label"]').textContent.includes('reviewer <=250B')`), 'Expected reviewer <=250B')
+    await evalJs(`(() => { const s = document.querySelector('[data-testid="confirm-role-select"]'); s.value = 'builtin/researcher'; s.dispatchEvent(new Event('change', { bubbles: true })); window.__FLOWDECK_PANEL__.flush(); })()`)
+    assert(await evalJs(`document.querySelector('[data-testid="confirm-lean-budget-label"]').textContent.includes('researcher 0B')`), 'Expected researcher 0B')
     await evalJs(`(() => { const s = document.querySelector('[data-testid="confirm-role-select"]'); s.value = 'builtin/architect'; s.dispatchEvent(new Event('change', { bubbles: true })); window.__FLOWDECK_PANEL__.flush(); })()`)
     assert(await evalJs(`document.querySelector('[data-testid="confirm-lean-budget-label"]').textContent.includes('architect 0B')`), 'Expected architect 0B at full')
 

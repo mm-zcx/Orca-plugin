@@ -481,7 +481,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
         members: Array<{ key: string }>
       }
       assert.equal(roster.ok, true)
-      assert.ok(roster.totalCatalogMembers >= 7)
+      assert.equal(roster.totalCatalogMembers, 3)
       assert.ok(roster.members.some((m) => m.key.includes('architect')))
 
       // Config toggle smartRouting: true -> false -> true (lossless)

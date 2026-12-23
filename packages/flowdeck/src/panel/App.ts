@@ -1686,8 +1686,47 @@ export function createPanelActions(
     setMapTicketAgent(ticketKey: string, agent: string) {
       store.setSlice('map', (prev) => {
         const next = { ...prev.overrides }
-        if (!agent) delete next[ticketKey]
-        else next[ticketKey] = { ...(next[ticketKey] || {}), agent }
+        const cur = next[ticketKey] || {}
+        const updated = { ...cur, agent: agent || undefined }
+        if (!updated.agent && !updated.track && !updated.roleKey && !updated.departmentId) {
+          delete next[ticketKey]
+        } else {
+          next[ticketKey] = updated
+        }
+        return { ...prev, overrides: next }
+      })
+    },
+
+    setMapTicketAssignment(ticketKey: string, assignmentValue: string) {
+      store.setSlice('map', (prev) => {
+        const next = { ...prev.overrides }
+        const cur = next[ticketKey] || {}
+        const clean = assignmentValue.trim()
+        let updated: {
+          readonly agent?: string
+          readonly track?: TrackId
+          readonly roleKey?: string
+          readonly departmentId?: string
+        }
+        if (!clean) {
+          updated = { agent: cur.agent, track: cur.track }
+        } else if (clean === 'default') {
+          updated = { agent: cur.agent, track: cur.track, departmentId: 'default', roleKey: 'default' }
+        } else if (clean.startsWith('dept/')) {
+          updated = {
+            agent: cur.agent,
+            track: cur.track,
+            departmentId: clean.slice('dept/'.length),
+            roleKey: clean,
+          }
+        } else {
+          updated = { agent: cur.agent, track: cur.track, roleKey: clean }
+        }
+        if (!updated.agent && !updated.track && !updated.roleKey && !updated.departmentId) {
+          delete next[ticketKey]
+        } else {
+          next[ticketKey] = updated
+        }
         return { ...prev, overrides: next }
       })
     },
@@ -1740,12 +1779,14 @@ export function createPanelActions(
         cwd,
         objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
         tickets: targetTickets.map((t) => {
-          const overrideAgent = st.map.overrides[t.key]?.agent
+          const ov = st.map.overrides[t.key]
           return {
             ticketKey: t.key,
             title: t.title,
             deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
-            ...(overrideAgent ? { agent: overrideAgent } : {}),
+            ...(ov?.agent ? { agent: ov.agent } : {}),
+            ...(ov?.track ? { track: ov.track } : {}),
+            ...(ov?.roleKey ? { roleKey: ov.roleKey } : {}),
           }
         }),
       }

@@ -1,5 +1,5 @@
 // Verifies FlowDeck v1.0 manifest red lines, zero-React/Vite & strict-TS gates,
-// panel/core static gates, built core.mjs exports & budget, and 7 built-in Role Personas.
+// panel/core static gates, built core.mjs exports & budget, and 3 built-in Track Default Roles.
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -277,12 +277,16 @@ test('built plugins/flowdeck/bundle/core.mjs fits <= 3.5 MiB and exports all req
   }
 })
 
-test('7 built-in fallback Role Personas exist and each fits within 3,072 B budget', () => {
-  const expected = ['architect', 'debugger', 'implementer', 'researcher', 'reviewer', 'tester', 'writer']
+test('3 built-in Track Default Roles exist (and retired 4 do not) and each fits within 3,072 B budget', () => {
+  const expected = ['architect', 'implementer', 'researcher']
   for (const role of expected) {
     const file = path.join(PLUGIN_ROOT, 'prompts', 'default', `${role}.md`)
     assert.equal(existsSync(file), true, `missing built-in persona ${role}.md`)
     const bytes = statSync(file).size
     assert.ok(bytes > 0 && bytes <= 3_072, `${role}.md is ${bytes} B, exceeding 3,072 B`)
+  }
+  for (const retired of ['debugger', 'reviewer', 'tester', 'writer']) {
+    const file = path.join(PLUGIN_ROOT, 'prompts', 'default', `${retired}.md`)
+    assert.equal(existsSync(file), false, `retired built-in persona ${retired}.md must not exist`)
   }
 })

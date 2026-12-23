@@ -132,7 +132,7 @@ export function NewDemandView(props: {
               h(
                 'div',
                 { className: 'fd-field' },
-                h('label', { className: 'fd-label' }, 'Top-1 角色 (Q1=B 必选)'),
+                h('label', { className: 'fd-label' }, '归属角色（默认优先）'),
                 h(
                   'select',
                   {
@@ -142,6 +142,9 @@ export function NewDemandView(props: {
                     onChange: (ev: Event) => actions.setDemandField('roleOverride', (ev.target as HTMLSelectElement).value),
                   },
                   h('option', { value: '' }, `自动：${plan.roleMatch.role.name}`),
+                  state.routing.departmentIndex.departments.map((d) =>
+                    h('option', { key: d.roleKey, value: d.roleKey }, `部门: ${d.name}`),
+                  ),
                   roster.map((r) => h('option', { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.layer})`)),
                 ),
               ),

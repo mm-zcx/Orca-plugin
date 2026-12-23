@@ -12,6 +12,7 @@ import { previewContextFromState, type FlowDeckPanelState } from '../store.ts'
 import type { FlowDeckPanelActions } from '../actions.ts'
 import {
   getAgentDescriptors,
+  listMemberSkillsWithDepartment,
   precomputeMapOrchestration,
   TRACK_META,
 } from '../domain/routing-preview.ts'
@@ -40,6 +41,8 @@ export function MapOrchestrationView(props: {
         : null)
   const preview = precomputeMapOrchestration(ctx, openMapTickets, state.map.overrides)
   const agents = Object.values(getAgentDescriptors(state.routing.catalog))
+  const departments = state.routing.departmentIndex.departments
+  const memberSkills = listMemberSkillsWithDepartment(state.routing.departmentIndex, state.routing.memberSkills)
   const m = preview.metrics
   const isLaunching = state.ui.busyAction === 'launch-coordinator'
 
@@ -164,8 +167,19 @@ export function MapOrchestrationView(props: {
                 preview.smart
                   ? h('span', { className: `fd-pill is-${TRACK_META[it.trackInfo.track].tone}` }, TRACK_META[it.trackInfo.track].short)
                   : null,
-                it.roleMatch
-                  ? h('span', { className: 'fd-pill is-muted' }, it.roleMatch.role.name)
+                it.assignment
+                  ? h(
+                      'span',
+                      {
+                        className: `fd-pill is-${it.assignment.kind === 'department' ? 'purple' : (it.assignment.kind === 'member_skill' ? 'info' : 'muted')}`,
+                        'data-testid': `map-assignment-pill-${it.ticket.key}`,
+                      },
+                      it.assignment.kind === 'department'
+                        ? `部门: ${it.assignment.departmentName || it.assignment.roleName}`
+                        : (it.assignment.kind === 'member_skill'
+                            ? `成员: ${it.assignment.roleName}`
+                            : `默认 (${it.assignment.roleName})`),
+                    )
                   : null,
                 h(
                   'span',
@@ -177,10 +191,17 @@ export function MapOrchestrationView(props: {
                   { className: `fd-pill is-${it.isolation === 'new-child' ? 'purple' : 'muted'}` },
                   it.isolation === 'new-child' ? 'Ticket Worktree' : '当前工作区',
                 ),
-                it.ticket.readOnly
-                  ? h('span', { className: 'fd-pill is-success' }, '只读清单 ≤80 文件')
-                  : null,
+                it.writeTools
+                  ? h('span', { className: 'fd-pill is-muted', 'data-testid': `map-perm-${it.ticket.key}` }, '可写')
+                  : h('span', { className: 'fd-pill is-success', 'data-testid': `map-perm-${it.ticket.key}` }, '只读清单 ≤80 文件'),
               ),
+              it.assignment
+                ? h(
+                    'div',
+                    { className: 'fd-muted', 'data-testid': `map-assignment-reason-${it.ticket.key}` },
+                    `归属依据：${it.assignment.reason}`,
+                  )
+                : null,
               it.writeConflictNote
                 ? h('div', { className: 'fd-muted fd-text-purple' }, it.writeConflictNote)
                 : null,
@@ -192,12 +213,35 @@ export function MapOrchestrationView(props: {
                 : null,
               h(
                 'div',
-                { className: 'fd-row-between' },
-                h(
-                  'span',
-                  { className: 'fd-muted fd-ellipsis' },
-                  it.retry1 ? `内联 retry-1: ${it.retry1.agent}` : '无次级备用',
-                ),
+                { className: 'fd-row-between fd-wrap' },
+                preview.smart
+                  ? h(
+                      'select',
+                      {
+                        className: 'fd-select fd-select-compact',
+                        'data-testid': `map-assignment-${it.ticket.key}`,
+                        value: state.map.overrides[it.ticket.key]?.roleKey || '',
+                        onChange: (ev: Event) =>
+                          actions.setMapTicketAssignment(it.ticket.key, (ev.target as HTMLSelectElement).value),
+                      },
+                      h(
+                        'option',
+                        { value: '' },
+                        `归属: 自动 (${it.assignment?.kind === 'department' ? it.assignment.departmentName : '默认'})`,
+                      ),
+                      h('option', { value: 'default' }, `指定: 默认 (${TRACK_META[it.trackInfo.track].short})`),
+                      departments.map((d) =>
+                        h('option', { key: d.roleKey, value: d.roleKey }, `指定部门: ${d.name}`),
+                      ),
+                      memberSkills.map((s) =>
+                        h('option', { key: s.key, value: s.key }, `指定成员: ${s.name} (${s.departmentName})`),
+                      ),
+                    )
+                  : h(
+                      'span',
+                      { className: 'fd-muted fd-ellipsis' },
+                      it.retry1 ? `内联 retry-1: ${it.retry1.agent}` : '无次级备用',
+                    ),
                 h(
                   'select',
                   {

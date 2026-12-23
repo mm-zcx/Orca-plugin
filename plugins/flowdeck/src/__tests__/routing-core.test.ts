@@ -371,7 +371,7 @@ describe('routing-core: 0-token 3-tier track classifier & Q1=B unconditional BM2
     assert.equal(rStandalone.source, 'context_default')
   })
 
-  it('enforces Q1=B unconditional BM25F Top-1 role matching with 3-level tie-breaking and zero-score built-in fallback', () => {
+  it('enforces ADR-0016 default-first role assignment: explicit > department scope > Track Default Role', () => {
     const members: RoleMatchCandidate[] = [
       {
         key: 'builtin/architect',
@@ -400,34 +400,6 @@ describe('routing-core: 0-token 3-tier track classifier & Q1=B unconditional BM2
         track: 'execution',
         origin: 'builtin',
       },
-      // Two identical-text members to test 3-level tie-breaking (track -> layer -> ASCII key)
-      {
-        key: 'pack-b/alpha',
-        slug: 'alpha',
-        name: 'Quantum Widget',
-        division: 'pack-b',
-        description: 'Handles quantum widget calibration',
-        track: 'balanced',
-        origin: 'user-pack',
-      },
-      {
-        key: 'pack-a/beta',
-        slug: 'beta',
-        name: 'Quantum Widget',
-        division: 'pack-a',
-        description: 'Handles quantum widget calibration',
-        track: 'deep',
-        origin: 'user-pack',
-      },
-      {
-        key: 'ws/gamma',
-        slug: 'gamma',
-        name: 'Quantum Widget',
-        division: 'ws',
-        description: 'Handles quantum widget calibration',
-        track: 'balanced',
-        origin: 'workspace-override',
-      },
     ]
     const index = buildRosterIndex(members)
 
@@ -441,38 +413,18 @@ describe('routing-core: 0-token 3-tier track classifier & Q1=B unconditional BM2
     assert.equal(explicitRes.roleKey, 'builtin/architect')
     assert.equal(explicitRes.matchSource, 'explicit')
 
-    // 2. Tie-break Level 1: Track alignment wins (`deep` prefers pack-a/beta even though ws/gamma has higher layer!)
-    const tieTrack = matchDemandRole({
-      ticket: { title: 'Quantum Widget' },
-      track: 'deep',
-      members,
-      index,
-    })
-    assert.equal(tieTrack.roleKey, 'pack-a/beta')
-    assert.equal(tieTrack.matchSource, 'bm25f_top1')
-
-    // 3. Tie-break Level 2: Same track (`balanced`) -> workspace-override beats user-pack
-    const tieLayer = matchDemandRole({
-      ticket: { title: 'Quantum Widget' },
-      track: 'balanced',
-      members,
-      index,
-    })
-    assert.equal(tieLayer.roleKey, 'ws/gamma')
-    assert.equal(tieLayer.matchSource, 'bm25f_top1')
-
-    // 4. Zero-score terse demand -> deterministic track built-in fallback (NEVER null/empty!)
+    // 2. Without departments, every ticket uses its Track Default Role
     const zeroDeep = matchDemandRole({ ticket: { title: '修一下这个问题' }, track: 'deep', members, index })
     assert.equal(zeroDeep.roleKey, 'builtin/architect')
-    assert.equal(zeroDeep.matchSource, 'track_default_fallback')
+    assert.equal(zeroDeep.matchSource, 'default')
 
     const zeroBal = matchDemandRole({ ticket: { title: '修一下这个问题' }, track: 'balanced', members, index })
     assert.equal(zeroBal.roleKey, 'builtin/researcher')
-    assert.equal(zeroBal.matchSource, 'track_default_fallback')
+    assert.equal(zeroBal.matchSource, 'default')
 
     const zeroExec = matchDemandRole({ ticket: { title: '修一下这个问题' }, track: 'execution', members, index })
     assert.equal(zeroExec.roleKey, 'builtin/implementer')
-    assert.equal(zeroExec.matchSource, 'track_default_fallback')
+    assert.equal(zeroExec.matchSource, 'default')
   })
 })
 
@@ -927,26 +879,28 @@ describe('routing-core: concurrency-tracker, dag-planner, workspace-manifest & p
     }
   })
 
-  it('loads layered Role Roster (7 builtins + snapshot/link packs + overrides) and never deletes linked external dirs', async () => {
+  it('loads 3 Track Default Roles in Role Roster, keeps imported packs as Member Skills, and never deletes linked external dirs', async () => {
     const tmpData = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-data-'))
     const tmpPack = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-pack-'))
     const tmpWs = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-ws-ov-'))
     try {
-      await fs.writeFile(
-        path.join(tmpPack, 'security-auditor.md'),
-        '---\nname: Security Auditor\ndescription: Audits auth and crypto\ntrack: deep\nwriteTools: false\n---\n# Security Auditor\nCheck every boundary.\n',
-        'utf8',
-      )
+      const originalSkillBody =
+        '---\nname: Security Auditor\ndescription: Audits auth and crypto\ntrack: deep\nwriteTools: false\n---\n# Security Auditor\nCheck every boundary.\n'
+      await fs.writeFile(path.join(tmpPack, 'security-auditor.md'), originalSkillBody, 'utf8')
 
       const configStore = createConfigStore({ dataDir: tmpData })
       const registry = createPromptRegistry({ dataDir: tmpData, configStore })
 
-      // Built-in 7 personas load out of the box
+      // Built-in 3 Track Default Roles load out of the box (no retired 4)
       const baseRoster = await registry.loadRoster()
-      assert.equal(baseRoster.members.length, 7)
+      assert.equal(baseRoster.members.length, 3)
       assert.ok(baseRoster.byKey.has('builtin/architect'))
       assert.ok(baseRoster.byKey.has('builtin/researcher'))
       assert.ok(baseRoster.byKey.has('builtin/implementer'))
+      assert.equal(baseRoster.byKey.has('builtin/debugger'), false)
+      assert.equal(baseRoster.byKey.has('builtin/reviewer'), false)
+      assert.equal(baseRoster.byKey.has('builtin/tester'), false)
+      assert.equal(baseRoster.byKey.has('builtin/writer'), false)
 
       // Reject reserved builtin namespace
       const badImport = await registry.importSource({
@@ -956,7 +910,7 @@ describe('routing-core: concurrency-tracker, dag-planner, workspace-manifest & p
       })
       assert.equal(badImport.ok, false)
 
-      // Link external pack & load
+      // Link external pack & load -> stays out of Role Roster, indexed as Member Skill with unchanged body
       const linked = await registry.importSource({
         sourcePath: tmpPack,
         mode: 'link',
@@ -964,9 +918,12 @@ describe('routing-core: concurrency-tracker, dag-planner, workspace-manifest & p
       })
       assert.equal(linked.ok, true)
       const withPack = await registry.loadRoster()
-      assert.ok(withPack.byKey.has('secpack/security-auditor'))
+      assert.equal(withPack.members.length, 3)
+      assert.equal(withPack.byKey.has('secpack/security-auditor'), false)
+      assert.ok(withPack.memberSkillsByKey.has('secpack/security-auditor'))
+      assert.equal(await fs.readFile(path.join(tmpPack, 'security-auditor.md'), 'utf8'), originalSkillBody)
 
-      // Workspace override shadows builtin/architect
+      // Workspace override shadows builtin/architect while keeping Role Roster at 3 default roles
       await registry.exportOverride({
         roleKey: 'builtin/architect',
         content: '---\nname: Repo Architect\ntrack: deep\n---\n# Repo Architect\nCustom repo rules.\n',
@@ -974,6 +931,7 @@ describe('routing-core: concurrency-tracker, dag-planner, workspace-manifest & p
         workspaceDir: tmpWs,
       })
       const withWsOv = await registry.loadRoster({ workspaceDir: tmpWs, allowWorkspaceOverrides: true })
+      assert.equal(withWsOv.members.length, 3)
       assert.equal(withWsOv.byKey.get('builtin/architect')?.name, 'Repo Architect')
       assert.equal(withWsOv.byKey.get('builtin/architect')?.origin, 'workspace-override')
 
