@@ -21,7 +21,7 @@ import type {
   TrackId,
   WorkspaceIsolation,
 } from '../orca-types.ts'
-import { atomicWriteText, readTextWithRetry } from './atomic-fs.ts'
+import { atomicWriteJson, atomicWriteText, readTextWithRetry } from './atomic-fs.ts'
 import { classifyMemberTrack, type RoleMatchCandidate, type RosterLayerOrigin } from './classifier.ts'
 import {
   isReservedSourceNamespace,
@@ -30,10 +30,12 @@ import {
 } from './config-store.ts'
 import {
   EMPTY_DEPARTMENT_INDEX,
-  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
+  dissolveDepartmentInIndex,
   isTrackDefaultRoleKey,
   listMemberSkillsWithDepartment,
+  moveMemberInDepartmentIndex,
   normalizeDepartmentIndex,
+  renameDepartmentInIndex,
 } from './department-assignment.ts'
 import { normalizeTrack, normalizeWorktreeMode } from './fallback-router.ts'
 import { buildRosterIndex, type RosterIndex } from './roster-index.ts'
@@ -399,6 +401,25 @@ export interface PromptRegistry {
     forceReload?: boolean
     departmentIndex?: DepartmentIndex | null
   }): Promise<LoadedRoster>
+  readStoredDepartmentIndex(): Promise<DepartmentIndex | null>
+  writeDepartmentIndex(index: DepartmentIndex): Promise<DepartmentIndex>
+  renameDepartment(options: {
+    departmentId: string
+    name: string
+    config?: FlowDeckConfigV1 | null
+    workspaceDir?: string | null
+  }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }>
+  dissolveDepartment(options: {
+    departmentId: string
+    config?: FlowDeckConfigV1 | null
+    workspaceDir?: string | null
+  }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }>
+  moveMemberSkill(options: {
+    memberKey: string
+    targetDepartmentId: string | null
+    config?: FlowDeckConfigV1 | null
+    workspaceDir?: string | null
+  }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }>
   readPersonaMarkdown(member: Pick<RosterMemberRecord, 'personaPath' | 'name' | 'key'>): Promise<{
     markdown: string
     personaPath: string
@@ -497,51 +518,25 @@ function hydrateDepartmentIndex(
   }
 }
 
+/**
+ * Spec §2.3: Departments come exclusively from `<dataDir>/prompts/departments.json`
+ * written by Role Classification. The plugin ships ZERO built-in department member lists.
+ * When `departments.json` does not exist, zero departments appear and all discovered
+ * member skills sit in `other` (all tasks default to Track Default Roles).
+ */
 function deriveFallbackDepartmentIndex(memberSkills: readonly RosterMemberRecord[]): DepartmentIndex {
   if (memberSkills.length === 0) return EMPTY_DEPARTMENT_INDEX
 
-  const skillByKey = new Map<string, RosterMemberRecord>()
-  for (const s of memberSkills) skillByKey.set(s.key, s)
-
-  // T3 fixed sample index (Spec §2.7): populate 设计部 only when matching design member skills are present.
-  const matchedDepts: DepartmentDefinition[] = []
-  const assignedKeys = new Set<string>()
-  for (const sampleDept of SPEC_27_SAMPLE_DEPARTMENT_INDEX.departments) {
-    const presentMembers: DepartmentMemberEntry[] = []
-    for (const m of sampleDept.members) {
-      const live = skillByKey.get(m.key)
-      if (!live) continue
-      assignedKeys.add(m.key)
-      presentMembers.push({
-        key: m.key,
-        name: live.name || m.name,
-        ...(m.scope || live.description ? { scope: m.scope || live.description } : {}),
-        ...(live.personaPath ? { path: live.personaPath } : {}),
-      })
-    }
-    if (presentMembers.length > 0) {
-      matchedDepts.push({
-        ...sampleDept,
-        members: presentMembers,
-      })
-    }
-  }
-
-  const other: DepartmentMemberEntry[] = []
-  for (const s of memberSkills) {
-    if (assignedKeys.has(s.key)) continue
-    const sampleOther = SPEC_27_SAMPLE_DEPARTMENT_INDEX.other.find((o) => o.key === s.key)
-    other.push({
-      key: s.key,
-      name: s.name || sampleOther?.name || s.key,
-      ...(sampleOther?.scope || s.description ? { scope: sampleOther?.scope || s.description } : {}),
-      ...(s.personaPath ? { path: s.personaPath } : {}),
-    })
-  }
+  const other: DepartmentMemberEntry[] = memberSkills.map((s) => ({
+    key: s.key,
+    name: s.name || s.key,
+    ...(s.description ? { scope: s.description } : {}),
+    ...(s.personaPath ? { path: s.personaPath } : {}),
+  }))
 
   return {
     schemaVersion: 1,
-    departments: matchedDepts,
+    departments: [],
     other,
   }
 }
@@ -571,6 +566,76 @@ export function createPromptRegistry(options: {
     } catch {
       return null
     }
+  }
+
+  async function writeDepartmentIndex(index: DepartmentIndex): Promise<DepartmentIndex> {
+    const normalized = normalizeDepartmentIndex(index)
+    await atomicWriteJson(departmentsIndexPath, normalized, { mode: 0o600, dirMode: 0o700 })
+    return normalized
+  }
+
+  async function renameDepartment(opts: {
+    departmentId: string
+    name: string
+    config?: FlowDeckConfigV1 | null
+    workspaceDir?: string | null
+  }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }> {
+    const loaded = await loadRoster({
+      config: opts.config,
+      workspaceDir: opts.workspaceDir,
+      forceReload: true,
+    })
+    const res = renameDepartmentInIndex(loaded.departmentIndex, opts.departmentId, opts.name)
+    if (!res.ok) return { ok: false, error: res.error }
+    const saved = await writeDepartmentIndex(res.index)
+    return { ok: true, departmentIndex: saved }
+  }
+
+  async function dissolveDepartment(opts: {
+    departmentId: string
+    config?: FlowDeckConfigV1 | null
+    workspaceDir?: string | null
+  }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }> {
+    const loaded = await loadRoster({
+      config: opts.config,
+      workspaceDir: opts.workspaceDir,
+      forceReload: true,
+    })
+    const res = dissolveDepartmentInIndex(loaded.departmentIndex, opts.departmentId)
+    if (!res.ok) return { ok: false, error: res.error }
+    const saved = await writeDepartmentIndex(res.index)
+    return { ok: true, departmentIndex: saved }
+  }
+
+  async function moveMemberSkill(opts: {
+    memberKey: string
+    targetDepartmentId: string | null
+    config?: FlowDeckConfigV1 | null
+    workspaceDir?: string | null
+  }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }> {
+    const loaded = await loadRoster({
+      config: opts.config,
+      workspaceDir: opts.workspaceDir,
+      forceReload: true,
+    })
+    const discovered = loaded.memberSkillsByKey.get(opts.memberKey)
+    const fallbackMember: DepartmentMemberEntry | null = discovered
+      ? {
+          key: discovered.key,
+          name: discovered.name,
+          ...(discovered.description ? { scope: discovered.description } : {}),
+          ...(discovered.personaPath ? { path: discovered.personaPath } : {}),
+        }
+      : null
+    const res = moveMemberInDepartmentIndex(
+      loaded.departmentIndex,
+      opts.memberKey,
+      opts.targetDepartmentId,
+      fallbackMember,
+    )
+    if (!res.ok) return { ok: false, error: res.error }
+    const saved = await writeDepartmentIndex(res.index)
+    return { ok: true, departmentIndex: saved }
   }
 
   async function loadRoster(opts: {
@@ -893,6 +958,11 @@ export function createPromptRegistry(options: {
   return {
     departmentsIndexPath,
     loadRoster,
+    readStoredDepartmentIndex,
+    writeDepartmentIndex,
+    renameDepartment,
+    dissolveDepartment,
+    moveMemberSkill,
     readPersonaMarkdown,
     toMemberSummary,
     toMemberSkillSummaries,

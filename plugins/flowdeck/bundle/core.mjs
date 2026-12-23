@@ -111,8 +111,12 @@ var init_matt_skills = __esm({
       // 专项：跨 session 教学
       { name: "wait-what", importance: "rare" },
       // 专项：用大白话重讲
-      { name: "writing-for-agents", importance: "rare" }
+      { name: "writing-for-agents", importance: "rare" },
       // 专项：写给 agent 的文档写法
+      { name: "role-classification", importance: "rare" },
+      // 专项：将导入的成员 skill 归类到部门索引
+      { name: "role-selection", importance: "rare" }
+      // 专项：部门角色与默认 Agent 按任务挑选成员 skill
     ];
     SKILL_IMPORTANCE_STYLES = {
       core: { color: "var(--pixel-warn)", hollow: false },
@@ -47132,7 +47136,7 @@ function createBootstrap(deps) {
       SKILL_PROBE_NAMES = m && (m.MATT_SKILL_PROBE_NAMES || m.default?.MATT_SKILL_PROBE_NAMES) || null;
       if (!SKILL_PROBE_NAMES) throw new Error("shared/matt-skills.js \u672A\u5BFC\u51FA MATT_SKILL_PROBE_NAMES");
     } catch (e) {
-      SKILL_PROBE_NAMES = ["ask-matt", "code-review", "codebase-design", "diagnosing-bugs", "domain-modeling", "grill-with-docs", "implement", "improve-codebase-architecture", "prototype", "research", "setup-matt-pocock-skills", "tdd", "to-spec", "to-tickets", "triage", "wayfinder", "wizard", "grill-me", "grilling", "handoff", "teach", "to-questionnaire", "wait-what", "writing-for-agents", "implement-spec", "pr", "retro"];
+      SKILL_PROBE_NAMES = ["ask-matt", "code-review", "codebase-design", "diagnosing-bugs", "domain-modeling", "grill-with-docs", "implement", "improve-codebase-architecture", "prototype", "research", "setup-matt-pocock-skills", "tdd", "to-spec", "to-tickets", "triage", "wayfinder", "wizard", "grill-me", "grilling", "handoff", "teach", "to-questionnaire", "wait-what", "writing-for-agents", "implement-spec", "pr", "retro", "role-classification", "role-selection"];
     }
     return SKILL_PROBE_NAMES;
   }
@@ -49226,7 +49230,7 @@ function createMapTickets(deps) {
     }
     const body = typeof t.body === "string" ? t.body : "";
     t.progress = typeof parseProgress2 === "function" ? parseProgress2(body) : null;
-    delete t.body;
+    t.body = body;
     delete t.comments;
     return t;
   }

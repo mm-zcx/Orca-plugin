@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-12-21",
+  "updatedAt": "2026-12-23",
   "core": {
     "id": "mattpocock",
     "upstreamRepo": "https://github.com/mattpocock/skills",
     "version": "v1.3.2",
-    "expectedSkillCount": 27,
+    "expectedSkillCount": 29,
     "expectedModelVisibleCount": 11,
     "trees": {
       "en": {
@@ -15,8 +15,8 @@
           "README.md",
           "VERSION"
         ],
-        "fileCount": 83,
-        "treeSha256": "e1eccf0bfa85a1358d8cd6aa562e7437cf80f46f1614d4ba75fa42b4603f5547",
+        "fileCount": 85,
+        "treeSha256": "3c517a0e3920059fd02a10124db665d435c40defa896e692fc2e5494fc4d9269",
         "skills": {
           "ask-matt": {
             "fileCount": 3,
@@ -82,6 +82,14 @@
             "fileCount": 2,
             "sha256": "09c4f9fe72fc5bc8e486a2bbb32dd785ca6264c56a53dd1bf9a334af72586efd"
           },
+          "role-classification": {
+            "fileCount": 1,
+            "sha256": "4ffb82dbe4c55420eeb867232e67114c94418369d4c0a02a7d52a6c7f7500550"
+          },
+          "role-selection": {
+            "fileCount": 1,
+            "sha256": "8bed5ac200840a7a77aa901ce5e93da322a76846288e0ea3e2f2d1367af326a1"
+          },
           "setup-matt-pocock-skills": {
             "fileCount": 8,
             "sha256": "4aa547575b8599f0256ea494904a30cd2b19bdb4fc275bcfb564e58cd713d788"
@@ -134,8 +142,8 @@
           "GLOSSARY.md",
           "README.md"
         ],
-        "fileCount": 52,
-        "treeSha256": "23c7a2265cfa91e02e8ef1c679ef984ce179d9ebe9ec8bdac80e3e5de7ffc24c",
+        "fileCount": 54,
+        "treeSha256": "6fed2eb8414ff4a59dcc846ec532d89d1e652523a913ea0b28b9b5eeac14a0d0",
         "skills": {
           "ask-matt": {
             "fileCount": 2,
@@ -201,6 +209,14 @@
             "fileCount": 1,
             "sha256": "1d7758c3c32ae9653e205970c2fa6b18c53caa257b21e38f33c707d3c64a5254"
           },
+          "role-classification": {
+            "fileCount": 1,
+            "sha256": "ead3c7035e31f052d46af524c0ebcd07f41a77036179a145a96fa3983386c47d"
+          },
+          "role-selection": {
+            "fileCount": 1,
+            "sha256": "4f1c3a4cfbdeaf3240e8b82b71a62ec5084e82f04513ba0f4b998f8cd54b2670"
+          },
           "setup-matt-pocock-skills": {
             "fileCount": 6,
             "sha256": "09ff22e56e7c7ec60e1f24a779a6bdf1d4a6a4c72e691b2d49fdd4dcada7b2b6"
@@ -248,7 +264,7 @@
         }
       }
     },
-    "combinedSha256": "45a49806333068e3f7ac8fe92d16bbf2ee0169b9bc52b5268d26fbb3ebc003f9"
+    "combinedSha256": "644eb2895567ba9adc73a80e40963fdec3aa28f4944a2aa921db35fd18cd8bb8"
   },
   "optionalPacks": [
     {

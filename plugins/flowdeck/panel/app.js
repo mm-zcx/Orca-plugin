@@ -504,84 +504,145 @@
     departments: Object.freeze([]),
     other: Object.freeze([])
   });
-  var SPEC_27_SAMPLE_DEPARTMENT_INDEX = Object.freeze({
-    schemaVersion: 1,
-    departments: Object.freeze([
-      Object.freeze({
-        id: "design",
-        roleKey: "dept/design",
-        name: "设计部",
-        scopeTerms: Object.freeze([
-          "视觉",
-          "视觉令牌",
-          "UI",
-          "UX",
-          "界面设计",
-          "视觉设计",
-          "交互设计",
-          "UI设计",
-          "UX设计",
-          "设计系统",
-          "设计稿",
-          "样式",
-          "主题",
-          "导航",
-          "布局",
-          "交互",
-          "品牌",
-          "配色",
-          "排版",
-          "原型"
-        ]),
-        members: Object.freeze([
-          Object.freeze({
-            key: "design/design-brand-guardian",
-            name: "品牌守护者",
-            scope: "品牌视觉一致性、配色与风格规范把关"
-          }),
-          Object.freeze({
-            key: "design/design-ui-designer",
-            name: "UI 设计师",
-            scope: "界面视觉、视觉令牌、组件样式与主题设计"
-          }),
-          Object.freeze({
-            key: "design/design-ui-finish-gate-reviewer",
-            name: "UI 完成度门禁评审",
-            scope: "界面视觉完成度、对比度与表面层级评审"
-          }),
-          Object.freeze({
-            key: "design/design-ux-architect",
-            name: "UX 架构师",
-            scope: "信息架构、导航结构、布局层级与交互流设计"
-          }),
-          Object.freeze({
-            key: "design/design-ux-researcher",
-            name: "UX 研究员",
-            scope: "用户旅程、可用性评估与交互体验调研"
-          })
-        ])
-      })
-    ]),
-    other: Object.freeze([
-      Object.freeze({
-        key: "custom/feishu-integration-developer",
-        name: "飞书集成开发工程师",
-        scope: "飞书开放平台、机器人、消息卡片与多维表格集成开发"
-      })
-    ])
-  });
   function isNonEmptyString(v) {
     return typeof v === "string" && v.trim().length > 0;
   }
+  function normalizeMemberEntry(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const r = raw;
+    const key = isNonEmptyString(r.key) ? r.key.trim() : "";
+    if (!key) return null;
+    const name = isNonEmptyString(r.name) ? r.name.trim() : key;
+    const scope = isNonEmptyString(r.scope) ? r.scope.trim() : void 0;
+    const filePath = isNonEmptyString(r.path) ? r.path.trim() : void 0;
+    return {
+      key,
+      name,
+      ...scope ? { scope } : {},
+      ...filePath ? { path: filePath } : {}
+    };
+  }
+  function normalizeDepartmentIndex(raw) {
+    if (!raw || typeof raw !== "object") return EMPTY_DEPARTMENT_INDEX;
+    const obj = raw;
+    const departments = [];
+    const seenDeptIds = /* @__PURE__ */ new Set();
+    const seenMemberKeys = /* @__PURE__ */ new Set();
+    if (Array.isArray(obj.departments)) {
+      for (const item of obj.departments) {
+        if (!item || typeof item !== "object") continue;
+        const d = item;
+        const id = isNonEmptyString(d.id) ? d.id.trim().toLowerCase() : "";
+        const name = isNonEmptyString(d.name) ? d.name.trim() : "";
+        if (!id || !name || seenDeptIds.has(id)) continue;
+        seenDeptIds.add(id);
+        const roleKey = isNonEmptyString(d.roleKey) ? d.roleKey.trim() : `dept/${id}`;
+        const scopeTerms = [];
+        const seenTerms = /* @__PURE__ */ new Set();
+        if (Array.isArray(d.scopeTerms)) {
+          for (const t of d.scopeTerms) {
+            if (!isNonEmptyString(t)) continue;
+            const clean = t.trim();
+            const low = clean.toLowerCase();
+            if (seenTerms.has(low)) continue;
+            seenTerms.add(low);
+            scopeTerms.push(clean);
+          }
+        }
+        const members = [];
+        if (Array.isArray(d.members)) {
+          for (const m of d.members) {
+            const entry = normalizeMemberEntry(m);
+            if (!entry || seenMemberKeys.has(entry.key)) continue;
+            seenMemberKeys.add(entry.key);
+            members.push(entry);
+          }
+        }
+        departments.push({
+          id,
+          roleKey,
+          name,
+          scopeTerms,
+          members
+        });
+      }
+    }
+    const other = [];
+    if (Array.isArray(obj.other)) {
+      for (const m of obj.other) {
+        const entry = normalizeMemberEntry(m);
+        if (!entry || seenMemberKeys.has(entry.key)) continue;
+        seenMemberKeys.add(entry.key);
+        other.push(entry);
+      }
+    }
+    return {
+      schemaVersion: 1,
+      departments,
+      other
+    };
+  }
   var ASCII_ALNUM_ONLY_RE = /^[A-Za-z0-9_-]+$/;
+  var EXPLICIT_GOAL_HEADING_RE = /^(?:(?:目标|概述)(?:$|[\s:：(\[（【-])|(?:goal|objective|summary)\b)/i;
+  var NON_OBJECTIVE_HEADING_RE = /^(?:(?:父票|验收标准|验收|声明的检查|进度|共同规则|回报格式|上游依据|参考)(?:$|[\s:：(\[（【-])|(?:parent|acceptance(?:\s+criteria)?|checks?|progress|rules?|references?)\b)/i;
   function escapeRegExp(s) {
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  function stripUrlsAndFilePaths(text) {
+    return text.replace(/https?:\/\/\S+/gi, " ").replace(
+      /(?:^|[\s`(\[{"'])(?:\.{0,2}\/)?(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+(?=$|[\s`)\]}"',，。；：])/g,
+      " "
+    );
+  }
+  function extractTicketBodyForMatching(body) {
+    const raw = isNonEmptyString(body) ? body.trim() : "";
+    if (!raw) return "";
+    const lines = raw.split(/\r?\n/);
+    const sections = [];
+    let currentHeading = null;
+    let currentLines = [];
+    for (const line of lines) {
+      const m = /^#{1,3}\s+(.+?)\s*$/.exec(line);
+      if (m) {
+        if (currentHeading !== null || currentLines.some((l) => l.trim().length > 0)) {
+          sections.push({ heading: currentHeading, text: currentLines.join("\n").trim() });
+        }
+        currentHeading = m[1].trim();
+        currentLines = [];
+      } else {
+        currentLines.push(line);
+      }
+    }
+    if (currentHeading !== null || currentLines.some((l) => l.trim().length > 0)) {
+      sections.push({ heading: currentHeading, text: currentLines.join("\n").trim() });
+    }
+    if (sections.length === 1 && sections[0].heading === null) {
+      return stripUrlsAndFilePaths(sections[0].text);
+    }
+    const explicitGoals = sections.filter(
+      (s) => s.heading !== null && EXPLICIT_GOAL_HEADING_RE.test(s.heading)
+    );
+    if (explicitGoals.length > 0) {
+      return stripUrlsAndFilePaths(
+        explicitGoals.map((s) => s.text).filter(Boolean).join("\n")
+      );
+    }
+    const kept = sections.filter(
+      (s) => s.heading === null || !NON_OBJECTIVE_HEADING_RE.test(s.heading)
+    );
+    return stripUrlsAndFilePaths(
+      kept.map((s) => s.text).filter(Boolean).join("\n")
+    );
+  }
+  function isShortAsciiScopeTerm(term) {
+    const clean = term.trim();
+    return ASCII_ALNUM_ONLY_RE.test(clean) && clean.length <= 2;
   }
   function scopeTermMatchesText(term, text, textLower) {
     const clean = term.trim();
     if (!clean || !text) return false;
     if (ASCII_ALNUM_ONLY_RE.test(clean)) {
-      const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(clean)}(?![A-Za-z0-9])`, "i");
+      const re = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(clean)}(?![A-Za-z0-9_-])`, "i");
       return re.test(text);
     }
     return textLower.includes(clean.toLowerCase());
@@ -641,38 +702,6 @@
     const index = input.departmentIndex ?? EMPTY_DEPARTMENT_INDEX;
     const departments = index.departments;
     const trackDefault = resolveDefaultRole(input.track, input.defaultRoles);
-    const explicitDeptRaw = isNonEmptyString(input.ticket.departmentId) ? input.ticket.departmentId.trim() : null;
-    if (explicitDeptRaw) {
-      if (explicitDeptRaw.toLowerCase() === "default") {
-        return {
-          kind: "default",
-          source: "explicit",
-          departmentId: null,
-          departmentName: null,
-          roleKey: trackDefault.key,
-          roleName: trackDefault.name,
-          matchedTerms: [],
-          reason: "显式指定：默认",
-          department: null,
-          memberSkill: null
-        };
-      }
-      const dept = findDepartment(departments, explicitDeptRaw);
-      if (dept) {
-        return {
-          kind: "department",
-          source: "explicit",
-          departmentId: dept.id,
-          departmentName: dept.name,
-          roleKey: dept.roleKey,
-          roleName: dept.name,
-          matchedTerms: [],
-          reason: `显式指定：${dept.name}`,
-          department: dept,
-          memberSkill: null
-        };
-      }
-    }
     const explicitRoleRaw = isNonEmptyString(input.ticket.roleKey) ? input.ticket.roleKey.trim() : extractExplicitRoleLabel(input.ticket.labels);
     if (explicitRoleRaw) {
       const low = explicitRoleRaw.toLowerCase();
@@ -759,16 +788,19 @@
     }
     if (departments.length > 0) {
       const title = isNonEmptyString(input.ticket.title) ? input.ticket.title.trim() : "";
-      const body = isNonEmptyString(input.ticket.body) ? input.ticket.body.trim() : "";
       const labelText = Array.isArray(input.ticket.labels) ? input.ticket.labels.filter(isNonEmptyString).map((l) => l.trim()).join(" ") : "";
-      const haystack = [title, body, labelText].filter(Boolean).join("\n");
-      const haystackLower = haystack.toLowerCase();
-      if (haystack) {
+      const titleAndLabels = [title, labelText].filter(Boolean).join("\n");
+      const titleAndLabelsLower = titleAndLabels.toLowerCase();
+      const bodyFocus = extractTicketBodyForMatching(input.ticket.body);
+      const bodyFocusLower = bodyFocus.toLowerCase();
+      if (titleAndLabels || bodyFocus) {
         const hits = [];
         for (const dept of departments) {
           const matchedTerms = [];
           for (const term of dept.scopeTerms) {
-            if (scopeTermMatchesText(term, haystack, haystackLower)) {
+            const hitTitleOrLabel = scopeTermMatchesText(term, titleAndLabels, titleAndLabelsLower);
+            const hitBody = !isShortAsciiScopeTerm(term) && scopeTermMatchesText(term, bodyFocus, bodyFocusLower);
+            if (hitTitleOrLabel || hitBody) {
               matchedTerms.push(term);
             }
           }
@@ -879,6 +911,97 @@
       });
     }
     return out;
+  }
+  function renameDepartmentInIndex(index, departmentId, newName) {
+    const cleanId = String(departmentId ?? "").trim().toLowerCase();
+    const cleanName = String(newName ?? "").trim();
+    if (!cleanId) return { ok: false, error: "departmentId is required" };
+    if (!cleanName) return { ok: false, error: "部门名称不能为空" };
+    const normalized = normalizeDepartmentIndex(index);
+    const found = normalized.departments.some((d) => d.id.toLowerCase() === cleanId);
+    if (!found) return { ok: false, error: `未找到部门：${cleanId}` };
+    return {
+      ok: true,
+      index: {
+        schemaVersion: 1,
+        departments: normalized.departments.map(
+          (d) => d.id.toLowerCase() === cleanId ? { ...d, name: cleanName } : d
+        ),
+        other: [...normalized.other]
+      }
+    };
+  }
+  function dissolveDepartmentInIndex(index, departmentId) {
+    const cleanId = String(departmentId ?? "").trim().toLowerCase();
+    if (!cleanId) return { ok: false, error: "departmentId is required" };
+    const normalized = normalizeDepartmentIndex(index);
+    const target = normalized.departments.find((d) => d.id.toLowerCase() === cleanId);
+    if (!target) return { ok: false, error: `未找到部门：${cleanId}` };
+    const remainingDepts = normalized.departments.filter((d) => d.id.toLowerCase() !== cleanId);
+    const otherKeys = new Set(normalized.other.map((m) => m.key));
+    const nextOther = [...normalized.other];
+    for (const member of target.members) {
+      if (!otherKeys.has(member.key)) {
+        otherKeys.add(member.key);
+        nextOther.push(member);
+      }
+    }
+    return {
+      ok: true,
+      index: {
+        schemaVersion: 1,
+        departments: remainingDepts,
+        other: nextOther
+      }
+    };
+  }
+  function moveMemberInDepartmentIndex(index, memberKey, targetDepartmentId, fallbackMember) {
+    const cleanKey = String(memberKey ?? "").trim();
+    if (!cleanKey) return { ok: false, error: "memberKey is required" };
+    const rawTarget = typeof targetDepartmentId === "string" ? targetDepartmentId.trim().toLowerCase() : "";
+    const targetId = !rawTarget || rawTarget === "other" || rawTarget === "其他" ? null : rawTarget.startsWith("dept/") ? rawTarget.slice("dept/".length) : rawTarget;
+    const normalized = normalizeDepartmentIndex(index);
+    if (targetId && !normalized.departments.some((d) => d.id.toLowerCase() === targetId)) {
+      return { ok: false, error: `目标部门不存在：${targetId}` };
+    }
+    let movedEntry = null;
+    const strippedDepts = normalized.departments.map((d) => {
+      const kept = [];
+      for (const m of d.members) {
+        if (m.key === cleanKey) {
+          movedEntry = m;
+        } else {
+          kept.push(m);
+        }
+      }
+      return { ...d, members: kept };
+    });
+    const strippedOther = [];
+    for (const m of normalized.other) {
+      if (m.key === cleanKey) {
+        movedEntry = movedEntry ?? m;
+      } else {
+        strippedOther.push(m);
+      }
+    }
+    if (!movedEntry && fallbackMember && fallbackMember.key === cleanKey) {
+      movedEntry = fallbackMember;
+    }
+    if (!movedEntry) {
+      return { ok: false, error: `未找到成员 skill：${cleanKey}` };
+    }
+    const finalDepts = strippedDepts.map(
+      (d) => targetId && d.id.toLowerCase() === targetId ? { ...d, members: [...d.members, movedEntry] } : d
+    );
+    const finalOther = targetId ? strippedOther : [...strippedOther, movedEntry];
+    return {
+      ok: true,
+      index: {
+        schemaVersion: 1,
+        departments: finalDepts,
+        other: finalOther
+      }
+    };
   }
 
   // plugins/flowdeck/src/work-route-urgency.ts
@@ -1191,7 +1314,7 @@
     }
     return { track: "balanced", tier: "Tier 3 · 独立默认", reason: "无显著信号，默认均衡轨" };
   }
-  function matchRolePersona(ticket, track, roster, explicitRoleKey, departmentIndex, explicitDepartmentId, memberSkills) {
+  function matchRolePersona(ticket, track, roster, explicitRoleKey, departmentIndex, memberSkills) {
     const defaultRoleCandidates = roster.map((r) => ({
       key: r.roleKey,
       slug: r.roleKey.includes("/") ? r.roleKey.split("/").pop() : r.roleKey,
@@ -1209,8 +1332,7 @@
         title: ticket.title,
         body: ticket.body,
         labels: ticket.labels,
-        ...explicitRoleKey ? { roleKey: explicitRoleKey } : {},
-        ...explicitDepartmentId ? { departmentId: explicitDepartmentId } : {}
+        ...explicitRoleKey ? { roleKey: explicitRoleKey } : {}
       },
       track,
       departmentIndex: departmentIndex ?? EMPTY_DEPARTMENT_INDEX,
@@ -1435,7 +1557,6 @@
       roster,
       overrides.roleKey,
       ctx.departmentIndex,
-      void 0,
       ctx.memberSkills
     );
     const chain = compileFallbackChain(ctx, trackInfo.track, roleMatch.role.roleKey, "path-b", finalIso);
@@ -1506,7 +1627,6 @@
           roster,
           ov.roleKey,
           ctx.departmentIndex,
-          ov.departmentId,
           ctx.memberSkills
         ) : null;
         const writeTools = inferTicketWriteTools({
@@ -2447,8 +2567,8 @@
         cooldowns,
         rosterExtra: [],
         rosterLive: null,
-        departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
-        memberSkills: listMemberSkillsWithDepartment(SPEC_27_SAMPLE_DEPARTMENT_INDEX),
+        departmentIndex: EMPTY_DEPARTMENT_INDEX,
+        memberSkills: [],
         rosterLoading: false,
         manualBreakOpen: false,
         manualBreakForm: {
@@ -3889,8 +4009,12 @@
     // 专项：跨 session 教学
     { name: "wait-what", importance: "rare" },
     // 专项：用大白话重讲
-    { name: "writing-for-agents", importance: "rare" }
+    { name: "writing-for-agents", importance: "rare" },
     // 专项：写给 agent 的文档写法
+    { name: "role-classification", importance: "rare" },
+    // 专项：将导入的成员 skill 归类到部门索引
+    { name: "role-selection", importance: "rare" }
+    // 专项：部门角色与默认 Agent 按任务挑选成员 skill
   ];
   var MATT_SKILL_PROBE_NAMES = SKILLS_DATA.map((s) => s.name);
   var SKILLS = SKILLS_DATA;
@@ -3958,6 +4082,8 @@
     "to-questionnaire": { zh: "把答不上来的决定整理成问卷请人填", en: "Turn an unanswerable decision into a fill-in questionnaire" },
     "wait-what": { zh: "用大白话重讲上一段没听懂的内容", en: "Rephrase the last message in plain language" },
     "writing-for-agents": { zh: "写给 agent 看的文档写法", en: "How to write docs that agents read" },
+    "role-classification": { zh: "将新导入或未归类的成员 skill 分类写入部门索引", en: "Classify new member skills into the department index" },
+    "role-selection": { zh: "部门角色与默认 Agent 按任务挑选要加载的成员 skill", en: "Select fitting member skills for the current task" },
     "ponytail": { zh: "精简编码纪律：用最少必要代码完成改动并保持校验与测试", en: "Lean coding discipline: minimal necessary code while keeping validations and tests" },
     "ponytail-review": { zh: "六维生产风险与跨调用点回归精简审查（与 code-review 互补）", en: "Six-dimension production-risk and cross-caller minimalism review (complements code-review)" },
     "ponytail-audit": { zh: "代码库生产隐患、安全、并发、热点与死代码只读审计", en: "Read-only codebase audit for production bugs, security, concurrency, hotspots, and dead code" },
@@ -7841,6 +7967,7 @@
     const smart = getEffectiveSmartRouting(state.routing.config, state.workspace.preset);
     const effectiveLean = getEffectiveLeanCoding(state.routing.config, state.workspace.preset);
     const roster = getActiveRoster(state.routing.config, state.routing.rosterExtra, state.routing.rosterLive);
+    const memberSkills = listMemberSkillsWithDepartment(state.routing.departmentIndex, state.routing.memberSkills);
     const ctx = previewContextFromState(state);
     const plan = resolveSingleTicketDispatch(ctx, ticket, {
       hopIndex: draft.hopIndex !== null ? draft.hopIndex : void 0,
@@ -7983,7 +8110,19 @@
           smart && plan.roleMatch || effectiveLean ? h(
             "div",
             { className: "fd-field" },
-            h("label", { className: "fd-label" }, "注入角色 (仅写入离线规格，0 领队开销)"),
+            h(
+              "div",
+              { className: "fd-row-between" },
+              h("label", { className: "fd-label" }, "归属角色（默认优先 · 仅写入离线规格）"),
+              plan.roleMatch ? h(
+                "span",
+                {
+                  className: `fd-pill is-${plan.roleMatch.assignment.kind === "department" ? "purple" : plan.roleMatch.assignment.kind === "member_skill" ? "info" : "muted"}`,
+                  "data-testid": "confirm-assignment-pill"
+                },
+                plan.roleMatch.assignment.kind === "department" ? `部门: ${plan.roleMatch.assignment.departmentName || plan.roleMatch.role.name}` : plan.roleMatch.assignment.kind === "member_skill" ? `成员: ${plan.roleMatch.role.name}` : `默认 (${plan.roleMatch.role.name})`
+              ) : null
+            ),
             h(
               "select",
               {
@@ -7997,11 +8136,20 @@
                 { value: "" },
                 plan.roleMatch ? `自动：${plan.roleMatch.role.name} (${plan.roleMatch.matchSource})` : "默认：实现工程师 (builtin/implementer)"
               ),
+              h("option", { value: "default" }, "指定：默认角色"),
               state.routing.departmentIndex.departments.map(
                 (d) => h("option", { key: d.roleKey, value: d.roleKey }, `部门: ${d.name}`)
               ),
-              roster.map((r) => h("option", { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.roleKey.replace("builtin/", "")} · ${r.personaBytes} B)`))
-            )
+              roster.map((r) => h("option", { key: r.roleKey, value: r.roleKey }, `${r.name} (${r.roleKey.replace("builtin/", "")} · ${r.personaBytes} B)`)),
+              memberSkills.map(
+                (s) => h("option", { key: s.key, value: s.key }, `成员: ${s.name} (${s.departmentName})`)
+              )
+            ),
+            plan.roleMatch ? h(
+              "div",
+              { className: "fd-muted", "data-testid": "confirm-assignment-reason" },
+              `归属依据：${plan.roleMatch.assignment.reason}`
+            ) : null
           ) : null,
           h("div", { className: "fd-muted" }, `生效解析：${plan.precedence}`)
         ),
@@ -8801,6 +8949,55 @@
             "未匹配到角色，可调整关键词或点击右上角「刷新」重新扫描。"
           )
         ],
+        state.routing.departmentIndex.departments.length > 0 ? h(
+          "div",
+          { key: "departments-section", className: "fd-mt-4", "data-testid": "departments-manage-list" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-label" }, `部门管理 (${state.routing.departmentIndex.departments.length})`),
+            h("span", { className: "fd-muted" }, "可改名、解散或下方挪动成员")
+          ),
+          ...state.routing.departmentIndex.departments.map(
+            (dept) => h(
+              "div",
+              {
+                key: dept.id,
+                className: "fd-hop-row",
+                "data-testid": `department-row-${dept.id}`
+              },
+              h(
+                "div",
+                { className: "fd-row-between fd-gap-4" },
+                h("input", {
+                  type: "text",
+                  className: "fd-input fd-flex-1",
+                  "aria-label": `部门名称 ${dept.name}`,
+                  "data-testid": `dept-rename-input-${dept.id}`,
+                  value: dept.name,
+                  onChange: (ev) => {
+                    const nextName = ev.target.value.trim();
+                    if (nextName && nextName !== dept.name) {
+                      actions.renameDepartment(dept.id, nextName);
+                    }
+                  }
+                }),
+                h("span", { className: "fd-pill is-purple fd-nowrap" }, `${dept.members.length} 成员`),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fd-btn is-sm is-ghost",
+                    "data-testid": `dept-dissolve-btn-${dept.id}`,
+                    onClick: () => actions.dissolveDepartment(dept.id)
+                  },
+                  "解散"
+                )
+              ),
+              dept.scopeTerms.length > 0 ? h("div", { className: "fd-muted" }, `管辖词：${dept.scopeTerms.join("、")}`) : null
+            )
+          )
+        ) : null,
         h(
           "div",
           { key: "member-skills-section", className: "fd-mt-4", "data-testid": "member-skills-list" },
@@ -8817,23 +9014,44 @@
               "div",
               {
                 key: s.key,
-                className: "fd-row-between fd-hop-row",
+                className: "fd-row-between fd-hop-row fd-gap-4",
                 "data-testid": `member-skill-row-${safeSkillId}`
               },
               h(
                 "span",
-                { className: "fd-ellipsis" },
+                { className: "fd-ellipsis fd-flex-1" },
                 h("strong", { className: "fd-fs-115" }, s.name),
                 " ",
                 h("span", { className: "fd-mono fd-muted" }, s.key)
               ),
               h(
-                "span",
-                {
-                  className: `fd-pill is-${deptTone} fd-nowrap`,
-                  "data-testid": `member-skill-dept-${safeSkillId}`
-                },
-                s.departmentName || "其他"
+                "div",
+                { className: "fd-row fd-gap-4 fd-nowrap" },
+                h(
+                  "span",
+                  {
+                    className: `fd-pill is-${deptTone} fd-nowrap`,
+                    "data-testid": `member-skill-dept-${safeSkillId}`
+                  },
+                  s.departmentName || "其他"
+                ),
+                state.routing.departmentIndex.departments.length > 0 ? h(
+                  "select",
+                  {
+                    className: "fd-select fd-select-compact",
+                    "aria-label": `挪动成员 ${s.name}`,
+                    "data-testid": `member-skill-move-${safeSkillId}`,
+                    value: s.departmentId || "",
+                    onChange: (ev) => {
+                      const val = ev.target.value.trim();
+                      actions.moveMemberSkill(s.key, val || null);
+                    }
+                  },
+                  h("option", { value: "" }, "挪到: 其他"),
+                  state.routing.departmentIndex.departments.map(
+                    (d) => h("option", { key: d.id, value: d.id }, `挪到: ${d.name}`)
+                  )
+                ) : null
               )
             );
           }) : [
@@ -11060,7 +11278,7 @@
           const next = { ...prev.overrides };
           const cur = next[ticketKey] || {};
           const updated = { ...cur, agent: agent || void 0 };
-          if (!updated.agent && !updated.track && !updated.roleKey && !updated.departmentId) {
+          if (!updated.agent && !updated.track && !updated.roleKey) {
             delete next[ticketKey];
           } else {
             next[ticketKey] = updated;
@@ -11073,22 +11291,8 @@
           const next = { ...prev.overrides };
           const cur = next[ticketKey] || {};
           const clean = assignmentValue.trim();
-          let updated;
-          if (!clean) {
-            updated = { agent: cur.agent, track: cur.track };
-          } else if (clean === "default") {
-            updated = { agent: cur.agent, track: cur.track, departmentId: "default", roleKey: "default" };
-          } else if (clean.startsWith("dept/")) {
-            updated = {
-              agent: cur.agent,
-              track: cur.track,
-              departmentId: clean.slice("dept/".length),
-              roleKey: clean
-            };
-          } else {
-            updated = { agent: cur.agent, track: cur.track, roleKey: clean };
-          }
-          if (!updated.agent && !updated.track && !updated.roleKey && !updated.departmentId) {
+          const updated = clean ? { agent: cur.agent, track: cur.track, roleKey: clean } : { agent: cur.agent, track: cur.track };
+          if (!updated.agent && !updated.track && !updated.roleKey) {
             delete next[ticketKey];
           } else {
             next[ticketKey] = updated;
@@ -11138,9 +11342,15 @@
           objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
           tickets: targetTickets.map((t) => {
             const ov = st.map.overrides[t.key];
+            const cached = st.ui.ticketDetailCache[t.key];
+            const body = typeof t.body === "string" && t.body.trim().length > 0 ? t.body : cached?.body?.trim() ? cached.body : void 0;
+            const labels = Array.isArray(t.labels) && t.labels.length > 0 ? [...t.labels] : Array.isArray(cached?.labels) && cached.labels.length > 0 ? [...cached.labels] : void 0;
             return {
               ticketKey: t.key,
               title: t.title,
+              ...body ? { body } : {},
+              ...labels ? { labels } : {},
+              ...t.url ? { url: t.url } : {},
               deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
               ...ov?.agent ? { agent: ov.agent } : {},
               ...ov?.track ? { track: ov.track } : {},
@@ -12029,6 +12239,146 @@
         }));
         persistConfigPatch({ routing: { agents: { [roleKey]: { track } } } });
         pushAutoToast(`已更新 ${roleKey} 默认轨道 → ${track}`);
+      },
+      renameDepartment(departmentId, name) {
+        const cleanName = name.trim();
+        if (!cleanName) {
+          pushAutoToast("部门名称不能为空", "warning");
+          return;
+        }
+        const prevRouting = store.getState().routing;
+        const mutated = renameDepartmentInIndex(prevRouting.departmentIndex, departmentId, cleanName);
+        if (!mutated.ok) {
+          pushAutoToast(mutated.error, "warning");
+          return;
+        }
+        store.setSlice("routing", {
+          departmentIndex: mutated.index,
+          memberSkills: listMemberSkillsWithDepartment(mutated.index, prevRouting.memberSkills)
+        });
+        if (rpc?.isConnected) {
+          void rpc.invoke("flowdeck.roster.manage", {
+            action: "rename_department",
+            departmentId,
+            name: cleanName
+          }).then((res) => {
+            if (res?.ok && res.departmentIndex) {
+              store.setSlice("routing", {
+                departmentIndex: res.departmentIndex,
+                memberSkills: Array.isArray(res.memberSkills) ? res.memberSkills : listMemberSkillsWithDepartment(res.departmentIndex, prevRouting.memberSkills)
+              });
+              pushAutoToast(`部门已改名为「${cleanName}」`, "success");
+            } else if (res && !res.ok) {
+              store.setSlice("routing", {
+                departmentIndex: prevRouting.departmentIndex,
+                memberSkills: prevRouting.memberSkills
+              });
+              pushAutoToast(`部门改名失败：${res.error || "未知错误"}`, "danger");
+            }
+          }).catch(() => {
+            store.setSlice("routing", {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills
+            });
+            pushAutoToast("部门改名请求异常", "danger");
+          });
+        } else {
+          pushAutoToast(`部门已改名为「${cleanName}」`, "success");
+        }
+      },
+      dissolveDepartment(departmentId) {
+        const prevRouting = store.getState().routing;
+        const target = prevRouting.departmentIndex.departments.find((d) => d.id === departmentId);
+        const mutated = dissolveDepartmentInIndex(prevRouting.departmentIndex, departmentId);
+        if (!mutated.ok) {
+          pushAutoToast(mutated.error, "warning");
+          return;
+        }
+        store.setSlice("routing", {
+          departmentIndex: mutated.index,
+          memberSkills: listMemberSkillsWithDepartment(mutated.index, prevRouting.memberSkills)
+        });
+        if (rpc?.isConnected) {
+          void rpc.invoke("flowdeck.roster.manage", {
+            action: "dissolve_department",
+            departmentId
+          }).then((res) => {
+            if (res?.ok && res.departmentIndex) {
+              store.setSlice("routing", {
+                departmentIndex: res.departmentIndex,
+                memberSkills: Array.isArray(res.memberSkills) ? res.memberSkills : listMemberSkillsWithDepartment(res.departmentIndex, prevRouting.memberSkills)
+              });
+              pushAutoToast(`已解散部门「${target?.name || departmentId}」，成员已移回「其他」`, "info");
+            } else if (res && !res.ok) {
+              store.setSlice("routing", {
+                departmentIndex: prevRouting.departmentIndex,
+                memberSkills: prevRouting.memberSkills
+              });
+              pushAutoToast(`解散部门失败：${res.error || "未知错误"}`, "danger");
+            }
+          }).catch(() => {
+            store.setSlice("routing", {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills
+            });
+            pushAutoToast("解散部门请求异常", "danger");
+          });
+        } else {
+          pushAutoToast(`已解散部门「${target?.name || departmentId}」，成员已移回「其他」`, "info");
+        }
+      },
+      moveMemberSkill(memberKey, targetDepartmentId) {
+        const prevRouting = store.getState().routing;
+        const fallback = prevRouting.memberSkills.find((s) => s.key === memberKey);
+        const mutated = moveMemberInDepartmentIndex(
+          prevRouting.departmentIndex,
+          memberKey,
+          targetDepartmentId,
+          fallback ? {
+            key: fallback.key,
+            name: fallback.name,
+            ...fallback.scope ? { scope: fallback.scope } : {},
+            ...fallback.path ? { path: fallback.path } : {}
+          } : null
+        );
+        if (!mutated.ok) {
+          pushAutoToast(mutated.error, "warning");
+          return;
+        }
+        const targetName = targetDepartmentId ? prevRouting.departmentIndex.departments.find((d) => d.id === targetDepartmentId)?.name || targetDepartmentId : "其他";
+        store.setSlice("routing", {
+          departmentIndex: mutated.index,
+          memberSkills: listMemberSkillsWithDepartment(mutated.index, prevRouting.memberSkills)
+        });
+        if (rpc?.isConnected) {
+          void rpc.invoke("flowdeck.roster.manage", {
+            action: "move_member",
+            memberKey,
+            targetDepartmentId
+          }).then((res) => {
+            if (res?.ok && res.departmentIndex) {
+              store.setSlice("routing", {
+                departmentIndex: res.departmentIndex,
+                memberSkills: Array.isArray(res.memberSkills) ? res.memberSkills : listMemberSkillsWithDepartment(res.departmentIndex, prevRouting.memberSkills)
+              });
+              pushAutoToast(`已将 ${fallback?.name || memberKey} 移至「${targetName}」`, "success");
+            } else if (res && !res.ok) {
+              store.setSlice("routing", {
+                departmentIndex: prevRouting.departmentIndex,
+                memberSkills: prevRouting.memberSkills
+              });
+              pushAutoToast(`挪动成员失败：${res.error || "未知错误"}`, "danger");
+            }
+          }).catch(() => {
+            store.setSlice("routing", {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills
+            });
+            pushAutoToast("挪动成员请求异常", "danger");
+          });
+        } else {
+          pushAutoToast(`已将 ${fallback?.name || memberKey} 移至「${targetName}」`, "success");
+        }
       },
       runQuickSkill(skillName) {
         store.setSlice("ui", { popover: null });

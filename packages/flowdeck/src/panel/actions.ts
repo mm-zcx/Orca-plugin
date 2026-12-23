@@ -135,6 +135,9 @@ export interface FlowDeckPanelActions {
   togglePackSource(sourceId: string): void
   setRosterQuery(query: string): void
   setRoleTrack(roleKey: string, track: TrackId): void
+  renameDepartment(departmentId: string, name: string): void
+  dissolveDepartment(departmentId: string): void
+  moveMemberSkill(memberKey: string, targetDepartmentId: string | null): void
 
   // Skills, Env & Settings & Lean Coding Module
   runQuickSkill(skillName: string): void

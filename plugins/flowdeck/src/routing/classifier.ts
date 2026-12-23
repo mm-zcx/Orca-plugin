@@ -348,7 +348,7 @@ function synthesizeBuiltinFallback(track: TrackId): RoleMatchCandidate {
 
 /**
  * Default-First Ticket Role Assignment (ADR-0016, Spec §2.5):
- *   1. Explicit specification (`departmentId` / `roleKey` / `role:<key|slug>` label) -> `explicit`
+ *   1. Explicit specification (`roleKey` / `role:<key|slug>` label) -> `explicit`
  *   2. Department scope intersection against ticket text -> `department_scope`
  *   3. Default -> Track Default Role (`deep -> builtin/architect`, `balanced -> builtin/researcher`,
  *      `execution -> builtin/implementer`) -> `default`
@@ -357,7 +357,7 @@ function synthesizeBuiltinFallback(track: TrackId): RoleMatchCandidate {
  * Panel preview execute the exact same algorithm.
  */
 export function matchDemandRole<T extends RoleMatchCandidate>(input: {
-  ticket: Pick<DemandTicketInput, 'title' | 'body' | 'labels' | 'roleKey' | 'departmentId'>
+  ticket: Pick<DemandTicketInput, 'title' | 'body' | 'labels' | 'roleKey'>
   track: TrackId
   members: readonly T[]
   index?: RosterIndex<T> | null

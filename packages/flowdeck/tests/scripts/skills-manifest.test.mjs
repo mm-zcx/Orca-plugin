@@ -104,16 +104,16 @@ function buildFixture(t, { withPonytailPack = false } = {}) {
   }
 }
 
-test('real FlowDeck repo skills-manifest --verify passes for schemaVersion 2 (core 27/11 visible + ponytail 4/0 visible)', () => {
+test('real FlowDeck repo skills-manifest --verify passes for schemaVersion 2 (core 29/11 visible + ponytail 4/0 visible)', () => {
   const res = spawnSync(process.execPath, [SCRIPT, '--verify', '--root', REPO_ROOT], { encoding: 'utf8' })
   assert.equal(res.status, 0, res.stdout + res.stderr)
   assert.match(res.stdout, /^verify ok: packages\/flowdeck\/skills-source\.json$/m)
-  assert.match(res.stdout, /expectedSkillCount 27, expectedModelVisibleCount 11/)
+  assert.match(res.stdout, /expectedSkillCount 29, expectedModelVisibleCount 11/)
   assert.match(res.stdout, /pack ponytail .* expectedSkillCount 4, expectedModelVisibleCount 0/)
 
   const manifest = JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'skills-source.json'), 'utf8'))
   assert.equal(manifest.schemaVersion, 2)
-  assert.equal(manifest.core.expectedSkillCount, 27)
+  assert.equal(manifest.core.expectedSkillCount, 29)
   assert.equal(manifest.core.expectedModelVisibleCount, 11)
   assert.equal(manifest.optionalPacks.length, 1)
   assert.equal(manifest.optionalPacks[0].id, 'ponytail')

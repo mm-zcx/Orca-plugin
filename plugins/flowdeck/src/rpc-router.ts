@@ -206,6 +206,7 @@ import {
   type CooldownStore,
   type FlowDeckConfigStore,
   type PromptRegistry,
+  type RoleClassificationController,
 } from './routing/index.ts'
 import { FlowDeckChunkError, resolveChunkedInput, type RpcChunkStore } from './rpc-chunk.ts'
 import type { StatusBarLocale } from './status-bar.ts'
@@ -304,6 +305,7 @@ export interface RpcRouterDeps {
   readonly configStore: FlowDeckConfigStore
   readonly cooldownStore: CooldownStore
   readonly promptRegistry: PromptRegistry
+  readonly roleClassification?: RoleClassificationController | null
   readonly chatRegistry: ChatRegistry
   readonly orchestration: OrchestrationService
   readonly onboardingWatcher: OnboardingFileWatcher
@@ -2006,7 +2008,22 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         if (!imported.ok) return { ok: false, error: imported.error || 'import failed' }
         const nextConfig = await configStore.load()
         const loaded = await promptRegistry.loadRoster({ config: nextConfig, workspaceDir: workspaceSync.getFocusedCwd(), forceReload: true })
-        return { ok: true, sources: imported.sources ?? nextConfig.prompts.sources, totalMembers: loaded.members.length }
+        const clsRes = deps.roleClassification
+          ? await deps.roleClassification.checkAndDispatch('import').catch(() => null)
+          : null
+        return {
+          ok: true,
+          sources: imported.sources ?? nextConfig.prompts.sources,
+          totalMembers: loaded.members.length,
+          departmentIndex: loaded.departmentIndex,
+          memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
+          ...(clsRes
+            ? {
+                classificationDispatched: clsRes.dispatched,
+                unclassifiedCount: clsRes.unclassifiedKeys.length,
+              }
+            : {}),
+        }
       }
       if (req.action === 'toggle') {
         if (!req.sourceId) return { ok: false, error: 'sourceId is required' }
@@ -2039,7 +2056,106 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         })
         if (!exported.ok) return { ok: false, error: exported.error || 'export_override failed' }
         const loaded = await promptRegistry.loadRoster({ config, workspaceDir: workspaceSync.getFocusedCwd(), forceReload: true })
-        return { ok: true, sources: config.prompts.sources, totalMembers: loaded.members.length }
+        const clsRes = deps.roleClassification
+          ? await deps.roleClassification.checkAndDispatch('import').catch(() => null)
+          : null
+        return {
+          ok: true,
+          sources: config.prompts.sources,
+          totalMembers: loaded.members.length,
+          departmentIndex: loaded.departmentIndex,
+          memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
+          ...(clsRes
+            ? {
+                classificationDispatched: clsRes.dispatched,
+                unclassifiedCount: clsRes.unclassifiedKeys.length,
+              }
+            : {}),
+        }
+      }
+      if (req.action === 'rename_department') {
+        if (!req.departmentId || !req.name) {
+          return { ok: false, error: 'departmentId and name are required' }
+        }
+        const cwd = workspaceSync.getFocusedCwd()
+        const renamed = await promptRegistry.renameDepartment({
+          departmentId: req.departmentId,
+          name: req.name,
+          config,
+          workspaceDir: cwd,
+        })
+        if (!renamed.ok) return { ok: false, error: renamed.error || 'rename_department failed' }
+        const loaded = await promptRegistry.loadRoster({ config, workspaceDir: cwd, forceReload: true })
+        await Promise.resolve(deps.onRoutingUpdated?.('department_renamed')).catch(() => {})
+        return {
+          ok: true,
+          sources: config.prompts.sources,
+          totalMembers: loaded.members.length,
+          departmentIndex: loaded.departmentIndex,
+          memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
+        }
+      }
+      if (req.action === 'dissolve_department') {
+        if (!req.departmentId) {
+          return { ok: false, error: 'departmentId is required' }
+        }
+        const cwd = workspaceSync.getFocusedCwd()
+        const dissolved = await promptRegistry.dissolveDepartment({
+          departmentId: req.departmentId,
+          config,
+          workspaceDir: cwd,
+        })
+        if (!dissolved.ok) return { ok: false, error: dissolved.error || 'dissolve_department failed' }
+        const loaded = await promptRegistry.loadRoster({ config, workspaceDir: cwd, forceReload: true })
+        await Promise.resolve(deps.onRoutingUpdated?.('department_dissolved')).catch(() => {})
+        return {
+          ok: true,
+          sources: config.prompts.sources,
+          totalMembers: loaded.members.length,
+          departmentIndex: loaded.departmentIndex,
+          memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
+        }
+      }
+      if (req.action === 'move_member') {
+        if (!req.memberKey) {
+          return { ok: false, error: 'memberKey is required' }
+        }
+        const cwd = workspaceSync.getFocusedCwd()
+        const moved = await promptRegistry.moveMemberSkill({
+          memberKey: req.memberKey,
+          targetDepartmentId: req.targetDepartmentId ?? null,
+          config,
+          workspaceDir: cwd,
+        })
+        if (!moved.ok) return { ok: false, error: moved.error || 'move_member failed' }
+        const loaded = await promptRegistry.loadRoster({ config, workspaceDir: cwd, forceReload: true })
+        await Promise.resolve(deps.onRoutingUpdated?.('department_member_moved')).catch(() => {})
+        return {
+          ok: true,
+          sources: config.prompts.sources,
+          totalMembers: loaded.members.length,
+          departmentIndex: loaded.departmentIndex,
+          memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
+        }
+      }
+      if (req.action === 'classify_roles') {
+        const clsRes = deps.roleClassification
+          ? await deps.roleClassification.checkAndDispatch('manual')
+          : null
+        const loaded = await promptRegistry.loadRoster({ config, workspaceDir: workspaceSync.getFocusedCwd(), forceReload: true })
+        return {
+          ok: true,
+          sources: config.prompts.sources,
+          totalMembers: loaded.members.length,
+          departmentIndex: loaded.departmentIndex,
+          memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
+          ...(clsRes
+            ? {
+                classificationDispatched: clsRes.dispatched,
+                unclassifiedCount: clsRes.unclassifiedKeys.length,
+              }
+            : { classificationDispatched: false, unclassifiedCount: 0 }),
+        }
       }
       return { ok: false, error: `Unsupported roster.manage action: ${String(req.action)}` }
     } catch (err) {
@@ -2154,7 +2270,9 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         title: t.title,
         deps: t.deps ?? t.blockedBy,
         url: t.url,
-        summary: t.body,
+        ...(t.body ? { body: t.body, summary: t.body } : {}),
+        ...(t.labels && t.labels.length > 0 ? { labels: t.labels } : {}),
+        ...(t.ticketKind ? { ticketKind: t.ticketKind } : {}),
         agent: t.agent,
         track: t.track,
         roleKey: t.roleKey,

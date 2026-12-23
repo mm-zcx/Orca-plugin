@@ -48,7 +48,6 @@ import type {
 } from '../shared/api-contract/index.ts'
 import {
   EMPTY_DEPARTMENT_INDEX,
-  SPEC_27_SAMPLE_DEPARTMENT_INDEX,
   getEffectiveSmartRouting,
   listMemberSkillsWithDepartment,
   mapRosterSearchToPanelItems,
@@ -247,7 +246,6 @@ export interface MapSlice {
         readonly agent?: string
         readonly track?: TrackId
         readonly roleKey?: string
-        readonly departmentId?: string
       }
     >
   >
@@ -924,8 +922,8 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       cooldowns,
       rosterExtra: [],
       rosterLive: null,
-      departmentIndex: SPEC_27_SAMPLE_DEPARTMENT_INDEX,
-      memberSkills: listMemberSkillsWithDepartment(SPEC_27_SAMPLE_DEPARTMENT_INDEX),
+      departmentIndex: EMPTY_DEPARTMENT_INDEX,
+      memberSkills: [],
       rosterLoading: false,
       manualBreakOpen: false,
       manualBreakForm: {

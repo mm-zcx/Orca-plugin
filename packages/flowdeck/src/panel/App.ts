@@ -22,10 +22,14 @@ import type { FlowDeckPanelActions } from './actions.ts'
 import { FlowDeckRpcError, type FlowDeckRpcClient } from './rpc/client.ts'
 import {
   computeStatusBarSummary,
+  dissolveDepartmentInIndex,
   getAgentDescriptors,
   getEffectiveSmartRouting,
   isActiveWorkRouteTicket,
+  listMemberSkillsWithDepartment,
+  moveMemberInDepartmentIndex,
   precomputeMapOrchestration,
+  renameDepartmentInIndex,
   resolveSingleTicketDispatch,
   TRACK_META,
 } from './domain/routing-preview.ts'
@@ -63,6 +67,7 @@ import type {
   OrchestrationSteerResult,
   OrchestrationWorkerActionResult,
   OrchestrationWorkerReadResult,
+  RosterManageResult,
   RosterSearchResult,
   RoutingAutoRecommendResult,
   RoutingHealthResult,
@@ -1688,7 +1693,7 @@ export function createPanelActions(
         const next = { ...prev.overrides }
         const cur = next[ticketKey] || {}
         const updated = { ...cur, agent: agent || undefined }
-        if (!updated.agent && !updated.track && !updated.roleKey && !updated.departmentId) {
+        if (!updated.agent && !updated.track && !updated.roleKey) {
           delete next[ticketKey]
         } else {
           next[ticketKey] = updated
@@ -1702,27 +1707,14 @@ export function createPanelActions(
         const next = { ...prev.overrides }
         const cur = next[ticketKey] || {}
         const clean = assignmentValue.trim()
-        let updated: {
+        const updated: {
           readonly agent?: string
           readonly track?: TrackId
           readonly roleKey?: string
-          readonly departmentId?: string
-        }
-        if (!clean) {
-          updated = { agent: cur.agent, track: cur.track }
-        } else if (clean === 'default') {
-          updated = { agent: cur.agent, track: cur.track, departmentId: 'default', roleKey: 'default' }
-        } else if (clean.startsWith('dept/')) {
-          updated = {
-            agent: cur.agent,
-            track: cur.track,
-            departmentId: clean.slice('dept/'.length),
-            roleKey: clean,
-          }
-        } else {
-          updated = { agent: cur.agent, track: cur.track, roleKey: clean }
-        }
-        if (!updated.agent && !updated.track && !updated.roleKey && !updated.departmentId) {
+        } = clean
+          ? { agent: cur.agent, track: cur.track, roleKey: clean }
+          : { agent: cur.agent, track: cur.track }
+        if (!updated.agent && !updated.track && !updated.roleKey) {
           delete next[ticketKey]
         } else {
           next[ticketKey] = updated
@@ -1780,9 +1772,25 @@ export function createPanelActions(
         objective: st.map.mapTitle || `Map #${st.map.mapKey}`,
         tickets: targetTickets.map((t) => {
           const ov = st.map.overrides[t.key]
+          const cached = st.ui.ticketDetailCache[t.key]
+          const body =
+            typeof t.body === 'string' && t.body.trim().length > 0
+              ? t.body
+              : cached?.body?.trim()
+                ? cached.body
+                : undefined
+          const labels =
+            Array.isArray(t.labels) && t.labels.length > 0
+              ? [...t.labels]
+              : Array.isArray(cached?.labels) && cached.labels.length > 0
+                ? [...cached.labels]
+                : undefined
           return {
             ticketKey: t.key,
             title: t.title,
+            ...(body ? { body } : {}),
+            ...(labels ? { labels } : {}),
+            ...(t.url ? { url: t.url } : {}),
             deps: (t.deps || []).filter((dep) => targetKeySet.has(dep)),
             ...(ov?.agent ? { agent: ov.agent } : {}),
             ...(ov?.track ? { track: ov.track } : {}),
@@ -2770,6 +2778,165 @@ export function createPanelActions(
       }))
       persistConfigPatch({ routing: { agents: { [roleKey]: { track } } } })
       pushAutoToast(`已更新 ${roleKey} 默认轨道 → ${track}`)
+    },
+
+    renameDepartment(departmentId: string, name: string) {
+      const cleanName = name.trim()
+      if (!cleanName) {
+        pushAutoToast('部门名称不能为空', 'warning')
+        return
+      }
+      const prevRouting = store.getState().routing
+      const mutated = renameDepartmentInIndex(prevRouting.departmentIndex, departmentId, cleanName)
+      if (!mutated.ok) {
+        pushAutoToast(mutated.error, 'warning')
+        return
+      }
+      store.setSlice('routing', {
+        departmentIndex: mutated.index,
+        memberSkills: listMemberSkillsWithDepartment(mutated.index, prevRouting.memberSkills),
+      })
+      if (rpc?.isConnected) {
+        void rpc.invoke<RosterManageResult>('flowdeck.roster.manage', {
+          action: 'rename_department',
+          departmentId,
+          name: cleanName,
+        })
+          .then((res) => {
+            if (res?.ok && res.departmentIndex) {
+              store.setSlice('routing', {
+                departmentIndex: res.departmentIndex,
+                memberSkills: Array.isArray(res.memberSkills)
+                  ? res.memberSkills
+                  : listMemberSkillsWithDepartment(res.departmentIndex, prevRouting.memberSkills),
+              })
+              pushAutoToast(`部门已改名为「${cleanName}」`, 'success')
+            } else if (res && !res.ok) {
+              store.setSlice('routing', {
+                departmentIndex: prevRouting.departmentIndex,
+                memberSkills: prevRouting.memberSkills,
+              })
+              pushAutoToast(`部门改名失败：${res.error || '未知错误'}`, 'danger')
+            }
+          })
+          .catch(() => {
+            store.setSlice('routing', {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills,
+            })
+            pushAutoToast('部门改名请求异常', 'danger')
+          })
+      } else {
+        pushAutoToast(`部门已改名为「${cleanName}」`, 'success')
+      }
+    },
+
+    dissolveDepartment(departmentId: string) {
+      const prevRouting = store.getState().routing
+      const target = prevRouting.departmentIndex.departments.find((d) => d.id === departmentId)
+      const mutated = dissolveDepartmentInIndex(prevRouting.departmentIndex, departmentId)
+      if (!mutated.ok) {
+        pushAutoToast(mutated.error, 'warning')
+        return
+      }
+      store.setSlice('routing', {
+        departmentIndex: mutated.index,
+        memberSkills: listMemberSkillsWithDepartment(mutated.index, prevRouting.memberSkills),
+      })
+      if (rpc?.isConnected) {
+        void rpc.invoke<RosterManageResult>('flowdeck.roster.manage', {
+          action: 'dissolve_department',
+          departmentId,
+        })
+          .then((res) => {
+            if (res?.ok && res.departmentIndex) {
+              store.setSlice('routing', {
+                departmentIndex: res.departmentIndex,
+                memberSkills: Array.isArray(res.memberSkills)
+                  ? res.memberSkills
+                  : listMemberSkillsWithDepartment(res.departmentIndex, prevRouting.memberSkills),
+              })
+              pushAutoToast(`已解散部门「${target?.name || departmentId}」，成员已移回「其他」`, 'info')
+            } else if (res && !res.ok) {
+              store.setSlice('routing', {
+                departmentIndex: prevRouting.departmentIndex,
+                memberSkills: prevRouting.memberSkills,
+              })
+              pushAutoToast(`解散部门失败：${res.error || '未知错误'}`, 'danger')
+            }
+          })
+          .catch(() => {
+            store.setSlice('routing', {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills,
+            })
+            pushAutoToast('解散部门请求异常', 'danger')
+          })
+      } else {
+        pushAutoToast(`已解散部门「${target?.name || departmentId}」，成员已移回「其他」`, 'info')
+      }
+    },
+
+    moveMemberSkill(memberKey: string, targetDepartmentId: string | null) {
+      const prevRouting = store.getState().routing
+      const fallback = prevRouting.memberSkills.find((s) => s.key === memberKey)
+      const mutated = moveMemberInDepartmentIndex(
+        prevRouting.departmentIndex,
+        memberKey,
+        targetDepartmentId,
+        fallback
+          ? {
+              key: fallback.key,
+              name: fallback.name,
+              ...(fallback.scope ? { scope: fallback.scope } : {}),
+              ...(fallback.path ? { path: fallback.path } : {}),
+            }
+          : null,
+      )
+      if (!mutated.ok) {
+        pushAutoToast(mutated.error, 'warning')
+        return
+      }
+      const targetName = targetDepartmentId
+        ? prevRouting.departmentIndex.departments.find((d) => d.id === targetDepartmentId)?.name || targetDepartmentId
+        : '其他'
+      store.setSlice('routing', {
+        departmentIndex: mutated.index,
+        memberSkills: listMemberSkillsWithDepartment(mutated.index, prevRouting.memberSkills),
+      })
+      if (rpc?.isConnected) {
+        void rpc.invoke<RosterManageResult>('flowdeck.roster.manage', {
+          action: 'move_member',
+          memberKey,
+          targetDepartmentId,
+        })
+          .then((res) => {
+            if (res?.ok && res.departmentIndex) {
+              store.setSlice('routing', {
+                departmentIndex: res.departmentIndex,
+                memberSkills: Array.isArray(res.memberSkills)
+                  ? res.memberSkills
+                  : listMemberSkillsWithDepartment(res.departmentIndex, prevRouting.memberSkills),
+              })
+              pushAutoToast(`已将 ${fallback?.name || memberKey} 移至「${targetName}」`, 'success')
+            } else if (res && !res.ok) {
+              store.setSlice('routing', {
+                departmentIndex: prevRouting.departmentIndex,
+                memberSkills: prevRouting.memberSkills,
+              })
+              pushAutoToast(`挪动成员失败：${res.error || '未知错误'}`, 'danger')
+            }
+          })
+          .catch(() => {
+            store.setSlice('routing', {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills,
+            })
+            pushAutoToast('挪动成员请求异常', 'danger')
+          })
+      } else {
+        pushAutoToast(`已将 ${fallback?.name || memberKey} 移至「${targetName}」`, 'success')
+      }
     },
 
     runQuickSkill(skillName: string) {

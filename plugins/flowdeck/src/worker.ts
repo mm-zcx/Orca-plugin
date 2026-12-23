@@ -38,6 +38,7 @@ import {
 import {
   cleanupOldPromptFiles,
   createDeliveryTracker,
+  executeDelivery,
   readWorkspaceDispatchPreset,
   type DeliveryOptions,
   type DeliveryTracker,
@@ -83,6 +84,7 @@ import {
   createConfigStore,
   createCooldownStore,
   createPromptRegistry,
+  createRoleClassificationController,
   createWorkspaceManifestCache,
   gcOldPlans,
   resolveEffectiveLeanCoding,
@@ -91,6 +93,7 @@ import {
   type CooldownStore,
   type FlowDeckConfigStore,
   type PromptRegistry,
+  type RoleClassificationController,
   type WorkspaceManifestCache,
 } from './routing/index.ts'
 import { createRpcChunkStore, type RpcChunkStore } from './rpc-chunk.ts'
@@ -327,6 +330,7 @@ interface WorkerState {
   readonly configStore: FlowDeckConfigStore
   readonly cooldownStore: CooldownStore
   readonly promptRegistry: PromptRegistry
+  readonly roleClassification: RoleClassificationController
   readonly manifestCache: WorkspaceManifestCache
   readonly workspaceSync: WorkspaceSyncController
   readonly workRouteRuntime: WorkRouteRuntime
@@ -485,6 +489,7 @@ function dropHandlers(current: WorkerState): void {
 
 async function teardown(current: WorkerState): Promise<void> {
   current.clearCooldownTimer()
+  current.roleClassification.dispose()
   current.passiveCooldownProbe.dispose()
   current.onboardingWatcher.dispose()
   current.orchestrationWatcher.dispose()
@@ -507,6 +512,7 @@ export async function deactivate(): Promise<void> {
   state = null
   dropHandlers(current)
   current.clearCooldownTimer()
+  current.roleClassification.dispose()
   current.passiveCooldownProbe.dispose()
   current.onboardingWatcher.dispose()
   current.orchestrationWatcher.dispose()
@@ -864,12 +870,43 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
   })
 
   const deliveryTracker = createDeliveryTracker()
+  let readDeliveryOptionsRef: () => Promise<DeliveryOptions> = async () => {
+    throw new Error('delivery options unavailable')
+  }
+  const roleClassification = createRoleClassificationController({
+    pluginRoot,
+    promptRegistry,
+    getConfig: () => configStore.load(),
+    getWorkspaceDir: () => workspaceSync.getFocusedCwd(),
+    isDispatchEnabled: () => cliLaunchEnabled && workspaceSync.getWorkspaces().length > 0,
+    dispatchTask: async (input) => {
+      const targetCwd = workspaceSync.getFocusedCwd() || workspaceSync.getWorkspaces()[0]?.path || undefined
+      const deliveryOpts = await readDeliveryOptionsRef()
+      const res = await executeDelivery(
+        orca,
+        {
+          cwd: targetCwd,
+          title: `角色分类（${input.unclassifiedSkills.length} 个新角色）`,
+          text: input.prompt,
+          strategy: 'auto',
+          autoFocus: false,
+        },
+        deliveryOpts,
+      )
+      return { ok: res.ok, message: res.detail }
+    },
+    onDispatchedNotice: ({ message }) => {
+      orca.panels.post('flowdeck.notice', { level: 'info', message })
+    },
+    log,
+  })
   const current: WorkerState = {
     orca,
     runtime,
     configStore,
     cooldownStore,
     promptRegistry,
+    roleClassification,
     manifestCache,
     workspaceSync,
     workRouteRuntime,
@@ -988,6 +1025,7 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
       onCooldownMutated: () => onCooldownChangedRef('delivery_prelaunch'),
     }
   }
+  readDeliveryOptionsRef = readDeliveryOptions
 
   let syncInFlight: Promise<void> | null = null
   let syncAgain = false
@@ -1207,6 +1245,7 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
         configStore,
         cooldownStore,
         promptRegistry,
+        roleClassification,
         chatRegistry,
         orchestration,
         onboardingWatcher,
@@ -1353,6 +1392,10 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     if (cliPollEnabled) {
       void orchestrationWatcher.probeOnce().catch(() => {})
     }
+    if (cliLaunchEnabled) {
+      void roleClassification.checkAndDispatch('startup').catch(() => {})
+    }
+    roleClassification.startPeriodicCheck()
   } catch (err) {
     await deactivate()
     throw err

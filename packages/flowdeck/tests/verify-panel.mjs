@@ -618,7 +618,7 @@ async function run() {
 
     await loadPreset('role_roster_open')
     const rosterText = await evalJs(`document.querySelector('[data-testid="role-roster-card"]').textContent`)
-    assert(rosterText.includes('角色名录 (3)') && rosterText.includes('UI 设计师') && rosterText.includes('设计部') && rosterText.includes('飞书集成开发工程师') && rosterText.includes('其他') && rosterText.includes('≤3 KiB'), 'Role Roster preset must show 3 default roles, member skills with department/其他, and byte budget')
+    assert(rosterText.includes('角色名录 (3)') && rosterText.includes('系统架构师') && rosterText.includes('实现工程师') && rosterText.includes('≤3 KiB'), 'Role Roster preset must show 3 default roles and byte budget')
 
     // 6. v1.1 Lean Coding Interactive Flows (Flow A – Flow E)
     await setWidth(320)

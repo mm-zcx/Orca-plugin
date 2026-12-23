@@ -51,81 +51,6 @@ export const EMPTY_DEPARTMENT_INDEX: DepartmentIndex = Object.freeze({
   other: Object.freeze([]),
 })
 
-/**
- * Fixed T3 sample department index matching Spec §2.7:
- * - 设计部 (5 design member skills)
- * - 其他 (飞书集成开发工程师)
- *
- * Role classification skill that generates & maintains `<dataDir>/prompts/departments.json`
- * is delivered in T5.
- */
-export const SPEC_27_SAMPLE_DEPARTMENT_INDEX: DepartmentIndex = Object.freeze({
-  schemaVersion: 1,
-  departments: Object.freeze([
-    Object.freeze({
-      id: 'design',
-      roleKey: 'dept/design',
-      name: '设计部',
-      scopeTerms: Object.freeze([
-        '视觉',
-        '视觉令牌',
-        'UI',
-        'UX',
-        '界面设计',
-        '视觉设计',
-        '交互设计',
-        'UI设计',
-        'UX设计',
-        '设计系统',
-        '设计稿',
-        '样式',
-        '主题',
-        '导航',
-        '布局',
-        '交互',
-        '品牌',
-        '配色',
-        '排版',
-        '原型',
-      ]),
-      members: Object.freeze([
-        Object.freeze({
-          key: 'design/design-brand-guardian',
-          name: '品牌守护者',
-          scope: '品牌视觉一致性、配色与风格规范把关',
-        }),
-        Object.freeze({
-          key: 'design/design-ui-designer',
-          name: 'UI 设计师',
-          scope: '界面视觉、视觉令牌、组件样式与主题设计',
-        }),
-        Object.freeze({
-          key: 'design/design-ui-finish-gate-reviewer',
-          name: 'UI 完成度门禁评审',
-          scope: '界面视觉完成度、对比度与表面层级评审',
-        }),
-        Object.freeze({
-          key: 'design/design-ux-architect',
-          name: 'UX 架构师',
-          scope: '信息架构、导航结构、布局层级与交互流设计',
-        }),
-        Object.freeze({
-          key: 'design/design-ux-researcher',
-          name: 'UX 研究员',
-          scope: '用户旅程、可用性评估与交互体验调研',
-        }),
-      ]),
-    }),
-  ]),
-  other: Object.freeze([
-    Object.freeze({
-      key: 'custom/feishu-integration-developer',
-      name: '飞书集成开发工程师',
-      scope: '飞书开放平台、机器人、消息卡片与多维表格集成开发',
-    }),
-  ]),
-})
-
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0
 }
@@ -258,7 +183,6 @@ export interface AssignmentTicketInput {
   readonly body?: string
   readonly labels?: readonly string[]
   readonly roleKey?: string
-  readonly departmentId?: string
   readonly ticketKind?: 'spec' | 'map'
   readonly enableWriteTools?: boolean
 }
@@ -278,17 +202,111 @@ export interface TicketAssignmentResult {
 
 const ASCII_ALNUM_ONLY_RE = /^[A-Za-z0-9_-]+$/
 
+/**
+ * Headings that represent the ticket's explicit objective/goal (matched with highest priority in body).
+ * Uses explicit CJK trailing boundary instead of `\b` because `\b` is ASCII-only in JS RegExp.
+ */
+const EXPLICIT_GOAL_HEADING_RE =
+  /^(?:(?:目标|概述)(?:$|[\s:：(\[（【-])|(?:goal|objective|summary)\b)/i
+
+/**
+ * Non-objective metadata/verification headings ignored during body matching so parent spec filenames,
+ * acceptance checklists mentioning UI/UX smoke checks, or progress logs do not hijack routing.
+ */
+const NON_OBJECTIVE_HEADING_RE =
+  /^(?:(?:父票|验收标准|验收|声明的检查|进度|共同规则|回报格式|上游依据|参考)(?:$|[\s:：(\[（【-])|(?:parent|acceptance(?:\s+criteria)?|checks?|progress|rules?|references?)\b)/i
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function stripUrlsAndFilePaths(text: string): string {
+  return text
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(
+      /(?:^|[\s`(\[{"'])(?:\.{0,2}\/)?(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+(?=$|[\s`)\]}"',，。；：])/g,
+      ' ',
+    )
+}
+
+/**
+ * Extracts the objective-relevant portion of a ticket body for deterministic department matching:
+ * - No Markdown headings -> full body (stripped of URLs and file paths).
+ * - Explicit goal heading (`## 目标` / `## Goal` / `## Objective` / `## Summary` / `## 概述`) ->
+ *   uses those goal sections so non-goal constraints or acceptance checklists do not falsely match.
+ * - Other structured headings (e.g. `## What to build`, `## Question`) -> excludes metadata/verification
+ *   sections (`## Parent`, `## Acceptance criteria`, `## 验收标准`, `## 进度`, etc.).
+ * - Always strips URLs and file paths (such as `docs/specs/flowdeck-ux-flow-and-ui-fit.md`).
+ */
+export function extractTicketBodyForMatching(body: string | undefined): string {
+  const raw = isNonEmptyString(body) ? body.trim() : ''
+  if (!raw) return ''
+
+  const lines = raw.split(/\r?\n/)
+  const sections: Array<{ heading: string | null; text: string }> = []
+  let currentHeading: string | null = null
+  let currentLines: string[] = []
+
+  for (const line of lines) {
+    const m = /^#{1,3}\s+(.+?)\s*$/.exec(line)
+    if (m) {
+      if (currentHeading !== null || currentLines.some((l) => l.trim().length > 0)) {
+        sections.push({ heading: currentHeading, text: currentLines.join('\n').trim() })
+      }
+      currentHeading = m[1]!.trim()
+      currentLines = []
+    } else {
+      currentLines.push(line)
+    }
+  }
+  if (currentHeading !== null || currentLines.some((l) => l.trim().length > 0)) {
+    sections.push({ heading: currentHeading, text: currentLines.join('\n').trim() })
+  }
+
+  if (sections.length === 1 && sections[0]!.heading === null) {
+    return stripUrlsAndFilePaths(sections[0]!.text)
+  }
+
+  const explicitGoals = sections.filter(
+    (s) => s.heading !== null && EXPLICIT_GOAL_HEADING_RE.test(s.heading),
+  )
+  if (explicitGoals.length > 0) {
+    return stripUrlsAndFilePaths(
+      explicitGoals
+        .map((s) => s.text)
+        .filter(Boolean)
+        .join('\n'),
+    )
+  }
+
+  const kept = sections.filter(
+    (s) => s.heading === null || !NON_OBJECTIVE_HEADING_RE.test(s.heading),
+  )
+  return stripUrlsAndFilePaths(
+    kept
+      .map((s) => s.text)
+      .filter(Boolean)
+      .join('\n'),
+  )
+}
+
+/**
+ * Short ASCII acronyms (`<= 2` chars, e.g. `UI`, `UX`) are matched against title & labels only,
+ * preventing incidental occurrences in engineering body prose from overriding Default-First routing.
+ */
+export function isShortAsciiScopeTerm(term: string): boolean {
+  const clean = term.trim()
+  return ASCII_ALNUM_ONLY_RE.test(clean) && clean.length <= 2
 }
 
 export function scopeTermMatchesText(term: string, text: string, textLower: string): boolean {
   const clean = term.trim()
   if (!clean || !text) return false
   if (ASCII_ALNUM_ONLY_RE.test(clean)) {
-    // Enforce ASCII alphanumeric boundary so e.g. "UI" matches "Preset UI 闭环" / "UI设计"
-    // and never falsely matches substrings inside English words like "build", "suite", "require".
-    const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(clean)}(?![A-Za-z0-9])`, 'i')
+    // Enforce identifier boundary (`A-Za-z0-9_-`) so e.g. "UI" matches "Preset UI 闭环" / "UI设计"
+    // and never falsely matches substrings inside English words or kebab/snake tokens
+    // like "build", "suite", "require", "ui-fit", or "ux_flow".
+    const re = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(clean)}(?![A-Za-z0-9_-])`, 'i')
     return re.test(text)
   }
   return textLower.includes(clean.toLowerCase())
@@ -366,8 +384,8 @@ function findMemberSkill(
 
 /**
  * Deterministic Default-First Ticket Assignment (ADR-0016, Spec §2.5):
- *   1. Explicit specification (`departmentId` / `roleKey` / `role:*` label) -> highest priority
- *      (can pin a department, `'default'` / a Track Default Role, or a specific Member Skill)
+ *   1. Explicit specification (`roleKey` / `role:*` label) -> highest priority
+ *      (can pin a department `dept/<id>`, `'default'` / a Track Default Role, or a specific Member Skill)
  *   2. Department scope intersection against ticket text (title + optional body + optional labels):
  *      - At least one scope term must intersect
  *      - Multiple departments hit -> highest distinct matched term count wins (tie-break: `dept.id` ASCII)
@@ -385,42 +403,7 @@ export function matchTicketAssignment(input: {
   const departments = index.departments
   const trackDefault = resolveDefaultRole(input.track, input.defaultRoles)
 
-  // Step 1: Explicit assignment (departmentId > roleKey > role:<val> label)
-  const explicitDeptRaw = isNonEmptyString(input.ticket.departmentId)
-    ? input.ticket.departmentId.trim()
-    : null
-  if (explicitDeptRaw) {
-    if (explicitDeptRaw.toLowerCase() === 'default') {
-      return {
-        kind: 'default',
-        source: 'explicit',
-        departmentId: null,
-        departmentName: null,
-        roleKey: trackDefault.key,
-        roleName: trackDefault.name,
-        matchedTerms: [],
-        reason: '显式指定：默认',
-        department: null,
-        memberSkill: null,
-      }
-    }
-    const dept = findDepartment(departments, explicitDeptRaw)
-    if (dept) {
-      return {
-        kind: 'department',
-        source: 'explicit',
-        departmentId: dept.id,
-        departmentName: dept.name,
-        roleKey: dept.roleKey,
-        roleName: dept.name,
-        matchedTerms: [],
-        reason: `显式指定：${dept.name}`,
-        department: dept,
-        memberSkill: null,
-      }
-    }
-  }
-
+  // Step 1: Explicit assignment (roleKey > role:<val> label)
   const explicitRoleRaw = isNonEmptyString(input.ticket.roleKey)
     ? input.ticket.roleKey.trim()
     : extractExplicitRoleLabel(input.ticket.labels)
@@ -519,22 +502,27 @@ export function matchTicketAssignment(input: {
   // Step 2: Department scope intersection (default-first; zero departments -> all default)
   if (departments.length > 0) {
     const title = isNonEmptyString(input.ticket.title) ? input.ticket.title.trim() : ''
-    const body = isNonEmptyString(input.ticket.body) ? input.ticket.body.trim() : ''
     const labelText = Array.isArray(input.ticket.labels)
       ? input.ticket.labels
           .filter(isNonEmptyString)
           .map((l) => l.trim())
           .join(' ')
       : ''
-    const haystack = [title, body, labelText].filter(Boolean).join('\n')
-    const haystackLower = haystack.toLowerCase()
+    const titleAndLabels = [title, labelText].filter(Boolean).join('\n')
+    const titleAndLabelsLower = titleAndLabels.toLowerCase()
+    const bodyFocus = extractTicketBodyForMatching(input.ticket.body)
+    const bodyFocusLower = bodyFocus.toLowerCase()
 
-    if (haystack) {
+    if (titleAndLabels || bodyFocus) {
       const hits: Array<{ dept: DepartmentDefinition; matchedTerms: string[] }> = []
       for (const dept of departments) {
         const matchedTerms: string[] = []
         for (const term of dept.scopeTerms) {
-          if (scopeTermMatchesText(term, haystack, haystackLower)) {
+          const hitTitleOrLabel = scopeTermMatchesText(term, titleAndLabels, titleAndLabelsLower)
+          const hitBody =
+            !isShortAsciiScopeTerm(term) &&
+            scopeTermMatchesText(term, bodyFocus, bodyFocusLower)
+          if (hitTitleOrLabel || hitBody) {
             matchedTerms.push(term)
           }
         }
@@ -684,4 +672,141 @@ export function listMemberSkillsWithDepartment(
   }
 
   return out
+}
+
+export type DepartmentIndexMutationResult =
+  | { readonly ok: true; readonly index: DepartmentIndex }
+  | { readonly ok: false; readonly error: string }
+
+/**
+ * Rename an existing department in `departments.json` without modifying any user role files.
+ */
+export function renameDepartmentInIndex(
+  index: DepartmentIndex,
+  departmentId: string,
+  newName: string,
+): DepartmentIndexMutationResult {
+  const cleanId = String(departmentId ?? '').trim().toLowerCase()
+  const cleanName = String(newName ?? '').trim()
+  if (!cleanId) return { ok: false, error: 'departmentId is required' }
+  if (!cleanName) return { ok: false, error: '部门名称不能为空' }
+
+  const normalized = normalizeDepartmentIndex(index)
+  const found = normalized.departments.some((d) => d.id.toLowerCase() === cleanId)
+  if (!found) return { ok: false, error: `未找到部门：${cleanId}` }
+
+  return {
+    ok: true,
+    index: {
+      schemaVersion: 1,
+      departments: normalized.departments.map((d) =>
+        d.id.toLowerCase() === cleanId ? { ...d, name: cleanName } : d,
+      ),
+      other: [...normalized.other],
+    },
+  }
+}
+
+/**
+ * Dissolve an existing department in `departments.json`: removes the department and
+ * moves all of its member skills into 「其他」 (`other`).
+ */
+export function dissolveDepartmentInIndex(
+  index: DepartmentIndex,
+  departmentId: string,
+): DepartmentIndexMutationResult {
+  const cleanId = String(departmentId ?? '').trim().toLowerCase()
+  if (!cleanId) return { ok: false, error: 'departmentId is required' }
+
+  const normalized = normalizeDepartmentIndex(index)
+  const target = normalized.departments.find((d) => d.id.toLowerCase() === cleanId)
+  if (!target) return { ok: false, error: `未找到部门：${cleanId}` }
+
+  const remainingDepts = normalized.departments.filter((d) => d.id.toLowerCase() !== cleanId)
+  const otherKeys = new Set(normalized.other.map((m) => m.key))
+  const nextOther: DepartmentMemberEntry[] = [...normalized.other]
+  for (const member of target.members) {
+    if (!otherKeys.has(member.key)) {
+      otherKeys.add(member.key)
+      nextOther.push(member)
+    }
+  }
+
+  return {
+    ok: true,
+    index: {
+      schemaVersion: 1,
+      departments: remainingDepts,
+      other: nextOther,
+    },
+  }
+}
+
+/**
+ * Move a member skill between departments or into 「其他」 (`targetDepartmentId === null | '' | 'other'`).
+ */
+export function moveMemberInDepartmentIndex(
+  index: DepartmentIndex,
+  memberKey: string,
+  targetDepartmentId: string | null | undefined,
+  fallbackMember?: DepartmentMemberEntry | null,
+): DepartmentIndexMutationResult {
+  const cleanKey = String(memberKey ?? '').trim()
+  if (!cleanKey) return { ok: false, error: 'memberKey is required' }
+
+  const rawTarget = typeof targetDepartmentId === 'string' ? targetDepartmentId.trim().toLowerCase() : ''
+  const targetId =
+    !rawTarget || rawTarget === 'other' || rawTarget === '其他'
+      ? null
+      : rawTarget.startsWith('dept/')
+        ? rawTarget.slice('dept/'.length)
+        : rawTarget
+
+  const normalized = normalizeDepartmentIndex(index)
+  if (targetId && !normalized.departments.some((d) => d.id.toLowerCase() === targetId)) {
+    return { ok: false, error: `目标部门不存在：${targetId}` }
+  }
+
+  let movedEntry: DepartmentMemberEntry | null = null
+  const strippedDepts = normalized.departments.map((d) => {
+    const kept: DepartmentMemberEntry[] = []
+    for (const m of d.members) {
+      if (m.key === cleanKey) {
+        movedEntry = m
+      } else {
+        kept.push(m)
+      }
+    }
+    return { ...d, members: kept }
+  })
+
+  const strippedOther: DepartmentMemberEntry[] = []
+  for (const m of normalized.other) {
+    if (m.key === cleanKey) {
+      movedEntry = movedEntry ?? m
+    } else {
+      strippedOther.push(m)
+    }
+  }
+
+  if (!movedEntry && fallbackMember && fallbackMember.key === cleanKey) {
+    movedEntry = fallbackMember
+  }
+  if (!movedEntry) {
+    return { ok: false, error: `未找到成员 skill：${cleanKey}` }
+  }
+
+  const finalDepts = strippedDepts.map((d) =>
+    targetId && d.id.toLowerCase() === targetId ? { ...d, members: [...d.members, movedEntry!] } : d,
+  )
+  const finalOther = targetId ? strippedOther : [...strippedOther, movedEntry]
+
+  return {
+    ok: true,
+    index: {
+      schemaVersion: 1,
+      departments: finalDepts,
+      other: finalOther,
+    },
+  }
 }

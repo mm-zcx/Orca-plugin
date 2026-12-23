@@ -23,6 +23,53 @@ import {
 } from '../src/panel/ui-runtime.ts'
 import { createEmptyLiveState, createFlowDeckStore, createPresetState } from '../src/panel/store.ts'
 import { createPanelActions, FlowDeckApp } from '../src/panel/App.ts'
+import { listMemberSkillsWithDepartment } from '../src/panel/domain/routing-preview.ts'
+import { createMapTickets } from '../src/engine/host/mapTickets.ts'
+import type { DepartmentIndex } from '../../../plugins/flowdeck/src/orca-types.ts'
+
+const TEST_DEPARTMENT_INDEX: DepartmentIndex = {
+  schemaVersion: 1,
+  departments: [
+    {
+      id: 'design',
+      roleKey: 'dept/design',
+      name: '设计部',
+      scopeTerms: [
+        '视觉设计',
+        '视觉令牌',
+        '视觉贴合',
+        '视觉升级',
+        '界面设计',
+        '交互设计',
+        '交互原型',
+        'UI设计',
+        'UX设计',
+        '设计系统',
+        '设计稿',
+        '配色',
+        '排版',
+        '品牌视觉',
+        'Surface Tier',
+        'UI',
+        'UX',
+      ],
+      members: [
+        { key: 'design/design-brand-guardian', name: '品牌守护者', scope: '品牌视觉一致性、配色与风格规范把关' },
+        { key: 'design/design-ui-designer', name: 'UI 设计师', scope: '界面视觉、视觉令牌、组件样式与主题设计' },
+        { key: 'design/design-ui-finish-gate-reviewer', name: 'UI 完成度门禁评审', scope: '界面视觉完成度、对比度与表面层级评审' },
+        { key: 'design/design-ux-architect', name: 'UX 架构师', scope: '信息架构、布局层级与交互流设计' },
+        { key: 'design/design-ux-researcher', name: 'UX 研究员', scope: '用户旅程、可用性评估与交互体验调研' },
+      ],
+    },
+  ],
+  other: [
+    {
+      key: 'custom/feishu-integration-developer',
+      name: '飞书集成开发工程师',
+      scope: '飞书开放平台、机器人、消息卡片与多维表格集成开发',
+    },
+  ],
+}
 
 function renderApp(store: ReturnType<typeof createFlowDeckStore>, actions: ReturnType<typeof createPanelActions>) {
   return h(FlowDeckApp, { state: store.getState(), actions, showSimulatedStatusBar: true })
@@ -240,8 +287,12 @@ test('WorkRoute P0a > P0b tie-break, dual-granularity cooldown recover, 2-step m
   tree = renderApp(store, actions)
   assert.ok(findByTestId(tree, 'track-editor-deep'))
 
-  // Role Roster preset: 3 default roles + Spec 2.7 member skills (5 设计部 + 1 飞书 in 其他)
+  // Role Roster preset: 3 default roles + hydrated fixed index sample (5 设计部 + 1 飞书 in 其他)
   store.replaceState(createPresetState('role_roster_open'))
+  store.setSlice('routing', {
+    departmentIndex: TEST_DEPARTMENT_INDEX,
+    memberSkills: listMemberSkillsWithDepartment(TEST_DEPARTMENT_INDEX),
+  })
   tree = renderApp(store, actions)
   const rosterText = textOfVNode(findByTestId(tree, 'role-roster-card'))
   assert.ok(rosterText.includes('角色名录 (3)'))
@@ -360,13 +411,22 @@ test('Role Roster card refreshes via flowdeck.roster.search(forceReload) and ren
 
 test('T3: MapOrchestrationView displays Spec 2.7 department/default + basis, allows manual assignment, and EnvSettingsView lists member skills one per line', async () => {
   const store = createFlowDeckStore(createPresetState('routing_normal'))
+  store.setSlice('routing', {
+    departmentIndex: TEST_DEPARTMENT_INDEX,
+    memberSkills: listMemberSkillsWithDepartment(TEST_DEPARTMENT_INDEX),
+  })
   let launchedPayload: unknown = null
+  const manageCalls: Array<unknown> = []
   const mockRpc = {
     isConnected: true,
     invoke: async (route: string, payload?: unknown) => {
       if (route === 'flowdeck.orchestration.launch') {
         launchedPayload = payload
         return { ok: true, status: 'launched', chatTitle: 'Coordinator' }
+      }
+      if (route === 'flowdeck.roster.manage') {
+        manageCalls.push(payload)
+        return { ok: true }
       }
       if (route === 'flowdeck.orchestration.snapshot') {
         return { available: true, runs: [], totalActiveWorkers: 0, totalPendingGates: 0, at: Date.now() }
@@ -384,11 +444,11 @@ test('T3: MapOrchestrationView displays Spec 2.7 department/default + basis, all
     mapTitle: 'UI 贴合实施',
     mapState: 'open',
     tickets: [
-      { key: '145', title: '[U1] 宿主视觉令牌、五层 Surface Tier、卡片网格与 4 条新构建门禁', labels: ['ready-for-agent'], state: 'open', wave: 1 },
-      { key: '146', title: '[U2] Worker 运行态作用域推送、共享紧急度计数与 Preset 持久化 RPC 底座', labels: ['ready-for-agent'], state: 'open', wave: 1 },
-      { key: '147', title: '[U3] Workbench 导航返回栈、卡片式工单/子票墙、零假状态派发与 Preset UI 闭环', labels: ['ready-for-agent'], state: 'open', wave: 1 },
-      { key: '148', title: '[U4] WorkRoute 实时同步守卫、跨视图行内 Takeover 与诚实卡片操作闭环', labels: ['ready-for-agent'], state: 'open', wave: 1 },
-      { key: '149', title: '[U5] 78 格同屏验收矩阵、宽屏卡片网格校验、零假状态 E2E 与真机 Experience Pass', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '145', title: '[U1] 宿主视觉令牌、五层 Surface Tier、卡片网格与 4 条新构建门禁', body: '正文：实现宿主视觉令牌映射', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '146', title: '[U2] Worker 运行态作用域推送、共享紧急度计数与 Preset 持久化 RPC 底座', body: '正文：实现 RPC 底座', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '147', title: '[U3] Workbench 导航返回栈、卡片式工单/子票墙、零假状态派发与 Preset UI 闭环', body: '正文：实现 UI 返回栈', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '148', title: '[U4] WorkRoute 实时同步守卫、跨视图行内 Takeover 与诚实卡片操作闭环', body: '正文：实现同步守卫', labels: ['ready-for-agent'], state: 'open', wave: 1 },
+      { key: '149', title: '[U5] 78 格同屏验收矩阵、宽屏卡片网格校验、零假状态 E2E 与真机 Experience Pass', body: '正文：实现验收矩阵', labels: ['ready-for-agent'], state: 'open', wave: 1 },
     ],
     overrides: {},
   })
@@ -419,12 +479,23 @@ test('T3: MapOrchestrationView displays Spec 2.7 department/default + basis, all
   assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-pill-148')).includes('设计部'))
   assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-reason-148')).includes('显式指定'))
 
-  // Launch forwards manual roleKey overrides
+  // Launch forwards manual roleKey overrides AND ticket body + labels (Spec §2.6)
   triggerEvent(findByTestId(tree, 'launch-coordinator-btn'), 'onClick')
   await new Promise((r) => setTimeout(r, 15))
-  const sentTickets = (launchedPayload as { tickets: Array<{ ticketKey: string; roleKey?: string }> }).tickets
+  const sentTickets = (
+    launchedPayload as { tickets: Array<{ ticketKey: string; roleKey?: string; body?: string; labels?: string[] }> }
+  ).tickets
   assert.equal(sentTickets.find((t) => t.ticketKey === '145')?.roleKey, 'default')
+  assert.equal(sentTickets.find((t) => t.ticketKey === '145')?.body, '正文：实现宿主视觉令牌映射')
+  assert.deepEqual(sentTickets.find((t) => t.ticketKey === '145')?.labels, ['ready-for-agent'])
   assert.equal(sentTickets.find((t) => t.ticketKey === '148')?.roleKey, 'dept/design')
+  assert.equal(sentTickets.find((t) => t.ticketKey === '148')?.body, '正文：实现同步守卫')
+
+  // ConfirmDispatchView displays assignment pill and basis reason accurately
+  actions.openConfirmDispatch('145')
+  tree = renderApp(store, actions)
+  assert.ok(textOfVNode(findByTestId(tree, 'confirm-assignment-pill')).includes('设计部'))
+  assert.ok(textOfVNode(findByTestId(tree, 'confirm-assignment-reason')).includes('命中词'))
 
   // Without departments, every ticket falls back to default in confirmation view
   store.setSlice('map', (prev) => ({ ...prev, overrides: {} }))
@@ -440,8 +511,12 @@ test('T3: MapOrchestrationView displays Spec 2.7 department/default + basis, all
     assert.ok(textOfVNode(findByTestId(tree, `map-assignment-reason-${key}`)).includes('默认（无部门）'))
   }
 
-  // Settings page: member skills render one item per line with 设计部 or 其他
+  // Settings page: member skills render one item per line with 设计部 or 其他, and departments support rename / move / dissolve
   store.replaceState(createPresetState('role_roster_open'))
+  store.setSlice('routing', {
+    departmentIndex: TEST_DEPARTMENT_INDEX,
+    memberSkills: listMemberSkillsWithDepartment(TEST_DEPARTMENT_INDEX),
+  })
   tree = renderApp(store, actions)
   const designSkillIds = [
     'design-design-brand-guardian',
@@ -456,6 +531,24 @@ test('T3: MapOrchestrationView displays Spec 2.7 department/default + basis, all
   }
   assert.ok(findByTestId(tree, 'member-skill-row-custom-feishu-integration-developer'))
   assert.equal(textOfVNode(findByTestId(tree, 'member-skill-dept-custom-feishu-integration-developer')), '其他')
+
+  // Department rename, member move, and dissolve actions in Settings page
+  assert.ok(findByTestId(tree, 'departments-manage-list'))
+  actions.renameDepartment('design', '体验设计部')
+  tree = renderApp(store, actions)
+  assert.equal(textOfVNode(findByTestId(tree, 'member-skill-dept-design-design-ui-designer')), '体验设计部')
+
+  actions.moveMemberSkill('custom/feishu-integration-developer', 'design')
+  tree = renderApp(store, actions)
+  assert.equal(textOfVNode(findByTestId(tree, 'member-skill-dept-custom-feishu-integration-developer')), '体验设计部')
+
+  actions.dissolveDepartment('design')
+  tree = renderApp(store, actions)
+  assert.equal(findByTestId(tree, 'departments-manage-list'), null)
+  assert.equal(textOfVNode(findByTestId(tree, 'member-skill-dept-design-design-ui-designer')), '其他')
+  assert.ok(manageCalls.some((c) => (c as { action?: string }).action === 'rename_department'))
+  assert.ok(manageCalls.some((c) => (c as { action?: string }).action === 'move_member'))
+  assert.ok(manageCalls.some((c) => (c as { action?: string }).action === 'dissolve_department'))
 })
 
 test('Board & Map hydrate real tickets from flowdeck.snapshot.read and support open/closed state filters', async () => {
@@ -1031,4 +1124,75 @@ test('launchMapCoordinator hydrates real orchestration snapshot on success and m
   assert.equal(store.getState().workroute.runs[0]!.status, 'running')
   assert.equal(store.getState().workroute.runs[0]!.activeWorkers, 0)
   assert.equal(store.getState().workroute.runs[0]!.wavesDone, '0/2')
+})
+
+test('T5: mapTickets preserves ticket body & labels for planning, and MapOrchestrationView matches department terms from body', async () => {
+  const mt = createMapTickets({
+    canonicalKey: async (cwd: string) => cwd,
+    selectEarly: async () => ({ backendId: 'github' }),
+    isComposerSelection: () => false,
+    getTrackerRegistry: async () => ({
+      get: () => ({
+        listSubIssues: async () => ({
+          ok: true,
+          data: {
+            items: [
+              {
+                key: '501',
+                title: '重构侧栏顶栏组件',
+                body: '## 目标\n\n按最新视觉令牌调整组件配色与对比度。\n\n## 进度：25%',
+                labels: ['wayfinder:task', 'ready-for-agent'],
+                state: 'open',
+                blockedBy: [],
+                comments: [{ body: 'ignored' }],
+              },
+            ],
+            total: 1,
+            fetched: 1,
+          },
+        }),
+      }),
+      describe: () => ({ backend: 'github', refId: 'mm-zcx/Orca-plugin', name: 'Orca-plugin', url: '' }),
+    }),
+    getPlatform: async () => null,
+    getMapBody: async () => ({
+      parseProgress: (body: string) => (body.includes('25%') ? 25 : null),
+    }),
+  })
+
+  const res = await mt.handleMapTickets({ cwd: '/tmp/repo', key: '150' })
+  assert.equal(res.ok, true)
+  assert.equal(res.items.length, 1)
+  assert.equal(res.items[0].progress, 25)
+  assert.equal(res.items[0].body, '## 目标\n\n按最新视觉令牌调整组件配色与对比度。\n\n## 进度：25%')
+  assert.deepEqual(res.items[0].labels, ['wayfinder:task', 'ready-for-agent'])
+  assert.equal(res.items[0].comments, undefined)
+
+  // Body-only visual term matches 设计部 in MapOrchestrationView with accurate basis display
+  const store = createFlowDeckStore(createPresetState('routing_normal'))
+  store.setSlice('routing', {
+    departmentIndex: TEST_DEPARTMENT_INDEX,
+    memberSkills: listMemberSkillsWithDepartment(TEST_DEPARTMENT_INDEX),
+  })
+  store.setSlice('map', {
+    mapKey: '150',
+    mapTitle: 'T5 校验',
+    mapState: 'open',
+    tickets: [
+      {
+        key: '501',
+        title: '重构侧栏顶栏组件',
+        body: res.items[0].body,
+        labels: res.items[0].labels,
+        state: 'open',
+        wave: 1,
+      },
+    ],
+    overrides: {},
+  })
+  const actions = createPanelActions(store, null)
+  actions.openMapOrchestration()
+  const tree = renderApp(store, actions)
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-pill-501')).includes('设计部'))
+  assert.ok(textOfVNode(findByTestId(tree, 'map-assignment-reason-501')).includes('视觉令牌'))
 })

@@ -147,9 +147,10 @@ export function createMapTickets(deps?: any): any {
     }
     // 「有读者没来源」的那一个字段（#687 的结论）：界面画进度条要 t.progress，而新路今天一条都没有值。
     // 这里从正文解析，解析不出给 null（= 未表达），界面对 null 画「—」而不是假装 0%。
+    // 规格 §2.6：保留正文直到编排计划生成结束，使部门归属匹配能够读取标题与正文。
     const body = typeof t.body === 'string' ? t.body : ''
     t.progress = (typeof parseProgress === 'function') ? parseProgress(body) : null
-    delete t.body
+    t.body = body
     delete t.comments
     return t
   }

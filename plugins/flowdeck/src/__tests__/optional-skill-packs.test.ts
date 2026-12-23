@@ -32,11 +32,11 @@ async function makeTempDir(prefix: string): Promise<string> {
 }
 
 describe('optional-skill-packs: ADR-0011 Gate #1 — Core 27 + Ponytail 4 (+0 tok) & Deterministic Overlay', () => {
-  test('core catalog stays locked at 27 skills (11 model-visible / 16 user-only) completely decoupled from skills-packs/', async () => {
+  test('core catalog stays locked at 29 skills (11 model-visible / 18 user-only) completely decoupled from skills-packs/', async () => {
     const core = await loadBundledCatalog(PLUGIN_ROOT)
-    assert.equal(core.names.length, 27)
-    assert.equal(Object.keys(core.skills.en).length, 27)
-    assert.equal(Object.keys(core.skills.zh).length, 27)
+    assert.equal(core.names.length, 29)
+    assert.equal(Object.keys(core.skills.en).length, 29)
+    assert.equal(Object.keys(core.skills.zh).length, 29)
 
     for (const excluded of [...PONYTAIL_INCLUDED_SKILL_NAMES, ...PONYTAIL_EXCLUDED_SKILL_NAMES]) {
       assert.equal(core.names.includes(excluded), false, `core catalog must never include ${excluded}`)
@@ -50,7 +50,7 @@ describe('optional-skill-packs: ADR-0011 Gate #1 — Core 27 + Ponytail 4 (+0 to
         else visible += 1
       }
       assert.equal(visible, 11, `${lang} core model-visible count must be 11`)
-      assert.equal(userOnly, 16, `${lang} core user-only count must be 16`)
+      assert.equal(userOnly, 18, `${lang} core user-only count must be 18`)
     }
   })
 

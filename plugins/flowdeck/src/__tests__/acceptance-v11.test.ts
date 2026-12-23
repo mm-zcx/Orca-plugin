@@ -102,7 +102,7 @@ describe('Acceptance v1.1 Matrix (B1–B10)', () => {
       { cwd: REPO_ROOT, encoding: 'utf8' },
     )
     assert.equal(verify.status, 0, verify.stdout + verify.stderr)
-    assert.match(verify.stdout, /expectedSkillCount 27, expectedModelVisibleCount 11/)
+    assert.match(verify.stdout, /expectedSkillCount 29, expectedModelVisibleCount 11/)
     assert.match(verify.stdout, /pack ponytail \(moduleKey leanCoding.*expectedSkillCount 4, expectedModelVisibleCount 0/)
 
     const catalog = await loadOptionalSkillPackCatalog(PLUGIN_ROOT, 'ponytail')

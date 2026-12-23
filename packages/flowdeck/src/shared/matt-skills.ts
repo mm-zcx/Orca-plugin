@@ -67,6 +67,8 @@ const SKILLS_DATA: MattSkillEntry[] = [
   { name: 'teach',                         importance: 'rare' },   // 专项：跨 session 教学
   { name: 'wait-what',                     importance: 'rare' },   // 专项：用大白话重讲
   { name: 'writing-for-agents',            importance: 'rare' },   // 专项：写给 agent 的文档写法
+  { name: 'role-classification',           importance: 'rare' },   // 专项：将导入的成员 skill 归类到部门索引
+  { name: 'role-selection',                importance: 'rare' },   // 专项：部门角色与默认 Agent 按任务挑选成员 skill
 ]
 // 三档在技能列表上的外观（#1837）：颜色一律引用皮肤令牌，不写死色值——深色/浅色两套皮肤
 // 各换自己的令牌就整体换装，改色只改皮肤文件一处。备用档画空心方点：底色透明、只留描边，
