@@ -33,6 +33,7 @@ import type {
   OrcaAgentCatalog,
   OrchestrationSnapshotData,
   OrchestrationWorkerReadResult,
+  PlanPrincipleChecklistResult,
   RosterSearchResult,
   RoutingHealthResult,
   RulesOptInResult,
@@ -224,6 +225,18 @@ export interface BoardSlice {
   readonly error: string | null
 }
 
+export interface MapRedispatchFeedback {
+  readonly ticketKey: string
+  readonly mode: 'redispatch_new_task' | 'skill_followup_same_worker'
+  readonly ok: boolean
+  readonly message: string
+  readonly roleKey?: string
+  readonly cancelledTaskId?: string
+  readonly stoppedDispatchId?: string
+  readonly followUpCommand?: string
+  readonly principleChecklist?: PlanPrincipleChecklistResult
+}
+
 export interface MapSlice {
   readonly containers: readonly PanelMapContainer[]
   readonly archiveMode: MapArchiveMode
@@ -250,6 +263,13 @@ export interface MapSlice {
     >
   >
   readonly serverPlan: DemandPlanResult | null
+  readonly redispatchBusyTicket?: string | null
+  readonly redispatchFeedback?: MapRedispatchFeedback | null
+  readonly skillFollowUpTicket?: string | null
+  readonly skillFollowUpDraft?: {
+    readonly skillKey: string
+    readonly text: string
+  }
 }
 
 export type WorkRouteRuntimeStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -1050,6 +1070,7 @@ export function previewContextFromState(state: FlowDeckPanelState): RoutingPrevi
     cooldowns: state.routing.cooldowns,
     concurrency: state.routing.concurrency,
     workRouteTickets: state.workroute.tickets,
+    runs: state.workroute.runs,
     rosterExtra: state.routing.rosterExtra,
     rosterLive: state.routing.rosterLive,
     departmentIndex: state.routing.departmentIndex,
@@ -1738,8 +1759,15 @@ export function createFlowDeckStore(initial: FlowDeckPanelState = createPresetSt
           coordinator: r.coordinatorTitle || r.coordinatorChatRef || 'Coordinator',
           wavesDone: `${r.counts.completedTasks}/${r.counts.totalTasks}`,
           activeWorkers: r.counts.activeWorkers,
+          tasks: r.tasks?.map((t) => ({
+            id: t.id,
+            title: t.title,
+            status: t.status,
+            ticketKey: t.ticketKey,
+          })),
           workers: r.workers?.map((w) => ({
             dispatchId: w.dispatchId,
+            taskId: w.taskId,
             ticketKey: w.ticketKey,
             state: w.state,
             liveness: w.liveness,

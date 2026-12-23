@@ -1869,6 +1869,195 @@ export function createPanelActions(
         })
     },
 
+    redispatchMapTicket(ticketKey: string, target) {
+      const st = store.getState()
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法发起改归属重派', 'danger')
+        return
+      }
+      if (st.map.redispatchBusyTicket) return
+      const mapTickets = st.map.containers.length > 0
+        ? st.map.tickets
+        : (st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets)
+      const ticket = mapTickets.find((t) => t.key === ticketKey)
+      if (!ticket) {
+        pushAutoToast(`未找到工单 #${ticketKey}，无法重派`, 'warning')
+        return
+      }
+      const ov = st.map.overrides[ticketKey]
+      const roleKey = ov?.roleKey?.trim() || 'default'
+      const cached = st.ui.ticketDetailCache[ticketKey]
+      const body =
+        typeof ticket.body === 'string' && ticket.body.trim().length > 0
+          ? ticket.body
+          : cached?.body?.trim()
+            ? cached.body
+            : undefined
+      const labels =
+        Array.isArray(ticket.labels) && ticket.labels.length > 0
+          ? [...ticket.labels]
+          : Array.isArray(cached?.labels) && cached.labels.length > 0
+            ? [...cached.labels]
+            : undefined
+      const openMapTickets = mapTickets.filter((t) => t.state !== 'closed')
+      const preview = precomputeMapOrchestration(previewContextFromState(st), openMapTickets, st.map.overrides)
+      const plannedItem = preview.waves.flatMap((w) => w.items).find((it) => it.ticket.key === ticketKey)
+      const cwd = st.workspace.path
+
+      store.setSlice('map', {
+        redispatchBusyTicket: ticketKey,
+        skillFollowUpTicket: null,
+      })
+
+      void rpc.invoke<OrchestrationSteerResult>('flowdeck.orchestration.steer', {
+        runId: target.runId,
+        kind: 'redispatch_assignment',
+        ticketKey,
+        ...(target.taskId ? { taskId: target.taskId } : {}),
+        ...(target.dispatchId ? { dispatchId: target.dispatchId } : {}),
+        roleKey,
+        cwd: cwd || undefined,
+        integrationBranch: preview.integrationBranch,
+        concurrencyCeiling: preview.concurrencyCeiling,
+        ticket: {
+          ticketKey: ticket.key,
+          title: ticket.title,
+          ...(body ? { body } : {}),
+          ...(labels ? { labels } : {}),
+          ...(Array.isArray(ticket.writeTargets) && ticket.writeTargets.length > 0
+            ? { files: [...ticket.writeTargets] }
+            : {}),
+          ...(ticket.url ? { url: ticket.url } : {}),
+          ...(ticket.deps ? { deps: [...ticket.deps] } : {}),
+          ...(ov?.agent ? { agent: ov.agent } : {}),
+          ...(ov?.track ? { track: ov.track } : {}),
+          roleKey,
+          // Spec §4.3: never relax write permission during assignment re-dispatch
+          ...(plannedItem && plannedItem.writeTools === false ? { enableWriteTools: false } : {}),
+        },
+        text: `改归属为 ${roleKey} 并重派`,
+      })
+        .then(async (res) => {
+          const ok = Boolean(res?.ok)
+          const msg =
+            res?.message ||
+            (ok
+              ? `已发起 #${ticketKey} 改归属重派（${roleKey}；旧任务取消，新建任务）`
+              : `改归属重派失败：${res?.status || '未知错误'}`)
+          store.setSlice('map', {
+            redispatchBusyTicket: null,
+            redispatchFeedback: {
+              ticketKey,
+              mode: 'redispatch_new_task',
+              ok,
+              message: msg,
+              roleKey,
+              ...(res?.cancelledTaskId ? { cancelledTaskId: res.cancelledTaskId } : {}),
+              ...(res?.stoppedDispatchId ? { stoppedDispatchId: res.stoppedDispatchId } : {}),
+              ...(res?.principleChecklist ? { principleChecklist: res.principleChecklist } : {}),
+            },
+          })
+          pushAutoToast(msg, ok ? 'success' : 'danger')
+          if (ok && cwd) {
+            const orchSnap = await rpc.invoke<OrchestrationSnapshotData>('flowdeck.orchestration.snapshot', { cwd })
+              .catch(() => null)
+            if (orchSnap) store.applyOrchestrationSnapshot(orchSnap)
+          }
+        })
+        .catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : '改归属重派请求异常'
+          store.setSlice('map', {
+            redispatchBusyTicket: null,
+            redispatchFeedback: {
+              ticketKey,
+              mode: 'redispatch_new_task',
+              ok: false,
+              message: msg,
+              roleKey,
+            },
+          })
+          pushAutoToast(`改归属重派失败：${msg}`, 'danger')
+        })
+    },
+
+    toggleMapSkillFollowUp(ticketKey: string | null) {
+      store.setSlice('map', (prev) => ({
+        ...prev,
+        skillFollowUpTicket: prev.skillFollowUpTicket === ticketKey ? null : ticketKey,
+        skillFollowUpDraft: prev.skillFollowUpTicket === ticketKey
+          ? prev.skillFollowUpDraft
+          : { skillKey: '', text: '' },
+      }))
+    },
+
+    setMapSkillFollowUpDraft(patch) {
+      store.setSlice('map', (prev) => ({
+        ...prev,
+        skillFollowUpDraft: {
+          skillKey: patch.skillKey !== undefined ? patch.skillKey : (prev.skillFollowUpDraft?.skillKey ?? ''),
+          text: patch.text !== undefined ? patch.text : (prev.skillFollowUpDraft?.text ?? ''),
+        },
+      }))
+    },
+
+    sendMapWorkerSkillFollowUp(ticketKey: string, target) {
+      const st = store.getState()
+      if (!rpc?.isConnected) {
+        pushAutoToast('插件后台未连接，无法发送 skill 补充指令', 'danger')
+        return
+      }
+      if (st.map.redispatchBusyTicket) return
+      const draft = st.map.skillFollowUpDraft ?? { skillKey: '', text: '' }
+      const skillKey = draft.skillKey.trim()
+      const text = draft.text.trim()
+      if (!skillKey && !text) {
+        pushAutoToast('请先选择成员 skill 或填写一句补充说明', 'warning')
+        return
+      }
+      store.setSlice('map', { redispatchBusyTicket: ticketKey })
+      void rpc.invoke<OrchestrationSteerResult>('flowdeck.orchestration.steer', {
+        runId: target.runId,
+        kind: 'skill_followup',
+        ticketKey,
+        dispatchId: target.dispatchId,
+        ...(skillKey ? { skillKey } : {}),
+        text: text || `请补充加载成员 skill ${skillKey}`,
+      })
+        .then((res) => {
+          const ok = Boolean(res?.ok)
+          const msg =
+            res?.message ||
+            (ok
+              ? `已向同 Worker（dispatch:${target.dispatchId}）发送 skill 补充指令，未新建任务`
+              : `发送 skill 补充指令失败：${res?.status || '未知错误'}`)
+          store.setSlice('map', {
+            redispatchBusyTicket: null,
+            ...(ok ? { skillFollowUpTicket: null } : {}),
+            redispatchFeedback: {
+              ticketKey,
+              mode: 'skill_followup_same_worker',
+              ok,
+              message: msg,
+              ...(res?.followUpCommand ? { followUpCommand: res.followUpCommand } : {}),
+            },
+          })
+          pushAutoToast(msg, ok ? 'success' : 'danger')
+        })
+        .catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : '发送 skill 补充指令异常'
+          store.setSlice('map', {
+            redispatchBusyTicket: null,
+            redispatchFeedback: {
+              ticketKey,
+              mode: 'skill_followup_same_worker',
+              ok: false,
+              message: msg,
+            },
+          })
+          pushAutoToast(`发送 skill 补充指令失败：${msg}`, 'danger')
+        })
+    },
+
     syncRuntimeFromWorker,
 
     retryWorkRouteSync() {

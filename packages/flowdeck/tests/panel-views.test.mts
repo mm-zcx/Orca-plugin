@@ -1298,3 +1298,229 @@ test('T6: MapOrchestrationView renders 7-principle self-check (pass, P4 warning 
   assert.equal(store.getState().ui.dispatchBanner?.tone, 'danger')
   assert.ok(store.getState().ui.dispatchBanner?.title.includes('计划自检未通过'))
 })
+
+test('T8: MapOrchestrationView supports assignment re-dispatch (single roleKey, preserves readonly, reuses renderPlanPrincipleChecklist) & same-Worker skill follow-up', async () => {
+  const store = createFlowDeckStore(createPresetState('routing_normal'))
+  const steerCalls: Array<Record<string, unknown>> = []
+  const mockRpc = {
+    isConnected: true,
+    request: async () => ({ ok: true, data: {} }),
+    invoke: async (route: string, payload?: unknown) => {
+      if (route === 'flowdeck.orchestration.steer') {
+        const req = (payload ?? {}) as Record<string, unknown>
+        steerCalls.push(req)
+        if (req.kind === 'redispatch_assignment') {
+          return {
+            ok: true,
+            status: 'sent',
+            runId: String(req.runId || 'run_t8_panel'),
+            mode: 'redispatch_new_task',
+            cancelledTaskId: String(req.taskId || 'task_old_801'),
+            stoppedDispatchId: String(req.dispatchId || 'ctx_old_801'),
+            principleChecklist: {
+              passed: true,
+              hasBlocking: false,
+              blockingCount: 0,
+              warningCount: 0,
+              passedCount: 7,
+              summaryLine: '计划自检 7 项通过',
+              items: [
+                { id: 'P1', name: '改代码的票必须拿到可写权限', severity: 'blocking', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
+                { id: 'P2', name: '依赖票建立在集成分支与起点提交之上', severity: 'blocking', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
+                { id: 'P3', name: '每张实现票声明检查', severity: 'blocking', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
+                { id: 'P4', name: '部门归属与票对得上', severity: 'warning', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
+                { id: 'P5', name: '只读票带路标', severity: 'warning', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
+                { id: 'P6', name: '并发上限写在计划里', severity: 'blocking', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
+                { id: 'P7', name: '一张票同时只有一条活动任务', severity: 'blocking', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
+              ],
+            },
+            message: '已发起 #801 改归属重派（default；旧任务取消，新建任务，计划自检 7 项通过）',
+          }
+        }
+        if (req.kind === 'skill_followup') {
+          return {
+            ok: true,
+            status: 'sent',
+            runId: String(req.runId || 'run_t8_panel'),
+            mode: 'skill_followup_same_worker',
+            followUpCommand: `orca orchestration send --to dispatch:${String(req.dispatchId)} --subject '[#801] 补充加载成员 skill' --body '加载 UI 设计师' --json`,
+            message: `已发送同 Worker skill 补充指令（dispatch:${String(req.dispatchId)}，不新建任务）`,
+          }
+        }
+      }
+      if (route === 'flowdeck.orchestration.snapshot') {
+        return {
+          at: Date.now() + 2000,
+          available: true,
+          runs: [
+            {
+              runId: 'run_t8_panel',
+              objective: 'T8 重派验收',
+              tasks: [
+                { id: 'task_old_801', title: '[#801] [设计部] 修复 RPC 路由', status: 'failed', ticketKey: '801' },
+                { id: 'task_new_801', title: '[#801] [实现工程师] 修复 RPC 路由', status: 'dispatched', ticketKey: '801' },
+                { id: 'task_old_802', title: '[#802] [设计部] 只读调研视觉令牌', status: 'dispatched', ticketKey: '802' },
+              ],
+              workers: [
+                {
+                  dispatchId: 'ctx_new_801',
+                  taskId: 'task_new_801',
+                  ticketKey: '801',
+                  runId: 'run_t8_panel',
+                  state: 'working',
+                  liveness: 'live',
+                  terminalState: 'active',
+                  isChatWorker: false,
+                },
+                {
+                  dispatchId: 'ctx_old_802',
+                  taskId: 'task_old_802',
+                  ticketKey: '802',
+                  runId: 'run_t8_panel',
+                  state: 'working',
+                  liveness: 'live',
+                  terminalState: 'active',
+                  isChatWorker: false,
+                },
+              ],
+              gates: [],
+              counts: { totalTasks: 3, completedTasks: 0, failedTasks: 1, activeWorkers: 2, pendingGates: 0 },
+            },
+          ],
+          totalActiveWorkers: 1,
+          totalPendingGates: 0,
+        }
+      }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+  const actions = createPanelActions(store, mockRpc)
+
+  store.setSlice('routing', {
+    departmentIndex: TEST_DEPARTMENT_INDEX,
+    memberSkills: listMemberSkillsWithDepartment(TEST_DEPARTMENT_INDEX),
+  })
+  store.setSlice('map', {
+    mapKey: '169',
+    mapTitle: 'T8 改归属重派测试',
+    mapState: 'open',
+    tickets: [
+      {
+        key: '801',
+        title: '修复 RPC 路由重派',
+        body: '完成重派。\n\n## 声明的检查\n运行 `npm test`，全部通过。',
+        labels: ['wayfinder:task'],
+        state: 'open',
+        wave: 1,
+      },
+      {
+        key: '802',
+        title: '只读调研视觉令牌',
+        body: '只读核查 `packages/flowdeck/src/panel/styles/theme.css`。',
+        labels: ['wayfinder:research'],
+        readOnly: true,
+        state: 'open',
+        wave: 1,
+      },
+    ],
+    overrides: {},
+  })
+  store.applyOrchestrationSnapshot({
+    at: Date.now(),
+    available: true,
+    runs: [
+      {
+        runId: 'run_t8_panel',
+        objective: 'T8 重派验收',
+        tasks: [
+          { id: 'task_old_801', title: '[#801] [设计部] 修复 RPC 路由重派', status: 'dispatched', ticketKey: '801' },
+          { id: 'task_old_802', title: '[#802] [设计部] 只读调研视觉令牌', status: 'dispatched', ticketKey: '802' },
+        ],
+        workers: [
+          {
+            dispatchId: 'ctx_old_801',
+            taskId: 'task_old_801',
+            ticketKey: '801',
+            runId: 'run_t8_panel',
+            state: 'working',
+            liveness: 'live',
+            terminalState: 'active',
+            isChatWorker: false,
+          },
+          {
+            dispatchId: 'ctx_old_802',
+            taskId: 'task_old_802',
+            ticketKey: '802',
+            runId: 'run_t8_panel',
+            state: 'working',
+            liveness: 'live',
+            terminalState: 'active',
+            isChatWorker: false,
+          },
+        ],
+        gates: [],
+        counts: { totalTasks: 2, completedTasks: 0, failedTasks: 0, activeWorkers: 2, pendingGates: 0 },
+      },
+    ],
+    totalActiveWorkers: 2,
+    totalPendingGates: 0,
+  })
+
+  actions.openMapOrchestration()
+  let tree = renderApp(store, actions)
+
+  // Active task controls must appear on #801 and #802
+  assert.ok(findByTestId(tree, 'map-active-task-801'))
+  assert.ok(findByTestId(tree, 'map-redispatch-801'))
+  assert.ok(findByTestId(tree, 'map-skill-followup-toggle-801'))
+
+  // 1) Change assignment of #801 to `default` (writes overrides.roleKey) and click re-dispatch
+  actions.setMapTicketAssignment('801', 'default')
+  assert.equal(store.getState().map.overrides['801']?.roleKey, 'default')
+  triggerEvent(findByTestId(tree, 'map-redispatch-801'), 'onClick')
+  await new Promise((r) => setTimeout(r, 20))
+  tree = renderApp(store, actions)
+
+  assert.equal(steerCalls.length, 1)
+  assert.equal(steerCalls[0]!.kind, 'redispatch_assignment')
+  assert.equal(steerCalls[0]!.roleKey, 'default')
+  assert.equal(steerCalls[0]!.taskId, 'task_old_801')
+  assert.equal(steerCalls[0]!.dispatchId, 'ctx_old_801')
+  assert.equal('departmentId' in steerCalls[0]!, false, 'must use single roleKey path only')
+
+  // Post-redispatch checklist rendered via reused renderPlanPrincipleChecklist -> 7/7 pass
+  const postChecklist = findByTestId(tree, 'redispatch-principles-checklist')
+  assert.ok(postChecklist, 're-dispatch must reuse renderPlanPrincipleChecklist for result display')
+  assert.equal(postChecklist?.props['data-status'], 'pass')
+  assert.ok(textOfVNode(postChecklist).includes('计划自检 7 项通过'))
+
+  // 2) Readonly ticket #802 re-dispatch must pass enableWriteTools: false (never relax write permission)
+  actions.setMapTicketAssignment('802', 'default')
+  triggerEvent(findByTestId(tree, 'map-redispatch-802'), 'onClick')
+  await new Promise((r) => setTimeout(r, 20))
+  const roCall = steerCalls.find((c) => c.ticketKey === '802')
+  assert.ok(roCall)
+  assert.equal((roCall.ticket as { enableWriteTools?: boolean }).enableWriteTools, false)
+
+  // 3) Skill follow-up sends ONE line to the same Worker (no new task)
+  tree = renderApp(store, actions)
+  triggerEvent(findByTestId(tree, 'map-skill-followup-toggle-801'), 'onClick')
+  tree = renderApp(store, actions)
+  assert.ok(findByTestId(tree, 'map-skill-followup-form-801'))
+  actions.setMapSkillFollowUpDraft({
+    skillKey: 'design/design-ui-designer',
+    text: '请补充加载 UI 设计师 skill',
+  })
+  tree = renderApp(store, actions)
+  triggerEvent(findByTestId(tree, 'map-skill-followup-send-801'), 'onClick')
+  await new Promise((r) => setTimeout(r, 20))
+  tree = renderApp(store, actions)
+
+  const skillCall = steerCalls.find((c) => c.kind === 'skill_followup')
+  assert.ok(skillCall)
+  assert.equal(skillCall.dispatchId, 'ctx_new_801')
+  assert.equal(skillCall.skillKey, 'design/design-ui-designer')
+  const fb = findByTestId(tree, 'map-redispatch-feedback')
+  assert.equal(fb?.props['data-mode'], 'skill_followup_same_worker')
+  assert.ok(textOfVNode(fb).includes('send --to dispatch:ctx_new_801'))
+})

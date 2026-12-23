@@ -66,17 +66,43 @@ import type {
   PlanRunRecord,
   WorkspaceDispatchPresetV1,
 } from './orca-types.ts'
-import { writePlanRunJson } from './routing/brief-builder.ts'
+import {
+  buildCancelTaskCommand,
+  buildPlanSpecFile,
+  buildSkillFollowUpCommand,
+  createDefaultCommandBuilders,
+  generatePlanId,
+  sanitizeSpecFilename,
+  writePlanRunJson,
+} from './routing/brief-builder.ts'
+import { atomicWriteText } from './routing/atomic-fs.ts'
+import { classifyDemandTrack, matchDemandRole } from './routing/classifier.ts'
 import {
   createDefaultFlowDeckConfigV1,
+  resolveEffectiveLeanCodingLevel,
   resolveEffectiveSmartRouting,
 } from './routing/config-store.ts'
 import type { CooldownStore } from './routing/cooldown-store.ts'
-import { planDemandExecution, type DemandPlanOutput } from './routing/demand-planner.ts'
+import {
+  planDemandExecution,
+  resolveGitHeadCommit,
+  type DemandPlanOutput,
+} from './routing/demand-planner.ts'
+import {
+  buildDepartmentRolePrompt,
+  inferTicketWriteTools,
+} from './routing/department-assignment.ts'
 import { compileFallbackChain, type CompiledFallbackHop } from './routing/fallback-router.ts'
-import { DECISION_WAIT_TASK_TITLE } from './routing/plan-principles.ts'
-import type { PromptRegistry } from './routing/prompt-registry.ts'
-import type { WorkspaceManifestCache } from './routing/workspace-manifest.ts'
+import {
+  DECISION_WAIT_TASK_TITLE,
+  buildDefaultIntegrationBranch,
+  evaluatePlanPrinciples,
+} from './routing/plan-principles.ts'
+import { createPromptRegistry, type PromptRegistry } from './routing/prompt-registry.ts'
+import {
+  createWorkspaceManifestCache,
+  type WorkspaceManifestCache,
+} from './routing/workspace-manifest.ts'
 
 export const PENDING_COORDINATOR_RUN_PREFIX = 'pending-coordinator:'
 export const PENDING_COORDINATOR_TTL_MS = 15 * 60 * 1000
@@ -1148,9 +1174,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
 
   async function steer(req: OrchestrationSteerRequest): Promise<OrchestrationSteerResult> {
     const runId = typeof req?.runId === 'string' ? req.runId.trim() : ''
-    const text = typeof req?.text === 'string' ? req.text.trim() : ''
-    if (!runId || !text) {
-      return { ok: false, status: 'invalid_input', runId, message: 'runId 和引导文本不能为空' }
+    const rawText = typeof req?.text === 'string' ? req.text.trim() : ''
+    if (!runId) {
+      return { ok: false, status: 'invalid_input', runId, message: 'runId 不能为空' }
     }
 
     let coordChat = deps.chatRegistry.resolveChatByRun(runId)
@@ -1170,6 +1196,440 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       }
     }
 
+    // Spec §4.3: Wrong/missing member skill -> send ONE follow-up line to the SAME Worker, NEVER create a new task.
+    if (req.kind === 'skill_followup') {
+      const dispatchId = typeof req.dispatchId === 'string' ? req.dispatchId.trim() : ''
+      const skillKey = typeof req.skillKey === 'string' ? req.skillKey.trim() : ''
+      if (!dispatchId) {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          message: 'skill 加载补充指令必须指定目标 Worker 的 dispatchId',
+        }
+      }
+      if (!rawText && !skillKey) {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          message: '请填写补充说明或选择要加载的成员 skill',
+        }
+      }
+      const ticketKey = typeof req.ticketKey === 'string' ? req.ticketKey.trim() : ''
+      const followUpCommand = buildSkillFollowUpCommand({
+        dispatchId,
+        ticketKey: ticketKey || null,
+        skillKey: skillKey || null,
+        text: rawText || null,
+        environment: 'local',
+      })
+      const steerPrompt = [
+        `[维护者 skill 补充指令 · 不新建任务 · dispatchId=${dispatchId}${ticketKey ? ` · ticket=#${ticketKey}` : ''}]`,
+        '仅成员 skill 加载不对：不要取消旧任务，不要新建任务，请直接向同一个 Worker 执行以下补充命令：',
+        followUpCommand,
+      ].join('\n')
+
+      const res = await sendChatMessage(
+        {
+          orcaSessionId: coordChat.orcaSessionId,
+          text: steerPrompt,
+          now: req.now !== false,
+          promptSpillDir: path.join(deps.dataDir, 'prompts'),
+        },
+        deps.cliDeps,
+      )
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: 'relay_failed',
+          runId,
+          chatRef: coordChat.chatRef,
+          mode: 'skill_followup_same_worker',
+          followUpCommand,
+          message: res.message,
+        }
+      }
+      return {
+        ok: true,
+        status: 'sent',
+        runId,
+        chatRef: coordChat.chatRef,
+        ...(res.requestId ? { requestId: res.requestId } : {}),
+        mode: 'skill_followup_same_worker',
+        followUpCommand,
+        message: `已发送同 Worker skill 补充指令（dispatch:${dispatchId}，不新建任务）`,
+      }
+    }
+
+    // Spec §4.3: Wrong department re-dispatch -> SAME ticket, preserve write permission (never relax),
+    // body unchanged except assignment, cancel old task, create NEW task (never `--retry-of`), re-run P1–P7.
+    if (req.kind === 'redispatch_assignment') {
+      const ticketKey = (
+        (typeof req.ticketKey === 'string' ? req.ticketKey.trim() : '') ||
+        (typeof req.ticket?.ticketKey === 'string' ? req.ticket.ticketKey.trim() : '')
+      )
+      if (!ticketKey) {
+        return {
+          ok: false,
+          status: 'invalid_input',
+          runId,
+          message: '改归属重派必须指定 ticketKey',
+        }
+      }
+      const requestedRoleKey = (
+        (typeof req.roleKey === 'string' ? req.roleKey.trim() : '') ||
+        (typeof req.ticket?.roleKey === 'string' ? req.ticket.roleKey.trim() : '') ||
+        'default'
+      )
+
+      const runInSnap = cachedSnapshot?.runs.find((r) => r.runId === runId)
+      const activeTasksForTicketInRun = (runInSnap?.tasks ?? []).filter(
+        (t) =>
+          t.ticketKey === ticketKey &&
+          t.title.trim() !== DECISION_WAIT_TASK_TITLE &&
+          !SETTLED_TASK_STATUSES.has(String(t.status ?? '').trim().toLowerCase()),
+      )
+      const oldTaskId =
+        (typeof req.taskId === 'string' && req.taskId.trim()) ||
+        activeTasksForTicketInRun[0]?.id ||
+        ''
+      const matchedWorker = (runInSnap?.workers ?? []).find(
+        (w) =>
+          (oldTaskId && w.taskId === oldTaskId) ||
+          (w.ticketKey === ticketKey && w.liveness === 'live'),
+      )
+      const oldDispatchId =
+        (typeof req.dispatchId === 'string' && req.dispatchId.trim()) ||
+        matchedWorker?.dispatchId ||
+        ''
+
+      const ticketNode = req.ticket ?? {
+        ticketKey,
+        title: activeTasksForTicketInRun[0]?.title || `Ticket #${ticketKey}`,
+      }
+
+      const workspace = resolveTargetWorkspace(undefined, req.cwd)
+      const cwd = (typeof req.cwd === 'string' && req.cwd.trim()) || workspace?.path || ''
+      const hostKind = classifyHostKind(workspace?.hostId ?? 'local')
+      const isGitRepo = workspace ? workspace.kind !== 'folder' : true
+      const config = deps.getConfig ? await Promise.resolve(deps.getConfig()) : createDefaultFlowDeckConfigV1()
+      const workspacePreset = cwd && deps.getWorkspacePreset
+        ? await Promise.resolve(deps.getWorkspacePreset(cwd)).catch(() => null)
+        : null
+      const { enabled: smartRoutingEffective } = resolveEffectiveSmartRouting(config, workspacePreset)
+      const { level: effectiveLeanLevel } = resolveEffectiveLeanCodingLevel({
+        config,
+        workspacePreset,
+      })
+
+      // Spec §4.3: NEVER relax write permission during assignment re-dispatch.
+      // Permission strictly follows the ticket's labels/type (readonly tickets stay readonly).
+      const writeTools = inferTicketWriteTools({
+        labels: ticketNode.labels,
+        ticketKind: ticketNode.ticketKind,
+        ...(ticketNode.enableWriteTools === false ? { enableWriteTools: false } : {}),
+      })
+
+      const [agentCatalog, roster] = await Promise.all([
+        deps.getAgentCatalog ? deps.getAgentCatalog().catch(() => null) : Promise.resolve(null),
+        smartRoutingEffective
+          ? (deps.promptRegistry ?? createPromptRegistry({ dataDir: deps.dataDir })).loadRoster({
+              config,
+              workspaceDir: hostKind === 'local' && cwd ? path.resolve(cwd) : null,
+              allowWorkspaceOverrides: hostKind === 'local',
+            })
+          : Promise.resolve(null),
+      ])
+
+      const demandTicket: DemandTicketInput = {
+        ticketKey,
+        title: ticketNode.title,
+        ...(ticketNode.body ? { body: ticketNode.body } : {}),
+        ...(ticketNode.labels ? { labels: ticketNode.labels } : {}),
+        ...(ticketNode.deps ? { deps: ticketNode.deps } : {}),
+        ...(ticketNode.url ? { url: ticketNode.url } : {}),
+        ...(ticketNode.files ? { files: ticketNode.files } : {}),
+        ...(ticketNode.declaredChecks !== undefined ? { declaredChecks: ticketNode.declaredChecks } : {}),
+        ...(ticketNode.installDepsCommand ? { installDepsCommand: ticketNode.installDepsCommand } : {}),
+        ...(ticketNode.ticketKind ? { ticketKind: ticketNode.ticketKind } : {}),
+        ...(ticketNode.agent ? { agent: ticketNode.agent } : {}),
+        ...(ticketNode.track ? { track: ticketNode.track } : {}),
+        roleKey: requestedRoleKey,
+        enableWriteTools: writeTools,
+      }
+
+      const trackResult = smartRoutingEffective
+        ? classifyDemandTrack(demandTicket)
+        : { track: 'balanced' as const, source: 'context_default' as const }
+      const roleResult = smartRoutingEffective && roster
+        ? matchDemandRole({
+            ticket: demandTicket,
+            track: trackResult.track,
+            members: roster.members,
+            index: roster.index,
+            departmentIndex: roster.departmentIndex,
+            memberSkills: roster.memberSkills,
+          })
+        : null
+
+      const registry = deps.promptRegistry ?? createPromptRegistry({ dataDir: deps.dataDir })
+      let personaMarkdown: string | undefined
+      let personaPath: string | undefined
+      if (smartRoutingEffective && roleResult) {
+        if (roleResult.assignment.kind === 'department' && roleResult.assignment.department) {
+          personaMarkdown = buildDepartmentRolePrompt(roleResult.assignment.department)
+          personaPath = registry.departmentsIndexPath
+        } else {
+          const persona = await registry.readPersonaMarkdown(roleResult.member)
+          personaMarkdown = persona.markdown
+          personaPath = persona.personaPath
+        }
+      }
+
+      let readonlyManifest = null
+      if (!writeTools && hostKind === 'local' && cwd) {
+        const manifestCache = deps.manifestCache ?? createWorkspaceManifestCache({ now })
+        readonlyManifest = await manifestCache.getOrCollect(path.resolve(cwd), {
+          files: ticketNode.files ?? [],
+          manifestMode: 'auto',
+          title: ticketNode.title,
+          body: ticketNode.body,
+          labels: ticketNode.labels,
+        })
+      }
+
+      const redispatchPlanId = generatePlanId(now())
+      const integrationBranch =
+        (typeof req.integrationBranch === 'string' && req.integrationBranch.trim()) ||
+        buildDefaultIntegrationBranch(runId, ticketNode.title)
+      const baseCommit =
+        (typeof req.baseCommit === 'string' && req.baseCommit.trim()) ||
+        (cwd && isGitRepo ? await resolveGitHeadCommit(cwd) : null)
+      const isolation = writeTools && isGitRepo ? 'new-child' : 'current'
+      const compiledChain = compileFallbackChain({
+        track: trackResult.track,
+        roleKey: roleResult?.roleKey ?? null,
+        agentOverride: ticketNode.agent,
+        workspaceIsolationOverride: isolation,
+        executionPath: 'worker-start',
+        createsWorktree: isolation === 'new-child',
+        taskId: ticketKey,
+        config,
+        workspacePreset,
+        isMultiTicketOrchestration: true,
+        agentCatalog,
+      })
+      const chosenHop = compiledChain.hops[0] ?? {
+        agent: ticketNode.agent || config.dispatch.agent || 'claude',
+        model: config.dispatch.model || 'auto',
+        effort: config.dispatch.effort || 'auto',
+        effectiveCliModel: null,
+        effectiveCliEffort: null,
+      }
+
+      const builtSpec = buildPlanSpecFile({
+        planId: redispatchPlanId,
+        ticketKey,
+        title: ticketNode.title,
+        body: ticketNode.body,
+        url: ticketNode.url,
+        files: ticketNode.files,
+        declaredChecks: ticketNode.declaredChecks,
+        installDepsCommand: ticketNode.installDepsCommand ?? null,
+        integrationBranch: writeTools ? integrationBranch : null,
+        baseCommit: writeTools ? baseCommit : null,
+        smartRoutingEffective,
+        leanCodingLevel: effectiveLeanLevel,
+        roleKey: roleResult?.roleKey,
+        roleName: roleResult?.roleName,
+        assignmentKind: roleResult?.assignment.kind,
+        departmentName: roleResult?.assignment.departmentName,
+        personaMarkdown,
+        personaPath,
+        track: trackResult.track,
+        isolation,
+        writeTools,
+        plannedPrimary: chosenHop.agent,
+        selectedAgent: chosenHop.agent,
+        selectedModel: chosenHop.model,
+        selectedEffort: chosenHop.effort,
+        routingDecision: 'primary',
+        hopIndex: 0,
+        workspaceManifest: readonlyManifest,
+      })
+
+      const newSpecPath = path.join(
+        path.resolve(deps.dataDir),
+        'plans',
+        redispatchPlanId,
+        'specs',
+        sanitizeSpecFilename(ticketKey),
+      )
+      const builders = createDefaultCommandBuilders()
+      const newTaskPlaceholder = `<new_task_#${ticketKey}>`
+      const cancelTaskCommand = oldTaskId
+        ? buildCancelTaskCommand({
+            taskId: oldTaskId,
+            replacedBy: newTaskPlaceholder,
+            reason: rawText || `reassigned to ${requestedRoleKey}`,
+            environment: 'local',
+          })
+        : undefined
+      const taskCreateCommand = builders
+        .buildTaskCreateCommand({
+          taskTitle: builtSpec.taskTitle,
+          specFile: newSpecPath,
+          dependsOn: ticketNode.deps ?? [],
+          environment: 'local',
+        })
+        .replace('--run <run_id>', `--run ${runId}`)
+      const workerStartCommand = builders
+        .buildWorkerStartCommand({
+          agent: chosenHop.agent,
+          model: chosenHop.effectiveCliModel,
+          effort: chosenHop.effectiveCliEffort,
+          workspaceIsolation: isolation,
+          baseBranch: isolation === 'new-child' ? integrationBranch : null,
+          taskIdPlaceholder: newTaskPlaceholder,
+          environment: 'local',
+        })
+        .replace('--run <run_id>', `--run ${runId}`)
+
+      // P7 single-active-task evaluation: the cancelled oldTaskId will be settled before creating the new task.
+      // Any OTHER uncancelled active task for the same ticket still blocks P7.
+      const snapshotActiveCount = collectActiveTasksByTicketFromSnapshot(cachedSnapshot)[ticketKey] ?? 0
+      const effectiveActiveBefore = Math.max(
+        snapshotActiveCount,
+        typeof ticketNode.activeTaskCount === 'number' ? ticketNode.activeTaskCount : 0,
+      )
+      const remainingActiveAfterCancel = oldTaskId
+        ? Math.max(0, effectiveActiveBefore - 1)
+        : effectiveActiveBefore
+
+      const principleChecklist = evaluatePlanPrinciples({
+        tickets: [
+          {
+            ticketKey,
+            title: ticketNode.title,
+            body: ticketNode.body,
+            labels: ticketNode.labels,
+            files: ticketNode.files,
+            declaredChecks: ticketNode.declaredChecks,
+            ticketKind: ticketNode.ticketKind,
+            roleKey: requestedRoleKey,
+            track: trackResult.track,
+            enableWriteTools: ticketNode.enableWriteTools === false ? false : undefined,
+            writeTools,
+            workerStartCommand,
+            specMarkdown: builtSpec.markdown,
+            assignment: roleResult?.assignment ?? null,
+            activeTaskCount: remainingActiveAfterCancel,
+          },
+        ],
+        integrationBranch,
+        baseCommit,
+        skipBaseCommitCheck: !isGitRepo || (!req.baseCommit && !cwd),
+        isGitRepo,
+        concurrencyCeiling: req.concurrencyCeiling ?? 2,
+        departmentIndex: roster?.departmentIndex ?? null,
+        activeTasksByTicket: { [ticketKey]: remainingActiveAfterCancel },
+      })
+
+      if (principleChecklist.hasBlocking) {
+        return {
+          ok: false,
+          status: 'plan_blocked',
+          runId,
+          mode: 'redispatch_new_task',
+          principleChecklist,
+          message: `改归属重派自检未通过：${principleChecklist.summaryLine}`,
+        }
+      }
+
+      // Stop old live worker via `--from`-free CLI action when present
+      let stoppedDispatchId: string | undefined
+      if (oldDispatchId) {
+        const stopped = await stopWorker(oldDispatchId, deps.cliDeps).catch(() => null)
+        invalidateCacheForDispatch(oldDispatchId)
+        if (stopped?.ok) {
+          stoppedDispatchId = oldDispatchId
+        }
+      }
+
+      // Materialize new spec file atomically
+      await atomicWriteText(newSpecPath, builtSpec.markdown, { mode: 0o600, dirMode: 0o700 })
+
+      const steerLines = [
+        `[维护者改归属重派 · ticket=#${ticketKey} · roleKey=${requestedRoleKey}${oldTaskId ? ` · cancel=${oldTaskId}` : ''}]`,
+        `按规格 4.3 执行换归属重派（同一张票、正文除归属外不变、不放宽写权限、因角色说明在任务规格里禁止使用 --retry-of）：`,
+        ...(cancelTaskCommand ? [`1. 取消旧任务（标明接替者）：${cancelTaskCommand}`] : []),
+        `${cancelTaskCommand ? '2' : '1'}. 创建新任务（带新归属规格）：${taskCreateCommand}`,
+        `${cancelTaskCommand ? '3' : '2'}. 启动新 Worker：${workerStartCommand}`,
+        `新规格文件：${newSpecPath}；重派自检：${principleChecklist.summaryLine}${rawText ? `；备注：${rawText}` : ''}`,
+      ]
+
+      const res = await sendChatMessage(
+        {
+          orcaSessionId: coordChat.orcaSessionId,
+          text: steerLines.join('\n'),
+          now: req.now !== false,
+          promptSpillDir: path.join(deps.dataDir, 'prompts'),
+        },
+        deps.cliDeps,
+      )
+      if (!res.ok) {
+        return {
+          ok: false,
+          status: 'relay_failed',
+          runId,
+          chatRef: coordChat.chatRef,
+          mode: 'redispatch_new_task',
+          ...(oldTaskId ? { cancelledTaskId: oldTaskId } : {}),
+          ...(stoppedDispatchId ? { stoppedDispatchId } : {}),
+          newSpecPath,
+          newSpecMarkdown: builtSpec.markdown,
+          ...(cancelTaskCommand ? { cancelTaskCommand } : {}),
+          taskCreateCommand,
+          workerStartCommand,
+          principleChecklist,
+          message: res.message,
+        }
+      }
+
+      void appendFlowDeckEvent(deps.dataDir, {
+        event: 'redispatch_assignment',
+        runId,
+        ticketKey,
+        roleKey: requestedRoleKey,
+        cancelledTaskId: oldTaskId || null,
+        stoppedDispatchId: stoppedDispatchId || null,
+        writeTools,
+      }).catch(() => {})
+
+      return {
+        ok: true,
+        status: 'sent',
+        runId,
+        chatRef: coordChat.chatRef,
+        ...(res.requestId ? { requestId: res.requestId } : {}),
+        mode: 'redispatch_new_task',
+        ...(oldTaskId ? { cancelledTaskId: oldTaskId } : {}),
+        ...(stoppedDispatchId ? { stoppedDispatchId } : {}),
+        newSpecPath,
+        newSpecMarkdown: builtSpec.markdown,
+        ...(cancelTaskCommand ? { cancelTaskCommand } : {}),
+        taskCreateCommand,
+        workerStartCommand,
+        principleChecklist,
+        message: `已发起 #${ticketKey} 改归属重派（${requestedRoleKey}；旧任务取消，新建任务，${principleChecklist.summaryLine}）`,
+      }
+    }
+
+    if (!rawText) {
+      return { ok: false, status: 'invalid_input', runId, message: 'runId 和引导文本不能为空' }
+    }
+
     const prefix =
       req.kind === 'gate_resolution' && req.gateId
         ? `[人工 Gate 裁决 · gateId=${req.gateId}] `
@@ -1180,7 +1640,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     const res = await sendChatMessage(
       {
         orcaSessionId: coordChat.orcaSessionId,
-        text: `${prefix}${text}`,
+        text: `${prefix}${rawText}`,
         now: req.now !== false,
         promptSpillDir: path.join(deps.dataDir, 'prompts'),
       },

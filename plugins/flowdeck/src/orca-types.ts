@@ -1938,19 +1938,50 @@ export interface OrchestrationWorkerActionResult {
 
 export interface OrchestrationSteerRequest {
   runId: string
-  kind: 'gate_resolution' | 'worker_guidance' | 'coordinator_note'
+  kind:
+    | 'gate_resolution'
+    | 'worker_guidance'
+    | 'coordinator_note'
+    | 'redispatch_assignment'
+    | 'skill_followup'
   gateId?: string
   dispatchId?: string
+  taskId?: string
+  ticketKey?: string
+  /** Single manual assignment override path (`default`, `dept/<id>`, or member skill key). */
+  roleKey?: string
+  /** Optional member skill key for `skill_followup`. */
+  skillKey?: string
+  /** Ticket payload used for offline spec regeneration + P1–P7 self-check on `redispatch_assignment`. */
+  ticket?: OrchestrationTicketNode
+  /** Integration branch for new task `--base-branch` on `redispatch_assignment`. */
+  integrationBranch?: string
+  /** Recorded base commit for P2 check on `redispatch_assignment`. */
+  baseCommit?: string
+  /** Workspace path for resolving config/catalog/git HEAD. */
+  cwd?: string
+  /** Concurrency ceiling for P6 check on `redispatch_assignment`. */
+  concurrencyCeiling?: number
   text: string
   now?: boolean
 }
 
 export interface OrchestrationSteerResult {
   ok: boolean
-  status: 'sent' | 'no_coordinator' | 'relay_failed' | 'invalid_input'
+  status: 'sent' | 'no_coordinator' | 'relay_failed' | 'invalid_input' | 'plan_blocked'
   runId: string
   chatRef?: string
   requestId?: string
+  mode?: 'redispatch_new_task' | 'skill_followup_same_worker'
+  cancelledTaskId?: string
+  stoppedDispatchId?: string
+  newSpecPath?: string
+  newSpecMarkdown?: string
+  cancelTaskCommand?: string
+  taskCreateCommand?: string
+  workerStartCommand?: string
+  followUpCommand?: string
+  principleChecklist?: PlanPrincipleChecklistResult
   message?: string
 }
 

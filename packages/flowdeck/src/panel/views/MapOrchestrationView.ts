@@ -150,6 +150,52 @@ export function MapOrchestrationView(props: {
     ? preview.checklist.summaryLine
     : disabledReason
 
+  // Resolve active orchestration task / worker per ticket from live non-legacy runs (Spec §4.3)
+  const settledStatuses = new Set(['completed', 'failed', 'cancelled', 'canceled'])
+  const activeRunTargetByTicket = new Map<
+    string,
+    { readonly runId: string; readonly taskId?: string; readonly dispatchId?: string; readonly state: string }
+  >()
+  for (const run of state.workroute.runs) {
+    if (run.legacy === true || run.id.startsWith('pending-coordinator:')) continue
+    const workersByTask = new Map<string, { dispatchId: string; state: string; liveness: string }>()
+    for (const w of run.workers ?? []) {
+      if (w.taskId && !workersByTask.has(w.taskId)) {
+        workersByTask.set(w.taskId, { dispatchId: w.dispatchId, state: w.state, liveness: w.liveness })
+      }
+      if (w.ticketKey && !activeRunTargetByTicket.has(w.ticketKey)) {
+        const activeTask = (run.tasks ?? []).find(
+          (t) => t.id === w.taskId || (t.ticketKey === w.ticketKey && !settledStatuses.has(t.status.toLowerCase())),
+        )
+        if (w.liveness === 'live' || w.terminalState === 'retained' || activeTask) {
+          activeRunTargetByTicket.set(w.ticketKey, {
+            runId: run.id,
+            taskId: activeTask?.id ?? w.taskId,
+            dispatchId: w.dispatchId,
+            state: activeTask?.status || w.state,
+          })
+        }
+      }
+    }
+    for (const t of run.tasks ?? []) {
+      if (!t.ticketKey || t.title.trim() === '等待裁决') continue
+      if (settledStatuses.has(t.status.toLowerCase())) continue
+      if (!activeRunTargetByTicket.has(t.ticketKey)) {
+        const w = workersByTask.get(t.id)
+        activeRunTargetByTicket.set(t.ticketKey, {
+          runId: run.id,
+          taskId: t.id,
+          dispatchId: w?.dispatchId,
+          state: t.status,
+        })
+      }
+    }
+  }
+  const redispatchFeedback = state.map.redispatchFeedback ?? null
+  const redispatchBusyTicket = state.map.redispatchBusyTicket ?? null
+  const skillFollowUpTicket = state.map.skillFollowUpTicket ?? null
+  const skillFollowUpDraft = state.map.skillFollowUpDraft ?? { skillKey: '', text: '' }
+
   return h(
     Fragment,
     null,
@@ -188,6 +234,46 @@ export function MapOrchestrationView(props: {
         ? renderPlanPrincipleChecklist(preview.checklist, {
             onFixP4ToDefault: (ticketKey) => actions.setMapTicketAssignment(ticketKey, 'default'),
           })
+        : null,
+      redispatchFeedback
+        ? h(
+            Fragment,
+            null,
+            h(
+              'div',
+              {
+                className: `fd-callout ${redispatchFeedback.ok ? 'is-info' : 'is-danger'}`,
+                'data-testid': 'map-redispatch-feedback',
+                'data-mode': redispatchFeedback.mode,
+              },
+              h(
+                'div',
+                { className: 'fd-callout-head' },
+                h(
+                  'span',
+                  null,
+                  redispatchFeedback.mode === 'redispatch_new_task'
+                    ? `#${redispatchFeedback.ticketKey} 改归属重派`
+                    : `#${redispatchFeedback.ticketKey} 同 Worker skill 补充`,
+                ),
+                h(
+                  'span',
+                  { className: `fd-pill ${redispatchFeedback.ok ? 'is-success' : 'is-danger'}` },
+                  redispatchFeedback.ok ? '已发送' : '已阻止/失败',
+                ),
+              ),
+              h('div', null, redispatchFeedback.message),
+              redispatchFeedback.followUpCommand
+                ? h('div', { className: 'fd-muted' }, `命令：${redispatchFeedback.followUpCommand}`)
+                : null,
+            ),
+            redispatchFeedback.principleChecklist
+              ? renderPlanPrincipleChecklist(redispatchFeedback.principleChecklist, {
+                  testId: 'redispatch-principles-checklist',
+                  onFixP4ToDefault: (ticketKey) => actions.setMapTicketAssignment(ticketKey, 'default'),
+                })
+              : null,
+          )
         : null,
       h(
         'section',
@@ -364,6 +450,118 @@ export function MapOrchestrationView(props: {
                   agents.map((a) => h('option', { key: a.id, value: a.id }, `手动: ${a.name}`)),
                 ),
               ),
+              (() => {
+                const activeTarget = activeRunTargetByTicket.get(it.ticket.key)
+                if (!activeTarget) return null
+                const busyThis = redispatchBusyTicket === it.ticket.key
+                const followUpOpen = skillFollowUpTicket === it.ticket.key
+                return h(
+                  'div',
+                  { className: 'fd-field', 'data-testid': `map-active-task-${it.ticket.key}` },
+                  h(
+                    'div',
+                    { className: 'fd-row-between fd-wrap' },
+                    h(
+                      'span',
+                      { className: 'fd-muted' },
+                      `活动任务：${activeTarget.taskId || activeTarget.runId}${activeTarget.dispatchId ? ` · ${activeTarget.dispatchId}` : ''}（换归属=取消旧任务并新建，不放宽写权限）`,
+                    ),
+                    h(
+                      'div',
+                      { className: 'fd-row fd-wrap' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'fd-btn is-sm is-primary',
+                          disabled: Boolean(redispatchBusyTicket),
+                          'data-testid': `map-redispatch-${it.ticket.key}`,
+                          onClick: () =>
+                            actions.redispatchMapTicket(it.ticket.key, {
+                              runId: activeTarget.runId,
+                              taskId: activeTarget.taskId,
+                              dispatchId: activeTarget.dispatchId,
+                            }),
+                        },
+                        busyThis ? '重派中…' : '改归属并重派',
+                      ),
+                      activeTarget.dispatchId
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'fd-btn is-sm',
+                              disabled: Boolean(redispatchBusyTicket),
+                              'data-testid': `map-skill-followup-toggle-${it.ticket.key}`,
+                              onClick: () => actions.toggleMapSkillFollowUp(it.ticket.key),
+                            },
+                            followUpOpen ? '收起 skill 补充' : 'skill 补一句',
+                          )
+                        : null,
+                    ),
+                  ),
+                  followUpOpen && activeTarget.dispatchId
+                    ? h(
+                        'div',
+                        {
+                          className: 'fd-callout is-info',
+                          'data-testid': `map-skill-followup-form-${it.ticket.key}`,
+                        },
+                        h(
+                          'div',
+                          { className: 'fd-muted' },
+                          `skill 加载不对时仅给同一 Worker（dispatch:${activeTarget.dispatchId}）补一句话，不新建任务。`,
+                        ),
+                        h(
+                          'div',
+                          { className: 'fd-row fd-wrap' },
+                          h(
+                            'select',
+                            {
+                              className: 'fd-select fd-select-compact',
+                              'data-testid': `map-skill-followup-skill-${it.ticket.key}`,
+                              value: skillFollowUpDraft.skillKey,
+                              onChange: (ev: Event) =>
+                                actions.setMapSkillFollowUpDraft({
+                                  skillKey: (ev.target as HTMLSelectElement).value,
+                                }),
+                            },
+                            h('option', { value: '' }, '选择成员 skill（可选）'),
+                            memberSkills.map((s) =>
+                              h('option', { key: s.key, value: s.key }, `${s.name} (${s.departmentName})`),
+                            ),
+                          ),
+                          h('input', {
+                            type: 'text',
+                            className: 'fd-input fd-flex-1',
+                            placeholder: '补充一句要加载或更正的 skill 说明',
+                            'data-testid': `map-skill-followup-input-${it.ticket.key}`,
+                            value: skillFollowUpDraft.text,
+                            onInput: (ev: Event) =>
+                              actions.setMapSkillFollowUpDraft({
+                                text: (ev.target as HTMLInputElement).value,
+                              }),
+                          }),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'fd-btn is-sm is-primary',
+                              disabled: Boolean(redispatchBusyTicket),
+                              'data-testid': `map-skill-followup-send-${it.ticket.key}`,
+                              onClick: () =>
+                                actions.sendMapWorkerSkillFollowUp(it.ticket.key, {
+                                  runId: activeTarget.runId,
+                                  dispatchId: activeTarget.dispatchId!,
+                                }),
+                            },
+                            '发给同 Worker',
+                          ),
+                        ),
+                      )
+                    : null,
+                )
+              })(),
             ),
           ),
         ),

@@ -2177,11 +2177,26 @@ ${body}`;
     const uniqueAgents = [...new Set(allPlannedItems.map((it) => it.selectedAgent).filter(Boolean))];
     const explicitCaps = uniqueAgents.map((a) => ctx.config.routing.agentPolicies[a]?.maxConcurrent).filter((c) => typeof c === "number" && Number.isInteger(c) && c >= 1);
     const concurrencyCeiling = explicitCaps.length > 0 && explicitCaps.length === uniqueAgents.length ? Math.max(1, Math.min(explicitCaps.reduce((a, b) => a + b, 0), Math.max(1, mapTickets.length))) : Math.min(4, Math.max(1, maxWaveParallelism));
-    const activeTasksByTicket = {};
+    const activeFromWorkRoute = {};
     for (const wt of ctx.workRouteTickets) {
       if (isActiveWorkRouteTicket(wt)) {
-        activeTasksByTicket[wt.key] = (activeTasksByTicket[wt.key] ?? 0) + 1;
+        activeFromWorkRoute[wt.key] = (activeFromWorkRoute[wt.key] ?? 0) + 1;
       }
+    }
+    const settledStatuses = /* @__PURE__ */ new Set(["completed", "failed", "cancelled", "canceled"]);
+    const activeFromRuns = {};
+    for (const run of ctx.runs ?? []) {
+      if (run.legacy === true || run.id.startsWith("pending-coordinator:")) continue;
+      for (const task of run.tasks ?? []) {
+        if (!task.ticketKey) continue;
+        if (task.title.trim() === "等待裁决") continue;
+        if (settledStatuses.has(String(task.status ?? "").trim().toLowerCase())) continue;
+        activeFromRuns[task.ticketKey] = (activeFromRuns[task.ticketKey] ?? 0) + 1;
+      }
+    }
+    const activeTasksByTicket = {};
+    for (const k of /* @__PURE__ */ new Set([...Object.keys(activeFromWorkRoute), ...Object.keys(activeFromRuns)])) {
+      activeTasksByTicket[k] = Math.max(activeFromWorkRoute[k] ?? 0, activeFromRuns[k] ?? 0);
     }
     const checklist = evaluatePlanPrinciples({
       tickets: allPlannedItems.map((it) => {
@@ -3172,6 +3187,7 @@ ${body}`;
       cooldowns: state.routing.cooldowns,
       concurrency: state.routing.concurrency,
       workRouteTickets: state.workroute.tickets,
+      runs: state.workroute.runs,
       rosterExtra: state.routing.rosterExtra,
       rosterLive: state.routing.rosterLive,
       departmentIndex: state.routing.departmentIndex,
@@ -3732,8 +3748,15 @@ ${body}`;
             coordinator: r.coordinatorTitle || r.coordinatorChatRef || "Coordinator",
             wavesDone: `${r.counts.completedTasks}/${r.counts.totalTasks}`,
             activeWorkers: r.counts.activeWorkers,
+            tasks: r.tasks?.map((t) => ({
+              id: t.id,
+              title: t.title,
+              status: t.status,
+              ticketKey: t.ticketKey
+            })),
             workers: r.workers?.map((w) => ({
               dispatchId: w.dispatchId,
+              taskId: w.taskId,
               ticketKey: w.ticketKey,
               state: w.state,
               liveness: w.liveness,
@@ -8814,6 +8837,47 @@ ${body}`;
     const isLaunching = state.ui.busyAction === "launch-coordinator";
     const blockedByPrinciples = canLaunch && preview.checklist.hasBlocking;
     const effectiveDisabledReason = blockedByPrinciples ? preview.checklist.summaryLine : disabledReason;
+    const settledStatuses = /* @__PURE__ */ new Set(["completed", "failed", "cancelled", "canceled"]);
+    const activeRunTargetByTicket = /* @__PURE__ */ new Map();
+    for (const run of state.workroute.runs) {
+      if (run.legacy === true || run.id.startsWith("pending-coordinator:")) continue;
+      const workersByTask = /* @__PURE__ */ new Map();
+      for (const w of run.workers ?? []) {
+        if (w.taskId && !workersByTask.has(w.taskId)) {
+          workersByTask.set(w.taskId, { dispatchId: w.dispatchId, state: w.state, liveness: w.liveness });
+        }
+        if (w.ticketKey && !activeRunTargetByTicket.has(w.ticketKey)) {
+          const activeTask = (run.tasks ?? []).find(
+            (t) => t.id === w.taskId || t.ticketKey === w.ticketKey && !settledStatuses.has(t.status.toLowerCase())
+          );
+          if (w.liveness === "live" || w.terminalState === "retained" || activeTask) {
+            activeRunTargetByTicket.set(w.ticketKey, {
+              runId: run.id,
+              taskId: activeTask?.id ?? w.taskId,
+              dispatchId: w.dispatchId,
+              state: activeTask?.status || w.state
+            });
+          }
+        }
+      }
+      for (const t of run.tasks ?? []) {
+        if (!t.ticketKey || t.title.trim() === "等待裁决") continue;
+        if (settledStatuses.has(t.status.toLowerCase())) continue;
+        if (!activeRunTargetByTicket.has(t.ticketKey)) {
+          const w = workersByTask.get(t.id);
+          activeRunTargetByTicket.set(t.ticketKey, {
+            runId: run.id,
+            taskId: t.id,
+            dispatchId: w?.dispatchId,
+            state: t.status
+          });
+        }
+      }
+    }
+    const redispatchFeedback = state.map.redispatchFeedback ?? null;
+    const redispatchBusyTicket = state.map.redispatchBusyTicket ?? null;
+    const skillFollowUpTicket = state.map.skillFollowUpTicket ?? null;
+    const skillFollowUpDraft = state.map.skillFollowUpDraft ?? { skillKey: "", text: "" };
     return h(
       Fragment,
       null,
@@ -8849,6 +8913,38 @@ ${body}`;
         canLaunch ? renderPlanPrincipleChecklist(preview.checklist, {
           onFixP4ToDefault: (ticketKey) => actions.setMapTicketAssignment(ticketKey, "default")
         }) : null,
+        redispatchFeedback ? h(
+          Fragment,
+          null,
+          h(
+            "div",
+            {
+              className: `fd-callout ${redispatchFeedback.ok ? "is-info" : "is-danger"}`,
+              "data-testid": "map-redispatch-feedback",
+              "data-mode": redispatchFeedback.mode
+            },
+            h(
+              "div",
+              { className: "fd-callout-head" },
+              h(
+                "span",
+                null,
+                redispatchFeedback.mode === "redispatch_new_task" ? `#${redispatchFeedback.ticketKey} 改归属重派` : `#${redispatchFeedback.ticketKey} 同 Worker skill 补充`
+              ),
+              h(
+                "span",
+                { className: `fd-pill ${redispatchFeedback.ok ? "is-success" : "is-danger"}` },
+                redispatchFeedback.ok ? "已发送" : "已阻止/失败"
+              )
+            ),
+            h("div", null, redispatchFeedback.message),
+            redispatchFeedback.followUpCommand ? h("div", { className: "fd-muted" }, `命令：${redispatchFeedback.followUpCommand}`) : null
+          ),
+          redispatchFeedback.principleChecklist ? renderPlanPrincipleChecklist(redispatchFeedback.principleChecklist, {
+            testId: "redispatch-principles-checklist",
+            onFixP4ToDefault: (ticketKey) => actions.setMapTicketAssignment(ticketKey, "default")
+          }) : null
+        ) : null,
         h(
           "section",
           { className: "fd-card", "data-testid": "map-precompute-summary" },
@@ -8997,7 +9093,111 @@ ${body}`;
                     h("option", { value: "" }, `自动 (${it.selectedAgent})`),
                     agents.map((a) => h("option", { key: a.id, value: a.id }, `手动: ${a.name}`))
                   )
-                )
+                ),
+                (() => {
+                  const activeTarget = activeRunTargetByTicket.get(it.ticket.key);
+                  if (!activeTarget) return null;
+                  const busyThis = redispatchBusyTicket === it.ticket.key;
+                  const followUpOpen = skillFollowUpTicket === it.ticket.key;
+                  return h(
+                    "div",
+                    { className: "fd-field", "data-testid": `map-active-task-${it.ticket.key}` },
+                    h(
+                      "div",
+                      { className: "fd-row-between fd-wrap" },
+                      h(
+                        "span",
+                        { className: "fd-muted" },
+                        `活动任务：${activeTarget.taskId || activeTarget.runId}${activeTarget.dispatchId ? ` · ${activeTarget.dispatchId}` : ""}（换归属=取消旧任务并新建，不放宽写权限）`
+                      ),
+                      h(
+                        "div",
+                        { className: "fd-row fd-wrap" },
+                        h(
+                          "button",
+                          {
+                            type: "button",
+                            className: "fd-btn is-sm is-primary",
+                            disabled: Boolean(redispatchBusyTicket),
+                            "data-testid": `map-redispatch-${it.ticket.key}`,
+                            onClick: () => actions.redispatchMapTicket(it.ticket.key, {
+                              runId: activeTarget.runId,
+                              taskId: activeTarget.taskId,
+                              dispatchId: activeTarget.dispatchId
+                            })
+                          },
+                          busyThis ? "重派中…" : "改归属并重派"
+                        ),
+                        activeTarget.dispatchId ? h(
+                          "button",
+                          {
+                            type: "button",
+                            className: "fd-btn is-sm",
+                            disabled: Boolean(redispatchBusyTicket),
+                            "data-testid": `map-skill-followup-toggle-${it.ticket.key}`,
+                            onClick: () => actions.toggleMapSkillFollowUp(it.ticket.key)
+                          },
+                          followUpOpen ? "收起 skill 补充" : "skill 补一句"
+                        ) : null
+                      )
+                    ),
+                    followUpOpen && activeTarget.dispatchId ? h(
+                      "div",
+                      {
+                        className: "fd-callout is-info",
+                        "data-testid": `map-skill-followup-form-${it.ticket.key}`
+                      },
+                      h(
+                        "div",
+                        { className: "fd-muted" },
+                        `skill 加载不对时仅给同一 Worker（dispatch:${activeTarget.dispatchId}）补一句话，不新建任务。`
+                      ),
+                      h(
+                        "div",
+                        { className: "fd-row fd-wrap" },
+                        h(
+                          "select",
+                          {
+                            className: "fd-select fd-select-compact",
+                            "data-testid": `map-skill-followup-skill-${it.ticket.key}`,
+                            value: skillFollowUpDraft.skillKey,
+                            onChange: (ev) => actions.setMapSkillFollowUpDraft({
+                              skillKey: ev.target.value
+                            })
+                          },
+                          h("option", { value: "" }, "选择成员 skill（可选）"),
+                          memberSkills.map(
+                            (s) => h("option", { key: s.key, value: s.key }, `${s.name} (${s.departmentName})`)
+                          )
+                        ),
+                        h("input", {
+                          type: "text",
+                          className: "fd-input fd-flex-1",
+                          placeholder: "补充一句要加载或更正的 skill 说明",
+                          "data-testid": `map-skill-followup-input-${it.ticket.key}`,
+                          value: skillFollowUpDraft.text,
+                          onInput: (ev) => actions.setMapSkillFollowUpDraft({
+                            text: ev.target.value
+                          })
+                        }),
+                        h(
+                          "button",
+                          {
+                            type: "button",
+                            className: "fd-btn is-sm is-primary",
+                            disabled: Boolean(redispatchBusyTicket),
+                            "data-testid": `map-skill-followup-send-${it.ticket.key}`,
+                            onClick: () => actions.sendMapWorkerSkillFollowUp(it.ticket.key, {
+                              runId: activeTarget.runId,
+                              dispatchId: activeTarget.dispatchId
+                            })
+                          },
+                          "发给同 Worker"
+                        )
+                      )
+                    ) : null
+                  );
+                })()
               )
             )
           )
@@ -11980,6 +12180,160 @@ ${body}`;
           });
           pushAutoToast(`启动编排领队失败：${msg}`, "danger");
           if (isTimeoutLikeError(err)) void refreshRuntimeSnapshots(cwd);
+        });
+      },
+      redispatchMapTicket(ticketKey, target) {
+        const st = store.getState();
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法发起改归属重派", "danger");
+          return;
+        }
+        if (st.map.redispatchBusyTicket) return;
+        const mapTickets = st.map.containers.length > 0 ? st.map.tickets : st.map.tickets.length > 0 ? st.map.tickets : st.board.tickets;
+        const ticket = mapTickets.find((t) => t.key === ticketKey);
+        if (!ticket) {
+          pushAutoToast(`未找到工单 #${ticketKey}，无法重派`, "warning");
+          return;
+        }
+        const ov = st.map.overrides[ticketKey];
+        const roleKey = ov?.roleKey?.trim() || "default";
+        const cached = st.ui.ticketDetailCache[ticketKey];
+        const body = typeof ticket.body === "string" && ticket.body.trim().length > 0 ? ticket.body : cached?.body?.trim() ? cached.body : void 0;
+        const labels = Array.isArray(ticket.labels) && ticket.labels.length > 0 ? [...ticket.labels] : Array.isArray(cached?.labels) && cached.labels.length > 0 ? [...cached.labels] : void 0;
+        const openMapTickets = mapTickets.filter((t) => t.state !== "closed");
+        const preview = precomputeMapOrchestration(previewContextFromState(st), openMapTickets, st.map.overrides);
+        const plannedItem = preview.waves.flatMap((w) => w.items).find((it) => it.ticket.key === ticketKey);
+        const cwd = st.workspace.path;
+        store.setSlice("map", {
+          redispatchBusyTicket: ticketKey,
+          skillFollowUpTicket: null
+        });
+        void rpc.invoke("flowdeck.orchestration.steer", {
+          runId: target.runId,
+          kind: "redispatch_assignment",
+          ticketKey,
+          ...target.taskId ? { taskId: target.taskId } : {},
+          ...target.dispatchId ? { dispatchId: target.dispatchId } : {},
+          roleKey,
+          cwd: cwd || void 0,
+          integrationBranch: preview.integrationBranch,
+          concurrencyCeiling: preview.concurrencyCeiling,
+          ticket: {
+            ticketKey: ticket.key,
+            title: ticket.title,
+            ...body ? { body } : {},
+            ...labels ? { labels } : {},
+            ...Array.isArray(ticket.writeTargets) && ticket.writeTargets.length > 0 ? { files: [...ticket.writeTargets] } : {},
+            ...ticket.url ? { url: ticket.url } : {},
+            ...ticket.deps ? { deps: [...ticket.deps] } : {},
+            ...ov?.agent ? { agent: ov.agent } : {},
+            ...ov?.track ? { track: ov.track } : {},
+            roleKey,
+            // Spec §4.3: never relax write permission during assignment re-dispatch
+            ...plannedItem && plannedItem.writeTools === false ? { enableWriteTools: false } : {}
+          },
+          text: `改归属为 ${roleKey} 并重派`
+        }).then(async (res) => {
+          const ok = Boolean(res?.ok);
+          const msg = res?.message || (ok ? `已发起 #${ticketKey} 改归属重派（${roleKey}；旧任务取消，新建任务）` : `改归属重派失败：${res?.status || "未知错误"}`);
+          store.setSlice("map", {
+            redispatchBusyTicket: null,
+            redispatchFeedback: {
+              ticketKey,
+              mode: "redispatch_new_task",
+              ok,
+              message: msg,
+              roleKey,
+              ...res?.cancelledTaskId ? { cancelledTaskId: res.cancelledTaskId } : {},
+              ...res?.stoppedDispatchId ? { stoppedDispatchId: res.stoppedDispatchId } : {},
+              ...res?.principleChecklist ? { principleChecklist: res.principleChecklist } : {}
+            }
+          });
+          pushAutoToast(msg, ok ? "success" : "danger");
+          if (ok && cwd) {
+            const orchSnap = await rpc.invoke("flowdeck.orchestration.snapshot", { cwd }).catch(() => null);
+            if (orchSnap) store.applyOrchestrationSnapshot(orchSnap);
+          }
+        }).catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : "改归属重派请求异常";
+          store.setSlice("map", {
+            redispatchBusyTicket: null,
+            redispatchFeedback: {
+              ticketKey,
+              mode: "redispatch_new_task",
+              ok: false,
+              message: msg,
+              roleKey
+            }
+          });
+          pushAutoToast(`改归属重派失败：${msg}`, "danger");
+        });
+      },
+      toggleMapSkillFollowUp(ticketKey) {
+        store.setSlice("map", (prev) => ({
+          ...prev,
+          skillFollowUpTicket: prev.skillFollowUpTicket === ticketKey ? null : ticketKey,
+          skillFollowUpDraft: prev.skillFollowUpTicket === ticketKey ? prev.skillFollowUpDraft : { skillKey: "", text: "" }
+        }));
+      },
+      setMapSkillFollowUpDraft(patch) {
+        store.setSlice("map", (prev) => ({
+          ...prev,
+          skillFollowUpDraft: {
+            skillKey: patch.skillKey !== void 0 ? patch.skillKey : prev.skillFollowUpDraft?.skillKey ?? "",
+            text: patch.text !== void 0 ? patch.text : prev.skillFollowUpDraft?.text ?? ""
+          }
+        }));
+      },
+      sendMapWorkerSkillFollowUp(ticketKey, target) {
+        const st = store.getState();
+        if (!rpc?.isConnected) {
+          pushAutoToast("插件后台未连接，无法发送 skill 补充指令", "danger");
+          return;
+        }
+        if (st.map.redispatchBusyTicket) return;
+        const draft = st.map.skillFollowUpDraft ?? { skillKey: "", text: "" };
+        const skillKey = draft.skillKey.trim();
+        const text = draft.text.trim();
+        if (!skillKey && !text) {
+          pushAutoToast("请先选择成员 skill 或填写一句补充说明", "warning");
+          return;
+        }
+        store.setSlice("map", { redispatchBusyTicket: ticketKey });
+        void rpc.invoke("flowdeck.orchestration.steer", {
+          runId: target.runId,
+          kind: "skill_followup",
+          ticketKey,
+          dispatchId: target.dispatchId,
+          ...skillKey ? { skillKey } : {},
+          text: text || `请补充加载成员 skill ${skillKey}`
+        }).then((res) => {
+          const ok = Boolean(res?.ok);
+          const msg = res?.message || (ok ? `已向同 Worker（dispatch:${target.dispatchId}）发送 skill 补充指令，未新建任务` : `发送 skill 补充指令失败：${res?.status || "未知错误"}`);
+          store.setSlice("map", {
+            redispatchBusyTicket: null,
+            ...ok ? { skillFollowUpTicket: null } : {},
+            redispatchFeedback: {
+              ticketKey,
+              mode: "skill_followup_same_worker",
+              ok,
+              message: msg,
+              ...res?.followUpCommand ? { followUpCommand: res.followUpCommand } : {}
+            }
+          });
+          pushAutoToast(msg, ok ? "success" : "danger");
+        }).catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : "发送 skill 补充指令异常";
+          store.setSlice("map", {
+            redispatchBusyTicket: null,
+            redispatchFeedback: {
+              ticketKey,
+              mode: "skill_followup_same_worker",
+              ok: false,
+              message: msg
+            }
+          });
+          pushAutoToast(`发送 skill 补充指令失败：${msg}`, "danger");
         });
       },
       syncRuntimeFromWorker,

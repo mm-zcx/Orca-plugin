@@ -62,8 +62,12 @@ export const PLANS_MAX_COUNT = 200
 export const FLOWDECK_META_LINE_RE = /^<!-- FLOWDECK-META: (\{.*\}) -->$/
 export const TAR_META_LINE_RE = /^<!-- TAR-META: (\{.*\}) -->$/
 
-export const READONLY_GUARDRAIL_LINE =
-  '- 只读护栏：先用只读工作区地图定位；地图没列到的路径，用检索工具查到再用，禁止凭记忆臆造路径或修改代码。'
+/**
+ * First instruction line in Worker task specs/briefs telling the Worker to stop immediately
+ * and report "归错部门" when the ticket does not belong to it (Spec §4.3, ADR-0015).
+ */
+export const WRONG_DEPARTMENT_STOP_LINE =
+  '这张票不归你（不需要你的成员 skill）时，不要绕，直接回报，原因写归错部门。'
 
 /**
  * Fixed instruction line telling Department Roles and Track Default Agents to invoke
@@ -71,6 +75,9 @@ export const READONLY_GUARDRAIL_LINE =
  */
 export const ROLE_SELECTION_INSTRUCTION_LINE =
   '- 角色选择：开工前先调用 `role-selection` skill（无原生 skill 机制时直接按 `skills-zh/role-selection/SKILL.md` 步骤读取部门索引执行），按任务决定要加载的成员 skill 并在回报里写明用了谁。'
+
+export const READONLY_GUARDRAIL_LINE =
+  '- 只读护栏：先用只读工作区地图定位；地图没列到的路径，用检索工具查到再用，禁止凭记忆臆造路径或修改代码。'
 
 /**
  * Embedded 5-Step Failover Iron Rules (`~650 chars`, ADR-0009 §3.3, Q3=A).
@@ -765,8 +772,15 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
   // Manifest section (only when injected, already bounded <= 2,048 B)
   const manifestBlock = buildReadonlyManifestSection(input.workspaceManifest)
 
-  // Compute remaining byte budget for Ticket Context (never starving guardrails, lean discipline, meta, persona, or manifest)
-  const staticBlocks = [headerBlock, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
+  // Compute remaining byte budget for Ticket Context (never starving wrong-dept stop line, guardrails, lean discipline, meta, persona, or manifest)
+  const staticBlocks = [
+    headerBlock,
+    WRONG_DEPARTMENT_STOP_LINE,
+    personaBlock,
+    manifestBlock,
+    leanBlock,
+    guardrailsBlock,
+  ].filter(Boolean)
   const separatorOverhead = (staticBlocks.length + 1) * 2 + 2 // '\n\n' joins + trailing '\n'
   const usedStaticBytes =
     staticBlocks.reduce((acc, s) => acc + utf8ByteLength(s), 0) + separatorOverhead
@@ -805,12 +819,15 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
       body: input.body,
       declaredChecks: input.declaredChecks,
     })
+    const boundedChecksText = checksInfo.valid
+      ? utf8ByteLength(checksInfo.text) > 1_024
+        ? `${sliceUtf8Prefix(checksInfo.text, 1_000).trimEnd()}…`
+        : checksInfo.text
+      : '（未声明：开工前须补齐检查命令与预期结果）'
     ctxMetaLines.push(
       '',
       '## 声明的检查',
-      checksInfo.valid
-        ? checksInfo.text
-        : '（未声明：开工前须补齐检查命令与预期结果）',
+      boundedChecksText,
       '',
       '## 第一步装依赖',
       input.installDepsCommand && input.installDepsCommand.trim()
@@ -854,7 +871,15 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
   const bodyTrunc = truncateTicketBodyMiddle(rawBody, safeKey, bodyBudget)
   const contextBlock = `${ctxPrefix}${bodyTrunc.text}`
 
-  const sections = [headerBlock, contextBlock, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
+  const sections = [
+    headerBlock,
+    WRONG_DEPARTMENT_STOP_LINE,
+    contextBlock,
+    personaBlock,
+    manifestBlock,
+    leanBlock,
+    guardrailsBlock,
+  ].filter(Boolean)
   let markdown = `${sections.join('\n\n')}\n`
 
   // Final defensive hard clamp to guarantee <= SPEC_FILE_MAX_BYTES (12,288 B)
@@ -863,7 +888,15 @@ export function buildPlanSpecFile(input: BuildPlanSpecFileInput): BuiltPlanSpecF
     const shrunkBodyBudget = Math.max(64, utf8ByteLength(bodyTrunc.text) - excess - 32)
     const shrunkBody = truncateTicketBodyMiddle(rawBody, safeKey, shrunkBodyBudget)
     const shrunkContext = `${ctxPrefix}${shrunkBody.text}`
-    const rebuilt = [headerBlock, shrunkContext, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
+    const rebuilt = [
+      headerBlock,
+      WRONG_DEPARTMENT_STOP_LINE,
+      shrunkContext,
+      personaBlock,
+      manifestBlock,
+      leanBlock,
+      guardrailsBlock,
+    ].filter(Boolean)
     markdown = `${rebuilt.join('\n\n')}\n`
   }
 
@@ -949,7 +982,14 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
 
   const manifestBlock = buildReadonlyManifestSection(input.workspaceManifest)
 
-  const staticBlocks = [titleLine, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
+  const staticBlocks = [
+    titleLine,
+    WRONG_DEPARTMENT_STOP_LINE,
+    personaBlock,
+    manifestBlock,
+    leanBlock,
+    guardrailsBlock,
+  ].filter(Boolean)
   const overhead = (staticBlocks.length + 1) * 2 + 2
   const usedBytes = staticBlocks.reduce((acc, s) => acc + utf8ByteLength(s), 0) + overhead
   const contextBudget = Math.min(
@@ -970,7 +1010,15 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
   const bodyTrunc = truncateTicketBodyMiddle(rawBody, safeKey, bodyBudget)
   const contextBlock = `${ctxPrefix}${bodyTrunc.text}`
 
-  const sections = [titleLine, contextBlock, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean)
+  const sections = [
+    titleLine,
+    WRONG_DEPARTMENT_STOP_LINE,
+    contextBlock,
+    personaBlock,
+    manifestBlock,
+    leanBlock,
+    guardrailsBlock,
+  ].filter(Boolean)
   let markdown = `${sections.join('\n\n')}\n`
 
   if (utf8ByteLength(markdown) > PATH_B_ROLE_BRIEF_MAX_BYTES) {
@@ -978,7 +1026,15 @@ export function buildPathBRoleBrief(input: BuildPathBRoleBriefInput): BuiltPathB
     const shrunkBodyBudget = Math.max(64, utf8ByteLength(bodyTrunc.text) - excess - 32)
     const shrunkBody = truncateTicketBodyMiddle(rawBody, safeKey, shrunkBodyBudget)
     const shrunkCtx = `${ctxPrefix}${shrunkBody.text}`
-    markdown = `${[titleLine, shrunkCtx, personaBlock, manifestBlock, leanBlock, guardrailsBlock].filter(Boolean).join('\n\n')}\n`
+    markdown = `${[
+      titleLine,
+      WRONG_DEPARTMENT_STOP_LINE,
+      shrunkCtx,
+      personaBlock,
+      manifestBlock,
+      leanBlock,
+      guardrailsBlock,
+    ].filter(Boolean).join('\n\n')}\n`
   }
 
   return {
@@ -1183,6 +1239,83 @@ export function createDefaultCommandBuilders(cliCommand = 'orca'): CommandTempla
       return formatShellCommand(cliCommand, args)
     },
   }
+}
+
+/**
+ * Pure CLI command builder for cancelling a superseded task on wrong-department re-dispatch
+ * (Spec §4.3 & §4.4, ADR-0015). Zero `node:child_process`, zero `--from`.
+ */
+export function buildCancelTaskCommand(opts: {
+  readonly taskId: string
+  readonly replacedBy?: string | null
+  readonly reason?: string | null
+  readonly environment?: string
+  readonly targetServer?: string
+  readonly cliCommand?: string
+}): string {
+  const cliCommand = opts.cliCommand || 'orca'
+  const taskId = sanitizeSingleLine(opts.taskId, 80) || '<old_task_id>'
+  const replaced = opts.replacedBy ? sanitizeSingleLine(opts.replacedBy, 80) : ''
+  const customReason = opts.reason ? sanitizeSingleLine(opts.reason, 120) : ''
+  const resultText = customReason
+    ? `cancelled: ${customReason}${replaced ? ` (replaced by ${replaced})` : ''}`
+    : replaced
+      ? `cancelled: replaced by ${replaced}`
+      : 'cancelled: wrong department re-dispatch'
+  const args = [
+    'orchestration',
+    'task-update',
+    '--id',
+    taskId,
+    '--status',
+    'failed',
+    '--result',
+    resultText,
+    '--json',
+  ]
+  if (opts.targetServer) args.push('--on', opts.targetServer)
+  else if (opts.environment) args.push('--environment', opts.environment)
+  return formatShellCommand(cliCommand, args)
+}
+
+/**
+ * Pure CLI command builder for sending a one-line member-skill correction follow-up
+ * to the SAME Worker without creating a new task (Spec §4.3, ADR-0015).
+ */
+export function buildSkillFollowUpCommand(opts: {
+  readonly dispatchId: string
+  readonly ticketKey?: string | null
+  readonly skillKey?: string | null
+  readonly text?: string | null
+  readonly environment?: string
+  readonly targetServer?: string
+  readonly cliCommand?: string
+}): string {
+  const cliCommand = opts.cliCommand || 'orca'
+  const dispatchId = sanitizeSingleLine(opts.dispatchId, 80) || '<dispatch_id>'
+  const ticketTag = opts.ticketKey ? `[#${sanitizeSingleLine(opts.ticketKey, 32)}] ` : ''
+  const skillKey = opts.skillKey ? sanitizeSingleLine(opts.skillKey, 120) : ''
+  const customText = opts.text ? sanitizeSingleLine(opts.text, 240) : ''
+  const subject = `${ticketTag}补充加载成员 skill`
+  const body = customText
+    ? (skillKey && !customText.includes(skillKey) ? `请加载成员 skill \`${skillKey}\`：${customText}` : customText)
+    : skillKey
+      ? `请补充加载成员 skill \`${skillKey}\` 后继续完成当前任务，并在回报里写明使用了该 skill。`
+      : '请核对并补充加载任务对应的成员 skill 后继续完成当前任务，并在回报里写明使用了谁。'
+  const args = [
+    'orchestration',
+    'send',
+    '--to',
+    `dispatch:${dispatchId}`,
+    '--subject',
+    subject,
+    '--body',
+    body,
+    '--json',
+  ]
+  if (opts.targetServer) args.push('--on', opts.targetServer)
+  else if (opts.environment) args.push('--environment', opts.environment)
+  return formatShellCommand(cliCommand, args)
 }
 
 export interface CompiledRetryRecipe {
@@ -1453,18 +1586,31 @@ function renderCoordinatorPackVariant(
 
   if (opts.compactSixSteps) {
     lines.push(
-      `- 六步（合回一张、解锁一批）：1.重跑声明检查→2.\`--no-ff\`合回\`${branch}\`→3.关地图票解锁下游→4.对照\`frontierOnly\`与\`task-list --ready\`→5.启动就绪票至上限(${ceiling})→6.停下等唤醒（活动时裁决记「${decisionTaskTitle}」）。`,
+      `- 六步（合回一张、解锁一批）：1.重跑声明检查→2.\`--no-ff\`合回\`${branch}\`→3.\`flowdeck_issue_patch(close=true)\`关票解锁下游→4.对照\`frontierOnly\`与\`task-list --ready\`→5.启动就绪票至上限(${ceiling})→6.停下等唤醒（活动时裁决记「${decisionTaskTitle}」）。`,
     )
+    if (opts.ultraCompactHeader) {
+      lines.push(
+        '- 归错部门/skill(4.3)：只停报不自改；换归属=停旧取消+建新任务(`--retry-of`换不了)；skill不对=`send --to dispatch:<id>`补一句。',
+      )
+    } else {
+      lines.push(
+        '- 归错部门/skill不对（4.3）：停该票并报告原话，严禁自行改归属；换归属=`worker-stop`+`task-update --status failed --result \'cancelled: ...\'`+新建同票任务（`--retry-of`换不了）；仅skill不对=`orca orchestration send --to dispatch:<id>`补一句话，不新建任务。',
+      )
+    }
   } else {
     lines.push(
       '### 合回一张、解锁一批（六步走向）',
       '无阻塞就执行、互不阻塞可并行（不再按固定波次）；每收到 `worker_done` 走六步后停下等唤醒：',
       '1. 在票的工作树重跑声明的检查（未过交回原 Worker 最多两轮，不关票）；',
       `2. 通过才 \`--no-ff\` 合回 \`${branch}\`（冲突先让原 Worker 合入集成分支并重跑检查）；`,
-      '3. 关闭地图上对应的票（评论写提交与检查结果），解锁下游阻塞边；',
+      '3. 用 `flowdeck_issue_patch(close=true)` 关闭地图上对应的票（评论写提交与检查结果），被它阻塞的票随之解除阻塞；',
       '4. 读 `flowdeck_map_snapshot(frontierOnly=true)` 对照 `task-list --run <run_id> --ready --json`；',
       `5. 启动所有无阻塞就绪票至并发上限（${ceiling}）；`,
       `6. 停下等唤醒（有活动 Worker 时裁决记在「${decisionTaskTitle}」任务上）。`,
+      '### 归错部门或 skill 加载不对（规格 4.3）',
+      '- 发现归错部门（Worker 回报或维护者指出）：停下该票，报告违反的原则和 Worker 原话；**禁止协调者自行改归属**；互不依赖的票照常推进。',
+      `- 维护者下令改归属重派（同票、正文除归属外不变、不放宽写权限）：角色说明在任务规格里，\`--retry-of\` 换不了，必须取消旧任务并新建任务（\`orca orchestration worker-stop --dispatch <old_dispatch> --json\` + \`orca orchestration task-update --id <old_task> --status failed --result 'cancelled: replaced by <new_task>' --json\` + \`task-create --spec-file <new_spec>\` + \`worker-start --base-branch ${branch}\`），保证同票仅一条活动任务。`,
+      '- 仅 skill 加载不对（漏载或载错）：不新建任务，给同一个 Worker 补一句话（`orca orchestration send --to dispatch:<dispatch_id> --subject \'补充加载成员 skill\' --body \'<说明>\'`）。',
     )
   }
 

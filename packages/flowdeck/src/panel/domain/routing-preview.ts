@@ -229,8 +229,15 @@ export interface PanelRunItem {
   readonly coordinator: string
   readonly wavesDone: string
   readonly activeWorkers: number
+  readonly tasks?: readonly {
+    readonly id: string
+    readonly title: string
+    readonly status: string
+    readonly ticketKey?: string
+  }[]
   readonly workers?: readonly {
     readonly dispatchId: string
+    readonly taskId?: string
     readonly ticketKey?: string
     readonly state: string
     readonly liveness: string
@@ -362,6 +369,7 @@ export interface RoutingPreviewContext {
   readonly cooldowns: readonly CooldownEntry[]
   readonly concurrency: Readonly<Record<string, Pick<AgentConcurrencyStats, 'working' | 'starting' | 'waiting'>>>
   readonly workRouteTickets: readonly PanelWorkRouteItem[]
+  readonly runs?: readonly PanelRunItem[]
   readonly rosterExtra?: readonly PanelRoleItem[]
   readonly rosterLive?: readonly PanelRoleItem[] | null
   readonly departmentIndex?: DepartmentIndex | null
@@ -1064,11 +1072,26 @@ export function precomputeMapOrchestration(
       ? Math.max(1, Math.min(explicitCaps.reduce((a, b) => a + b, 0), Math.max(1, mapTickets.length)))
       : Math.min(4, Math.max(1, maxWaveParallelism))
 
-  const activeTasksByTicket: Record<string, number> = {}
+  const activeFromWorkRoute: Record<string, number> = {}
   for (const wt of ctx.workRouteTickets) {
     if (isActiveWorkRouteTicket(wt)) {
-      activeTasksByTicket[wt.key] = (activeTasksByTicket[wt.key] ?? 0) + 1
+      activeFromWorkRoute[wt.key] = (activeFromWorkRoute[wt.key] ?? 0) + 1
     }
+  }
+  const settledStatuses = new Set(['completed', 'failed', 'cancelled', 'canceled'])
+  const activeFromRuns: Record<string, number> = {}
+  for (const run of ctx.runs ?? []) {
+    if (run.legacy === true || run.id.startsWith('pending-coordinator:')) continue
+    for (const task of run.tasks ?? []) {
+      if (!task.ticketKey) continue
+      if (task.title.trim() === '等待裁决') continue
+      if (settledStatuses.has(String(task.status ?? '').trim().toLowerCase())) continue
+      activeFromRuns[task.ticketKey] = (activeFromRuns[task.ticketKey] ?? 0) + 1
+    }
+  }
+  const activeTasksByTicket: Record<string, number> = {}
+  for (const k of new Set([...Object.keys(activeFromWorkRoute), ...Object.keys(activeFromRuns)])) {
+    activeTasksByTicket[k] = Math.max(activeFromWorkRoute[k] ?? 0, activeFromRuns[k] ?? 0)
   }
 
   const checklist = evaluatePlanPrinciples({
