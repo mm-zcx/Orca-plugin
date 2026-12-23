@@ -37,6 +37,9 @@ const UNCERTAIN_FAILURE_KINDS = new Set([
   'timeout',
   'etimedout',
   'uncertain',
+  'interruption',
+  'interrupted',
+  'unconfirmed',
 ])
 
 const BUSINESS_FAILURE_KINDS = new Set([
@@ -46,6 +49,7 @@ const BUSINESS_FAILURE_KINDS = new Set([
   'providersafetystopped',
   'cancelled',
   'canceled',
+  'cancellation',
   'attachmentinvalid',
   'commandrefused',
   'agentwait',
@@ -79,7 +83,60 @@ export const MODEL_SCOPED_USAGE_LIMIT_RE =
 export const RATE_LIMIT_429_RE =
   /\b429\b|rate[_ -]?limit(?:_error|ed)?|overloaded(?:_error)?|resource_exhausted|too many requests|concurrent(?:ly)?(?:\s+\w+){0,3}\s+(?:limit|max|exceeded|too many)|concurrency[_ -]?limit|capacity unavailable/i
 export const BILLING_EXHAUSTED_RE =
-  /insufficient[\s_-]+(?:balance|quota|credits?|funds)|credit[\s_-]+limit[\s_-]+exceeded|payment[\s_-]+required|billing[_ -]?error|x-ratelimit-limit-[a-z0-9_-]*:\s*0\b|out of credits/i
+  /insufficient[\s_-]+(?:balance|quota|credits?|funds)|credit[\s_-]+limit[\s_-]+exceeded|payment[\s_-]+required|billing[_ -]?error|x-ratelimit-limit-[a-z0-9_-]*:\s*0\b|out of credits|账户已欠费|主账号余额不足|套餐已到期/i
+
+export const GLM_ERROR_CODE_RE = /\[(\d{4})\]\s*\[/
+export const GLM_RESET_RE = /(?:您的)?限额将在\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})\s*重置/
+
+export type GlmQuotaReasonKind = 'usage_limit' | 'rate_limit_429' | 'auth_or_billing'
+
+export interface GlmQuotaSignal {
+  code: string
+  reasonKind: GlmQuotaReasonKind
+  isBillingExhaustion: boolean
+  resetsAtMs: number | null
+}
+
+const GLM_ERROR_CODE_MAP: Readonly<
+  Record<string, { reasonKind: GlmQuotaReasonKind; isBillingExhaustion: boolean }>
+> = Object.freeze({
+  '1308': { reasonKind: 'usage_limit', isBillingExhaustion: false },
+  '1310': { reasonKind: 'usage_limit', isBillingExhaustion: false },
+  '1302': { reasonKind: 'rate_limit_429', isBillingExhaustion: false },
+  '1305': { reasonKind: 'rate_limit_429', isBillingExhaustion: false },
+  '1309': { reasonKind: 'auth_or_billing', isBillingExhaustion: true },
+  '1316': { reasonKind: 'auth_or_billing', isBillingExhaustion: true },
+  '1317': { reasonKind: 'auth_or_billing', isBillingExhaustion: true },
+  '1113': { reasonKind: 'auth_or_billing', isBillingExhaustion: true },
+})
+
+export function parseGlmResetTimeMs(text: string): number | null {
+  if (!isNonEmptyString(text)) return null
+  const match = GLM_RESET_RE.exec(text)
+  if (!match?.[1]) return null
+  const iso = `${match[1].replace(/\s+/, 'T')}+08:00`
+  const parsed = Date.parse(iso)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+export function parseGlmQuotaSignal(text: string): GlmQuotaSignal | null {
+  if (!isNonEmptyString(text)) return null
+  const globalRe = new RegExp(GLM_ERROR_CODE_RE.source, 'g')
+  let match: RegExpExecArray | null
+  while ((match = globalRe.exec(text)) !== null) {
+    const code = match[1]
+    const mapped = GLM_ERROR_CODE_MAP[code]
+    if (mapped) {
+      return {
+        code,
+        reasonKind: mapped.reasonKind,
+        isBillingExhaustion: mapped.isBillingExhaustion,
+        resetsAtMs: parseGlmResetTimeMs(text),
+      }
+    }
+  }
+  return null
+}
 
 function isNonEmptyString(v: unknown): v is string {
   return typeof v === 'string' && v.trim().length > 0
@@ -314,7 +371,7 @@ export function classifyFailureForCooldown(
       concreteModel,
       scope: isModelScoped ? 'model' : 'agent',
       reasonKind: 'usage_limit',
-      resetsAtMs,
+      resetsAtMs: resetsAtMs ?? parseGlmResetTimeMs(combinedText),
       message: displayMessage || 'Usage limit reached',
     })
   }
@@ -335,6 +392,18 @@ export function classifyFailureForCooldown(
   if (kindKey === 'providerresponsefailed' || kindKey === 'providerframe') {
     if (kindKey === 'providerframe' && toneKey && toneKey !== 'error') {
       return rejectResult(agent, concreteModel, 'uncorroborated_provider_error')
+    }
+    const glmSignal = parseGlmQuotaSignal(combinedText)
+    if (glmSignal) {
+      return acceptResult({
+        agent,
+        concreteModel,
+        scope: 'agent',
+        reasonKind: glmSignal.reasonKind,
+        isBillingExhaustion: glmSignal.isBillingExhaustion,
+        resetsAtMs: glmSignal.resetsAtMs ?? resetsAtMs,
+        message: displayMessage || `Zhipu error ${glmSignal.code}`,
+      })
     }
     if (httpStatus === 402 || BILLING_EXHAUSTED_RE.test(combinedText)) {
       return acceptResult({
