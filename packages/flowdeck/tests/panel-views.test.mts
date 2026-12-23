@@ -35,22 +35,23 @@ const TEST_DEPARTMENT_INDEX: DepartmentIndex = {
       roleKey: 'dept/design',
       name: '设计部',
       scopeTerms: [
-        '视觉',
-        '视觉令牌',
-        'UI',
-        'UX',
-        '界面设计',
         '视觉设计',
+        '视觉令牌',
+        '视觉贴合',
+        '视觉升级',
+        '界面设计',
         '交互设计',
+        '交互原型',
+        'UI设计',
+        'UX设计',
         '设计系统',
-        '样式',
-        '主题',
-        '布局',
-        '交互',
-        '品牌',
+        '设计稿',
         '配色',
         '排版',
-        '原型',
+        '品牌视觉',
+        'Surface Tier',
+        'UI',
+        'UX',
       ],
       members: [
         { key: 'design/design-brand-guardian', name: '品牌守护者', scope: '品牌视觉一致性、配色与风格规范把关' },
@@ -1139,7 +1140,7 @@ test('T5: mapTickets preserves ticket body & labels for planning, and MapOrchest
               {
                 key: '501',
                 title: '重构侧栏顶栏组件',
-                body: '## 进度：25%\n\n按最新视觉令牌调整组件配色与对比度。',
+                body: '## 目标\n\n按最新视觉令牌调整组件配色与对比度。\n\n## 进度：25%',
                 labels: ['wayfinder:task', 'ready-for-agent'],
                 state: 'open',
                 blockedBy: [],
@@ -1163,7 +1164,7 @@ test('T5: mapTickets preserves ticket body & labels for planning, and MapOrchest
   assert.equal(res.ok, true)
   assert.equal(res.items.length, 1)
   assert.equal(res.items[0].progress, 25)
-  assert.equal(res.items[0].body, '## 进度：25%\n\n按最新视觉令牌调整组件配色与对比度。')
+  assert.equal(res.items[0].body, '## 目标\n\n按最新视觉令牌调整组件配色与对比度。\n\n## 进度：25%')
   assert.deepEqual(res.items[0].labels, ['wayfinder:task', 'ready-for-agent'])
   assert.equal(res.items[0].comments, undefined)
 

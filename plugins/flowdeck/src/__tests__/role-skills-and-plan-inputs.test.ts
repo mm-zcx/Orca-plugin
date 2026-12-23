@@ -19,7 +19,9 @@ import {
   createDefaultFlowDeckConfigV1,
   createPromptRegistry,
   createRoleClassificationController,
+  extractTicketBodyForMatching,
   findUnclassifiedMemberSkills,
+  matchTicketAssignment,
   planDemandExecution,
   resolveRoleClassificationSkillPath,
   resolveRoleSelectionSkillPath,
@@ -36,22 +38,23 @@ const FIXED_SAMPLE_INDEX: DepartmentIndex = {
       roleKey: 'dept/design',
       name: '设计部',
       scopeTerms: [
-        '视觉',
-        '视觉令牌',
-        'UI',
-        'UX',
-        '界面设计',
         '视觉设计',
+        '视觉令牌',
+        '视觉贴合',
+        '视觉升级',
+        '界面设计',
         '交互设计',
+        '交互原型',
+        'UI设计',
+        'UX设计',
         '设计系统',
-        '样式',
-        '主题',
-        '布局',
-        '交互',
-        '品牌',
+        '设计稿',
         '配色',
         '排版',
-        '原型',
+        '品牌视觉',
+        'Surface Tier',
+        'UI',
+        'UX',
       ],
       members: [
         {
@@ -485,5 +488,259 @@ describe('T5 Role Classification & Role Selection Skills + Plan Input Completion
     } finally {
       await fs.rm(tmpData, { recursive: true, force: true })
     }
+  })
+
+  it('calibrates department matching accurately with full realistic ticket bodies, parent spec paths, and UI/UX in acceptance criteria', () => {
+    // 1. Spec §2.7 (#145–#149) with realistic full bodies (Parent referencing flowdeck-ux-flow-and-ui-fit.md + Acceptance criteria mentioning UI/UX)
+    const specTickets: Array<{
+      key: string
+      title: string
+      body: string
+      labels: string[]
+      expectedKind: 'department' | 'default'
+    }> = [
+      {
+        key: '145',
+        title: '[U1] 宿主视觉令牌、五层 Surface Tier、卡片网格与 4 条新构建门禁',
+        body: [
+          '## Parent',
+          'Part of #144（规格：`docs/specs/flowdeck-ux-flow-and-ui-fit.md` 第 1、4、5 节）。',
+          '## What to build',
+          '完成 FlowDeck 面板的宿主视觉贴合底座与构建门禁升级，落地五层 Surface Tier 与五组 WCAG AA 语义配色。',
+          '## Acceptance criteria',
+          '- [ ] UI 面板样式与台架均从唯一宿主变量夹具取值，UX 对比度 >= 4.5:1。',
+          '## 进度',
+          '- 进度：100%',
+        ].join('\n'),
+        labels: ['ready-for-agent'],
+        expectedKind: 'department',
+      },
+      {
+        key: '146',
+        title: '[U2] Worker 运行态作用域推送、共享紧急度计数与 Preset 持久化 RPC 底座',
+        body: [
+          '## Parent',
+          'Part of #144（规格：`docs/specs/flowdeck-ux-flow-and-ui-fit.md` 第 2.2、3.1 节；契约裁决见 #138 与 #139）。',
+          '## What to build',
+          '完成 Worker 运行态推送作用域隔离、跨端紧急度计数单一真源与 Workspace Dispatch Preset 持久化私有 RPC。',
+          '## Acceptance criteria',
+          '- [ ] UI 状态栏与面板计数一致，UX 切换工作区无旧条目残留，单测全绿。',
+          '## 进度',
+          '- 进度：100%',
+        ].join('\n'),
+        labels: ['ready-for-agent'],
+        expectedKind: 'default',
+      },
+      {
+        key: '147',
+        title: '[U3] Workbench 导航返回栈、卡片式工单/子票墙、零假状态派发与 Preset UI 闭环',
+        body: [
+          '## Parent',
+          'Part of #144（规格：`docs/specs/flowdeck-ux-flow-and-ui-fit.md` 第 2、4.2 节）。',
+          '## What to build',
+          '重构 Workbench 日常主路径，落地工单详情轻量结构化排版与卡片式工单墙。',
+          '## Acceptance criteria',
+          '- [ ] Preset 保存失败时回滚 UI 选中态，UX 提示清晰。',
+          '## 进度',
+          '- 进度：100%',
+        ].join('\n'),
+        labels: ['ready-for-agent'],
+        expectedKind: 'department',
+      },
+      {
+        key: '148',
+        title: '[U4] WorkRoute 实时同步守卫、跨视图行内 Takeover 与诚实卡片操作闭环',
+        body: [
+          '## Parent',
+          'Part of #144（规格：`docs/specs/flowdeck-ux-flow-and-ui-fit.md` 第 3、7.2 节；裁决见 #139）。',
+          '## What to build',
+          '打通 WorkRoute 运行态实时同步、跨视图行内 Takeover（四视图共用同一运行态视觉映射表）与诚实卡片操作闭环。',
+          '## Acceptance criteria',
+          '- [ ] 看板/Map/详情页 UI 点击接管分发正确，UX 停机确认走行内 alertdialog。',
+          '## 进度',
+          '- 进度：100%',
+        ].join('\n'),
+        labels: ['ready-for-agent'],
+        expectedKind: 'default',
+      },
+      {
+        key: '149',
+        title: '[U5] 78 格同屏验收矩阵、宽屏卡片网格校验、零假状态 E2E 与真机 Experience Pass',
+        body: [
+          '## Parent',
+          'Part of #144（规格：`docs/specs/flowdeck-ux-flow-and-ui-fit.md` 第 7、8 节）。',
+          '## What to build',
+          '完成全波端到端自动化验收、78 格同屏验收矩阵生成与维护者真机 Experience Pass 交付。',
+          '## Acceptance criteria',
+          '- [ ] UI 78 格三联图与 UX 硬指标 100% 通过，全仓单测全绿。',
+          '## 进度',
+          '- 进度：100%',
+        ].join('\n'),
+        labels: ['ready-for-agent'],
+        expectedKind: 'default',
+      },
+    ]
+
+    for (const t of specTickets) {
+      const res = matchTicketAssignment({
+        ticket: { title: t.title, body: t.body, labels: t.labels },
+        track: 'execution',
+        departmentIndex: FIXED_SAMPLE_INDEX,
+      })
+      assert.equal(
+        res.kind,
+        t.expectedKind,
+        `#${t.key} expected ${t.expectedKind}, got ${res.kind} (matched: ${res.matchedTerms.join(', ')})`,
+      )
+      if (t.expectedKind === 'department') {
+        assert.equal(res.departmentId, 'design')
+      } else {
+        assert.equal(res.departmentId, null)
+        assert.equal(res.roleKey, 'builtin/implementer')
+      }
+    }
+
+    // 2. Historical planning map tickets (#138–#142) with full bodies
+    const mapTickets: Array<{
+      key: string
+      title: string
+      body: string
+      labels: string[]
+      expectedKind: 'department' | 'default'
+    }> = [
+      {
+        key: '138',
+        title: '裁决 Workbench 导航栈、零假状态派发与 Workspace Dispatch Preset 持久化动线',
+        body: '## Question\n\n围绕零假状态硬约束，裁决工作台核心交互动线与状态契约，修正 Preset 持久化键不匹配问题。',
+        labels: ['wayfinder:grilling'],
+        expectedKind: 'default',
+      },
+      {
+        key: '139',
+        title: '裁决 WorkRoute 运行态实时同步、行内接管与会话操作闭环',
+        body: '## Question\n\n围绕 WorkRoute 与 Orchestration Run 的实时同步与交互操作，统一 MapView 对 waiting 状态的视觉语义及计数单一真源。\n\n## 进度\n- 进度：100%',
+        labels: ['wayfinder:grilling'],
+        expectedKind: 'default',
+      },
+      {
+        key: '140',
+        title: '裁决 FlowDeck 视觉贴合令牌映射表（Token Map）、柔和化层级与结构候选',
+        body: '## Question\n\n裁决 FlowDeck 的视觉升级契约：令牌映射表、柔和配色与边框阴影阶梯。',
+        labels: ['wayfinder:grilling'],
+        expectedKind: 'department',
+      },
+      {
+        key: '141',
+        title: '构建 FlowDeck 动线与宿主贴合视觉窄侧栏交互原型（深浅双色 + 280/320/380px 同屏验收）',
+        body: '## Question\n\n将动线契约与视觉令牌落地为高保真可交互原型，验证排版与对比度。',
+        labels: ['wayfinder:prototype'],
+        expectedKind: 'department',
+      },
+      {
+        key: '142',
+        title: '收敛 FlowDeck 工作台动线重构与视觉贴合最终实施 Spec 与验收矩阵',
+        body: '## Question\n\n对全部动线决策、视觉令牌映射表与交互原型做一致性审校，落盘 `docs/specs/flowdeck-ux-flow-and-ui-fit.md`。',
+        labels: ['wayfinder:grilling'],
+        expectedKind: 'department',
+      },
+    ]
+
+    for (const t of mapTickets) {
+      const res = matchTicketAssignment({
+        ticket: { title: t.title, body: t.body, labels: t.labels },
+        track: 'balanced',
+        departmentIndex: FIXED_SAMPLE_INDEX,
+      })
+      assert.equal(
+        res.kind,
+        t.expectedKind,
+        `#${t.key} expected ${t.expectedKind}, got ${res.kind} (matched: ${res.matchedTerms.join(', ')})`,
+      )
+    }
+
+    // 3. Engineering / Feishu tickets with UI & UX in Acceptance criteria must stay default
+    const defaultCases = [
+      {
+        title: '给 WorkRoute 表格加一列：同步状态',
+        body: [
+          '## 目标',
+          '在 WorkRoute 表格新增一列展示同步状态字段与最近同步时间戳。',
+          '## Acceptance criteria',
+          '- [ ] UI 表格正确展示同步状态列，UX 刷新不闪烁。',
+        ].join('\n'),
+      },
+      {
+        title: '卡片操作闭环：批量关闭过期工单',
+        body: [
+          '## 目标',
+          '支持对超过 30 天未更新的卡片工单批量关闭并写入操作日志。',
+          '## Acceptance criteria',
+          '- [ ] UI 批量关闭按钮状态真实，UX 失败时给出明确错误提示。',
+        ].join('\n'),
+      },
+      {
+        title: '飞书机器人：审批流同步到多维表格',
+        body: [
+          '## 目标',
+          '将飞书审批流回调事件同步到飞书多维表格，异常进入重试队列。',
+          '## Acceptance criteria',
+          '- [ ] 飞书消息卡片 UI 字段完整，UX 错误回调可观测。',
+        ].join('\n'),
+      },
+      {
+        title: '设置页保存逻辑修复',
+        body: [
+          '## 目标',
+          '修复设置页提交失败时未回滚本地状态的 bug。',
+          '## 改动范围',
+          '只改 `packages/flowdeck/src/panel/App.ts` 的提交与回滚逻辑，不改动配色与排版。',
+          '## 验收标准',
+          '- [ ] UI 错误提示与 UX 回滚一致。',
+        ].join('\n'),
+      },
+    ]
+
+    for (const c of defaultCases) {
+      const res = matchTicketAssignment({
+        ticket: { title: c.title, body: c.body, labels: ['ready-for-agent'] },
+        track: 'execution',
+        departmentIndex: FIXED_SAMPLE_INDEX,
+      })
+      assert.equal(
+        res.kind,
+        'default',
+        `"${c.title}" must stay default, got ${res.kind} (matched: ${res.matchedTerms.join(', ')})`,
+      )
+    }
+
+    // 4. Neutral title + visual design objective under `## 目标` MUST match 设计部
+    const bodyDrivenDesign = matchTicketAssignment({
+      ticket: {
+        title: '设置页改版',
+        body: [
+          '## 目标',
+          '重做设置页的配色与排版，和宿主的 Surface Tier 对齐。',
+          '## 验收标准',
+          '- [ ] 明暗双色对比度 >= 4.5:1。',
+        ].join('\n'),
+        labels: ['ready-for-agent'],
+      },
+      track: 'execution',
+      departmentIndex: FIXED_SAMPLE_INDEX,
+    })
+    assert.equal(bodyDrivenDesign.kind, 'department')
+    assert.equal(bodyDrivenDesign.departmentId, 'design')
+    assert.equal(bodyDrivenDesign.roleKey, 'dept/design')
+    assert.ok(bodyDrivenDesign.matchedTerms.includes('配色'))
+    assert.ok(bodyDrivenDesign.matchedTerms.includes('排版'))
+    assert.ok(bodyDrivenDesign.matchedTerms.includes('Surface Tier'))
+
+    // 5. Path stripping sanity check
+    const stripped = extractTicketBodyForMatching(
+      '## Parent\n`docs/specs/flowdeck-ux-flow-and-ui-fit.md`\n## What to build\n调整 `src/ui/panel.ts` 里的状态同步',
+    )
+    assert.equal(stripped.includes('flowdeck-ux-flow-and-ui-fit'), false)
+    assert.equal(stripped.includes('src/ui/panel.ts'), false)
+    assert.ok(stripped.includes('状态同步'))
   })
 })

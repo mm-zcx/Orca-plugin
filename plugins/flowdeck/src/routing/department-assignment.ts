@@ -202,17 +202,111 @@ export interface TicketAssignmentResult {
 
 const ASCII_ALNUM_ONLY_RE = /^[A-Za-z0-9_-]+$/
 
+/**
+ * Headings that represent the ticket's explicit objective/goal (matched with highest priority in body).
+ * Uses explicit CJK trailing boundary instead of `\b` because `\b` is ASCII-only in JS RegExp.
+ */
+const EXPLICIT_GOAL_HEADING_RE =
+  /^(?:(?:目标|概述)(?:$|[\s:：(\[（【-])|(?:goal|objective|summary)\b)/i
+
+/**
+ * Non-objective metadata/verification headings ignored during body matching so parent spec filenames,
+ * acceptance checklists mentioning UI/UX smoke checks, or progress logs do not hijack routing.
+ */
+const NON_OBJECTIVE_HEADING_RE =
+  /^(?:(?:父票|验收标准|验收|声明的检查|进度|共同规则|回报格式|上游依据|参考)(?:$|[\s:：(\[（【-])|(?:parent|acceptance(?:\s+criteria)?|checks?|progress|rules?|references?)\b)/i
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function stripUrlsAndFilePaths(text: string): string {
+  return text
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(
+      /(?:^|[\s`(\[{"'])(?:\.{0,2}\/)?(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]+(?=$|[\s`)\]}"',，。；：])/g,
+      ' ',
+    )
+}
+
+/**
+ * Extracts the objective-relevant portion of a ticket body for deterministic department matching:
+ * - No Markdown headings -> full body (stripped of URLs and file paths).
+ * - Explicit goal heading (`## 目标` / `## Goal` / `## Objective` / `## Summary` / `## 概述`) ->
+ *   uses those goal sections so non-goal constraints or acceptance checklists do not falsely match.
+ * - Other structured headings (e.g. `## What to build`, `## Question`) -> excludes metadata/verification
+ *   sections (`## Parent`, `## Acceptance criteria`, `## 验收标准`, `## 进度`, etc.).
+ * - Always strips URLs and file paths (such as `docs/specs/flowdeck-ux-flow-and-ui-fit.md`).
+ */
+export function extractTicketBodyForMatching(body: string | undefined): string {
+  const raw = isNonEmptyString(body) ? body.trim() : ''
+  if (!raw) return ''
+
+  const lines = raw.split(/\r?\n/)
+  const sections: Array<{ heading: string | null; text: string }> = []
+  let currentHeading: string | null = null
+  let currentLines: string[] = []
+
+  for (const line of lines) {
+    const m = /^#{1,3}\s+(.+?)\s*$/.exec(line)
+    if (m) {
+      if (currentHeading !== null || currentLines.some((l) => l.trim().length > 0)) {
+        sections.push({ heading: currentHeading, text: currentLines.join('\n').trim() })
+      }
+      currentHeading = m[1]!.trim()
+      currentLines = []
+    } else {
+      currentLines.push(line)
+    }
+  }
+  if (currentHeading !== null || currentLines.some((l) => l.trim().length > 0)) {
+    sections.push({ heading: currentHeading, text: currentLines.join('\n').trim() })
+  }
+
+  if (sections.length === 1 && sections[0]!.heading === null) {
+    return stripUrlsAndFilePaths(sections[0]!.text)
+  }
+
+  const explicitGoals = sections.filter(
+    (s) => s.heading !== null && EXPLICIT_GOAL_HEADING_RE.test(s.heading),
+  )
+  if (explicitGoals.length > 0) {
+    return stripUrlsAndFilePaths(
+      explicitGoals
+        .map((s) => s.text)
+        .filter(Boolean)
+        .join('\n'),
+    )
+  }
+
+  const kept = sections.filter(
+    (s) => s.heading === null || !NON_OBJECTIVE_HEADING_RE.test(s.heading),
+  )
+  return stripUrlsAndFilePaths(
+    kept
+      .map((s) => s.text)
+      .filter(Boolean)
+      .join('\n'),
+  )
+}
+
+/**
+ * Short ASCII acronyms (`<= 2` chars, e.g. `UI`, `UX`) are matched against title & labels only,
+ * preventing incidental occurrences in engineering body prose from overriding Default-First routing.
+ */
+export function isShortAsciiScopeTerm(term: string): boolean {
+  const clean = term.trim()
+  return ASCII_ALNUM_ONLY_RE.test(clean) && clean.length <= 2
 }
 
 export function scopeTermMatchesText(term: string, text: string, textLower: string): boolean {
   const clean = term.trim()
   if (!clean || !text) return false
   if (ASCII_ALNUM_ONLY_RE.test(clean)) {
-    // Enforce ASCII alphanumeric boundary so e.g. "UI" matches "Preset UI 闭环" / "UI设计"
-    // and never falsely matches substrings inside English words like "build", "suite", "require".
-    const re = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(clean)}(?![A-Za-z0-9])`, 'i')
+    // Enforce identifier boundary (`A-Za-z0-9_-`) so e.g. "UI" matches "Preset UI 闭环" / "UI设计"
+    // and never falsely matches substrings inside English words or kebab/snake tokens
+    // like "build", "suite", "require", "ui-fit", or "ux_flow".
+    const re = new RegExp(`(?<![A-Za-z0-9_-])${escapeRegExp(clean)}(?![A-Za-z0-9_-])`, 'i')
     return re.test(text)
   }
   return textLower.includes(clean.toLowerCase())
@@ -408,22 +502,27 @@ export function matchTicketAssignment(input: {
   // Step 2: Department scope intersection (default-first; zero departments -> all default)
   if (departments.length > 0) {
     const title = isNonEmptyString(input.ticket.title) ? input.ticket.title.trim() : ''
-    const body = isNonEmptyString(input.ticket.body) ? input.ticket.body.trim() : ''
     const labelText = Array.isArray(input.ticket.labels)
       ? input.ticket.labels
           .filter(isNonEmptyString)
           .map((l) => l.trim())
           .join(' ')
       : ''
-    const haystack = [title, body, labelText].filter(Boolean).join('\n')
-    const haystackLower = haystack.toLowerCase()
+    const titleAndLabels = [title, labelText].filter(Boolean).join('\n')
+    const titleAndLabelsLower = titleAndLabels.toLowerCase()
+    const bodyFocus = extractTicketBodyForMatching(input.ticket.body)
+    const bodyFocusLower = bodyFocus.toLowerCase()
 
-    if (haystack) {
+    if (titleAndLabels || bodyFocus) {
       const hits: Array<{ dept: DepartmentDefinition; matchedTerms: string[] }> = []
       for (const dept of departments) {
         const matchedTerms: string[] = []
         for (const term of dept.scopeTerms) {
-          if (scopeTermMatchesText(term, haystack, haystackLower)) {
+          const hitTitleOrLabel = scopeTermMatchesText(term, titleAndLabels, titleAndLabelsLower)
+          const hitBody =
+            !isShortAsciiScopeTerm(term) &&
+            scopeTermMatchesText(term, bodyFocus, bodyFocusLower)
+          if (hitTitleOrLabel || hitBody) {
             matchedTerms.push(term)
           }
         }

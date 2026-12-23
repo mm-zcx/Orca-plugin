@@ -61,3 +61,47 @@
 4. **已知边界与人工兜底**：`#142`（「收敛……视觉贴合最终实施 Spec 与验收矩阵」）因标题本身包含「视觉贴合」，三组词表均命中 `设计部`。此类跨视觉/规格收敛的边界票，通过确认视图展示「归属依据（命中词：视觉）」并允许一键通过 `roleKey: "default"` 覆盖为默认角色解决。
 5. **正文接入后的收益与注意事项**：补全 `body` 与 `labels` 进入计划后，即使标题不含设计词、但正文明确写出「视觉令牌 / 配色 / 样式设计 / 交互原型」的票也能被准确归入 `设计部`；同时因为正文长度更大，`role-classification` 生成 `scopeTerms` 时更需遵守第 2 条的禁用宽泛词约束（已写入 `plugins/flowdeck/skills/role-classification/SKILL.md` 与 `skills-zh/role-classification/SKILL.md`）。
 6. **无 `departments.json` 时的不变量**：插件不内置任何部门成员名单；在 `departments.json` 尚未由角色分类生成之前，部门列表为空，10/10 张历史票全部归默认轨道角色。
+
+---
+
+## 四、第二轮校准：接入 GitHub 真实正文后的失效根因与规则收敛
+
+第一轮离线回放仅基于历史 `plan.json` 留存的标题。本票补全计划输入后，编排阶段传入的是**标题 + 真实正文 + 标签**。使用 `gh api repos/mm-zcx/Orca-plugin/issues/{138..142,145..149}` 拉取全部 10 张票的真实正文与标签后，用第一轮 B 组词表重放，暴露出两类真实正文噪音：
+
+### 4.1 真实正文暴露的两类误命中根因
+
+1. **父票链接中的文件路径与验收标准里的 `UI` / `UX`**：
+   - `#146`、`#148`、`#149` 均在 `## Parent` 中包含 ``Part of #144（规格：`docs/specs/flowdeck-ux-flow-and-ui-fit.md` 第 ... 节）``。原 ASCII 边界 `(?<![A-Za-z0-9])...(?![A-Za-z0-9])` 未将 `-` 视为连接符，导致路径片段 `-ux-`、`-ui-` 命中 `UX`、`UI`；同时真实实施票的 `## Acceptance criteria` / `## 验收标准` 也常出现「UI 展示正常」「UX 反馈清晰」等核验语句。
+2. **裸二字泛化词 `视觉`、`交互` 在普通工程正文中频繁出现**：
+   - `#138` 正文含「工作台核心交互动线」，`#139` 正文含「实时同步与交互操作」「waiting 状态的视觉语义」，`#148` 正文含「四视图共用同一运行态视觉映射表」。这三张票都不是设计部职责，但裸词 `视觉`、`交互` 均在正文中误命中。
+
+### 4.2 收敛方案（不改动规格 §2.5 规则文字）
+
+1. **匹配器层（`plugins/flowdeck/src/routing/department-assignment.ts`）**：
+   - **正文目标段提取（`extractTicketBodyForMatching`）**：有显式目标标题（`## 目标` / `## Goal` / `## Objective` / `## Summary` / `## 概述`）时聚焦目标段；否则保留正文主体但跳过非目标段（`## Parent` / `## 父票`、`## Acceptance criteria` / `## 验收标准`、`## 声明的检查`、`## 进度` / `## Progress`、`## 共同规则`、`## 上游依据` 等）；无标题纯正文完整保留。同时剥离正文中的 URL 与文件路径片段。
+   - **ASCII 词边界收紧与短缩写标题/标签限定（`isShortAsciiScopeTerm`）**：ASCII 词边界改为 `(?<![A-Za-z0-9_-])...(?![A-Za-z0-9_-])`（排除 kebab-case/snake_case 标识符）；长度 `<= 2` 的纯 ASCII 缩写（如 `UI`、`UX`）只在标题与标签中匹配，不在正文自由文本里触发，避免工程正文里的「UI 选中态 / UX 提示」劫持默认优先归属。
+2. **词表约束层（同步写入 `skills/role-classification/SKILL.md` 与 `skills-zh/role-classification/SKILL.md`）**：
+   - 校准后的「设计部」推荐词表（17 词）：`视觉设计、视觉令牌、视觉贴合、视觉升级、界面设计、交互设计、交互原型、UI设计、UX设计、设计系统、设计稿、配色、排版、品牌视觉、Surface Tier、UI、UX`。
+   - 禁止裸露的泛化二字词（`视觉`、`交互`、`原型`、`样式`、`布局`）与宽泛工程词（`卡片`、`构建`、`测试`、`修复`、`操作`、`同步`、`门禁`、`验收`、`矩阵`、`导航`）。
+
+### 4.3 第二轮完整对比表（标题 + 真实 GitHub 正文 + 标签，0 次模型调用）
+
+| 票号 / 样本 | 输入正文特征 | 预期归属 | 第一轮 B 组（旧匹配器 + 真正文） | 第二轮校准（新匹配器 + 17 词表 + 真正文） | 命中词 |
+| --- | --- | --- | --- | --- | --- |
+| `#138` | 真实正文（`## Question` 含「交互动线」） | 默认 | ✗ `dept/design`（`交互`） | **✓ 默认** `builtin/researcher` | — |
+| `#139` | 真实正文（`## Question` 含「交互操作」「视觉语义」） | 默认 | ✗ `dept/design`（`视觉、交互`） | **✓ 默认** `builtin/researcher` | — |
+| `#140` | 真实正文（视觉升级、配色） | 设计部 | ✓ `dept/design` | **✓ `dept/design`** | `视觉贴合、视觉升级、配色` |
+| `#141` | 真实正文（视觉令牌、交互原型、排版） | 设计部 | ✓ `dept/design` | **✓ `dept/design`** | `视觉令牌、交互原型、排版` |
+| `#142` | 真实正文（视觉贴合、视觉令牌、交互原型） | 设计部 | ✓ `dept/design` | **✓ `dept/design`** | `视觉令牌、视觉贴合、交互原型` |
+| `#145` | 真实正文（视觉令牌、Surface Tier、配色） | 设计部 | ✓ `dept/design` | **✓ `dept/design`** | `视觉令牌、视觉贴合、配色、Surface Tier` |
+| `#146` | 真实正文（`## Parent` 含 `flowdeck-ux-flow-and-ui-fit.md`） | 默认 | ✗ `dept/design`（`UI、UX`） | **✓ 默认** `builtin/implementer` | — |
+| `#147` | 真实正文（标题含 `UI`，正文含「轻量结构化排版」） | 设计部 | ✓ `dept/design` | **✓ `dept/design`** | `排版、UI` |
+| `#148` | 真实正文（`## Parent` 含 `ui/ux`，正文含「视觉映射表」） | 默认 | ✗ `dept/design`（`视觉、UI、UX`） | **✓ 默认** `builtin/implementer` | — |
+| `#149` | 真实正文（`## Parent` 含 `ui/ux`） | 默认 | ✗ `dept/design`（`UI、UX`） | **✓ 默认** `builtin/implementer` | — |
+| 给 WorkRoute 表格加一列：同步状态 | `## 目标` 工程内容 + `## Acceptance criteria` 含 `UI`/`UX` | 默认 | ✗ `dept/design`（`UI、UX`） | **✓ 默认** | — |
+| 卡片操作闭环：批量关闭过期工单 | `## 目标` 工程内容 + `## Acceptance criteria` 含 `UI`/`UX` | 默认 | ✗ `dept/design`（`UI、UX`） | **✓ 默认** | — |
+| 飞书机器人：审批流同步到多维表格 | `## 目标` 飞书内容 + `## Acceptance criteria` 含 `UI`/`UX` | 默认 | ✗ `dept/design`（`UI、UX`） | **✓ 默认** | — |
+| 设置页改版 | 标题无设计词，`## 目标` 写「重做设置页的配色与排版，和宿主的 Surface Tier 对齐」 | 设计部 | ✓ `dept/design` | **✓ `dept/design`** | `配色、排版、Surface Tier` |
+
+结论：14/14 全部命中预期（第一轮仅 6/14），既保持正文目标段对设计需求的召回能力，又彻底杜绝父票路径、验收标准 `UI`/`UX` 与工程正文泛化词造成的误派。
+
