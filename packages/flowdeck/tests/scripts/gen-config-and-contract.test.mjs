@@ -165,7 +165,7 @@ test('shared token-budgets.ts exports all 6 ADR-0010 ceilings, estimators, retir
   assert.equal(out.mcpOffTok, 2_900)
   assert.equal(out.coordPromptChars, 512)
   assert.equal(out.coordPromptBytes, 768)
-  assert.equal(out.pack5, 5_750)
+  assert.equal(out.pack5, 8_450)
   assert.equal(out.pack20, 16_000)
   assert.equal(out.specMax, 12_288)
   assert.equal(out.metaMax, 1_024)

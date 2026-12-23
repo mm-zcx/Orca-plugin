@@ -23,8 +23,8 @@ export const COORDINATOR_PROMPT_MAX_CHARS = 512
 export const COORDINATOR_PROMPT_MAX_BYTES = 768
 export const COORDINATOR_OBJECTIVE_MAX_CHARS = 120
 
-/** 3. Compact `coordinator-pack.md` ceiling: min(16_000, 1_500 + 850 * N) chars. */
-export const COORDINATOR_PACK_BASE_CHARS = 1_500
+/** 3. Compact `coordinator-pack.md` ceiling: min(16_000, 4_200 + 850 * N) chars. */
+export const COORDINATOR_PACK_BASE_CHARS = 4_200
 export const COORDINATOR_PACK_PER_TICKET_CHARS = 850
 export const COORDINATOR_PACK_ABS_MAX_CHARS = 16_000
 
