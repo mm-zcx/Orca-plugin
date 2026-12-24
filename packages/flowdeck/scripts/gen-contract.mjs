@@ -62,6 +62,8 @@ export const FLOWDECK_INCREMENT_RPCS = Object.freeze([
   'flowdeck.routing.probe',
   'flowdeck.routing.autoRecommend',
   'flowdeck.routing.health',
+  'flowdeck.usageKey.get',
+  'flowdeck.usageKey.set',
   'flowdeck.cooldown.set',
   'flowdeck.cooldown.clear',
   'flowdeck.roster.search',

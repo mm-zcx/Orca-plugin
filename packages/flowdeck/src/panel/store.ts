@@ -374,6 +374,8 @@ export interface UiSlice {
   readonly popover: PopoverId
   readonly demandForm: DemandFormState
   readonly demandFormError: string | null
+  /** W2-6 (#180)：智谱用量 API Key 是否已配置（worker 侧 usage-key.json）；null = 尚未查询。密钥明文永不进入面板状态。 */
+  readonly usageKeySet: boolean | null
   readonly confirmDraft: ConfirmDraftState
   readonly ticketDetail: TicketDetailState | null
   readonly ticketDetailCache: Readonly<Record<string, TicketDetailState>>
@@ -452,7 +454,7 @@ export function createDefaultConfig(): FlowDeckConfigV1 {
           effort: 'medium',
           workspaceIsolation: 'new-child',
           fallbacks: [
-            { agent: 'antigravity', model: 'gemini-4-hydrogen', effort: 'medium' },
+            { agent: 'antigravity', model: 'gemini-helium', effort: 'medium' },
             { agent: 'claude', model: 'claude-haiku-4-5', effort: 'medium' },
             { agent: 'opencode', model: 'gpt-5.4', effort: 'medium' },
           ],
@@ -463,7 +465,7 @@ export function createDefaultConfig(): FlowDeckConfigV1 {
       agentPolicies: {
         claude: { maxConcurrent: 2, overflowPolicy: 'spillover', fallbacks: [{ agent: 'antigravity', model: 'gemini-4-neon', effort: 'high' }] },
         antigravity: { maxConcurrent: 2, overflowPolicy: 'spillover', fallbacks: [{ agent: 'dsh', model: 'deepseek-v3', effort: 'medium' }] },
-        codex: { maxConcurrent: 2, overflowPolicy: 'spillover', fallbacks: [{ agent: 'antigravity', model: 'gemini-4-hydrogen', effort: 'medium' }] },
+        codex: { maxConcurrent: 2, overflowPolicy: 'spillover', fallbacks: [{ agent: 'antigravity', model: 'gemini-helium', effort: 'medium' }] },
         dsh: { maxConcurrent: 3, overflowPolicy: 'spillover', fallbacks: [] },
         opencode: { maxConcurrent: 2, overflowPolicy: 'serial', fallbacks: [] },
       },
@@ -973,6 +975,7 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
         isolationOverride: '',
       },
       demandFormError: null,
+      usageKeySet: null,
       confirmDraft: {
         ticketKey: '108',
         hopIndex: null,

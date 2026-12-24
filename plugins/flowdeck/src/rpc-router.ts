@@ -178,6 +178,9 @@ import type {
   RoutingProbeRequest,
   RulesOptInRequest,
   SkillsInstallRequest,
+  UsageKeyGetResult,
+  UsageKeySetRequest,
+  UsageKeySetResult,
   VmEnvDoctorRequest,
   WorkRouteDismissRequest,
   WorkRouteFocusRequest,
@@ -196,6 +199,7 @@ import type {
   WorktreeOpenRequest,
 } from './orca-types.ts'
 import type { OrchestrationService } from './orchestration.ts'
+import { readUsageKey, writeUsageKey } from './usage-quota.ts'
 import {
   isLeanCodingLevel,
   resolveDispatchConfig,
@@ -217,7 +221,7 @@ import { createTicketWorktree, openTicketWorktree } from './worktree.ts'
 
 export const LOCALE_PREF_KEY = 'flowdeck:locale'
 export const LEGACY_LOCALE_PREF_KEY = 'matt-deck:locale'
-export const FLOWDECK_RPC_HANDLER_COUNT = 94
+export const FLOWDECK_RPC_HANDLER_COUNT = 96
 
 const EDITOR_OPEN_MAX_PATH_LENGTH = 1_024
 const ROOT_DOC_FILES: ReadonlySet<string> = new Set(['AGENTS.md', 'CLAUDE.md', 'GLOSSARY.md'])
@@ -1657,6 +1661,27 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
 
   on('flowdeck.config.get', handleConfigGet)
   on('flowdeck.config.set', handleConfigSet)
+
+  // W2-6 (#180): 智谱用量 API Key 专用存取。密钥只落 usage-key.json（0600），
+  // 响应只带 hasKey 布尔，绝不回传明文，也不进入 flowdeck.config.* 的任何回显。
+  on('flowdeck.usageKey.get', async (): Promise<UsageKeyGetResult> => {
+    const apiKey = await readUsageKey(deps.dataDir)
+    return { ok: true, hasKey: apiKey.length > 0 }
+  })
+
+  on('flowdeck.usageKey.set', async (input): Promise<UsageKeySetResult> => {
+    const req = inputOf(input) as UsageKeySetRequest
+    const raw = typeof req?.key === 'string' ? req.key : null
+    const clean = raw ? raw.trim() : ''
+    if (typeof raw === 'string' && raw.length > 0 && !clean) {
+      return { ok: false, hasKey: (await readUsageKey(deps.dataDir)).length > 0, error: 'invalid_key' }
+    }
+    if (clean.length > 512) {
+      return { ok: false, hasKey: (await readUsageKey(deps.dataDir)).length > 0, error: 'key_too_long' }
+    }
+    await writeUsageKey(deps.dataDir, clean || null)
+    return { ok: true, hasKey: clean.length > 0 }
+  })
 
   on('flowdeck.workspace.preset.get', async (input): Promise<WorkspacePresetGetResult> => {
     const req = (input ?? {}) as WorkspacePresetGetRequest

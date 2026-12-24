@@ -72,6 +72,8 @@ import type {
   RoutingAutoRecommendResult,
   RoutingHealthResult,
   TrackId,
+  UsageKeyGetResult,
+  UsageKeySetResult,
   WorkRouteDismissResult,
   WorkRouteFocusResult,
   WorkRouteReleaseResult,
@@ -384,6 +386,15 @@ export function createPanelActions(
   const persistConfigPatch = (patch: Record<string, unknown>): void => {
     if (!rpc?.isConnected) return
     void rpc.invoke('flowdeck.config.set', { patch }).catch(() => {})
+  }
+
+  const refreshUsageKeyStatus = (): void => {
+    if (!rpc?.isConnected) return
+    void rpc.invoke<UsageKeyGetResult>('flowdeck.usageKey.get', {})
+      .then((res) => {
+        if (res?.ok) store.setSlice('ui', (prev) => ({ ...prev, usageKeySet: res.hasKey }))
+      })
+      .catch(() => {})
   }
 
   const syncLeanStatusFromWorker = (): void => {
@@ -3526,6 +3537,25 @@ export function createPanelActions(
         },
       }))
       persistConfigPatch({ dispatch: patch })
+    },
+
+    refreshUsageKeyStatus() {
+      refreshUsageKeyStatus()
+    },
+
+    saveUsageKey(key) {
+      if (!rpc?.isConnected) return
+      const clean = typeof key === 'string' ? key.trim() : ''
+      void rpc.invoke<UsageKeySetResult>('flowdeck.usageKey.set', { key: clean || null })
+        .then((res) => {
+          if (res?.ok) {
+            refreshUsageKeyStatus()
+            pushAutoToast(clean ? '智谱用量 API Key 已保存（本机 0600 文件）' : '已清除智谱用量 API Key', 'success')
+          } else {
+            pushAutoToast(`智谱用量 API Key 保存失败${res?.error ? `：${res.error}` : ''}`, 'warning')
+          }
+        })
+        .catch(() => pushAutoToast('智谱用量 API Key 保存失败', 'warning'))
     },
 
     copyText(text: string, label = '文本') {

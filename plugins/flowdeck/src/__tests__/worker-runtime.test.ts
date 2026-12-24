@@ -1,7 +1,7 @@
 /**
  * plugins/flowdeck/src/__tests__/worker-runtime.test.ts — Single Worker runtime fusion tests:
  *   - Static zero `node:child_process` boundary across all 15 S6 runtime modules
- *   - Full `activate()` / `deactivate()` lifecycle (94 RPCs, 8 commands, 4 events, 1 hook)
+ *   - Full `activate()` / `deactivate()` lifecycle (96 RPCs, 8 commands, 4 events, 1 hook)
  *   - `flowdeck.bootstrap`, `flowdeck.config.get/set`, `flowdeck.roster.*`, `flowdeck.migration.*`,
  *     `flowdeck.rules.optIn`, `flowdeck.rules.leanCoding.{status,sync,remove}`,
  *     `flowdeck.hygiene.{get,refresh}`, `flowdeck.skills.{list,readDoc}` (27 core + 4 ponytail),
@@ -413,8 +413,8 @@ describe('worker-runtime: static boundary, logging, chunking, navigation & chat-
   })
 })
 
-describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.* RPCs', () => {
-  test('registers all 94 RPCs, 8 commands, 4 events, 1 hook and handles config/roster/rules/hygiene/skills/bootstrap', async () => {
+describe('worker-runtime: full activate()/deactivate() lifecycle & 96 flowdeck.* RPCs', () => {
+  test('registers all 96 RPCs, 8 commands, 4 events, 1 hook and handles config/roster/rules/hygiene/skills/bootstrap', async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-worker-e2e-'))
     const dataDir = path.join(tmpRoot, 'data')
     const homeDir = path.join(tmpRoot, 'home')
@@ -442,7 +442,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
     try {
       await activate(mock.orca)
 
-      assert.equal(FLOWDECK_RPC_HANDLER_COUNT, 94)
+      assert.equal(FLOWDECK_RPC_HANDLER_COUNT, 96)
       assert.equal(mock.rpcHandlers.size, FLOWDECK_RPC_HANDLER_COUNT)
       assert.ok(mock.rpcHandlers.has('flowdeck.workspace.preset.get'))
       assert.ok(mock.rpcHandlers.has('flowdeck.workspace.preset.set'))
@@ -948,7 +948,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
         testStateTracker: tracker,
       })
 
-      assert.equal(handlers.size, 94)
+      assert.equal(handlers.size, 96)
 
       // Disabled: workerRead does NOT ingest into TestStateTracker, hygiene.get/refresh invoke 0 git calls
       await handlers.get('flowdeck.orchestration.workerRead')!({ dispatchId: 'disp-1' }, {})

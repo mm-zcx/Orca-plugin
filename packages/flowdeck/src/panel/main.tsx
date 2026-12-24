@@ -218,6 +218,7 @@ function mountPanel(): void {
     : (rpc.isConnected ? createEmptyLiveState() : createPresetState('routing_normal'))
   const store = createFlowDeckStore(initialState)
   const actions = createPanelActions(store, rpc)
+  if (rpc.isConnected) actions.refreshUsageKeyStatus()
   const showSimulatedStatusBar = Boolean(harnessOpts?.showSimulatedStatusBar)
 
   applyHostTheme(readHostTheme(document), store, document)

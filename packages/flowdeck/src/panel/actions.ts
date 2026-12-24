@@ -173,6 +173,8 @@ export interface FlowDeckPanelActions {
     launchSurface?: 'auto' | 'chat' | 'terminal'
     workspaceIsolation?: WorkspaceIsolation
   }): void
+  refreshUsageKeyStatus(): void
+  saveUsageKey(key: string | null): void
   copyText(text: string, label?: string): void
   simulateUninstallLegacy(): void
 }

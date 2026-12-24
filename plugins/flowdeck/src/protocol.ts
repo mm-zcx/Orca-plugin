@@ -160,6 +160,10 @@ import type {
   SkillsInstallRequest,
   SkillsInstallResult,
   SkillsTargetsData,
+  UsageKeyGetRequest,
+  UsageKeyGetResult,
+  UsageKeySetRequest,
+  UsageKeySetResult,
   VmEnvDoctorRequest,
   VmEnvDoctorResult,
   WorkRouteDismissRequest,
@@ -270,6 +274,8 @@ declare module 'orca' {
     'flowdeck.routing.probe':               { input: RoutingProbeRequest | undefined;                    output: RoutingProbeResult }
     'flowdeck.routing.autoRecommend':       { input: RoutingAutoRecommendRequest | undefined;            output: RoutingAutoRecommendResult }
     'flowdeck.routing.health':              { input: RoutingHealthRequest | undefined;                   output: RoutingHealthResult }
+    'flowdeck.usageKey.get':                { input: UsageKeyGetRequest | undefined;                     output: UsageKeyGetResult }
+    'flowdeck.usageKey.set':                { input: MaybeChunkedInput<UsageKeySetRequest>;              output: UsageKeySetResult }
     'flowdeck.cooldown.set':                { input: CooldownSetRequest;                                 output: CooldownSetResult }
     'flowdeck.cooldown.clear':              { input: CooldownClearRequest;                               output: CooldownClearResult }
     'flowdeck.roster.search':               { input: RosterSearchRequest | undefined;                    output: RosterSearchResult }

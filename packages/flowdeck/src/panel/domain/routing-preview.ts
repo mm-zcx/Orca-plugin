@@ -83,7 +83,7 @@ export const DEFAULT_AGENTS: Readonly<Record<string, PanelAgentDescriptor>> = Ob
   antigravity: {
     id: 'antigravity',
     name: 'Antigravity',
-    models: ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen'],
+    models: ['gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-helium'],
     efforts: ['low', 'medium', 'high', 'xhigh'],
     chatEfforts: [],
     supportsModel: true,

@@ -75,6 +75,7 @@ import type {
   OrchestrationSnapshotData,
 } from './orca-types.ts'
 import { createOrchestrationService, type OrchestrationService } from './orchestration.ts'
+import { createUsageQuotaPoller } from './usage-quota.ts'
 import {
   createPassiveCooldownProbeController,
   type PassiveCooldownProbeController,
@@ -765,6 +766,17 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     },
   })
   orchestrationWatcherRef = orchestrationWatcher
+
+  // W2-6 (#180): GLM 用量主动轮询 —— 5 分钟一查，80% 即提前交接给反重力协调者。
+  // 未配置密钥或没有在 claude/GLM 上且仍有未完成工作的协调者运行时不发请求。
+  const usageQuotaPoller = createUsageQuotaPoller({
+    dataDir,
+    listWatchRuns: () => orchestration.listQuotaWatchRuns(),
+    onQuotaExceeded: async (run, { percentage, resetsAtMs }) => {
+      await orchestration.handleQuotaUsageHandoff({ runId: run.runId, percentage, resetsAtMs })
+    },
+  })
+  usageQuotaPoller.start()
 
   const testStateTracker = createTestStateTracker()
   const hygieneService = createHygieneService({

@@ -1562,7 +1562,7 @@ ${body}`;
     antigravity: {
       id: "antigravity",
       name: "Antigravity",
-      models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"],
+      models: ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-helium"],
       efforts: ["low", "medium", "high", "xhigh"],
       chatEfforts: [],
       supportsModel: true
@@ -2580,7 +2580,7 @@ ${body}`;
             effort: "medium",
             workspaceIsolation: "new-child",
             fallbacks: [
-              { agent: "antigravity", model: "gemini-4-hydrogen", effort: "medium" },
+              { agent: "antigravity", model: "gemini-helium", effort: "medium" },
               { agent: "claude", model: "claude-haiku-4-5", effort: "medium" },
               { agent: "opencode", model: "gpt-5.4", effort: "medium" }
             ]
@@ -2591,7 +2591,7 @@ ${body}`;
         agentPolicies: {
           claude: { maxConcurrent: 2, overflowPolicy: "spillover", fallbacks: [{ agent: "antigravity", model: "gemini-4-neon", effort: "high" }] },
           antigravity: { maxConcurrent: 2, overflowPolicy: "spillover", fallbacks: [{ agent: "dsh", model: "deepseek-v3", effort: "medium" }] },
-          codex: { maxConcurrent: 2, overflowPolicy: "spillover", fallbacks: [{ agent: "antigravity", model: "gemini-4-hydrogen", effort: "medium" }] },
+          codex: { maxConcurrent: 2, overflowPolicy: "spillover", fallbacks: [{ agent: "antigravity", model: "gemini-helium", effort: "medium" }] },
           dsh: { maxConcurrent: 3, overflowPolicy: "spillover", fallbacks: [] },
           opencode: { maxConcurrent: 2, overflowPolicy: "serial", fallbacks: [] }
         },
@@ -3092,6 +3092,7 @@ ${body}`;
           isolationOverride: ""
         },
         demandFormError: null,
+        usageKeySet: null,
         confirmDraft: {
           ticketKey: "108",
           hopIndex: null,
@@ -10732,6 +10733,65 @@ ${body}`;
             " · ",
             h("span", { className: "fd-code-chip" }, "deliveryAutoEnter")
           )
+        ),
+        h(
+          "section",
+          { className: "fd-card", "data-testid": "usage-key-card" },
+          h(
+            "div",
+            { className: "fd-row-between" },
+            h("span", { className: "fd-card-title" }, "智谱用量 API Key"),
+            h(
+              "span",
+              {
+                className: `fd-pill is-${state.ui.usageKeySet ? "success" : "muted"}`,
+                "data-testid": "usage-key-status"
+              },
+              state.ui.usageKeySet === null ? "查询中…" : state.ui.usageKeySet ? "已配置" : "未配置"
+            )
+          ),
+          h(
+            "div",
+            { className: "fd-card-sub" },
+            "用于每 5 分钟查询智谱官方用量接口；5 小时或周额度达到 80% 时提前把协调者交接给反重力备用引擎。密钥只存本机 usage-key.json（0600），绝不写入日志、快照或回显。"
+          ),
+          h(
+            "div",
+            { className: "fd-wrap" },
+            h("input", {
+              className: "fd-input fd-flex-1",
+              type: "password",
+              placeholder: "粘贴智谱 API Key",
+              autocomplete: "off",
+              "data-testid": "usage-key-input"
+            }),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-sm",
+                "data-testid": "usage-key-save-btn",
+                onClick: (ev) => {
+                  const wrap = ev.currentTarget.closest(".fd-wrap");
+                  const input = wrap?.querySelector("input");
+                  const value = input instanceof HTMLInputElement ? input.value.trim() : "";
+                  if (!value) return;
+                  actions.saveUsageKey(value);
+                }
+              },
+              "保存"
+            ),
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-sm",
+                "data-testid": "usage-key-clear-btn",
+                onClick: () => actions.saveUsageKey(null)
+              },
+              "清除"
+            )
+          )
         )
       );
     }
@@ -11005,6 +11065,13 @@ ${body}`;
     const persistConfigPatch = (patch) => {
       if (!rpc?.isConnected) return;
       void rpc.invoke("flowdeck.config.set", { patch }).catch(() => {
+      });
+    };
+    const refreshUsageKeyStatus = () => {
+      if (!rpc?.isConnected) return;
+      void rpc.invoke("flowdeck.usageKey.get", {}).then((res) => {
+        if (res?.ok) store.setSlice("ui", (prev) => ({ ...prev, usageKeySet: res.hasKey }));
+      }).catch(() => {
       });
     };
     const syncLeanStatusFromWorker = () => {
@@ -13777,6 +13844,21 @@ ${body}`;
         }));
         persistConfigPatch({ dispatch: patch });
       },
+      refreshUsageKeyStatus() {
+        refreshUsageKeyStatus();
+      },
+      saveUsageKey(key) {
+        if (!rpc?.isConnected) return;
+        const clean = typeof key === "string" ? key.trim() : "";
+        void rpc.invoke("flowdeck.usageKey.set", { key: clean || null }).then((res) => {
+          if (res?.ok) {
+            refreshUsageKeyStatus();
+            pushAutoToast(clean ? "智谱用量 API Key 已保存（本机 0600 文件）" : "已清除智谱用量 API Key", "success");
+          } else {
+            pushAutoToast(`智谱用量 API Key 保存失败${res?.error ? `：${res.error}` : ""}`, "warning");
+          }
+        }).catch(() => pushAutoToast("智谱用量 API Key 保存失败", "warning"));
+      },
       copyText(text, label = "文本") {
         if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
           void navigator.clipboard.writeText(text).catch(() => {
@@ -14054,6 +14136,7 @@ ${body}`;
     const initialState = harnessOpts?.preset ? createPresetState(harnessOpts.preset) : rpc.isConnected ? createEmptyLiveState() : createPresetState("routing_normal");
     const store = createFlowDeckStore(initialState);
     const actions = createPanelActions(store, rpc);
+    if (rpc.isConnected) actions.refreshUsageKeyStatus();
     const showSimulatedStatusBar = Boolean(harnessOpts?.showSimulatedStatusBar);
     applyHostTheme(readHostTheme(document), store, document);
     const paint = () => {

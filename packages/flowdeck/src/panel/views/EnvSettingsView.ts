@@ -1159,6 +1159,65 @@ export function EnvSettingsView(props: {
           h('span', { className: 'fd-code-chip' }, 'deliveryAutoEnter'),
         ),
       ),
+      h(
+        'section',
+        { className: 'fd-card', 'data-testid': 'usage-key-card' },
+        h(
+          'div',
+          { className: 'fd-row-between' },
+          h('span', { className: 'fd-card-title' }, '智谱用量 API Key'),
+          h(
+            'span',
+            {
+              className: `fd-pill is-${state.ui.usageKeySet ? 'success' : 'muted'}`,
+              'data-testid': 'usage-key-status',
+            },
+            state.ui.usageKeySet === null ? '查询中…' : state.ui.usageKeySet ? '已配置' : '未配置',
+          ),
+        ),
+        h(
+          'div',
+          { className: 'fd-card-sub' },
+          '用于每 5 分钟查询智谱官方用量接口；5 小时或周额度达到 80% 时提前把协调者交接给反重力备用引擎。密钥只存本机 usage-key.json（0600），绝不写入日志、快照或回显。',
+        ),
+        h(
+          'div',
+          { className: 'fd-wrap' },
+          h('input', {
+            className: 'fd-input fd-flex-1',
+            type: 'password',
+            placeholder: '粘贴智谱 API Key',
+            autocomplete: 'off',
+            'data-testid': 'usage-key-input',
+          }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fd-btn is-sm',
+              'data-testid': 'usage-key-save-btn',
+              onClick: (ev: Event) => {
+                const wrap = (ev.currentTarget as HTMLElement).closest('.fd-wrap')
+                const input = wrap?.querySelector('input')
+                const value = input instanceof HTMLInputElement ? input.value.trim() : ''
+                if (!value) return
+                actions.saveUsageKey(value)
+              },
+            },
+            '保存',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'fd-btn is-sm',
+              'data-testid': 'usage-key-clear-btn',
+              onClick: () => actions.saveUsageKey(null),
+            },
+            '清除',
+          ),
+        ),
+      ),
     )
   }
 
