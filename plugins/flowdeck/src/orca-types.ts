@@ -767,6 +767,7 @@ export interface DemandPlanResult {
 
 export interface DemandDispatchRequest extends DemandPlanRequest {
   planId?: string
+  surface?: LaunchSurface
   autoFocus?: boolean
   bypassAutoFailover?: boolean
   forceBypassConcurrency?: boolean
@@ -969,6 +970,7 @@ export interface DeliverSendRequest {
   effort?: EffortLevel
   track?: TrackId
   roleKey?: string
+  workspaceIsolation?: WorkspaceIsolation
   leanCodingLevel?: LeanCodingLevel
   chatRef?: string
   now?: boolean

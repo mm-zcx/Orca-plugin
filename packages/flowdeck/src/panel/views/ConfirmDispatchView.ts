@@ -99,7 +99,7 @@ export function ConfirmDispatchView(props: {
     hopIndex: draft.hopIndex !== null ? draft.hopIndex : undefined,
     agent: draft.agentOverride || undefined,
     surface: draft.surface !== 'auto' ? draft.surface : undefined,
-    isolation: draft.isolation,
+    isolation: draft.isolation || undefined,
     roleKey: draft.roleKey || undefined,
   })
   const selectedAgent = draft.agentOverride || plan.selectedAgent

@@ -1184,6 +1184,19 @@ export async function executeDelivery(
     }
   }
 
+  // Infer track before resolving dispatch config so track workspaceIsolation applies on Path B
+  const inferredTrack = req.track ?? classifyDemandTrack({
+    title: req.title ?? cleanTicketKey,
+    body: rawText,
+  }).track
+  const trackIsolationRaw = smartRoutingEffective
+    ? config.routing.tracks[inferredTrack]?.workspaceIsolation
+    : undefined
+  const trackWorkspaceIsolation: WorkspaceIsolation | undefined =
+    trackIsolationRaw === 'current' || trackIsolationRaw === 'new-child'
+      ? trackIsolationRaw
+      : undefined
+
   // 5-level dispatch config resolution
   const resolvedDispatch = resolveDispatchConfig({
     config,
@@ -1193,8 +1206,14 @@ export async function executeDelivery(
       model: req.model,
       effort: req.effort,
       launchSurface: req.surface,
-      workspaceIsolation: req.strategy === 'ticket-worktree' ? 'new-child' : undefined,
+      workspaceIsolation:
+        req.strategy === 'ticket-worktree'
+          ? 'new-child'
+          : req.workspaceIsolation,
     },
+    smartRoutingSelection: trackWorkspaceIsolation
+      ? { workspaceIsolation: trackWorkspaceIsolation }
+      : undefined,
     agentCatalog: opts.agentCatalog,
   })
 
@@ -1243,11 +1262,6 @@ export async function executeDelivery(
   const concurrencyReport = smartRoutingEffective
     ? (opts.concurrencyReport ?? (opts.getConcurrencyReport ? await opts.getConcurrencyReport(config).catch(() => null) : null))
     : null
-
-  const inferredTrack = req.track ?? classifyDemandTrack({
-    title: req.title ?? cleanTicketKey,
-    body: rawText,
-  }).track
 
   const compiledChain = smartRoutingEffective
     ? compileFallbackChain({

@@ -2266,14 +2266,55 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     return pack(await deps.orchestration.planDemand(req, { materialize: false }))
   })
 
+  async function hydrateThinDemandTickets(req: DemandDispatchRequest): Promise<DemandDispatchRequest> {
+    if (!Array.isArray(req.tickets) || req.tickets.length !== 1) return req
+    const single = req.tickets[0]!
+    if (typeof single.body === 'string' && single.body.trim().length > 0) return req
+    const cwd = req.cwd ?? workspaceSync.getFocusedCwd()
+    const key = typeof single.ticketKey === 'string' ? single.ticketKey.trim().replace(/^#/, '') : ''
+    if (!cwd || !key || typeof services?.tickets?.detail !== 'function') return req
+    try {
+      const detail = await services.tickets.detail({ cwd, key, includeComments: false })
+      if (!detail.ok || !detail.data?.ticket) return req
+      const rec = detail.data.ticket
+      const fullBody = typeof rec.body === 'string' && rec.body.trim().length > 0 ? rec.body : undefined
+      const fullTitle = typeof rec.title === 'string' && rec.title.trim().length > 0 ? rec.title : undefined
+      const fullUrl = typeof rec.url === 'string' && rec.url.trim().length > 0 ? rec.url : undefined
+      const rawLabels = Array.isArray(rec.labels) ? rec.labels : []
+      const fullLabels = rawLabels
+        .map((item) => {
+          if (typeof item === 'string') return item.trim()
+          if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
+            return (item as { name: string }).name.trim()
+          }
+          return ''
+        })
+        .filter((s) => s.length > 0)
+      if (!fullBody && !fullUrl && fullLabels.length === 0 && !fullTitle) return req
+      return {
+        ...req,
+        tickets: [{
+          ...single,
+          ...(fullBody ? { body: fullBody } : {}),
+          ...(!single.title?.trim() && fullTitle ? { title: fullTitle } : {}),
+          ...(!single.url && fullUrl ? { url: fullUrl } : {}),
+          ...((!single.labels || single.labels.length === 0) && fullLabels.length > 0 ? { labels: fullLabels } : {}),
+        }],
+      }
+    } catch {
+      return req
+    }
+  }
+
   on('flowdeck.demand.dispatch', async (input) => {
     const rawReq = inputOf(input) as DemandDispatchRequest
-    const req: DemandDispatchRequest = {
+    const normalizedReq: DemandDispatchRequest = {
       ...rawReq,
       ...(isLeanCodingLevel(rawReq?.leanCodingLevel)
         ? { leanCodingLevel: rawReq.leanCodingLevel }
         : { leanCodingLevel: undefined }),
     }
+    const req = await hydrateThinDemandTickets(normalizedReq)
     const plan = await deps.orchestration.planDemand(req, { materialize: false })
     if (!plan.ok) {
       const failRes: DemandDispatchResult = {
@@ -2289,6 +2330,7 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       const ticket = req.tickets[0]!
       const plannedTask = plan.tasks?.[0]
       const deliveryOpts = await deps.readDeliveryOptions()
+      const effectiveIso = plannedTask?.workspaceIsolation ?? ticket.workspaceIsolation ?? req.workspaceIsolation
       const deliv = await executeDelivery(
         orca,
         {
@@ -2300,15 +2342,17 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
           agent: ticket.agent ?? plannedTask?.selectedAgent,
           model: ticket.model ?? (plannedTask?.selectedModel !== 'auto' ? plannedTask?.selectedModel : undefined),
           effort: (ticket.effort ?? (plannedTask?.selectedEffort !== 'auto' ? plannedTask?.selectedEffort : undefined)) as DeliverSendRequest['effort'],
-          track: plannedTask?.track,
-          roleKey: plannedTask?.roleKey,
+          ...(req.surface ? { surface: req.surface } : {}),
+          track: ticket.track ?? plannedTask?.track,
+          roleKey: ticket.roleKey || plannedTask?.roleKey || undefined,
+          ...(effectiveIso ? { workspaceIsolation: effectiveIso } : {}),
           ...(isLeanCodingLevel(req.leanCodingLevel) ? { leanCodingLevel: req.leanCodingLevel } : {}),
           issueUrl: ticket.url,
           autoFocus: req.autoFocus,
           bypassAutoFailover: req.bypassAutoFailover,
           forceBypassConcurrency: req.forceBypassConcurrency,
           clearCooldownBeforeLaunch: req.clearCooldownBeforeLaunch,
-          strategy: plannedTask?.workspaceIsolation === 'new-child' ? 'ticket-worktree' : 'auto',
+          strategy: effectiveIso === 'new-child' ? 'ticket-worktree' : 'auto',
         },
         deliveryOpts,
       )

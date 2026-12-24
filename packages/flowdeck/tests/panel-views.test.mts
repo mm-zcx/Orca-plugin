@@ -129,8 +129,11 @@ test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2
       }
       return { ok: true, data: {} }
     },
-    invoke: async (route: string) => {
+    invoke: async (route: string, payload?: unknown) => {
       if (route === 'flowdeck.demand.dispatch') {
+        if ((payload as { bypassAutoFailover?: boolean } | undefined)?.bypassAutoFailover) {
+          return { ok: true, status: 'dispatched', executionPath: 'path_b' }
+        }
         return {
           ok: true,
           status: 'dispatched',
@@ -144,9 +147,6 @@ test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2
             skippedHops: [],
           },
         }
-      }
-      if (route === 'flowdeck.deliver.send') {
-        return { ok: true, status: 'sent', mode: 'launch' }
       }
       if (route === 'flowdeck.orchestration.launch') {
         return {
@@ -175,8 +175,9 @@ test('NewDemandView, ConfirmDispatchView & MapOrchestrationView satisfy Q1=B, Q2
   } as unknown as Parameters<typeof createPanelActions>[1]
   const actions = createPanelActions(store, mockRpc)
 
-  // NewDemandView
+  // NewDemandView (balanced track defaults to current -> Q2=A collision escalation applies)
   actions.openNewDemand()
+  actions.setDemandField('trackOverride', 'balanced')
   let tree = renderApp(store, actions)
   const demandPreview = textOfVNode(findByTestId(tree, 'demand-auto-preview'))
   assert.ok(demandPreview.includes('0 LLM Token'))

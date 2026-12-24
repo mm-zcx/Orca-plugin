@@ -15,6 +15,9 @@ import type { FlowDeckConfigV1, LocalOrcaWorkspace, OrcaAgentCatalog } from '../
 import { createOrchestrationService } from '../orchestration.ts'
 import { createDefaultFlowDeckConfigV1 } from '../routing/config-store.ts'
 import { createCooldownStore } from '../routing/cooldown-store.ts'
+import { createPromptRegistry } from '../routing/prompt-registry.ts'
+import { createRpcChunkStore } from '../rpc-chunk.ts'
+import { createInFlightTracker, registerFlowDeckRpcHandlers } from '../rpc-router.ts'
 
 function createMockHost(notificationsOut: Array<Record<string, unknown>> = []): DeliveryHost {
   return {
@@ -583,6 +586,403 @@ describe('orchestration: Path A 7-stage pre-computation, Q4=A Coordinator failov
       assert.equal(steerRes.status, 'sent')
       assert.ok(sentSteerText.includes('gateId=gate-1'))
       assert.ok(sentSteerText.includes('Approved, continue Wave 2.'))
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  test('track workspaceIsolation=new-child applies on Path B planDemand and executeDelivery without collision; balanced/deep stay current', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-track-iso-'))
+    const wsDir = path.join(tmpDir, 'repo')
+    await fs.mkdir(wsDir, { recursive: true })
+    try {
+      const cfg = makeFailoverConfig()
+      cfg.dispatch.workspaceIsolation = 'current'
+      cfg.routing.tracks.execution.workspaceIsolation = 'new-child'
+      cfg.routing.tracks.balanced.workspaceIsolation = 'current'
+      cfg.routing.tracks.deep.workspaceIsolation = 'current'
+
+      const ws: LocalOrcaWorkspace = {
+        id: 'ws-main',
+        name: 'repo',
+        path: wsDir,
+        branch: 'main',
+        kind: 'worktree',
+        projectId: 'proj-git',
+        hostId: 'local',
+      }
+      const orch = createOrchestrationService({
+        dataDir: tmpDir,
+        getWorkspaces: () => [ws],
+        getFocusedCwd: () => wsDir,
+        chatRegistry: createChatRegistry({ dataDir: tmpDir }),
+        getConfig: () => cfg,
+        getAgentCatalog: async () => makeCatalog(),
+        promptRegistry: createPromptRegistry({ dataDir: tmpDir }),
+      })
+
+      // 1. execution track with new-child, dispatch=current, zero collision -> planDemand & executeDelivery both use new-child
+      const execPlan = await orch.planDemand(
+        {
+          cwd: wsDir,
+          objective: 'Fix login regression',
+          tickets: [{
+            ticketKey: '184',
+            title: 'Implement login fix',
+            body: 'Implement the login validation fix in auth module.',
+            labels: ['wayfinder:impl'],
+          }],
+        },
+        { materialize: false },
+      )
+      assert.equal(execPlan.ok, true)
+      assert.equal(execPlan.executionPath, 'path_b')
+      assert.equal(execPlan.tasks?.[0]?.track, 'execution')
+      assert.equal(execPlan.tasks?.[0]?.workspaceIsolation, 'new-child')
+
+      const execCliCalls: Array<string[]> = []
+      const execDeliv = await executeDelivery(
+        createMockHost(),
+        {
+          cwd: wsDir,
+          ticketKey: '184',
+          title: 'Implement login fix',
+          text: execPlan.pathBBrief?.markdown || 'Implement the login validation fix.',
+        },
+        {
+          workspaces: [ws],
+          config: cfg,
+          defaultAgent: 'claude',
+          defaultMode: 'launch',
+          defaultAutoEnter: true,
+          enableCliLaunch: true,
+          dataDir: tmpDir,
+          agentCatalog: makeCatalog(),
+          chatRegistry: createChatRegistry({ dataDir: tmpDir }),
+          getActiveWorkingTicketsInWorkspace: () => [],
+          cliDeps: {
+            resolveCli: async () => '/usr/local/bin/orca',
+            execFile: async (_cmd, args) => {
+              execCliCalls.push([...args])
+              if (args[0] === 'worktree' && args[1] === 'create') {
+                return {
+                  stdout: JSON.stringify({
+                    ok: true,
+                    result: {
+                      worktreeId: 'ws-wt-184',
+                      worktreePath: path.join(tmpDir, 'ticket-184-login-fix'),
+                      branch: 'ticket-184-login-fix',
+                      launch: { outcome: { kind: 'chat', handle: 'orca_session_id:chat-wt-184' } },
+                    },
+                  }),
+                  stderr: '',
+                }
+              }
+              return { stdout: JSON.stringify({ ok: true, result: { title: '#184' } }), stderr: '' }
+            },
+          },
+        },
+      )
+      assert.equal(execDeliv.ok, true)
+      assert.equal(execDeliv.transport, 'T2')
+      assert.ok(execCliCalls.some((c) => c[0] === 'worktree' && c[1] === 'create'))
+
+      // Explicit one-off workspaceIsolation='current' still overrides track 'new-child'
+      const overrideDeliv = await executeDelivery(
+        createMockHost(),
+        {
+          cwd: wsDir,
+          ticketKey: '184',
+          title: 'Implement login fix',
+          text: 'Override to current workspace',
+          track: 'execution',
+          workspaceIsolation: 'current',
+        },
+        {
+          workspaces: [ws],
+          config: cfg,
+          defaultAgent: 'claude',
+          defaultMode: 'launch',
+          defaultAutoEnter: true,
+          enableCliLaunch: true,
+          dataDir: tmpDir,
+          agentCatalog: makeCatalog(),
+          chatRegistry: createChatRegistry({ dataDir: tmpDir }),
+          getActiveWorkingTicketsInWorkspace: () => [],
+          cliDeps: {
+            resolveCli: async () => '/usr/local/bin/orca',
+            execFile: async () => ({
+              stdout: JSON.stringify({
+                ok: true,
+                result: { outcome: { kind: 'chat', handle: 'orca_session_id:chat-cur-184' } },
+              }),
+              stderr: '',
+            }),
+          },
+        },
+      )
+      assert.equal(overrideDeliv.ok, true)
+      assert.equal(overrideDeliv.transport, 'T1')
+
+      // 2. balanced & deep tracks with workspaceIsolation='current', zero collision -> stay current
+      for (const tc of [
+        { key: '185', title: 'Research caching strategy', label: 'wayfinder:research', track: 'balanced' as const },
+        { key: '186', title: 'Diagnose deadlock architecture', label: 'architecture', track: 'deep' as const },
+      ]) {
+        const plan = await orch.planDemand(
+          {
+            cwd: wsDir,
+            objective: tc.title,
+            tickets: [{ ticketKey: tc.key, title: tc.title, body: tc.title, labels: [tc.label] }],
+          },
+          { materialize: false },
+        )
+        assert.equal(plan.ok, true)
+        assert.equal(plan.tasks?.[0]?.track, tc.track)
+        assert.equal(plan.tasks?.[0]?.workspaceIsolation, 'current')
+
+        const deliv = await executeDelivery(
+          createMockHost(),
+          {
+            cwd: wsDir,
+            ticketKey: tc.key,
+            title: tc.title,
+            text: plan.pathBBrief?.markdown || tc.title,
+            track: tc.track,
+          },
+          {
+            workspaces: [ws],
+            config: cfg,
+            defaultAgent: 'claude',
+            defaultMode: 'launch',
+            defaultAutoEnter: true,
+            enableCliLaunch: true,
+            dataDir: tmpDir,
+            agentCatalog: makeCatalog(),
+            chatRegistry: createChatRegistry({ dataDir: tmpDir }),
+            getActiveWorkingTicketsInWorkspace: () => [],
+            cliDeps: {
+              resolveCli: async () => '/usr/local/bin/orca',
+              execFile: async () => ({
+                stdout: JSON.stringify({
+                  ok: true,
+                  result: { outcome: { kind: 'chat', handle: `orca_session_id:chat-${tc.key}` } },
+                }),
+                stderr: '',
+              }),
+            },
+          },
+        )
+        assert.equal(deliv.ok, true)
+        assert.equal(deliv.transport, 'T1')
+      }
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  test('flowdeck.demand.dispatch hydrates empty thin-row body into full Path B brief and threads confirm overrides', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-rpc-hydrate-'))
+    const wsDir = path.join(tmpDir, 'repo')
+    await fs.mkdir(wsDir, { recursive: true })
+    try {
+      const cfg = makeFailoverConfig()
+      cfg.dispatch.workspaceIsolation = 'current'
+      cfg.routing.tracks.execution.workspaceIsolation = 'new-child'
+      cfg.modules.leanCoding = true
+      cfg.leanCoding = { defaultLevel: 'full', bandBridge: false }
+
+      const ws: LocalOrcaWorkspace = {
+        id: 'ws-main',
+        name: 'repo',
+        path: wsDir,
+        branch: 'main',
+        kind: 'worktree',
+        projectId: 'proj-git',
+        hostId: 'local',
+      }
+      const cooldownStore = createCooldownStore({ dataDir: tmpDir })
+      await cooldownStore.setCooldown({
+        agent: 'codex',
+        model: null,
+        failureKind: 'rate_limit_429',
+        detailText: '429',
+        source: 'manual',
+      })
+
+      const cliCalls: Array<string[]> = []
+      const orch = createOrchestrationService({
+        dataDir: tmpDir,
+        getWorkspaces: () => [ws],
+        getFocusedCwd: () => wsDir,
+        chatRegistry: createChatRegistry({ dataDir: tmpDir }),
+        getConfig: () => cfg,
+        getAgentCatalog: async () => makeCatalog(),
+        cooldownStore,
+        promptRegistry: createPromptRegistry({ dataDir: tmpDir }),
+      })
+
+      const handlers = new Map<string, (input: unknown, ctx: unknown) => Promise<unknown>>()
+      const chunkStore = createRpcChunkStore()
+      const detailCalls: Array<Record<string, unknown>> = []
+      const hydratedBody = 'Full hydrated specification: audit RPC payload threading and guardrails across Path B.'
+      const disposables = registerFlowDeckRpcHandlers({
+        orca: {
+          grantedCapabilities: ['workspace:read', 'workspace:write', 'workspace:create', 'agent:launch'],
+          host: {
+            has: () => true,
+            call: async () => ({ ok: true, focused: true }),
+          },
+          panels: {
+            handle: (name: string, fn: (input: unknown, ctx: unknown) => Promise<unknown>) => {
+              handlers.set(name, fn)
+              return { dispose() { handlers.delete(name) } }
+            },
+            post: () => {},
+          },
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['orca'],
+        inFlight: createInFlightTracker(),
+        core: {
+          apiOk: (data: unknown) => ({ ok: true, data }),
+          apiErr: (code: string, message: string) => ({ ok: false, error: { code, message } }),
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['core'],
+        runtime: {
+          services: {
+            settingsLogs: { getPrefs: async () => ({ ok: true, data: { prefs: {} } }) },
+            tickets: {
+              detail: async (req: Record<string, unknown>) => {
+                detailCalls.push(req)
+                return {
+                  ok: true,
+                  data: {
+                    ticket: {
+                      key: '184',
+                      title: 'Hydrated thin board row',
+                      body: hydratedBody,
+                      labels: ['wayfinder:impl'],
+                      url: 'https://github.com/mm-zcx/Orca-plugin/issues/184',
+                    },
+                  },
+                }
+              },
+            },
+          },
+          assembly: { skills: { invalidate: () => {} } },
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['runtime'],
+        workspaceSync: {
+          getFocusedCwd: () => wsDir,
+          getWorkspaces: () => [ws],
+          findRemoteWorkspace: () => null,
+          notifyChanged: () => {},
+        } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['workspaceSync'],
+        workRouteRuntime: { setLeanCodingWorkspaces: () => {} } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['workRouteRuntime'],
+        deliveryTracker: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['deliveryTracker'],
+        navigationIntent: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['navigationIntent'],
+        chunkStore,
+        configStore: { load: async () => cfg } as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['configStore'],
+        cooldownStore,
+        promptRegistry: createPromptRegistry({ dataDir: tmpDir }),
+        chatRegistry: createChatRegistry({ dataDir: tmpDir }),
+        orchestration: orch,
+        onboardingWatcher: {} as unknown as Parameters<typeof registerFlowDeckRpcHandlers>[0]['onboardingWatcher'],
+        dataDir: tmpDir,
+        pluginRoot: tmpDir,
+        pluginVersion: '1.1.2',
+        coreVersion: 'test',
+        realHomeDir: tmpDir,
+        log: () => {},
+        readDeliveryOptions: async () => ({
+          workspaces: [ws],
+          config: cfg,
+          defaultAgent: 'claude',
+          defaultMode: 'launch',
+          defaultAutoEnter: true,
+          enableCliLaunch: true,
+          dataDir: tmpDir,
+          agentCatalog: makeCatalog(),
+          cooldownStore,
+          chatRegistry: createChatRegistry({ dataDir: tmpDir }),
+          getActiveWorkingTicketsInWorkspace: () => [],
+          cliDeps: {
+            resolveCli: async () => '/usr/local/bin/orca',
+            execFile: async (_cmd, args) => {
+              cliCalls.push([...args])
+              if (args[0] === 'worktree' && args[1] === 'create') {
+                return {
+                  stdout: JSON.stringify({
+                    ok: true,
+                    result: {
+                      worktreeId: 'ws-wt-184',
+                      worktreePath: path.join(tmpDir, 'ticket-184-hydrated'),
+                      branch: 'ticket-184-hydrated',
+                      launch: { outcome: { kind: 'chat', handle: 'orca_session_id:chat-184' } },
+                    },
+                  }),
+                  stderr: '',
+                }
+              }
+              return { stdout: JSON.stringify({ ok: true, result: { title: '#184 Hydrated thin board row' } }), stderr: '' }
+            },
+          },
+        }),
+        refreshStatusBar: async () => {},
+      })
+
+      const handler = handlers.get('flowdeck.demand.dispatch')!
+      const res = (await handler(
+        {
+          cwd: wsDir,
+          objective: 'Hydrated thin board row',
+          tickets: [{
+            ticketKey: '184',
+            title: 'Hydrated thin board row',
+            body: '',
+            agent: 'codex',
+            roleKey: 'builtin/architect',
+            workspaceIsolation: 'new-child',
+          }],
+          surface: 'chat',
+          workspaceIsolation: 'new-child',
+          leanCodingLevel: 'ultra',
+          bypassAutoFailover: true,
+          clearCooldownBeforeLaunch: true,
+        },
+        {},
+      )) as { ok: boolean; status: string; executionPath: string }
+
+      assert.equal(res.ok, true)
+      assert.equal(res.executionPath, 'path_b')
+      assert.equal(detailCalls.length, 1)
+      assert.equal(detailCalls[0]?.key, '184')
+      assert.equal(detailCalls[0]?.includeComments, false)
+
+      const wtCall = cliCalls.find((c) => c[0] === 'worktree' && c[1] === 'create')
+      assert.ok(wtCall, 'expected Ticket Worktree T2 creation')
+      assert.ok(wtCall.includes('codex'), 'agent override codex must be preserved')
+      assert.ok(wtCall.includes('--surface') && wtCall.includes('chat'), 'surface override chat must be preserved')
+      assert.ok(wtCall.includes('https://github.com/mm-zcx/Orca-plugin/issues/184'), 'hydrated url must flow through')
+
+      const promptIdx = wtCall.indexOf('--prompt')
+      const promptFileIdx = wtCall.indexOf('--prompt-file')
+      let deliveredPrompt = ''
+      if (promptIdx !== -1 && wtCall[promptIdx + 1]) {
+        deliveredPrompt = wtCall[promptIdx + 1]!
+      } else if (promptFileIdx !== -1 && wtCall[promptFileIdx + 1]) {
+        deliveredPrompt = await fs.readFile(wtCall[promptFileIdx + 1]!, 'utf8')
+      }
+      assert.ok(deliveredPrompt.includes('#184'), 'Path B brief must include #ticketKey')
+      assert.ok(deliveredPrompt.includes('Hydrated thin board row'), 'Path B brief must include title')
+      assert.ok(deliveredPrompt.includes(hydratedBody), 'Path B brief must include hydrated ticket body')
+      assert.ok(deliveredPrompt.includes('## 工单与编排汇报护栏'), 'Path B brief must include guardrails')
+      assert.ok(deliveredPrompt.includes('## Lean Coding (ultra)'), 'leanCodingLevel=ultra override must be honored')
+      assert.ok(deliveredPrompt.includes('builtin/architect') || deliveredPrompt.includes('架构'), 'roleKey override must be honored')
+
+      // Cooldown for codex must have been cleared by clearCooldownBeforeLaunch
+      const snapAfter = await cooldownStore.getSnapshot()
+      assert.equal(snapAfter.activeCount, 0)
+
+      for (const d of disposables) d.dispose()
+      chunkStore.dispose()
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true })
     }

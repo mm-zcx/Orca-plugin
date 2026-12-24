@@ -804,15 +804,28 @@ export function resolveSingleTicketDispatch(
   const otherWorking = ticket.state === 'closed'
     ? undefined
     : ctx.workRouteTickets.find((t) => isActiveWorkRouteTicket(t) && t.state === 'working' && t.key !== ticket.key)
+  const trackInfo: TrackClassification | null = smart
+    ? (overrides.track
+        ? { track: overrides.track, tier: 'Level 1 · 手动指定', reason: '用户覆盖轨道' }
+        : classifyTrack(ticket))
+    : null
+  const rawTrackIso = smart && trackInfo
+    ? ctx.config.routing.tracks[trackInfo.track]?.workspaceIsolation
+    : undefined
+  const trackIso: WorkspaceIsolation | undefined =
+    rawTrackIso === 'current' || rawTrackIso === 'new-child'
+      ? rawTrackIso
+      : undefined
   const configuredIso: WorkspaceIsolation =
     overrides.isolation
     || ctx.workspacePreset.workspaceIsolation
+    || trackIso
     || ctx.config.dispatch.workspaceIsolation
     || 'current'
   const autoEscalateWT = Boolean(otherWorking && configuredIso === 'current' && ctx.isGit)
   const finalIso: WorkspaceIsolation = autoEscalateWT ? 'new-child' : configuredIso
 
-  if (!smart) {
+  if (!smart || !trackInfo) {
     const wsAgent = ctx.workspacePreset.agent
     const globalAgent = ctx.config.dispatch.agent || 'claude'
     const agent = overrides.agent || wsAgent || globalAgent
@@ -841,9 +854,6 @@ export function resolveSingleTicketDispatch(
     }
   }
 
-  const trackInfo: TrackClassification = overrides.track
-    ? { track: overrides.track, tier: 'Level 1 · 手动指定', reason: '用户覆盖轨道' }
-    : classifyTrack(ticket)
   const roleMatch = matchRolePersona(
     ticket,
     trackInfo.track,

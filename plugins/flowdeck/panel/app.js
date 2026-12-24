@@ -2600,10 +2600,13 @@ ${body}`;
     const smart = getEffectiveSmartRouting(ctx.config, ctx.workspacePreset);
     const roster = getActiveRoster(ctx.config, ctx.rosterExtra, ctx.rosterLive);
     const otherWorking = ticket.state === "closed" ? void 0 : ctx.workRouteTickets.find((t) => isActiveWorkRouteTicket(t) && t.state === "working" && t.key !== ticket.key);
-    const configuredIso = overrides.isolation || ctx.workspacePreset.workspaceIsolation || ctx.config.dispatch.workspaceIsolation || "current";
+    const trackInfo = smart ? overrides.track ? { track: overrides.track, tier: "Level 1 · 手动指定", reason: "用户覆盖轨道" } : classifyTrack(ticket) : null;
+    const rawTrackIso = smart && trackInfo ? ctx.config.routing.tracks[trackInfo.track]?.workspaceIsolation : void 0;
+    const trackIso = rawTrackIso === "current" || rawTrackIso === "new-child" ? rawTrackIso : void 0;
+    const configuredIso = overrides.isolation || ctx.workspacePreset.workspaceIsolation || trackIso || ctx.config.dispatch.workspaceIsolation || "current";
     const autoEscalateWT = Boolean(otherWorking && configuredIso === "current" && ctx.isGit);
     const finalIso = autoEscalateWT ? "new-child" : configuredIso;
-    if (!smart) {
+    if (!smart || !trackInfo) {
       const wsAgent = ctx.workspacePreset.agent;
       const globalAgent = ctx.config.dispatch.agent || "claude";
       const agent = overrides.agent || wsAgent || globalAgent;
@@ -2629,7 +2632,6 @@ ${body}`;
         reason: "智能路由已关闭，按单一默认 Agent 直跑"
       };
     }
-    const trackInfo = overrides.track ? { track: overrides.track, tier: "Level 1 · 手动指定", reason: "用户覆盖轨道" } : classifyTrack(ticket);
     const roleMatch = matchRolePersona(
       ticket,
       trackInfo.track,
@@ -3754,7 +3756,7 @@ ${body}`;
           hopIndex: null,
           agentOverride: "",
           surface: "auto",
-          isolation: "current",
+          isolation: "",
           roleKey: "",
           leanCodingLevel: ""
         },
@@ -9326,7 +9328,7 @@ ${body}`;
       hopIndex: draft.hopIndex !== null ? draft.hopIndex : void 0,
       agent: draft.agentOverride || void 0,
       surface: draft.surface !== "auto" ? draft.surface : void 0,
-      isolation: draft.isolation,
+      isolation: draft.isolation || void 0,
       roleKey: draft.roleKey || void 0
     });
     const selectedAgent = draft.agentOverride || plan.selectedAgent;
@@ -12088,7 +12090,7 @@ ${body}`;
       hopIndex: null,
       agentOverride: "",
       surface: "auto",
-      isolation: "current",
+      isolation: "",
       roleKey: "",
       leanCodingLevel: ""
     });
@@ -12544,6 +12546,9 @@ ${body}`;
           pushAutoToast("当前未选中本地工作区，无法派发", "danger");
           return;
         }
+        const cachedDetail = st.ui.ticketDetailCache[ticket.key];
+        const ticketBody = typeof ticket.body === "string" && ticket.body.trim().length > 0 ? ticket.body : cachedDetail?.body?.trim() ? cachedDetail.body : ticket.body;
+        const ticketLabels = Array.isArray(ticket.labels) && ticket.labels.length > 0 ? [...ticket.labels] : Array.isArray(cachedDetail?.labels) && cachedDetail.labels.length > 0 ? [...cachedDetail.labels] : [];
         setTicketDispatchBusy(ticketKey, true);
         const run = async () => {
           let res = null;
@@ -12553,7 +12558,14 @@ ${body}`;
             res = await rpc.invoke("flowdeck.demand.dispatch", {
               cwd,
               objective: ticket.title,
-              tickets: [{ ticketKey: ticket.key, title: ticket.title, body: ticket.body, labels: [...ticket.labels || []] }],
+              tickets: [{
+                ticketKey: ticket.key,
+                title: ticket.title,
+                body: ticketBody,
+                labels: ticketLabels,
+                ...ticket.url || cachedDetail?.url ? { url: ticket.url || cachedDetail?.url } : {},
+                ...Array.isArray(ticket.writeTargets) && ticket.writeTargets.length > 0 ? { files: [...ticket.writeTargets] } : {}
+              }],
               autoFocus: true
             });
           } catch (err) {
@@ -12765,12 +12777,19 @@ ${body}`;
           hopIndex: draft.hopIndex !== null ? draft.hopIndex : void 0,
           agent: draft.agentOverride || void 0,
           surface: draft.surface !== "auto" ? draft.surface : void 0,
-          isolation: draft.isolation,
+          isolation: draft.isolation || void 0,
           roleKey: draft.roleKey || void 0
         });
         const effectiveAgent = draft.agentOverride || plan.selectedAgent;
+        const effectiveModel = !draft.agentOverride && plan.selectedModel && plan.selectedModel !== "auto" ? plan.selectedModel : void 0;
+        const effectiveEffort = !draft.agentOverride && plan.selectedEffort && plan.selectedEffort !== "auto" ? plan.selectedEffort : void 0;
         const effectiveLean = getEffectiveLeanCoding(st.routing.config, st.workspace.preset);
         const resolvedLean = effectiveLean ? resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset, draft.leanCodingLevel || null) : null;
+        const cachedDetail = st.ui.ticketDetailCache[ticket.key];
+        const ticketBody = typeof ticket.body === "string" && ticket.body.trim().length > 0 ? ticket.body : cachedDetail?.body?.trim() ? cachedDetail.body : ticket.body;
+        const ticketLabels = Array.isArray(ticket.labels) && ticket.labels.length > 0 ? [...ticket.labels] : Array.isArray(cachedDetail?.labels) && cachedDetail.labels.length > 0 ? [...cachedDetail.labels] : [];
+        const ticketUrl = ("url" in ticket && typeof ticket.url === "string" && ticket.url.trim() ? ticket.url : void 0) || (cachedDetail?.url?.trim() ? cachedDetail.url : void 0);
+        const ticketFiles = "writeTargets" in ticket && Array.isArray(ticket.writeTargets) && ticket.writeTargets.length > 0 ? [...ticket.writeTargets] : void 0;
         store.setSlice("ui", { busyAction: "confirm-dispatch" });
         setTicketDispatchBusy(ticket.key, true);
         const run = async () => {
@@ -12778,17 +12797,27 @@ ${body}`;
           let timedOut = false;
           let errMsg = "";
           try {
-            res = await rpc.invoke("flowdeck.deliver.send", {
+            res = await rpc.invoke("flowdeck.demand.dispatch", {
               cwd,
-              ticketKey: ticket.key,
-              text: ticket.title,
-              agent: effectiveAgent,
-              model: plan.selectedModel,
-              surface: plan.surface,
-              roleKey: draft.roleKey || plan.roleMatch?.role.roleKey,
+              objective: ticket.title,
+              tickets: [{
+                ticketKey: ticket.key,
+                title: ticket.title,
+                body: ticketBody,
+                labels: ticketLabels,
+                ...ticketUrl ? { url: ticketUrl } : {},
+                ...ticketFiles ? { files: ticketFiles } : {},
+                ...draft.roleKey ? { roleKey: draft.roleKey } : {},
+                agent: effectiveAgent,
+                ...effectiveModel ? { model: effectiveModel } : {},
+                ...effectiveEffort ? { effort: effectiveEffort } : {},
+                ...draft.isolation ? { workspaceIsolation: draft.isolation } : {}
+              }],
+              ...draft.isolation ? { workspaceIsolation: draft.isolation } : {},
+              ...draft.surface !== "auto" ? { surface: draft.surface } : plan.surface ? { surface: plan.surface } : {},
               ...effectiveLean && draft.leanCodingLevel ? { leanCodingLevel: draft.leanCodingLevel } : {},
-              bypassAutoFailover: true,
-              strategy: plan.isolation === "new-child" ? "ticket-worktree" : "confirm"
+              autoFocus: true,
+              bypassAutoFailover: true
             });
           } catch (err) {
             timedOut = isTimeoutLikeError(err);
@@ -12826,7 +12855,7 @@ ${body}`;
             );
             return;
           }
-          const deliverDetail = res?.detail || "";
+          const deliverDetail = res?.message || "";
           if (status === "confirm_required" || status === "setup_decision_needed" || status === "requires_confirmation") {
             store.setSlice("ui", {
               dispatchBanner: {
