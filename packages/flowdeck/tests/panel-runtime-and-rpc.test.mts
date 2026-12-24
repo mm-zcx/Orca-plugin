@@ -580,6 +580,7 @@ test('Panel computeStatusBarSummary shares exact urgency counts with Worker on r
   assert.deepEqual(
     {
       pendingGates: summary.counts.pendingGates,
+      coordinatorAttention: summary.counts.coordinatorAttention,
       blocked: summary.counts.blocked,
       waiting: summary.counts.waiting,
       working: summary.counts.working,
@@ -590,6 +591,7 @@ test('Panel computeStatusBarSummary shares exact urgency counts with Worker on r
   )
   assert.deepEqual(workerUrgency, {
     pendingGates: 1,
+    coordinatorAttention: 0,
     blocked: 2,
     waiting: 1,
     working: 1,

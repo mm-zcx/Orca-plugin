@@ -395,6 +395,27 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
   let lastSnapshotHadActive = false
   let cachedSnapshot: OrchestrationSnapshotData | null = null
 
+  function syncCachedSnapshotFailover(runId: string, summary: CoordinatorFailoverSummary): void {
+    if (!cachedSnapshot) return
+    const idx = cachedSnapshot.runs.findIndex((r) => r.runId === runId)
+    if (idx === -1) return
+    const prevRun = cachedSnapshot.runs[idx]!
+    const nextRun: OrchestrationRunSummary = {
+      ...prevRun,
+      coordinatorPinned: summary.pinned === true,
+      coordinatorGeneration: summary.generation,
+      coordinatorAgent: summary.coordinatorAgent,
+      coordinatorFailover: summary,
+    }
+    const nextRuns = cachedSnapshot.runs.slice()
+    nextRuns[idx] = nextRun
+    cachedSnapshot = {
+      ...cachedSnapshot,
+      at: Math.max(cachedSnapshot.at + 1, now()),
+      runs: nextRuns,
+    }
+  }
+
   function handoffPromptPathFor(planDir: string): string {
     return path.join(path.resolve(planDir), HANDOFF_PROMPT_FILENAME)
   }
@@ -1638,7 +1659,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     const msg =
       args.detailMsg
       || `接替者没有启动：${runRecord.coordinatorAgent} 补发 ${resendCount} 次后头一轮仍未启动${errorDetail ? `（${errorDetail}）` : ''}，可点击「补发交接提示词」重试`
-    failoverStateByRunId.set(runId, {
+    const failoverSummary: CoordinatorFailoverSummary = {
       state: 'successor_start_failed',
       generation: runRecord.generation,
       coordinatorAgent: runRecord.coordinatorAgent,
@@ -1651,7 +1672,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       availableEngines,
       ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
       updatedAt: new Date(now()).toISOString(),
-    })
+    }
+    failoverStateByRunId.set(runId, failoverSummary)
+    syncCachedSnapshotFailover(runId, failoverSummary)
     settledRunCache.delete(runId)
     void appendFlowDeckEvent(deps.dataDir, {
       event: 'coordinator_successor_start_failed',
@@ -1778,7 +1801,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
 
       const markChainExhausted = async (detailMsg: string): Promise<CoordinatorFailoverHandleResult> => {
         const failedOverChats = buildFailedOverChatSummaries(runId)
-        failoverStateByRunId.set(runId, {
+        const failoverSummary: CoordinatorFailoverSummary = {
           state: 'chain_exhausted',
           generation: runRecord.generation,
           coordinatorAgent: runRecord.coordinatorAgent,
@@ -1790,7 +1813,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           availableEngines,
           ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
           updatedAt: new Date(now()).toISOString(),
-        })
+        }
+        failoverStateByRunId.set(runId, failoverSummary)
+        syncCachedSnapshotFailover(runId, failoverSummary)
         void appendFlowDeckEvent(deps.dataDir, {
           event: 'coordinator_failover_exhausted',
           runId,
@@ -1961,7 +1986,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
 
           settledRunCache.delete(runId)
           const failedOverChats = buildFailedOverChatSummaries(runId)
-          failoverStateByRunId.set(runId, {
+          const failoverSummary: CoordinatorFailoverSummary = {
             state: 'succeeded',
             generation: nextGeneration,
             coordinatorAgent: hop.agent,
@@ -1977,7 +2002,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
             availableEngines,
             ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
             updatedAt: new Date(doneAt).toISOString(),
-          })
+          }
+          failoverStateByRunId.set(runId, failoverSummary)
+          syncCachedSnapshotFailover(runId, failoverSummary)
 
           void appendFlowDeckEvent(deps.dataDir, {
             event: 'coordinator_succeeded',
@@ -2022,7 +2049,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         lastFailMessage = launched.message
         if (launched.classification.uncertain || launched.pathBDecision.action === 'halt_uncertain') {
           const failedOverChats = buildFailedOverChatSummaries(runId)
-          failoverStateByRunId.set(runId, {
+          const failoverSummary: CoordinatorFailoverSummary = {
             state: 'uncertain_attention',
             generation: runRecord.generation,
             coordinatorAgent: runRecord.coordinatorAgent,
@@ -2033,7 +2060,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
             availableEngines,
             ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
             updatedAt: new Date(now()).toISOString(),
-          })
+          }
+          failoverStateByRunId.set(runId, failoverSummary)
+          syncCachedSnapshotFailover(runId, failoverSummary)
           if (deps.notifications) {
             await deps.notifications.notifyCoordinatorFailoverAttention({
               runId,
@@ -2229,7 +2258,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
             settledRunCache.delete(record.runId)
             const failedOverChats = buildFailedOverChatSummaries(record.runId)
             const prevFailover = failoverStateByRunId.get(record.runId)
-            failoverStateByRunId.set(record.runId, {
+            const failoverSummary: CoordinatorFailoverSummary = {
               ...(prevFailover ?? {
                 state: 'succeeded' as const,
                 generation: record.generation,
@@ -2248,7 +2277,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
               availableEngines,
               ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
               updatedAt: new Date(resendAt).toISOString(),
-            })
+            }
+            failoverStateByRunId.set(record.runId, failoverSummary)
+            syncCachedSnapshotFailover(record.runId, failoverSummary)
 
             void appendFlowDeckEvent(deps.dataDir, {
               event: 'coordinator_handoff_resent',
@@ -2376,7 +2407,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
 
     if (decision.action === 'notify_uncertain') {
       const failedOverChats = buildFailedOverChatSummaries(record.runId)
-      failoverStateByRunId.set(record.runId, {
+      const failoverSummary: CoordinatorFailoverSummary = {
         state: 'uncertain_attention',
         generation: record.generation,
         coordinatorAgent: record.coordinatorAgent,
@@ -2387,7 +2418,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         availableEngines,
         ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
         updatedAt: new Date(now()).toISOString(),
-      })
+      }
+      failoverStateByRunId.set(record.runId, failoverSummary)
+      syncCachedSnapshotFailover(record.runId, failoverSummary)
       if (deps.notifications) {
         await deps.notifications.notifyCoordinatorFailoverAttention({
           runId: record.runId,
@@ -2425,7 +2458,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
 
     if (record.pinned === true) {
       const failedOverChats = buildFailedOverChatSummaries(record.runId)
-      failoverStateByRunId.set(record.runId, {
+      const failoverSummary: CoordinatorFailoverSummary = {
         state: 'pinned_blocked',
         generation: record.generation,
         coordinatorAgent: record.coordinatorAgent,
@@ -2437,7 +2470,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         availableEngines,
         ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
         updatedAt: new Date(now()).toISOString(),
-      })
+      }
+      failoverStateByRunId.set(record.runId, failoverSummary)
+      syncCachedSnapshotFailover(record.runId, failoverSummary)
       if (deps.notifications) {
         await deps.notifications.notifyCoordinatorFailoverAttention({
           runId: record.runId,
@@ -2560,7 +2595,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       const workspace = resolveTargetWorkspace(existingChat?.workspaceId, planMeta.workspaceDir)
       const { availableEngines } = await compileCoordinatorFallbackHops(workspace?.path)
       const failedOverChats = buildFailedOverChatSummaries(record.runId)
-      failoverStateByRunId.set(record.runId, {
+      const failoverSummary: CoordinatorFailoverSummary = {
         state: 'pinned_blocked',
         generation: record.generation,
         coordinatorAgent: record.coordinatorAgent,
@@ -2572,7 +2607,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         availableEngines,
         ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
         updatedAt: new Date(now()).toISOString(),
-      })
+      }
+      failoverStateByRunId.set(record.runId, failoverSummary)
+      syncCachedSnapshotFailover(record.runId, failoverSummary)
       if (deps.notifications) {
         await deps.notifications.notifyCoordinatorFailoverAttention({
           runId: record.runId,
@@ -2686,7 +2723,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       }
 
       const failedOverChats = buildFailedOverChatSummaries(runId)
-      failoverStateByRunId.set(runId, {
+      const failoverSummary: CoordinatorFailoverSummary = {
         ...(prevState ?? {
           state: 'active',
           generation: indexed?.record.generation ?? 1,
@@ -2697,7 +2734,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         ...(prevState?.state === 'pinned_blocked' && !nextPinned ? { state: 'active' } : {}),
         ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
         updatedAt: new Date(now()).toISOString(),
-      })
+      }
+      failoverStateByRunId.set(runId, failoverSummary)
+      syncCachedSnapshotFailover(runId, failoverSummary)
       settledRunCache.delete(runId)
       await Promise.resolve(deps.onCoordinatorFailoverChanged?.(runId)).catch(() => {})
 
@@ -2894,7 +2933,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       settledRunCache.delete(runId)
       const prevState = failoverStateByRunId.get(runId)
       const failedOverChats = buildFailedOverChatSummaries(runId)
-      failoverStateByRunId.set(runId, {
+      const failoverSummary: CoordinatorFailoverSummary = {
         ...(prevState ?? {
           state: 'succeeded' as const,
           generation: indexed.record.generation,
@@ -2912,7 +2951,9 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         message: `已手动补发交接提示词（第 ${attempt} 次）`,
         ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
         updatedAt: new Date(resendAt).toISOString(),
-      })
+      }
+      failoverStateByRunId.set(runId, failoverSummary)
+      syncCachedSnapshotFailover(runId, failoverSummary)
 
       void appendFlowDeckEvent(deps.dataDir, {
         event: 'coordinator_handoff_resent',

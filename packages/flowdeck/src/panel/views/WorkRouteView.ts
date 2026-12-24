@@ -22,6 +22,7 @@ import {
   type StatusBarSummary,
 } from '../domain/routing-preview.ts'
 import {
+  formatCoordinatorFailoverHeading,
   formatSyncedAgo,
   getRuntimeVisualState,
   isNonLegacyPendingGate,
@@ -31,6 +32,10 @@ import { normalizeTicketKey } from '../../shared/work-route-urgency.ts'
 import { Icon } from '../components/Icons.ts'
 import { WaterlineCooldownPanel } from '../components/WaterlineCooldownPanel.ts'
 import { CodeHygieneStrip } from '../components/CodeHygieneStrip.ts'
+import {
+  CoordinatorAttentionCards,
+  selectCoordinatorAttentionRuns,
+} from '../components/CoordinatorAttentionCards.ts'
 
 function renderSkeletonCards(): VNode {
   return h(
@@ -110,6 +115,7 @@ export function WorkRouteView(props: {
   )
 
   const pendingGates = wr.gates.filter((g) => isNonLegacyPendingGate(g, wr.runs))
+  const coordAttentionRuns = selectCoordinatorAttentionRuns(wr.runs)
   const nonLegacyRuns = wr.runs.filter((r) => r.legacy !== true)
   const legacyRuns = wr.runs.filter((r) => r.legacy === true)
 
@@ -641,16 +647,7 @@ export function WorkRouteView(props: {
         : cf.state === 'chain_exhausted' || cf.state === 'successor_start_failed'
           ? 'is-danger'
           : 'is-warning'
-    const heading =
-      cf.state === 'succeeded'
-        ? `协调者已故障转移（第 ${cf.generation} 代${cf.fromAgent && cf.toAgent ? `：${cf.fromAgent} → ${cf.toAgent}` : ''}）`
-        : cf.state === 'chain_exhausted'
-          ? '协调者备用链已用尽'
-          : cf.state === 'successor_start_failed'
-            ? '接替者没有启动'
-            : cf.state === 'pinned_blocked'
-              ? '协调者引擎已钉住（未自动转移）'
-              : '协调者上一轮异常（原因未确认，未自动转移）'
+    const heading = formatCoordinatorFailoverHeading(cf)
     const detail =
       cf.message
       || (cf.state === 'succeeded'
@@ -726,10 +723,16 @@ export function WorkRouteView(props: {
     const agentLabel = r.coordinatorAgent || r.coordinatorFailover?.coordinatorAgent
     const gen = r.coordinatorGeneration ?? r.coordinatorFailover?.generation
     const showCoordControls = !r.legacy && !isPendingPlaceholder && (r.status === 'running' || Boolean(r.coordinatorFailover))
+    const isLocated = wr.locatedTarget?.kind === 'run' && wr.locatedTarget.key === r.id
 
     return h(
       'article',
-      { key: r.id, className: 'fd-card', 'data-testid': `wr-run-${r.id}` },
+      {
+        key: r.id,
+        className: `fd-card${isLocated ? ' fd-is-located is-located' : ''}`,
+        'data-testid': `wr-run-${r.id}`,
+        'data-located': isLocated ? 'true' : undefined,
+      },
       h(
         'div',
         { className: 'fd-row-between' },
@@ -936,6 +939,7 @@ export function WorkRouteView(props: {
     if (filter === 'all') {
       const hasAny =
         pendingGates.length > 0
+        || coordAttentionRuns.length > 0
         || activeTickets.length > 0
         || finishedTickets.length > 0
         || nonLegacyRuns.length > 0
@@ -963,6 +967,9 @@ export function WorkRouteView(props: {
         return nodes
       }
 
+      if (coordAttentionRuns.length > 0) {
+        nodes.push(h(CoordinatorAttentionCards, { key: 'wr-coord-attention-all', state, actions }))
+      }
       for (const g of pendingGates) nodes.push(renderGateCard(g))
       for (const t of activeTickets) nodes.push(renderTicketCard(t))
       for (const r of nonLegacyRuns) nodes.push(renderRunCard(r))
@@ -1035,6 +1042,7 @@ export function WorkRouteView(props: {
     if (filter === 'attention') {
       const hasAttention =
         pendingGates.length > 0
+        || coordAttentionRuns.length > 0
         || attentionTickets.length > 0
         || attentionWorkers.length > 0
       if (!hasAttention) {
@@ -1050,6 +1058,9 @@ export function WorkRouteView(props: {
         return nodes
       }
 
+      if (coordAttentionRuns.length > 0) {
+        nodes.push(h(CoordinatorAttentionCards, { key: 'wr-coord-attention-att', state, actions }))
+      }
       for (const g of pendingGates) nodes.push(renderGateCard(g))
       for (const t of attentionTickets) nodes.push(renderTicketCard(t))
       for (const aw of attentionWorkers) {
@@ -1131,6 +1142,7 @@ export function WorkRouteView(props: {
     // filter === 'orchestration': includes pending Gates + Runs + orchestration-linked tickets + collapsible legacy Runs
     const hasOrch =
       pendingGates.length > 0
+      || coordAttentionRuns.length > 0
       || nonLegacyRuns.length > 0
       || orchestrationTickets.length > 0
       || legacyRuns.length > 0
@@ -1157,6 +1169,9 @@ export function WorkRouteView(props: {
       return nodes
     }
 
+    if (coordAttentionRuns.length > 0) {
+      nodes.push(h(CoordinatorAttentionCards, { key: 'wr-coord-attention-orch', state, actions }))
+    }
     for (const g of pendingGates) nodes.push(renderGateCard(g))
     for (const r of nonLegacyRuns) nodes.push(renderRunCard(r))
     for (const t of orchestrationTickets) nodes.push(renderTicketCard(t))

@@ -5,7 +5,10 @@
  * cross-view inline Takeover target resolver, and attention-stream classifier.
  * Zero DOM, zero Node built-ins, zero browser storage APIs.
  */
-import type { WorkRouteSnapshotScope } from '../../../../../plugins/flowdeck/src/orca-types.ts'
+import type {
+  CoordinatorFailoverSummary,
+  WorkRouteSnapshotScope,
+} from '../../../../../plugins/flowdeck/src/orca-types.ts'
 import {
   isActiveWorkRouteTicket,
   normalizeTicketKey,
@@ -301,4 +304,17 @@ export function selectAttentionWorkers(
     }
   }
   return out
+}
+
+/** Canonical one-line status heading shared by WorkRoute run banners and coordinator attention cards. */
+export function formatCoordinatorFailoverHeading(cf: CoordinatorFailoverSummary): string {
+  return cf.state === 'succeeded'
+    ? `协调者已故障转移（第 ${cf.generation} 代${cf.fromAgent && cf.toAgent ? `：${cf.fromAgent} → ${cf.toAgent}` : ''}）`
+    : cf.state === 'chain_exhausted'
+      ? '协调者备用链已用尽'
+      : cf.state === 'successor_start_failed'
+        ? '接替者没有启动'
+        : cf.state === 'pinned_blocked'
+          ? '协调者引擎已钉住（未自动转移）'
+          : '协调者上一轮异常（原因未确认，未自动转移）'
 }

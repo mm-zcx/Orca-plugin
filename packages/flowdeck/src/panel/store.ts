@@ -288,7 +288,7 @@ export interface PendingDangerConfirmState {
 }
 
 export interface LocatedTargetState {
-  readonly kind: 'ticket' | 'gate'
+  readonly kind: 'ticket' | 'gate' | 'run'
   readonly key: string
   readonly locatedAt: number
 }
