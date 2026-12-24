@@ -451,9 +451,9 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
 
     // 5. Orchestration command templates NEVER forge --from with a hardcoded session ID
     const cmds = [
-      buildRunCreateCommand({ name: 'Test' }).commandLine,
-      buildTaskCreateCommand({ runId: '<runId>', title: 'T1', specFile: '/tmp/spec.md' }).commandLine,
-      buildWorkerStartCommand({ taskId: '<taskId>', agent: 'claude', worktree: 'new-child' }).commandLine,
+      buildRunCreateCommand({ objective: 'Test' }).commandLine,
+      buildTaskCreateCommand({ runId: '<runId>', taskTitle: 'T1', specFile: '/tmp/spec.md' }).commandLine,
+      buildWorkerStartCommand({ taskId: '<taskId>', agent: 'claude', workspaceIsolation: 'new-child' }).commandLine,
       buildRetryCommand({ retryOf: '<taskId>', agent: 'codex' }).commandLine,
     ]
     for (const cmd of cmds) {
@@ -491,14 +491,16 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
     // Non-local host triggers 0 CLI calls in getAgentCatalog (zero WSL wakeup)
     invalidateAgentCatalog()
     let cliExecs = 0
-    const wslCatalog = await getAgentCatalog({
-      hostId: 'relayed-wsl:Ubuntu',
-      resolveCli: async () => '/usr/local/bin/orca',
-      execFile: async () => {
-        cliExecs += 1
-        return { stdout: '{}', stderr: '' }
+    const wslCatalog = await getAgentCatalog(
+      { hostId: 'relayed-wsl:Ubuntu' },
+      {
+        resolveCli: async () => '/usr/local/bin/orca',
+        execFile: async () => {
+          cliExecs += 1
+          return { stdout: '{}', stderr: '' }
+        },
       },
-    })
+    )
     assert.equal(cliExecs, 0, 'relayed-wsl must never invoke local CLI probe')
     assert.equal(wslCatalog.agents.length, 0)
   })
@@ -581,7 +583,7 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
 
       const l2 = resolveDispatchConfig({
         config: baseCfg,
-        workspacePreset: { agent: 'antigravity', updatedAt: Date.now() },
+        workspacePreset: { workspacePath: '/tmp/ws', agent: 'antigravity', updatedAt: Date.now() },
         smartRoutingSelection: { agent: 'codex', model: 'gpt-5', effort: 'high' },
         agentCatalog: catalog,
       })
@@ -589,7 +591,7 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
 
       const l1 = resolveDispatchConfig({
         config: baseCfg,
-        workspacePreset: { agent: 'antigravity', updatedAt: Date.now() },
+        workspacePreset: { workspacePath: '/tmp/ws', agent: 'antigravity', updatedAt: Date.now() },
         smartRoutingSelection: { agent: 'codex', model: 'gpt-5', effort: 'high' },
         oneOff: { agent: 'opencode' },
         agentCatalog: catalog,
@@ -755,27 +757,26 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
           cwd: wsDir,
           objective: '5-ticket 3-wave acceptance map',
           tickets: [
-            { ticketKey: '201', title: 'Core scaffold', body: 'Architecture setup', labels: ['adr'], writeTargets: ['src/core.ts'] },
-            { ticketKey: '202', title: 'Compat module', body: 'Implement compat', blockedBy: ['201'], writeTargets: ['src/compat.ts'] },
-            { ticketKey: '203', title: 'Routing module', body: 'Implement routing', blockedBy: ['201'], writeTargets: ['src/compat.ts'] },
-            { ticketKey: '204', title: 'Worker fuse', body: 'Fuse worker', blockedBy: ['202', '203'], writeTargets: ['src/worker.ts'] },
-            { ticketKey: '205', title: 'Acceptance suite', body: 'Run audit', blockedBy: ['204'], writeTargets: ['src/audit.ts'] },
+            { ticketKey: '201', title: 'Core scaffold', body: 'Architecture setup', labels: ['adr'], files: ['src/core.ts'] },
+            { ticketKey: '202', title: 'Compat module', body: 'Implement compat', blockedBy: ['201'], files: ['src/compat.ts'] },
+            { ticketKey: '203', title: 'Routing module', body: 'Implement routing', blockedBy: ['201'], files: ['src/compat.ts'] },
+            { ticketKey: '204', title: 'Worker fuse', body: 'Fuse worker', blockedBy: ['202', '203'], files: ['src/worker.ts'] },
+            { ticketKey: '205', title: 'Acceptance suite', body: 'Run audit', blockedBy: ['204'], files: ['src/audit.ts'] },
           ],
         },
         {
           dataDir: tmp,
-          builtinPromptsDir: path.join(PLUGIN_ROOT, 'prompts', 'default'),
           hostKind: 'local',
           isGitRepo: true,
           config: cfg,
           agentCatalog: makeSampleCatalog(),
           concurrencySnapshot: {
             probedAt: Date.now(),
-            activeByAgent: { claude: 1, codex: 1 },
+            workingByAgent: { claude: 1, codex: 1 },
+            startingByAgent: {},
             waitingByAgent: {},
             omittedHostIds: [],
-            totalActive: 2,
-            source: 'test',
+            sourceErrors: [],
           },
         },
       )
@@ -799,6 +800,7 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
       const specEntries = Object.values(planRes.specFilesByTicketKey ?? {})
       assert.equal(specEntries.length, 5)
       for (const specEntry of specEntries) {
+        if (!specEntry.path) throw new Error('expected materialized spec path')
         const specBuf = await fs.readFile(specEntry.path)
         assert.ok(specBuf.byteLength <= 12_288, `${specEntry.path} exceeds 12,288 B`)
         const meta = parseSpecMeta(specBuf.toString('utf8'))
@@ -989,6 +991,7 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
       } as unknown as WorkspaceSyncController,
       chatRegistry: createChatRegistry({ dataDir: os.tmpdir() }),
       refreshStatusBar: async () => { syncCalls += 1 },
+      setEnvHint: () => undefined,
     })
 
     const durations: number[] = []
@@ -1132,7 +1135,7 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
       })
       assert.equal(bothTarget.priority, 'P0a')
       const bothItems = formatStatusBarItems(
-        { cwd: '/tmp/repo', workspaceName: 'repo', backendId: 'github', ready: 3, bugs: 0, diagnostics: 0 },
+        { cwd: '/tmp/repo', workspaceName: 'repo', backendId: 'github', ready: 3, bugs: 0, diagnostics: 0, checksPassed: 0, checksTotal: 0 },
         'zh',
         { orchestration: orchWithGate, smartRoutingEffective: true, activeCooldownCount: 2 },
       )
@@ -1178,7 +1181,7 @@ describe('Acceptance v1.0 Matrix (A1–A10)', () => {
             runId: 'run-1',
             objective: 'Test',
             tasks: [{ id: 't1', title: '[#120] Acceptance', status: 'in_progress', ticketKey: '120' }],
-            workers: [{ dispatchId: 'd1', taskId: 't1', state: 'working', waitingOnHuman: 'blocked' }],
+            workers: [{ dispatchId: 'd1', taskId: 't1', runId: 'run-1', state: 'working', liveness: 'alive', terminalState: 'active', isChatWorker: true, waitingOnHuman: 'blocked' }],
             gates: [],
             counts: { totalTasks: 1, completedTasks: 0, failedTasks: 0, activeWorkers: 1, pendingGates: 0 },
           },

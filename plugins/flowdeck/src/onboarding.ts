@@ -387,7 +387,7 @@ export async function evaluateOnboardingState(
   let readyCount = 0
 
   for (const item of skillsList) {
-    if (item.status === 'installed') readyCount += 1
+    if (item.status === 'ready') readyCount += 1
     else if (item.status === 'missing') missingNames.push(item.name)
     else if (item.status === 'outdated') outdatedNames.push(item.name)
     else if (item.status === 'conflict') {
@@ -496,7 +496,7 @@ export async function evaluateOnboardingState(
   const ipcReady = deps.isIpcReady ? deps.isIpcReady() : deps.runtime.ipcServer !== null
   const sqliteAvailable = deps.isSqliteAvailable
     ? deps.isSqliteAvailable()
-    : deps.runtime.assembly.runtime?.sqlite?.available !== false
+    : deps.runtime.assembly.runtime?.sqliteAvailable !== false
   const healthRes = await deps.runtime.services.health.getHealth().catch(() => null)
   const healthOk = Boolean(healthRes?.ok)
 

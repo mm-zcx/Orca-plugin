@@ -247,7 +247,7 @@ export interface RouteFidelityResult {
   effectiveCliModel: string | null
   effectiveCliEffort: string | null
   effortSurface: 'terminal' | 'chat' | null
-  recommendedSurface: 'chat' | null
+  recommendedSurface: 'chat' | 'terminal' | null
   effortAdjusted: boolean
   available: boolean
   eligibility: 'eligible' | 'skipped_unavailable'
@@ -283,7 +283,7 @@ export function evaluateRouteFidelity(input: EvaluateRouteFidelityInput): RouteF
       ? input.effort.trim()
       : 'auto'
   let effortSurface: 'terminal' | 'chat' | null = null
-  let recommendedSurface: 'chat' | null = null
+  let recommendedSurface: 'chat' | 'terminal' | null = null
   let effortAdjusted = false
   let availabilityWarning: string | null = null
   let worktreeReuseHint: string | null = null

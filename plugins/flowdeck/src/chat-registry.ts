@@ -249,7 +249,7 @@ export function createChatRegistry(options?: ChatRegistryOptions): ChatRegistry 
     }
     const serialized = `${JSON.stringify(payload, null, 2)}\n`
     persistChain = persistChain
-      .then(() => atomicWriteText(targetPath, serialized, { dirMode: 0o700, fileMode: 0o600 }))
+      .then(() => atomicWriteText(targetPath, serialized, { dirMode: 0o700, mode: 0o600 }))
       .catch(() => {
         // Persistence errors must never crash Worker runtime or leak sessionId in logs.
       })

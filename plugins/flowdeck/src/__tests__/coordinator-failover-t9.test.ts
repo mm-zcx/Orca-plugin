@@ -89,7 +89,7 @@ function makeCatalog(): OrcaAgentCatalog {
         available: true,
         unavailableReason: null,
         supportsModel: true,
-        models: [{ id: 'claude-opus-4-7', resolvedModel: 'claude-opus-4-7', label: 'Opus', isDefault: true, defaultEffort: 'high', efforts: [{ value: 'high', label: 'High' }], effortsKnown: true }],
+        models: [{ id: 'claude-opus-4-7', resolvedModel: 'claude-opus-4-7', label: 'Opus', description: '', isDefault: true, defaultEffort: 'high', efforts: [{ value: 'high', label: 'High' }], effortsKnown: true }],
       },
       {
         id: 'antigravity',
@@ -98,7 +98,7 @@ function makeCatalog(): OrcaAgentCatalog {
         available: true,
         unavailableReason: null,
         supportsModel: true,
-        models: [{ id: 'gemini-4-neon', resolvedModel: 'gemini-4-neon', label: 'Neon', isDefault: true, defaultEffort: 'high', efforts: [{ value: 'high', label: 'High' }], effortsKnown: true }],
+        models: [{ id: 'gemini-4-neon', resolvedModel: 'gemini-4-neon', label: 'Neon', description: '', isDefault: true, defaultEffort: 'high', efforts: [{ value: 'high', label: 'High' }], effortsKnown: true }],
       },
       {
         id: 'dsh',
@@ -107,7 +107,7 @@ function makeCatalog(): OrcaAgentCatalog {
         available: true,
         unavailableReason: null,
         supportsModel: true,
-        models: [{ id: 'deepseek-chat', resolvedModel: 'deepseek-chat', label: 'DeepSeek', isDefault: true, defaultEffort: 'medium', efforts: [{ value: 'medium', label: 'Medium' }], effortsKnown: true }],
+        models: [{ id: 'deepseek-chat', resolvedModel: 'deepseek-chat', label: 'DeepSeek', description: '', isDefault: true, defaultEffort: 'medium', efforts: [{ value: 'medium', label: 'Medium' }], effortsKnown: true }],
       },
     ],
   }

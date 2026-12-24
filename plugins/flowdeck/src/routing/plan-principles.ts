@@ -340,7 +340,7 @@ function hasWritableMapLabel(labels: readonly string[] | undefined): boolean {
 export function evaluatePlanPrinciples(
   input: EvaluatePlanPrinciplesInput,
 ): PlanPrincipleChecklistResult {
-  const tickets = Array.isArray(input.tickets) ? input.tickets : []
+  const tickets: readonly PlanPrincipleTicketEntry[] = Array.isArray(input.tickets) ? input.tickets : []
   const items: PlanPrincipleItem[] = []
 
   // -------------------------------------------------------------------------

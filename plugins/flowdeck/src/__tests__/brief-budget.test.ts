@@ -608,6 +608,7 @@ describe('T7: coordinator handbook (Section 4), updated budget, trimming priorit
             model: 'gemini-4-neon',
             effort: 'high',
             statusAtPlanTime: 'healthy' as const,
+            statusNote: null,
             retryCommand: longRetryCmd,
             retryRecreateWorktreeCommand: longRecreateCmd,
             fidelityAdjustments: [],
