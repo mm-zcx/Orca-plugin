@@ -13,8 +13,10 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
 
+import { fileURLToPath } from 'node:url'
+
 import { createChatRegistry } from '../chat-registry.ts'
-import type { DeckWorkRouteEngine } from '../core-facade.ts'
+import { loadFlowDeckCoreRuntime, type DeckWorkRouteEngine } from '../core-facade.ts'
 import { createNavigationIntentController } from '../navigation-intent.ts'
 import type { LocalOrcaWorkspace, OrchestrationSnapshotData, WorkRouteSnapshotData } from '../orca-types.ts'
 import {
@@ -24,6 +26,8 @@ import {
   resolveWorkRouteHookWriteTool,
 } from '../work-route-runtime.ts'
 import type { WorkspaceSyncController } from '../workspace-sync.ts'
+
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function createFakeWorkRouteEngine(): {
   engine: DeckWorkRouteEngine
@@ -648,6 +652,258 @@ describe('work-route: 5-source fusion, agent.resume & urgency ranking', () => {
       assert.deepEqual(secondPayload.scope, { cwd: wsADir, workspaceId: 'ws-a' })
       assert.equal(secondPayload.orchestration?.at, 20_000)
       assert.equal(secondPayload.orchestration?.totalPendingGates, 1)
+
+      runtime.dispose()
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('work-route: W3-2 Chat Session canonical sessionKey, title merge & Q2=A immediacy', () => {
+  test('Chat dispatch + flowdeck_issue_report from same orcaSessionId merge into 1 session group with real title; defensive prefixes & Terminal regression hold', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-w3-2-wr-'))
+    const dataDir = path.join(tmpDir, 'data')
+    const wsDir = path.join(tmpDir, 'repo')
+    await Promise.all([fs.mkdir(dataDir, { recursive: true }), fs.mkdir(wsDir, { recursive: true })])
+
+    const runtime = await loadFlowDeckCoreRuntime({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir,
+      pluginVersion: '1.1.2',
+      disableIpc: true,
+      stderrWrite: () => undefined,
+    })
+
+    try {
+      await runtime.workRoute.syncWorkspaces([
+        { id: 'ws-1', name: 'repo', path: wsDir, branch: 'main', projectId: 'proj-1', hostId: 'local', kind: 'worktree' },
+      ])
+      const rootKey = (await runtime.workRoute.snapshot({ cwd: wsDir, focusedWorkspaceId: 'ws-1' })).rootKey
+      assert.ok(rootKey)
+      const wrDir = path.join(dataDir, 'work-route')
+      const baseAt = Date.now() - 5_000
+
+      // 1) Chat Session dispatch with explicit orcaSessionId (no terminalId)
+      const chatDispatch = await runtime.workRoute.recordDispatch({
+        cwd: wsDir,
+        workspaceId: 'ws-1',
+        orcaSessionId: 'orca_session_id:sid-chat-182',
+        ticketKey: '182',
+        agent: 'claude',
+        title: '统一 Chat Session 派发会话键',
+        action: 'dispatch',
+        at: baseAt,
+      })
+      assert.equal(chatDispatch.ok, true)
+      assert.equal(chatDispatch.recorded, true)
+
+      // 2) MCP flowdeck_issue_report from the same ORCA_AGENT_SESSION_ID (without title)
+      const resolved = runtime.workRoute.resolveSessionKey({
+        processSessionId: 'orca-mcp:999-abcd1234',
+        callerMeta: { orcaAgentSessionId: 'sid-chat-182', workspaceId: 'ws-1' },
+        rootKey,
+      })
+      assert.equal(resolved.sessionKey, 'orca-session:sid-chat-182')
+      assert.equal(resolved.level, 1)
+
+      const noteRes = await runtime.workRoute.note({
+        rootKey,
+        sessionId: resolved.sessionKey,
+        ticketKey: '182',
+        action: 'report',
+        source: 'reported',
+        backend: 'github',
+      })
+      assert.equal(noteRes.ok, true)
+
+      // Readout must contain EXACTLY 1 group (no ghost orca-term:, no self-collision) with real title
+      const readRes = (await runtime.workRoute.read({
+        rootKey,
+        sessionId: 'orca-session:sid-chat-182',
+        detail: 'standard',
+      })) as {
+        ok: boolean
+        readout?: { total: number; entries: Array<{ ticketKey: string; title: string; currentSession: boolean }>; collisions?: unknown[] }
+      }
+      assert.equal(readRes.ok, true)
+      assert.equal(readRes.readout?.total, 1)
+      assert.equal(readRes.readout?.entries.length, 1)
+      assert.equal(readRes.readout?.entries[0]?.ticketKey, '182')
+      assert.equal(readRes.readout?.entries[0]?.title, '统一 Chat Session 派发会话键')
+      assert.equal(readRes.readout?.entries[0]?.currentSession, true)
+      assert.equal(readRes.readout?.collisions, undefined)
+
+      // Snapshot must have 1 ticket with empty terminalIds and real title
+      const snapAfterChat = await runtime.workRoute.snapshot({ rootKey, focusedWorkspaceId: 'ws-1' })
+      const t182 = snapAfterChat.tickets.filter((t) => t.ticketKey === '182')
+      assert.equal(t182.length, 1)
+      assert.equal(t182[0]?.title, '统一 Chat Session 派发会话键')
+      assert.deepEqual(t182[0]?.terminalIds, [])
+
+      // 3) Defensive prefix recognition on terminalId (`orca-session:` & `chat:`)
+      const def1 = await runtime.workRoute.recordDispatch({
+        rootKey,
+        cwd: wsDir,
+        workspaceId: 'ws-1',
+        terminalId: 'orca-session:sid-def-1',
+        ticketKey: '201',
+        title: 'Defensive orca-session prefix',
+        action: 'dispatch',
+        at: baseAt + 1_000,
+      })
+      const def2 = await runtime.workRoute.recordDispatch({
+        rootKey,
+        cwd: wsDir,
+        workspaceId: 'ws-1',
+        terminalId: 'chat:sid-def-2',
+        ticketKey: '202',
+        title: 'Defensive chat prefix',
+        action: 'dispatch',
+        at: baseAt + 2_000,
+      })
+      assert.equal(def1.recorded, true)
+      assert.equal(def2.recorded, true)
+
+      // 4) Terminal Session dispatch regression: MUST keep `orca-term:<terminalId>`
+      const termDispatch = await runtime.workRoute.recordDispatch({
+        rootKey,
+        cwd: wsDir,
+        workspaceId: 'ws-1',
+        terminalId: 'term-reg-9',
+        ticketKey: '189',
+        agent: 'codex',
+        title: 'Terminal regression ticket',
+        action: 'dispatch',
+        at: baseAt + 3_000,
+      })
+      assert.equal(termDispatch.ok, true)
+      assert.equal(termDispatch.recorded, true)
+
+      const snapAll = await runtime.workRoute.snapshot({ rootKey, focusedWorkspaceId: 'ws-1' })
+      const t201 = snapAll.tickets.find((t) => t.ticketKey === '201')
+      const t202 = snapAll.tickets.find((t) => t.ticketKey === '202')
+      const t189 = snapAll.tickets.find((t) => t.ticketKey === '189')
+      assert.deepEqual(t201?.terminalIds, [])
+      assert.deepEqual(t202?.terminalIds, [])
+      assert.deepEqual(t189?.terminalIds, ['term-reg-9'])
+      assert.equal(t189?.title, 'Terminal regression ticket')
+
+      // Inspect persisted JSONL v4 ledger: canonical sessionKeys and ZERO leaked `orcaSessionId` field
+      const files = (await fs.readdir(wrDir)).filter((f) => f.endsWith('.jsonl'))
+      assert.equal(files.length, 1)
+      const lines = (await fs.readFile(path.join(wrDir, files[0]!), 'utf8'))
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as Record<string, unknown>)
+
+      const t182Lines = lines.filter((r) => r.ticketKey === '182')
+      assert.equal(t182Lines.length, 2)
+      for (const line of t182Lines) {
+        assert.equal(line.sessionKey, 'orca-session:sid-chat-182')
+        assert.equal('terminalId' in line, false)
+        assert.equal('orcaSessionId' in line, false)
+      }
+      assert.equal(t182Lines[1]?.title, '统一 Chat Session 派发会话键')
+
+      const t201Line = lines.find((r) => r.ticketKey === '201')
+      const t202Line = lines.find((r) => r.ticketKey === '202')
+      const t189Line = lines.find((r) => r.ticketKey === '189')
+      assert.equal(t201Line?.sessionKey, 'orca-session:sid-def-1')
+      assert.equal('terminalId' in (t201Line ?? {}), false)
+      assert.equal(t202Line?.sessionKey, 'orca-session:sid-def-2')
+      assert.equal('terminalId' in (t202Line ?? {}), false)
+      assert.equal(t189Line?.sessionKey, 'orca-term:term-reg-9')
+      assert.equal(t189Line?.terminalId, 'term-reg-9')
+
+      // Dispatch has hasWork=true (so releaseTicket blocks), then dismiss + re-report must NOT resurrect prior title
+      const blockedRelease = await runtime.workRoute.releaseTicket({ rootKey, focusedWorkspaceId: 'ws-1', ticketKey: '182' })
+      assert.equal(blockedRelease.blocked, 'has-work')
+      await runtime.workRoute.dismiss({ rootKey, focusedWorkspaceId: 'ws-1', ticketKey: '182' })
+      await runtime.workRoute.note({
+        rootKey,
+        sessionId: 'orca-session:sid-chat-182',
+        ticketKey: '182',
+        action: 'report',
+        source: 'reported',
+        backend: 'github',
+      })
+      const readAfterReset = (await runtime.workRoute.read({
+        rootKey,
+        sessionId: 'orca-session:sid-chat-182',
+        detail: 'standard',
+      })) as {
+        ok: boolean
+        readout?: { entries: Array<{ ticketKey: string; title: string }> }
+      }
+      const reset182 = readAfterReset.readout?.entries.find((e) => e.ticketKey === '182')
+      assert.equal(reset182?.title, '')
+    } finally {
+      await runtime.dispose()
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  test('getActiveWorkingTicketsInWorkspace immediately includes freshly registered working Chat even if snapshot throws', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-w3-2-active-'))
+    try {
+      const wsADir = path.join(tmpDir, 'repo-a')
+      const wsBDir = path.join(tmpDir, 'repo-b')
+      await Promise.all([fs.mkdir(wsADir, { recursive: true }), fs.mkdir(wsBDir, { recursive: true })])
+
+      const workspaces: LocalOrcaWorkspace[] = [
+        { id: 'ws-a', name: 'repo-a', path: wsADir, branch: 'main', kind: 'worktree', projectId: 'proj-a', hostId: 'local' },
+        { id: 'ws-b', name: 'repo-b', path: wsBDir, branch: 'main', kind: 'worktree', projectId: 'proj-b', hostId: 'local' },
+      ]
+      const chatRegistry = createChatRegistry({ dataDir: tmpDir })
+      chatRegistry.registerChat({
+        orcaSessionId: 'sid-fresh-a',
+        title: '#182 Fresh chat',
+        agent: 'claude',
+        state: 'working',
+        workspaceId: 'ws-a',
+        ticketKey: '182',
+      })
+      chatRegistry.registerChat({
+        orcaSessionId: 'sid-done-a',
+        title: '#180 Done chat',
+        agent: 'claude',
+        state: 'done',
+        workspaceId: 'ws-a',
+        ticketKey: '180',
+      })
+      chatRegistry.registerChat({
+        orcaSessionId: 'sid-other-b',
+        title: '#199 Other ws chat',
+        agent: 'claude',
+        state: 'working',
+        workspaceId: 'ws-b',
+        ticketKey: '199',
+      })
+
+      const failingEngine = {
+        ...createFakeWorkRouteEngine().engine,
+        snapshot: async () => {
+          throw new Error('snapshot unavailable')
+        },
+      } as unknown as DeckWorkRouteEngine
+
+      const runtime = createWorkRouteRuntime({
+        orca: {
+          host: { has: () => false, call: async () => ({}) },
+          panels: { post: () => {} },
+        } as unknown as Parameters<typeof createWorkRouteRuntime>[0]['orca'],
+        engine: failingEngine,
+        workspaceSync: createFakeWorkspaceSync(workspaces, tmpDir),
+        chatRegistry,
+        refreshStatusBar: async () => {},
+        setEnvHint: () => {},
+      })
+
+      const activeA = await runtime.getActiveWorkingTicketsInWorkspace('ws-a')
+      assert.deepEqual(activeA, ['182'])
+      const activeB = await runtime.getActiveWorkingTicketsInWorkspace('ws-b')
+      assert.deepEqual(activeB, ['199'])
 
       runtime.dispose()
     } finally {

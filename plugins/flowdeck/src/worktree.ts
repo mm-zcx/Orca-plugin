@@ -733,8 +733,10 @@ export async function createTicketWorktree(
       const createdTerminalId = launch?.kind === 'terminal' ? launch.terminalId : undefined
       let chatRef: string | undefined
       let chatTitle: string | undefined
+      let orcaSessionId: string | undefined
       if (launch?.kind === 'chat' && launch.orcaSessionId) {
         const cleanSid = stripOrcaSessionPrefix(launch.orcaSessionId)
+        if (cleanSid) orcaSessionId = cleanSid
         const desiredTitle = req.title ? `#${normalizedKey} ${req.title}`.slice(0, 48) : `#${normalizedKey}`
         const renamed = await renameChatTab(
           { orcaSessionId: cleanSid, title: desiredTitle, hostId: workspace.hostId },
@@ -749,6 +751,7 @@ export async function createTicketWorktree(
           workspaceId: createdWorkspaceId,
           workspaceName: wt.name ?? worktreeName,
           ticketKey: normalizedKey,
+          updatedAt: (opts.now ?? Date.now)(),
         })
         chatRef = reg?.chatRef
       }
@@ -772,11 +775,12 @@ export async function createTicketWorktree(
       if (createdTerminalId) {
         opts.tracker?.recordTerminal(createdWorkspaceId, createdTerminalId)
       }
-      if (opts.recordDispatch && (createdTerminalId || chatRef)) {
+      if (opts.recordDispatch && (createdTerminalId || orcaSessionId)) {
         await opts.recordDispatch({
           cwd: wt.path || workspace.path,
           workspaceId: createdWorkspaceId,
-          terminalId: createdTerminalId ?? chatRef ?? '',
+          ...(createdTerminalId ? { terminalId: createdTerminalId } : {}),
+          ...(orcaSessionId ? { orcaSessionId, sessionKey: `orca-session:${orcaSessionId}` } : {}),
           ticketKey: req.ticketKey,
           agent,
           ...(req.title ? { title: req.title } : {}),

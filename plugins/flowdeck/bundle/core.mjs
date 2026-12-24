@@ -54794,18 +54794,29 @@ var WORK_ROUTE_STATE_RANK = {
 var WORK_ROUTE_ACTIVE_WINDOW_MS3 = 864e5;
 var WORK_ROUTE_DISMISS_SESSION_KEY = "orca-dismiss:ticket";
 function activeRecordPairs(records) {
+  const ordered = records.map((row, idx) => ({ row, idx })).sort((a, b) => a.row.ts - b.row.ts || a.idx - b.idx);
   const latest = /* @__PURE__ */ new Map();
-  for (const row of records) {
+  for (const { row } of ordered) {
     const id = row.sessionKey + "\0" + row.ticketKey;
+    if (row.kind === "release" || row.kind === "dismiss") {
+      latest.delete(id);
+      continue;
+    }
     const prev = latest.get(id);
-    if (!prev || row.ts >= prev.ts) latest.set(id, row);
+    if (!prev) {
+      latest.set(id, row);
+      continue;
+    }
+    const merged = { ...row };
+    if (!merged.title && prev.title) merged.title = prev.title;
+    if (!merged.effortId && prev.effortId) merged.effortId = prev.effortId;
+    if (!merged.sessionLabel && prev.sessionLabel) merged.sessionLabel = prev.sessionLabel;
+    if (!merged.agent && prev.agent) merged.agent = prev.agent;
+    if (!merged.workspaceId && prev.workspaceId) merged.workspaceId = prev.workspaceId;
+    if (!merged.terminalId && prev.terminalId) merged.terminalId = prev.terminalId;
+    latest.set(id, merged);
   }
-  const out = [];
-  for (const row of latest.values()) {
-    if (row.kind === "release" || row.kind === "dismiss") continue;
-    out.push(row);
-  }
-  return out;
+  return [...latest.values()];
 }
 function uniq(values) {
   const out = [];
@@ -55088,6 +55099,58 @@ function countWorkRouteStates(tickets) {
 var TICKET_WORKTREE_RE = /^ticket-([a-z0-9]{1,12})-/;
 var PENDING_BIND_LIMIT = 500;
 var WORK_ROUTE_KEEP_MS = 30 * 24 * 60 * 60 * 1e3;
+var ORCA_SESSION_PREFIXES = ["orca-session:", "orca_session_id:", "structured-agent-session-", "chat:"];
+var DISPATCH_SESSION_KEY_RE = /^[a-z][a-z0-9-]{0,24}:[A-Za-z0-9._:-]{1,160}$/;
+function normalizeOrcaSessionId(raw) {
+  if (typeof raw !== "string") return "";
+  let clean = raw.trim();
+  if (!clean) return "";
+  let changed = true;
+  while (changed && clean) {
+    changed = false;
+    for (const prefix of ORCA_SESSION_PREFIXES) {
+      if (clean.startsWith(prefix)) {
+        clean = clean.slice(prefix.length).trim();
+        changed = true;
+        break;
+      }
+    }
+  }
+  return clean;
+}
+function resolveDispatchTarget(input) {
+  const rawTerminalId = typeof input.terminalId === "string" ? input.terminalId.trim() : "";
+  const rawSessionKey = typeof input.sessionKey === "string" ? input.sessionKey.trim() : "";
+  const rawOrcaSessionId = typeof input.orcaSessionId === "string" ? input.orcaSessionId.trim() : "";
+  const terminalIsSession = rawTerminalId.startsWith("orca-session:") || rawTerminalId.startsWith("chat:");
+  const terminalId = terminalIsSession ? "" : rawTerminalId;
+  if (rawSessionKey) {
+    if (rawSessionKey.startsWith("orca-session:") || rawSessionKey.startsWith("chat:")) {
+      const cleanSid = normalizeOrcaSessionId(rawSessionKey);
+      if (cleanSid) {
+        return { terminalId, sessionKey: `orca-session:${cleanSid}`, hasExplicitSession: true };
+      }
+    } else if (DISPATCH_SESSION_KEY_RE.test(rawSessionKey)) {
+      return { terminalId, sessionKey: rawSessionKey, hasExplicitSession: true };
+    }
+  }
+  if (rawOrcaSessionId) {
+    const cleanSid = normalizeOrcaSessionId(rawOrcaSessionId);
+    if (cleanSid) {
+      return { terminalId, sessionKey: `orca-session:${cleanSid}`, hasExplicitSession: true };
+    }
+  }
+  if (terminalIsSession) {
+    const cleanSid = normalizeOrcaSessionId(rawTerminalId);
+    if (cleanSid) {
+      return { terminalId: "", sessionKey: `orca-session:${cleanSid}`, hasExplicitSession: true };
+    }
+  }
+  if (terminalId) {
+    return { terminalId, sessionKey: `orca-term:${terminalId}`, hasExplicitSession: false };
+  }
+  return { terminalId: "", sessionKey: "", hasExplicitSession: false };
+}
 function normalizeWorkRouteTicketKey(raw) {
   const numeric = chainTicketKey(raw);
   if (numeric) return numeric;
@@ -55328,10 +55391,12 @@ function createWorkRouteEngine(deps) {
   }
   function bind(input) {
     const ticketKey2 = normalizeWorkRouteTicketKey(input.ticketKey);
-    const terminalId = input.terminalId;
-    if (!ticketKey2 || !terminalId) return false;
+    const terminalId = typeof input.terminalId === "string" && input.terminalId.trim() !== "" ? input.terminalId.trim() : null;
+    const sessionKey = typeof input.sessionKey === "string" && input.sessionKey.trim() !== "" ? input.sessionKey.trim() : null;
+    const canBindBySession = Boolean(!terminalId && sessionKey && sessionKey.startsWith("orca-session:"));
+    if (!ticketKey2 || !terminalId && !canBindBySession) return false;
     const at = input.at ?? now();
-    const key = bindingKey(ticketKey2, terminalId);
+    const key = bindingKey(ticketKey2, terminalId ?? sessionKey);
     const existing = bindings.get(key);
     const rootKey = input.rootKey ?? existing?.rootKey ?? rootKeyOfWorkspace(input.workspaceId);
     const agent = input.agent ?? existing?.agent ?? void 0;
@@ -55340,7 +55405,7 @@ function createWorkRouteEngine(deps) {
       ticketKey: ticketKey2,
       workspaceId: existing?.workspaceId ?? input.workspaceId ?? workspaceByRoot(rootKey ?? "")?.id ?? null,
       terminalId,
-      sessionKey: input.sessionKey ?? existing?.sessionKey ?? `orca-term:${terminalId}`,
+      sessionKey: sessionKey ?? existing?.sessionKey ?? `orca-term:${terminalId}`,
       rootKey,
       ...agent ? { agent } : {},
       ...title ? { title } : {},
@@ -55352,7 +55417,7 @@ function createWorkRouteEngine(deps) {
     bindings.set(key, row);
     observedSessionAt.set(ticketKey2, at);
     const isNew = !existing;
-    if (isNew && !input.hydrating && input.source !== "session") {
+    if (isNew && !input.hydrating && input.source !== "session" && terminalId) {
       pendingBinds.set(key, row);
       while (pendingBinds.size > PENDING_BIND_LIMIT) {
         const oldest = pendingBinds.keys().next().value;
@@ -55361,7 +55426,7 @@ function createWorkRouteEngine(deps) {
       }
     }
     if (!input.hydrating) {
-      log("workRoute.bind", { source: input.source, fresh: isNew, hasTerminal: true, pending: pendingBinds.size });
+      log("workRoute.bind", { source: input.source, fresh: isNew, hasTerminal: terminalId !== null, pending: pendingBinds.size });
     }
     return isNew;
   }
@@ -55483,7 +55548,9 @@ function createWorkRouteEngine(deps) {
       const workspaceId = meta?.workspaceId ?? workspaceByRoot(rootKey)?.id ?? null;
       const terminalId = meta?.terminalId ?? null;
       const previous = latestRecordFor(ledger.records(), sessionId, ticketKey2);
+      const prevActive = previous && previous.kind !== "release" && previous.kind !== "dismiss" ? previous : null;
       const hasWork = input.action === "report" ? previous?.hasWork ?? false : true;
+      const effectiveTitle = (typeof input.title === "string" && input.title.trim() !== "" ? input.title : "") || prevActive?.title || "";
       const record = {
         v: 4,
         ts: at,
@@ -55496,23 +55563,35 @@ function createWorkRouteEngine(deps) {
         hasWork
       };
       if (input.sessionLabel) record.sessionLabel = clip(input.sessionLabel, 80);
-      if (input.title) record.title = clip(input.title, 80);
+      if (effectiveTitle) record.title = clip(effectiveTitle, 80);
       if (input.effortId) record.effortId = clip(input.effortId, 64);
       if (workspaceId) record.workspaceId = workspaceId;
       if (terminalId) record.terminalId = terminalId;
       const result = await ledger.append([record]);
       if (!result.ok) return { ok: false, reason: result.reason };
       if (result.appended === 0) return { ok: false, reason: "privacy" };
-      if (terminalId) {
-        bind({ ticketKey: ticketKey2, terminalId, workspaceId, sessionKey: sessionId, rootKey, source: "session", correlation: meta?.correlation });
+      if (terminalId || sessionId.startsWith("orca-session:")) {
+        bind({
+          ticketKey: ticketKey2,
+          terminalId,
+          workspaceId,
+          sessionKey: sessionId,
+          title: effectiveTitle || null,
+          rootKey,
+          source: "session",
+          correlation: meta?.correlation
+        });
       }
       const count2 = pageOf(ledger.records(), sessionId).size;
       return { ok: true, ticketKey: ticketKey2, count: count2 };
     },
     async recordDispatch(input) {
-      const terminalId = typeof input.terminalId === "string" ? input.terminalId.trim() : "";
+      const target = resolveDispatchTarget(input);
+      const terminalId = target.terminalId;
       const action = input.action === "worktree" ? "worktree" : "dispatch";
-      if (!terminalId && action !== "worktree") return { ok: false, recorded: false, reason: "no-terminal" };
+      if (!terminalId && !target.hasExplicitSession && action !== "worktree") {
+        return { ok: false, recorded: false, reason: "no-terminal" };
+      }
       const at = input.at ?? now();
       if (terminalId) engine.touchDeck(terminalId, at);
       const ticketKey2 = normalizeWorkRouteTicketKey(input.ticketKey);
@@ -55527,7 +55606,7 @@ function createWorkRouteEngine(deps) {
       const loaded = await ledger.load();
       if (loaded.readFailed) return { ok: false, recorded: false, reason: "read-failed" };
       const workspaceId = input.workspaceId ?? workspaceByRoot(rootKey)?.id ?? null;
-      const sessionKey = terminalId ? `orca-term:${terminalId}` : `orca-wt:${workspaceId || ticketKey2}`;
+      const sessionKey = target.sessionKey || `orca-wt:${workspaceId || ticketKey2}`;
       const record = {
         v: 4,
         ts: at,
@@ -55546,7 +55625,7 @@ function createWorkRouteEngine(deps) {
       const result = await ledger.append([record]);
       if (!result.ok) return { ok: false, recorded: false, reason: result.reason };
       if (result.appended === 0) return { ok: false, recorded: false, reason: "privacy" };
-      if (terminalId || workspaceId) {
+      if (terminalId || target.hasExplicitSession || workspaceId) {
         bind({
           ticketKey: ticketKey2,
           terminalId: terminalId || null,

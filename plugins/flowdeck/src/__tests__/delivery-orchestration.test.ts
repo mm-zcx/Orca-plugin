@@ -8,8 +8,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, test } from 'node:test'
 
+import { fileURLToPath } from 'node:url'
+
 import { createChatRegistry } from '../chat-registry.ts'
-import { executeChatSend, executeDelivery, type DeliveryHost, type DeliveryOptions } from '../delivery.ts'
+import { loadFlowDeckCoreRuntime } from '../core-facade.ts'
+import { executeChatSend, executeDelivery, type DeliveryHost, type DeliveryOptions, type DispatchLedgerRecordInput } from '../delivery.ts'
 import { createNotificationController } from '../notifications.ts'
 import type { FlowDeckConfigV1, LocalOrcaWorkspace, OrcaAgentCatalog } from '../orca-types.ts'
 import { createOrchestrationService } from '../orchestration.ts'
@@ -18,6 +21,10 @@ import { createCooldownStore } from '../routing/cooldown-store.ts'
 import { createPromptRegistry } from '../routing/prompt-registry.ts'
 import { createRpcChunkStore } from '../rpc-chunk.ts'
 import { createInFlightTracker, registerFlowDeckRpcHandlers } from '../rpc-router.ts'
+import { createWorkRouteRuntime } from '../work-route-runtime.ts'
+import type { WorkspaceSyncController } from '../workspace-sync.ts'
+
+const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 function createMockHost(notificationsOut: Array<Record<string, unknown>> = []): DeliveryHost {
   return {
@@ -984,6 +991,209 @@ describe('orchestration: Path A 7-stage pre-computation, Q4=A Coordinator failov
       for (const d of disposables) d.dispose()
       chunkStore.dispose()
     } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  test('W3-2: back-to-back current Chat dispatches within 1s trigger Q2=A escalation, emit canonical orca-session keys (never chatRef), and merge with MCP report', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-w3-2-deliv-'))
+    const dataDir = path.join(tmpDir, 'data')
+    const wsDir = path.join(tmpDir, 'repo')
+    await Promise.all([fs.mkdir(dataDir, { recursive: true }), fs.mkdir(wsDir, { recursive: true })])
+
+    const coreRuntime = await loadFlowDeckCoreRuntime({
+      pluginRoot: PLUGIN_ROOT,
+      dataDir,
+      pluginVersion: '1.1.2',
+      disableIpc: true,
+      stderrWrite: () => undefined,
+    })
+
+    try {
+      const ws: LocalOrcaWorkspace = {
+        id: 'ws-main',
+        name: 'repo',
+        path: wsDir,
+        branch: 'main',
+        kind: 'worktree',
+        projectId: 'proj-git',
+        hostId: 'local',
+      }
+      await coreRuntime.workRoute.syncWorkspaces([ws])
+      const chatRegistry = createChatRegistry({ dataDir })
+      const fakeSync: WorkspaceSyncController = {
+        filePath: path.join(dataDir, 'host-workspace.json'),
+        getSnapshot: () => ({ workspaces: [ws], focusedCwd: wsDir, changed: false }),
+        refreshFromHost: async () => ({ workspaces: [ws], focusedCwd: wsDir, changed: false }),
+        getWorkspaces: () => [ws],
+        getRemoteWorkspaces: () => [],
+        findRemoteWorkspace: () => null,
+        getFocusedRemoteWorkspace: () => null,
+        getFocusedCwd: () => wsDir,
+        getFocusedWorkspaceId: () => ws.id,
+        resolveHostIdForWorkspace: () => 'local',
+        resolveHostKindForWorkspace: () => 'local',
+        notifyChanged: () => {},
+        dispose: () => {},
+      }
+      const workRouteRuntime = createWorkRouteRuntime({
+        orca: {
+          host: { has: () => false, call: async () => ({}) },
+          panels: { post: () => {} },
+        } as unknown as Parameters<typeof createWorkRouteRuntime>[0]['orca'],
+        engine: coreRuntime.workRoute,
+        workspaceSync: fakeSync,
+        chatRegistry,
+        refreshStatusBar: async () => {},
+        setEnvHint: () => {},
+      })
+
+      const recordedInputs: DispatchLedgerRecordInput[] = []
+      const cliCalls: Array<string[]> = []
+      const opts: DeliveryOptions = {
+        workspaces: [ws],
+        config: makeFailoverConfig(),
+        defaultAgent: 'claude',
+        defaultMode: 'launch',
+        defaultAutoEnter: true,
+        enableCliLaunch: true,
+        dataDir,
+        agentCatalog: makeCatalog(),
+        chatRegistry,
+        getActiveWorkingTicketsInWorkspace: (wsId) => workRouteRuntime.getActiveWorkingTicketsInWorkspace(wsId),
+        recordDispatch: async (input) => {
+          recordedInputs.push(input)
+          await coreRuntime.workRoute.recordDispatch({
+            cwd: input.cwd,
+            workspaceId: input.workspaceId,
+            ...(input.terminalId ? { terminalId: input.terminalId } : {}),
+            ...(input.orcaSessionId ? { orcaSessionId: input.orcaSessionId } : {}),
+            ...(input.sessionKey ? { sessionKey: input.sessionKey } : {}),
+            ticketKey: input.ticketKey,
+            agent: input.agent,
+            title: input.title,
+            action: input.action,
+          })
+        },
+        cliDeps: {
+          resolveCli: async () => '/usr/local/bin/orca',
+          execFile: async (_cmd, args) => {
+            cliCalls.push([...args])
+            if (args[0] === 'agent' && args[1] === 'launch') {
+              return {
+                stdout: JSON.stringify({
+                  ok: true,
+                  result: { outcome: { kind: 'chat', handle: 'orca_session_id:chat-182-first' } },
+                }),
+                stderr: '',
+              }
+            }
+            if (args[0] === 'worktree' && args[1] === 'create') {
+              return {
+                stdout: JSON.stringify({
+                  ok: true,
+                  result: {
+                    worktreeId: 'ws-wt-183',
+                    worktreePath: path.join(tmpDir, 'ticket-183-second'),
+                    branch: 'ticket-183-second',
+                    launch: { outcome: { kind: 'chat', handle: 'orca_session_id:chat-183-wt' } },
+                  },
+                }),
+                stderr: '',
+              }
+            }
+            return { stdout: JSON.stringify({ ok: true, result: { title: 'tab' } }), stderr: '' }
+          },
+        },
+      }
+
+      // First dispatch (#182, isolation: "current") launches Chat Session; NO flowdeck_issue_report yet
+      const r1 = await executeDelivery(
+        createMockHost(),
+        {
+          cwd: wsDir,
+          ticketKey: '182',
+          title: 'First chat ticket',
+          text: 'Start #182 in current workspace',
+          surface: 'chat',
+          workspaceIsolation: 'current',
+        },
+        opts,
+      )
+      assert.equal(r1.ok, true)
+      assert.equal(r1.transport, 'T1')
+      assert.equal(r1.launchKind, 'chat')
+      assert.ok(r1.chatRef?.startsWith('chat_'))
+
+      // Second dispatch (#183, isolation: "current") immediately within 1s MUST trigger Q2=A escalation to T2 Ticket Worktree
+      const r2 = await executeDelivery(
+        createMockHost(),
+        {
+          cwd: wsDir,
+          ticketKey: '183',
+          title: 'Second chat ticket',
+          text: 'Start #183 in current workspace',
+          surface: 'chat',
+          workspaceIsolation: 'current',
+        },
+        opts,
+      )
+      assert.equal(r2.ok, true)
+      assert.equal(r2.transport, 'T2', 'second back-to-back current dispatch must auto-escalate to T2 Ticket Worktree')
+      assert.equal(r2.workspaceId, 'ws-wt-183')
+      assert.ok(r2.escalatedWorktreeNotice?.includes('#182'))
+      assert.ok(cliCalls.some((c) => c[0] === 'worktree' && c[1] === 'create'))
+
+      // Both T1 (current) and T2 (worktree) Chat dispatches MUST pass orcaSessionId/sessionKey and NEVER stuff chatRef into terminalId
+      assert.equal(recordedInputs.length, 2)
+      assert.equal(recordedInputs[0]?.terminalId, undefined)
+      assert.equal(recordedInputs[0]?.orcaSessionId, 'chat-182-first')
+      assert.equal(recordedInputs[0]?.sessionKey, 'orca-session:chat-182-first')
+      assert.equal(recordedInputs[0]?.title, 'First chat ticket')
+      assert.equal(recordedInputs[1]?.terminalId, undefined)
+      assert.equal(recordedInputs[1]?.orcaSessionId, 'chat-183-wt')
+      assert.equal(recordedInputs[1]?.sessionKey, 'orca-session:chat-183-wt')
+      assert.equal(recordedInputs[1]?.title, 'Second chat ticket')
+
+      // Now #182 reports via MCP flowdeck_issue_report from the same orcaSessionId (with no title)
+      const rootKey = (await coreRuntime.workRoute.snapshot({ cwd: wsDir, focusedWorkspaceId: ws.id })).rootKey
+      assert.ok(rootKey)
+      const resolved = coreRuntime.workRoute.resolveSessionKey({
+        processSessionId: 'orca-mcp:123-deadbeef',
+        callerMeta: { orcaAgentSessionId: 'chat-182-first', workspaceId: ws.id },
+        rootKey,
+      })
+      assert.equal(resolved.sessionKey, 'orca-session:chat-182-first')
+      await coreRuntime.workRoute.note({
+        rootKey,
+        sessionId: resolved.sessionKey,
+        ticketKey: '182',
+        action: 'report',
+        source: 'reported',
+        backend: 'github',
+      })
+
+      const readoutRes = (await coreRuntime.workRoute.read({
+        rootKey,
+        sessionId: 'orca-session:chat-182-first',
+        detail: 'standard',
+      })) as {
+        ok: boolean
+        readout?: {
+          entries: Array<{ ticketKey: string; title: string; currentSession: boolean }>
+          collisions?: unknown[]
+        }
+      }
+      assert.equal(readoutRes.ok, true)
+      const entries182 = (readoutRes.readout?.entries ?? []).filter((e) => e.ticketKey === '182')
+      assert.equal(entries182.length, 1, 'Chat dispatch + MCP report must merge into exactly 1 WorkRoute session group')
+      assert.equal(entries182[0]?.title, 'First chat ticket')
+      assert.equal(entries182[0]?.currentSession, true)
+      assert.equal(readoutRes.readout?.collisions, undefined)
+
+      workRouteRuntime.dispose()
+    } finally {
+      await coreRuntime.dispose()
       await fs.rm(tmpDir, { recursive: true, force: true })
     }
   })

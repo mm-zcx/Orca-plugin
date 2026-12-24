@@ -1449,15 +1449,46 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
   }
 
   async function getActiveWorkingTicketsInWorkspace(workspaceId: string): Promise<string[]> {
-    const ws = workspaceSync.getWorkspaces().find((w) => w.id === workspaceId)
-    const snap = await getSnapshot(ws?.path ?? null).catch(() => null)
-    if (!snap) return []
+    const alignment = buildWorkspaceAlignment()
+    const targetWsId = alignWorkspaceId(workspaceId, undefined, alignment)
+    const ws = workspaceSync.getWorkspaces().find((w) => w.id === workspaceId || w.id === targetWsId)
     const out: string[] = []
-    for (const t of snap.tickets) {
-      if (t.live && t.state === 'working' && (t.workspaceIds.length === 0 || t.workspaceIds.includes(workspaceId))) {
-        out.push(t.ticketKey)
+    const seen = new Set<string>()
+    const push = (rawKey: string | undefined): void => {
+      if (!rawKey) return
+      const clean = rawKey.trim().replace(/^#/, '')
+      if (!clean) return
+      const norm = clean.toLowerCase()
+      if (seen.has(norm)) return
+      seen.add(norm)
+      out.push(clean)
+    }
+
+    const snap = await getSnapshot(ws?.path ?? null).catch(() => null)
+    if (snap) {
+      for (const t of snap.tickets) {
+        if (
+          t.live
+          && t.state === 'working'
+          && (t.workspaceIds.length === 0 || t.workspaceIds.includes(workspaceId) || (targetWsId !== '' && t.workspaceIds.includes(targetWsId)))
+        ) {
+          push(t.ticketKey)
+        }
       }
     }
+
+    // Immediately reflect freshly launched Chat Sessions registered in `chatRegistry`
+    // even before the first `flowdeck_issue_report` or `orca agent list` poll.
+    if (chatRegistry) {
+      for (const chat of chatRegistry.listLiveChats(null)) {
+        if (chat.state !== 'working' || !chat.ticketKey) continue
+        const chatWsId = alignWorkspaceId(chat.workspaceId, undefined, alignment)
+        if (chatWsId && (chatWsId === workspaceId || (targetWsId !== '' && chatWsId === targetWsId))) {
+          push(chat.ticketKey)
+        }
+      }
+    }
+
     return out
   }
 

@@ -215,6 +215,8 @@ export interface WorkRouteDispatchInput {
   cwd?: string | null
   workspaceId?: string | null
   terminalId?: string | null
+  orcaSessionId?: string | null
+  sessionKey?: string | null
   ticketKey?: string | null
   agent?: string | null
   title?: string | null
@@ -299,6 +301,70 @@ export interface WorkRouteEngine {
 const TICKET_WORKTREE_RE = /^ticket-([a-z0-9]{1,12})-/
 const PENDING_BIND_LIMIT = 500
 const WORK_ROUTE_KEEP_MS = 30 * 24 * 60 * 60 * 1000
+const ORCA_SESSION_PREFIXES = ['orca-session:', 'orca_session_id:', 'structured-agent-session-', 'chat:'] as const
+const DISPATCH_SESSION_KEY_RE = /^[a-z][a-z0-9-]{0,24}:[A-Za-z0-9._:-]{1,160}$/
+
+function normalizeOrcaSessionId(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  let clean = raw.trim()
+  if (!clean) return ''
+  let changed = true
+  while (changed && clean) {
+    changed = false
+    for (const prefix of ORCA_SESSION_PREFIXES) {
+      if (clean.startsWith(prefix)) {
+        clean = clean.slice(prefix.length).trim()
+        changed = true
+        break
+      }
+    }
+  }
+  return clean
+}
+
+function resolveDispatchTarget(input: WorkRouteDispatchInput): {
+  terminalId: string
+  sessionKey: string
+  hasExplicitSession: boolean
+} {
+  const rawTerminalId = typeof input.terminalId === 'string' ? input.terminalId.trim() : ''
+  const rawSessionKey = typeof input.sessionKey === 'string' ? input.sessionKey.trim() : ''
+  const rawOrcaSessionId = typeof input.orcaSessionId === 'string' ? input.orcaSessionId.trim() : ''
+
+  const terminalIsSession = rawTerminalId.startsWith('orca-session:') || rawTerminalId.startsWith('chat:')
+  const terminalId = terminalIsSession ? '' : rawTerminalId
+
+  if (rawSessionKey) {
+    if (rawSessionKey.startsWith('orca-session:') || rawSessionKey.startsWith('chat:')) {
+      const cleanSid = normalizeOrcaSessionId(rawSessionKey)
+      if (cleanSid) {
+        return { terminalId, sessionKey: `orca-session:${cleanSid}`, hasExplicitSession: true }
+      }
+    } else if (DISPATCH_SESSION_KEY_RE.test(rawSessionKey)) {
+      return { terminalId, sessionKey: rawSessionKey, hasExplicitSession: true }
+    }
+  }
+
+  if (rawOrcaSessionId) {
+    const cleanSid = normalizeOrcaSessionId(rawOrcaSessionId)
+    if (cleanSid) {
+      return { terminalId, sessionKey: `orca-session:${cleanSid}`, hasExplicitSession: true }
+    }
+  }
+
+  if (terminalIsSession) {
+    const cleanSid = normalizeOrcaSessionId(rawTerminalId)
+    if (cleanSid) {
+      return { terminalId: '', sessionKey: `orca-session:${cleanSid}`, hasExplicitSession: true }
+    }
+  }
+
+  if (terminalId) {
+    return { terminalId, sessionKey: `orca-term:${terminalId}`, hasExplicitSession: false }
+  }
+
+  return { terminalId: '', sessionKey: '', hasExplicitSession: false }
+}
 
 /**
  * WorkRoute 票号归一（Spec §4.10 / §6.1(d) / M6）：
@@ -574,10 +640,12 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
 
   function bind(input: WorkRouteBindInput & { hydrating?: boolean }): boolean {
     const ticketKey = normalizeWorkRouteTicketKey(input.ticketKey)
-    const terminalId = input.terminalId
-    if (!ticketKey || !terminalId) return false
+    const terminalId = typeof input.terminalId === 'string' && input.terminalId.trim() !== '' ? input.terminalId.trim() : null
+    const sessionKey = typeof input.sessionKey === 'string' && input.sessionKey.trim() !== '' ? input.sessionKey.trim() : null
+    const canBindBySession = Boolean(!terminalId && sessionKey && sessionKey.startsWith('orca-session:'))
+    if (!ticketKey || (!terminalId && !canBindBySession)) return false
     const at = input.at ?? now()
-    const key = bindingKey(ticketKey, terminalId)
+    const key = bindingKey(ticketKey, terminalId ?? sessionKey!)
     const existing = bindings.get(key)
     const rootKey = input.rootKey ?? existing?.rootKey ?? rootKeyOfWorkspace(input.workspaceId)
     const agent = input.agent ?? existing?.agent ?? undefined
@@ -586,7 +654,7 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
       ticketKey,
       workspaceId: existing?.workspaceId ?? input.workspaceId ?? workspaceByRoot(rootKey ?? '')?.id ?? null,
       terminalId,
-      sessionKey: input.sessionKey ?? existing?.sessionKey ?? `orca-term:${terminalId}`,
+      sessionKey: sessionKey ?? existing?.sessionKey ?? `orca-term:${terminalId}`,
       rootKey,
       ...(agent ? { agent } : {}),
       ...(title ? { title } : {}),
@@ -598,7 +666,7 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
     bindings.set(key, row)
     observedSessionAt.set(ticketKey, at)
     const isNew = !existing
-    if (isNew && !input.hydrating && input.source !== 'session') {
+    if (isNew && !input.hydrating && input.source !== 'session' && terminalId) {
       // 账本写入行本身已经带 terminalId；只有 hook / 运行时补录需要单独落一行 bind。
       pendingBinds.set(key, row)
       while (pendingBinds.size > PENDING_BIND_LIMIT) {
@@ -608,7 +676,7 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
       }
     }
     if (!input.hydrating) {
-      log('workRoute.bind', { source: input.source, fresh: isNew, hasTerminal: true, pending: pendingBinds.size })
+      log('workRoute.bind', { source: input.source, fresh: isNew, hasTerminal: terminalId !== null, pending: pendingBinds.size })
     }
     return isNew
   }
@@ -738,8 +806,10 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
       const workspaceId = meta?.workspaceId ?? workspaceByRoot(rootKey)?.id ?? null
       const terminalId = meta?.terminalId ?? null
       const previous = latestRecordFor(ledger.records(), sessionId, ticketKey)
+      const prevActive = previous && previous.kind !== 'release' && previous.kind !== 'dismiss' ? previous : null
       // report 不改变在办性：沿用上一条记录的 hasWork；其余动作一律记为有实际工作。
       const hasWork = input.action === 'report' ? previous?.hasWork ?? false : true
+      const effectiveTitle = (typeof input.title === 'string' && input.title.trim() !== '' ? input.title : '') || prevActive?.title || ''
       const record: WorkRouteLedgerRecord = {
         v: 4,
         ts: at,
@@ -752,24 +822,36 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
         hasWork,
       }
       if (input.sessionLabel) record.sessionLabel = clip(input.sessionLabel, 80)
-      if (input.title) record.title = clip(input.title, 80)
+      if (effectiveTitle) record.title = clip(effectiveTitle, 80)
       if (input.effortId) record.effortId = clip(input.effortId, 64)
       if (workspaceId) record.workspaceId = workspaceId
       if (terminalId) record.terminalId = terminalId
       const result = await ledger.append([record])
       if (!result.ok) return { ok: false, reason: result.reason }
       if (result.appended === 0) return { ok: false, reason: 'privacy' }
-      if (terminalId) {
-        bind({ ticketKey, terminalId, workspaceId, sessionKey: sessionId, rootKey, source: 'session', correlation: meta?.correlation })
+      if (terminalId || sessionId.startsWith('orca-session:')) {
+        bind({
+          ticketKey,
+          terminalId,
+          workspaceId,
+          sessionKey: sessionId,
+          title: effectiveTitle || null,
+          rootKey,
+          source: 'session',
+          correlation: meta?.correlation,
+        })
       }
       const count = pageOf(ledger.records(), sessionId).size
       return { ok: true, ticketKey, count }
     },
 
     async recordDispatch(input: WorkRouteDispatchInput): Promise<WorkRouteDispatchResult> {
-      const terminalId = typeof input.terminalId === 'string' ? input.terminalId.trim() : ''
+      const target = resolveDispatchTarget(input)
+      const terminalId = target.terminalId
       const action = input.action === 'worktree' ? 'worktree' : 'dispatch'
-      if (!terminalId && action !== 'worktree') return { ok: false, recorded: false, reason: 'no-terminal' }
+      if (!terminalId && !target.hasExplicitSession && action !== 'worktree') {
+        return { ok: false, recorded: false, reason: 'no-terminal' }
+      }
       const at = input.at ?? now()
       if (terminalId) engine.touchDeck(terminalId, at)
       const ticketKey = normalizeWorkRouteTicketKey(input.ticketKey)
@@ -784,9 +866,7 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
       const loaded = await ledger.load()
       if (loaded.readFailed) return { ok: false, recorded: false, reason: 'read-failed' }
       const workspaceId = input.workspaceId ?? workspaceByRoot(rootKey)?.id ?? null
-      const sessionKey = terminalId
-        ? `orca-term:${terminalId}`
-        : `orca-wt:${workspaceId || ticketKey}`
+      const sessionKey = target.sessionKey || `orca-wt:${workspaceId || ticketKey}`
       const record: WorkRouteLedgerRecord = {
         v: 4,
         ts: at,
@@ -805,7 +885,7 @@ export function createWorkRouteEngine(deps: WorkRouteEngineDeps): WorkRouteEngin
       const result = await ledger.append([record])
       if (!result.ok) return { ok: false, recorded: false, reason: result.reason }
       if (result.appended === 0) return { ok: false, recorded: false, reason: 'privacy' }
-      if (terminalId || workspaceId) {
+      if (terminalId || target.hasExplicitSession || workspaceId) {
         bind({
           ticketKey,
           terminalId: terminalId || null,

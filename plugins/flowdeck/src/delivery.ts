@@ -470,7 +470,9 @@ export async function cleanupOldPromptFiles(
 export interface DispatchLedgerRecordInput {
   cwd: string
   workspaceId: string
-  terminalId: string
+  terminalId?: string
+  orcaSessionId?: string
+  sessionKey?: string
   ticketKey?: string
   agent?: string
   title?: string
@@ -1622,8 +1624,10 @@ export async function executeDelivery(
 
         let chatRef: string | undefined
         let chatTitle: string | undefined
+        let orcaSessionId: string | undefined
         if (launch.kind === 'chat' && launch.orcaSessionId) {
           const cleanSid = stripOrcaSessionPrefix(launch.orcaSessionId)
+          if (cleanSid) orcaSessionId = cleanSid
           const desiredTitle = req.title
             ? (cleanTicketKey ? `#${cleanTicketKey} ${req.title}` : req.title).slice(0, 48)
             : (cleanTicketKey ? `#${cleanTicketKey}` : 'FlowDeck Chat')
@@ -1649,11 +1653,12 @@ export async function executeDelivery(
         if (terminalId) {
           opts.tracker?.recordTerminal(workspace.id, terminalId)
         }
-        if (opts.recordDispatch && (terminalId || chatRef)) {
+        if (opts.recordDispatch && (terminalId || orcaSessionId)) {
           await opts.recordDispatch({
             cwd: workspace.path,
             workspaceId: workspace.id,
-            terminalId: terminalId ?? chatRef ?? '',
+            ...(terminalId ? { terminalId } : {}),
+            ...(orcaSessionId ? { orcaSessionId, sessionKey: `orca-session:${orcaSessionId}` } : {}),
             ...(cleanTicketKey ? { ticketKey: cleanTicketKey } : {}),
             agent: hop.agent,
             ...(req.title ? { title: req.title } : {}),
