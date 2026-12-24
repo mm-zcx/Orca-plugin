@@ -25,7 +25,7 @@ import {
   AGENTS_LEAN_CODING_MAX_CHARS,
   AGENTS_LEAN_CODING_START_PREFIX,
 } from '../routing/budgets.ts'
-import { atomicWriteText, enqueueFileTx, isENOENT } from './atomic-fs.ts'
+import { atomicWriteText, enqueueFileTx, isENOENT, normalizeFsKey } from './atomic-fs.ts'
 
 export {
   AGENTS_LEAN_CODING_END_MARKER,
@@ -520,31 +520,51 @@ export async function getRulesStatus(
   }
 }
 
+function withWorkspaceRulesTx<T>(
+  workspacePath: string,
+  txFn: (ws: Awaited<ReturnType<typeof resolveLocalWorkspace>>) => Promise<T>,
+): Promise<T> {
+  if (typeof workspacePath !== 'string' || !workspacePath.trim()) {
+    return resolveLocalWorkspace(workspacePath).then(txFn)
+  }
+  const initialFilePath = path.join(path.resolve(workspacePath.trim()), RULES_FILE_NAME)
+  const initialKey = normalizeFsKey(initialFilePath)
+  // Key the queue synchronously before any await so concurrent calls serialize in invocation order.
+  return enqueueFileTx(initialFilePath, async () => {
+    const ws = await resolveLocalWorkspace(workspacePath)
+    if (!ws.ok || normalizeFsKey(ws.filePath) === initialKey) {
+      return txFn(ws)
+    }
+    // Parent dir resolved through a symlink to a different canonical path; serialize on realpath too.
+    // Realpath resolution always moves strictly toward canonical paths, so chaining cannot AB-BA deadlock.
+    return enqueueFileTx(ws.filePath, () => txFn(ws))
+  })
+}
+
 /**
  * Explicit, idempotent write / sync / legacy-TAR migration for `<workspacePath>/AGENTS.md`.
  * Atomically replaces legacy `team-agent-router:rules:*` blocks with `flowdeck:rules:start v1`.
  */
-export async function writeRules(
+export function writeRules(
   workspacePath: string,
   options: RulesWriteOptions = {},
 ): Promise<RulesMutationReport> {
   const smartRouting = options.smartRouting !== false
-  const ws = await resolveLocalWorkspace(workspacePath)
-  if (!ws.ok) {
-    return {
-      ok: false,
-      status: 'error',
-      action: 'refused',
-      changed: false,
-      workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
-      smartRoutingMode: smartRouting,
-      hasLegacyTarBlock: false,
-      errorCode: ws.errorCode,
-      message: ws.error,
+  return withWorkspaceRulesTx(workspacePath, async (ws) => {
+    if (!ws.ok) {
+      return {
+        ok: false,
+        status: 'error',
+        action: 'refused',
+        changed: false,
+        workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
+        smartRoutingMode: smartRouting,
+        hasLegacyTarBlock: false,
+        errorCode: ws.errorCode,
+        message: ws.error,
+      }
     }
-  }
 
-  return enqueueFileTx(ws.filePath, async () => {
     const st = await lstatOrNull(ws.filePath)
     if (!st) {
       const eol: RulesEol = options.eol === '\r\n' ? '\r\n' : '\n'
@@ -664,28 +684,27 @@ export async function writeRules(
  * Explicit, idempotent removal of FlowDeck and/or legacy TAR rule blocks from `<workspacePath>/AGENTS.md`.
  * Preserves all surrounding bytes and line endings; hard-refuses malformed markers.
  */
-export async function removeRules(
+export function removeRules(
   workspacePath: string,
   options: RulesRemoveOptions = {},
 ): Promise<RulesMutationReport> {
   const smartRouting = options.smartRouting !== false
   const legacyOnly = options.legacyOnly === true
-  const ws = await resolveLocalWorkspace(workspacePath)
-  if (!ws.ok) {
-    return {
-      ok: false,
-      status: 'error',
-      action: 'refused',
-      changed: false,
-      workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
-      smartRoutingMode: smartRouting,
-      hasLegacyTarBlock: false,
-      errorCode: ws.errorCode,
-      message: ws.error,
+  return withWorkspaceRulesTx(workspacePath, async (ws) => {
+    if (!ws.ok) {
+      return {
+        ok: false,
+        status: 'error',
+        action: 'refused',
+        changed: false,
+        workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
+        smartRoutingMode: smartRouting,
+        hasLegacyTarBlock: false,
+        errorCode: ws.errorCode,
+        message: ws.error,
+      }
     }
-  }
 
-  return enqueueFileTx(ws.filePath, async () => {
     const st = await lstatOrNull(ws.filePath)
     if (!st) {
       return {

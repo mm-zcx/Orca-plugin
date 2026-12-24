@@ -77,7 +77,8 @@ test('passes when every FlowDeck v1.0/v1.1 budget sits exactly at its ceiling', 
   })
   const res = fx.run()
   assert.equal(res.status, 0, res.stdout + res.stderr)
-  assert.match(res.stdout, /^inspect-gate ok: 13\/13 checks passed/m)
+  assert.match(res.stdout, /^inspect-gate ok: 14\/14 checks passed/m)
+  assert.match(res.stdout, /PASS\s+\.orca\/ absent\s+actual absent\s+limit absent/)
 })
 
 test('enforces skills-packs/ optional pack file count, byte size, and zero-symlink sub-gate', (t) => {
@@ -145,4 +146,31 @@ test('fails on invalid manifest, non-empty errors, missing artifact, or symlink 
   res = linked.run()
   assert.equal(res.status, 1)
   assert.match(res.stdout, /non-regular entry skills-zh\/bad-link/)
+})
+
+test('fails with cleanup hint when .orca exists inside pluginDir as dir, symlink, or file', (t) => {
+  const dirFx = fixture(t)
+  const dirOrca = path.join(dirFx.pluginDir, '.orca')
+  mkdirSync(dirOrca, { recursive: true })
+  writeFileSync(path.join(dirOrca, 'types.d.ts'), 'export {}\n')
+  let res = dirFx.run()
+  assert.equal(res.status, 1)
+  assert.match(res.stdout, /FAIL\s+\.orca\/ absent\s+actual present \(directory\)\s+limit absent/)
+  assert.ok(res.stdout.includes(`rm -rf ${dirOrca.split(path.sep).join('/')}`), res.stdout)
+
+  const linkFx = fixture(t)
+  const linkOrca = path.join(linkFx.pluginDir, '.orca')
+  symlinkSync(path.join(linkFx.dir, 'nonexistent-target'), linkOrca)
+  res = linkFx.run()
+  assert.equal(res.status, 1)
+  assert.match(res.stdout, /FAIL\s+\.orca\/ absent\s+actual present \(symlink\)\s+limit absent/)
+  assert.ok(res.stdout.includes(`rm -rf ${linkOrca.split(path.sep).join('/')}`), res.stdout)
+
+  const fileFx = fixture(t)
+  const fileOrca = path.join(fileFx.pluginDir, '.orca')
+  writeFileSync(fileOrca, 'stale\n')
+  res = fileFx.run()
+  assert.equal(res.status, 1)
+  assert.match(res.stdout, /FAIL\s+\.orca\/ absent\s+actual present \(file\)\s+limit absent/)
+  assert.ok(res.stdout.includes(`rm -rf ${fileOrca.split(path.sep).join('/')}`), res.stdout)
 })
