@@ -206,26 +206,72 @@ describe('rules-opt-in: create, sync ON/OFF, legacy TAR atomic migration & clean
     }
   })
 
-  test('serializes concurrent writeRules/removeRules calls on the same AGENTS.md without deadlocking', async () => {
+  test('serializes concurrent writeRules/removeRules calls in invocation order without deadlocking', async () => {
     const ws = await makeTempDir('flowdeck-rules-concurrent-')
+    const linkParent = await makeTempDir('flowdeck-rules-concurrent-link-')
     try {
       const agentsPath = path.join(ws, RULES_FILE_NAME)
-      await fs.writeFile(agentsPath, '# Concurrent Repo\n', 'utf8')
 
-      const [r1, r2, r3] = await Promise.all([
+      for (let i = 0; i < 10; i += 1) {
+        await fs.writeFile(agentsPath, '# Concurrent Repo\n', 'utf8')
+        const [r1, r2, r3] = await Promise.all([
+          writeRules(ws, { smartRouting: true }),
+          writeRules(ws, { smartRouting: false }),
+          writeRules(ws, { smartRouting: true }),
+        ])
+        assert.equal(r1.ok, true)
+        assert.equal(r2.ok, true)
+        assert.equal(r3.ok, true)
+        assert.equal(r1.action, 'appended', `round ${i}: r1 must run first`)
+        assert.equal(r2.action, 'updated', `round ${i}: r2 must run second`)
+        assert.equal(r3.action, 'updated', `round ${i}: r3 must run third`)
+
+        const finalRaw = await fs.readFile(agentsPath, 'utf8')
+        assert.equal((finalRaw.match(/flowdeck:rules:start/g) ?? []).length, 1)
+        assert.ok(finalRaw.includes('flowdeck_routing(action="cooldown_set")'))
+        assert.ok(finalRaw.startsWith('# Concurrent Repo\n'))
+      }
+
+      // Deterministic ON -> OFF order and write -> remove order
+      await fs.writeFile(agentsPath, '# Concurrent Repo\n', 'utf8')
+      const [onRes, offRes] = await Promise.all([
         writeRules(ws, { smartRouting: true }),
         writeRules(ws, { smartRouting: false }),
-        writeRules(ws, { smartRouting: true }),
       ])
-      assert.equal(r1.ok, true)
-      assert.equal(r2.ok, true)
-      assert.equal(r3.ok, true)
+      assert.equal(onRes.action, 'appended')
+      assert.equal(offRes.action, 'updated')
+      const offRaw = await fs.readFile(agentsPath, 'utf8')
+      assert.equal((offRaw.match(/flowdeck:rules:start/g) ?? []).length, 1)
+      assert.doesNotMatch(offRaw, SMART_ROUTING_OFF_FORBIDDEN_RE)
 
-      const finalRaw = await fs.readFile(agentsPath, 'utf8')
-      assert.equal((finalRaw.match(/flowdeck:rules:start/g) ?? []).length, 1)
-      assert.ok(finalRaw.includes('flowdeck_routing(action="cooldown_set")'))
-      assert.ok(finalRaw.startsWith('# Concurrent Repo\n'))
+      await fs.writeFile(agentsPath, '# Concurrent Repo\n', 'utf8')
+      const [writeRes, remRes] = await Promise.all([
+        writeRules(ws, { smartRouting: true }),
+        removeRules(ws),
+      ])
+      assert.equal(writeRes.action, 'appended')
+      assert.equal(remRes.action, 'removed')
+      assert.equal(await fs.readFile(agentsPath, 'utf8'), '# Concurrent Repo\n')
+
+      // Symlink parent dir concurrent with canonical path must never deadlock or corrupt AGENTS.md
+      const realRepo = path.join(ws, 'repo')
+      await fs.mkdir(realRepo, { recursive: true })
+      const realRepoAgents = path.join(realRepo, RULES_FILE_NAME)
+      const linkAlias = path.join(linkParent, 'alias')
+      await fs.symlink(ws, linkAlias)
+      const linkRepo = path.join(linkAlias, 'repo')
+      await fs.writeFile(realRepoAgents, '# Symlink Repo\n', 'utf8')
+      const aliasResults = await Promise.all([
+        writeRules(linkRepo, { smartRouting: true }),
+        writeRules(realRepo, { smartRouting: false }),
+        writeRules(linkRepo, { smartRouting: true }),
+      ])
+      assert.ok(aliasResults.every((r) => r.ok), JSON.stringify(aliasResults))
+      const aliasRaw = await fs.readFile(realRepoAgents, 'utf8')
+      assert.equal((aliasRaw.match(/flowdeck:rules:start/g) ?? []).length, 1)
+      assert.ok(aliasRaw.startsWith('# Symlink Repo\n'))
     } finally {
+      await fs.rm(linkParent, { recursive: true, force: true })
       await fs.rm(ws, { recursive: true, force: true })
     }
   })

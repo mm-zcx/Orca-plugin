@@ -13,6 +13,7 @@
  *   panel/index.html <= 6,144 B (6 KiB)
  *   skills/ + skills-zh/ together <= 200 files and <= 2,097,152 B (2 MiB, regular files only)
  *   skills-packs/ <= 32 files and <= 524,288 B (512 KiB, regular files only, zero symlinks)
+ *   .orca/ absent inside pluginDir (prevents ignored local artifacts from polluting contentHash)
  */
 import { spawnSync } from 'node:child_process'
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
@@ -207,6 +208,24 @@ function buildChecks(result, pluginDir) {
   checks.push(
     check('skills-packs/ bytes', packsPlain ? `${packs.bytes} B` : 'unknown', `<= ${LIMITS.optionalPacksBytes} B`, packsPlain && packs.bytes <= LIMITS.optionalPacksBytes, packsNote),
   )
+  const orcaDir = path.join(pluginDir, '.orca')
+  let orcaActual = 'absent'
+  let orcaOk = true
+  let orcaNote
+  try {
+    const st = lstatSync(orcaDir)
+    orcaOk = false
+    const kind = st.isSymbolicLink() ? 'symlink' : st.isDirectory() ? 'directory' : st.isFile() ? 'file' : 'entry'
+    orcaActual = `present (${kind})`
+    orcaNote = `  .orca/ pollutes contentHash; run: rm -rf ${toPosix(orcaDir)}`
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      orcaOk = false
+      orcaActual = `error: ${err.code || err.message}`
+      orcaNote = `  cannot inspect ${toPosix(orcaDir)}: ${err.code || err.message}`
+    }
+  }
+  checks.push(check('.orca/ absent', orcaActual, 'absent', orcaOk, orcaNote))
   return checks
 }
 
