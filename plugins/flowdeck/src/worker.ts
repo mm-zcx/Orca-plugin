@@ -75,7 +75,7 @@ import type {
   OrchestrationSnapshotData,
 } from './orca-types.ts'
 import { createOrchestrationService, type OrchestrationService } from './orchestration.ts'
-import { createUsageQuotaPoller } from './usage-quota.ts'
+import { createUsageQuotaPoller, type UsageQuotaPoller } from './usage-quota.ts'
 import {
   createPassiveCooldownProbeController,
   type PassiveCooldownProbeController,
@@ -343,6 +343,7 @@ interface WorkerState {
   readonly notifications: NotificationController
   readonly orchestration: OrchestrationService
   readonly orchestrationWatcher: OrchestrationBackgroundWatcher
+  readonly usageQuotaPoller: UsageQuotaPoller
   readonly onboardingWatcher: OnboardingFileWatcher
   readonly navigationIntent: NavigationIntentController
   readonly envHint: EnvHintController
@@ -494,6 +495,7 @@ async function teardown(current: WorkerState): Promise<void> {
   current.passiveCooldownProbe.dispose()
   current.onboardingWatcher.dispose()
   current.orchestrationWatcher.dispose()
+  current.usageQuotaPoller.stop()
   current.navigationIntent.dispose()
   current.envHint.dispose()
   current.deliveryTracker.dispose()
@@ -517,6 +519,7 @@ export async function deactivate(): Promise<void> {
   current.passiveCooldownProbe.dispose()
   current.onboardingWatcher.dispose()
   current.orchestrationWatcher.dispose()
+  current.usageQuotaPoller.stop()
   current.navigationIntent.dispose()
   current.envHint.dispose()
   current.deliveryTracker.dispose()
@@ -775,6 +778,7 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     onQuotaExceeded: async (run, { percentage, resetsAtMs }) => {
       await orchestration.handleQuotaUsageHandoff({ runId: run.runId, percentage, resetsAtMs })
     },
+    log,
   })
   usageQuotaPoller.start()
 
@@ -937,6 +941,7 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     notifications,
     orchestration,
     orchestrationWatcher,
+    usageQuotaPoller,
     onboardingWatcher,
     navigationIntent,
     envHint,

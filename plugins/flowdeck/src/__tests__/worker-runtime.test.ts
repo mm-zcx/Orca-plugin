@@ -43,6 +43,7 @@ import {
 } from '../rpc-chunk.ts'
 import { createInFlightTracker, FLOWDECK_RPC_HANDLER_COUNT, registerFlowDeckRpcHandlers } from '../rpc-router.ts'
 import { createDefaultFlowDeckConfigV1 } from '../routing/index.ts'
+import { DEFAULT_QUOTA_POLL_INTERVAL_MS } from '../usage-quota.ts'
 import {
   activate,
   computeOrchestrationSignature,
@@ -1289,6 +1290,70 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 96 flowdeck.*
       assert.equal(readAfterClear.preset, null)
     } finally {
       await deactivate()
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      await fs.rm(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  test('stops usageQuotaPoller 5-minute interval on re-activate and deactivate', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-worker-quota-stop-'))
+    const dataDir = path.join(tmpRoot, 'data')
+    const homeDir = path.join(tmpRoot, 'home')
+    const wsDir = path.join(tmpRoot, 'repo')
+    await fs.mkdir(dataDir, { recursive: true })
+    await fs.mkdir(homeDir, { recursive: true })
+    await fs.mkdir(wsDir, { recursive: true })
+
+    const prevEnv = {
+      ORCA_FLOWDECK_DATA_DIR: process.env.ORCA_FLOWDECK_DATA_DIR,
+      ORCA_FLOWDECK_REAL_HOME: process.env.ORCA_FLOWDECK_REAL_HOME,
+      ORCA_FLOWDECK_DISABLE_IPC: process.env.ORCA_FLOWDECK_DISABLE_IPC,
+      ORCA_FLOWDECK_DISABLE_OS_OPEN: process.env.ORCA_FLOWDECK_DISABLE_OS_OPEN,
+      ORCA_FLOWDECK_DISABLE_CLI_POLL: process.env.ORCA_FLOWDECK_DISABLE_CLI_POLL,
+      ORCA_FLOWDECK_DISABLE_CLI_LAUNCH: process.env.ORCA_FLOWDECK_DISABLE_CLI_LAUNCH,
+    }
+    process.env.ORCA_FLOWDECK_DATA_DIR = dataDir
+    process.env.ORCA_FLOWDECK_REAL_HOME = homeDir
+    process.env.ORCA_FLOWDECK_DISABLE_IPC = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_OS_OPEN = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_CLI_POLL = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_CLI_LAUNCH = '1'
+
+    const origSetInterval = globalThis.setInterval
+    const origClearInterval = globalThis.clearInterval
+    const quotaHandles: ReturnType<typeof setInterval>[] = []
+    const clearedHandles = new Set<ReturnType<typeof setInterval>>()
+
+    globalThis.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      const handle = origSetInterval(handler, timeout, ...args)
+      if (timeout === DEFAULT_QUOTA_POLL_INTERVAL_MS) quotaHandles.push(handle)
+      return handle
+    }) as typeof setInterval
+    globalThis.clearInterval = ((id?: ReturnType<typeof setInterval>) => {
+      if (id !== undefined) clearedHandles.add(id)
+      return origClearInterval(id)
+    }) as typeof clearInterval
+
+    const mock = createMockOrcaWorker({ workspacePath: wsDir })
+    try {
+      await activate(mock.orca)
+      assert.equal(quotaHandles.length, 1)
+      assert.equal(clearedHandles.has(quotaHandles[0]!), false)
+
+      await activate(mock.orca)
+      assert.equal(quotaHandles.length, 2)
+      assert.equal(clearedHandles.has(quotaHandles[0]!), true)
+      assert.equal(clearedHandles.has(quotaHandles[1]!), false)
+
+      await deactivate()
+      assert.equal(clearedHandles.has(quotaHandles[1]!), true)
+    } finally {
+      await deactivate()
+      globalThis.setInterval = origSetInterval
+      globalThis.clearInterval = origClearInterval
       for (const [k, v] of Object.entries(prevEnv)) {
         if (v === undefined) delete process.env[k]
         else process.env[k] = v
