@@ -13,8 +13,9 @@
  *
  * 收哪些事件（口径）：
  *   - 只收「信息级 + 附录 1.4 表标成常驻」的事件。错误与告警级本来就永远落盘（日志包按级别兜底），
- *     申报不申报都一样，所以 read.degraded、preflight.gate、locale.registration.fail、gh.auth.env
- *     四条告警级常驻事件故意不写在这里；2026-10-29 #1627 新增的 quota.incident 也是告警级，同样不登记（附录 1.4 表里有它一行）。
+ *     申报不申报都一样，所以 read.degraded、locale.registration.fail、gh.auth.env
+ *     三条告警级常驻事件故意不写在这里；2026-10-29 #1627 新增的 quota.incident 也是告警级，同样不登记（附录 1.4 表里有它一行）。
+ *     preflight.gate（#183）正常通过已降为信息级常驻，因此登记在下方 events 中。
  *   - 字段表从 tests/verify-log-fields.ts 的 ALLOWED 抄来：那份表是埋点字段的尺子，两边必须一致；
  *     日志包运行期只原样透传字段、不按这份表裁剪，所以这里写错的后果是自查对不上，不是丢日志。
  *   - gh.lane.wait 带 guard：附录 1.4 表里写明的守卫「排队放行时先看等了多久：三秒以上才记；
@@ -168,5 +169,13 @@ export const LOG_EVENT_LIST: {
     //   只在进入一段退化时写一行，不是心跳（版本轮询每五秒一拍，但退化行只在进段那一刻记）。
     'snapshot.read': { level: 'info', kind: 'resident', fields: ['phone', 'source', 'cwdHash', 'version', 'rows', 'bytes', 'elapsedMs', 'projectionMs', 'full'] },
     'snapshot.degrade': { level: 'info', kind: 'resident', fields: ['side', 'phone', 'reason', 'cwdHash', 'version'] },
+    // #183：探测门禁正常通过（reason='ok'）从告警级降为信息级常驻，并按房间/工作区/门禁 5 分钟冷却去重；
+    //   失败路径仍走告警级 read.degraded（不在此登记，始终落盘）。
+    'preflight.gate': {
+      level: 'info',
+      kind: 'resident',
+      fields: ['gate', 'reason', 'latencyMs', 'opId'],
+      guard: '仅 reason=ok 的正常通过降为 info；按房间/工作区/门禁 5 分钟冷却去重，首放、冷却过期或 preflight 失败重置后立即再记',
+    },
   },
 }

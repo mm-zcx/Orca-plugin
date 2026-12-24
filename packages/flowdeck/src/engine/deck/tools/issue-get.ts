@@ -21,6 +21,7 @@ import { withCap } from '../shell/capped-wait.js'
 // #1092：维护者原话区的结构化读回（{text,source,recordedAt}）同样与该区的写侧共用同一份解析。
 import { parseOriginalWords, parseProgressDetail } from '../../tracker/body-parse.js'
 import { bodyDigest, chunkBody, BODY_EXCERPT_LEN } from '../shell/body-digest.js'
+import { normalizeIssueKey } from '../rules/issue-key.js'
 
 /** 数字型参数的统一收口：正的有限数才要（取整），其余一律当「没给」，由调用方退自己的默认。 */
 function numOpt(v: unknown): number | undefined { return (typeof v === 'number' && isFinite(v) && v > 0) ? Math.floor(v) : undefined }
@@ -230,7 +231,7 @@ export function createDeckIssueGet(deps?: DeckIssueGetDeps) {
     // 预算起算点：入口前耗时（会话归一、选后端、探沙箱）也要算进预算（#1195）。
     const toolEntryAt = (typeof d.now === 'function') ? d.now() : Date.now()
     const a: Record<string, unknown> = args || {}
-    const key = String(a.key === undefined || a.key === null ? '' : a.key).trim()
+    const key = normalizeIssueKey(a.key)
     const est = shell.estimateFor('deck_issue_get', a)
     const s = await sessionContextOfAsync(exec, { canonicalKey: d.canonicalKey, workspaceKeyOf: d.workspaceKeyOf })
     // 会话没解析出来时回的是「为什么」那一支。编译器分不出两支（ok 在会话壳里是运行时布尔，

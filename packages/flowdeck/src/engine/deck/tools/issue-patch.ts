@@ -44,6 +44,7 @@ import { guardStatus, namesOf } from './issue-patch-status.js'
 import { runLabelsStep } from './issue-patch-labels.js'
 // #1832：一张票最多一枚 triage 状态；addLabels 一次给两枚以上时在选后端之前整笔拒绝。
 import { triageStateProblem } from '../rules/triage-state.js'
+import { normalizeIssueKey } from '../rules/issue-key.js'
 
 /**
  * 装配层注入的依赖袋。壳要用的键原样透传（没列的键也一律接受：壳自己还没标类型，这一层不替它把关）；
@@ -83,7 +84,7 @@ export function createDeckIssuePatch(deps?: DeckIssuePatchDeps) {
     // 预算起算点：入口前耗时（会话归一、选后端、探沙箱）也要算进预算（#1195）。
     const toolEntryAt = (typeof d.now === 'function') ? d.now() : Date.now()
     const a: Record<string, unknown> = args || {}
-    const key = String(a.key === undefined || a.key === null ? '' : a.key).trim()
+    const key = normalizeIssueKey(a.key)
     const est = shell.estimateFor('deck_issue_patch', a)
     if (Object.prototype.hasOwnProperty.call(a, 'workRouteDetail') && a.workRouteDetail !== undefined) return shell.unsupported('deck_issue_patch', REFUSAL_REASONS.BAD_ARGS, 'workRouteDetail 参数已退役（#1561）：在办表不再跟在写回执里，要看就调 deck_work_route（默认只看近 24 小时在办，带 includeStale:true 看近 30 天）。这次什么都没做：没选后端、没花点数、没写盘。', { cost: { estimated: est } })
     const s = await sessionContextOfAsync(exec, { canonicalKey: d.canonicalKey, workspaceKeyOf: d.workspaceKeyOf })

@@ -20,9 +20,9 @@
  *  - `read.degraded`（警告级，常驻）：`{op, reason, latencyMs, opId}`。一趟一行。
  *    `op` 取 READ_DEGRADED_OPS 里的值，`reason` 取 READ_DEGRADED_REASONS 里的值。
  *    写成警告级，是因为 warning 始终落盘：查「这张地图怎么空了」的人不会先打开调试开关。
- *  - `preflight.gate`（警告级，常驻）：`{gate, reason, latencyMs, opId}`。探测那几项门禁
+ *  - `preflight.gate`（信息级，常驻，5 分钟去重冷却）：`{gate, reason, latencyMs, opId}`。探测那几项门禁
  *    每过一项落一行，过了也落 —— 不然「探测走到底了」与「第一关就没过」在日志里都只是
- *    几行长得一样的 glab 调用。
+ *    几行长得一样的 glab 调用。失败那一路走 `read.degraded`（警告级）并重置冷却。
  *
  * 改 `reason` 取值的含义就当改事件，照 #489 附录的规矩另立一条，不要就地改意思。
  *
@@ -33,7 +33,7 @@
 
 import type { OpContext } from '../../../contract/contexts.js'
 import { LIST_TRUNCATED_REASON } from '../../../contract/results.js'
-import { guardEmit, ms } from '../../../kernel/log-emit.js'
+import { guardEmit, ms, resetPreflightGateCooldown, shouldEmitPreflightGatePass } from '../../../kernel/log-emit.js'
 
 /**
  * 会报降级的读操作。只列本房读路径真会报降级的几条；写路径不在本片范围。
@@ -177,6 +177,7 @@ export function emitReadDegraded(
   reason: string,
   latencyMs: unknown,
 ): void {
+  if (op === 'preflight') resetPreflightGateCooldown('gitlab', ctx)
   guardEmit(ctx, (c) => {
     c.logEvent('warn', 'read.degraded', {
       op: String(op || ''),
@@ -203,13 +204,13 @@ export function emitPreflightGatePass(
   latencyMs: unknown,
 ): void {
   guardEmit(ctx, (c) => {
-    c.logEvent('warn', 'preflight.gate', {
+    c.logEvent('info', 'preflight.gate', {
       gate: gate,
       reason: 'ok',
       latencyMs: ms(latencyMs),
       opId: String(c.opId || ''),
     })
-  }, () => isPreflightGate(gate))
+  }, () => isPreflightGate(gate) && shouldEmitPreflightGatePass('gitlab', ctx, gate))
 }
 
 /**

@@ -7,7 +7,7 @@
 
 import type { OpContext } from '../../../contract/contexts.js'
 import { LIST_TRUNCATED_REASON } from '../../../contract/results.js'
-import { guardEmit, ms } from '../../../kernel/log-emit.js'
+import { guardEmit, ms, resetPreflightGateCooldown, shouldEmitPreflightGatePass } from '../../../kernel/log-emit.js'
 
 /** 本房读路径可能上报降级的操作名集合。 */
 export const READ_DEGRADED_OPS = Object.freeze([
@@ -100,6 +100,7 @@ export function emitReadDegraded(
   reason: string,
   latencyMs: unknown,
 ): void {
+  if (op === 'preflight') resetPreflightGateCooldown('gitea', ctx)
   guardEmit(ctx, (c) => {
     c.logEvent('warn', 'read.degraded', {
       op: String(op || ''),
@@ -110,7 +111,7 @@ export function emitReadDegraded(
   })
 }
 
-/** 上报一条预检门禁通过日志（`preflight.gate`）。 */
+/** 上报一条预检门禁通过日志（`preflight.gate`，信息级常驻，5 分钟去重冷却）。 */
 export function emitPreflightGatePass(
   ctx: OpContext | null | undefined,
   gate: number,
@@ -119,14 +120,14 @@ export function emitPreflightGatePass(
   guardEmit(
     ctx,
     (c) => {
-      c.logEvent('warn', 'preflight.gate', {
+      c.logEvent('info', 'preflight.gate', {
         gate,
         reason: 'ok',
         latencyMs: ms(latencyMs),
         opId: String(c.opId || ''),
       })
     },
-    () => isPreflightGate(gate),
+    () => isPreflightGate(gate) && shouldEmitPreflightGatePass('gitea', ctx, gate),
   )
 }
 
