@@ -4,7 +4,8 @@
  *   - Transcript failure-frame normalization (`kind: "error"` and `API Error`-prefixed assistant messages)
  *   - Zhipu (GLM) error code classification (1308/1310 -> usage_limit, 1302/1305 -> rate_limit_429,
  *     1309/1316/1317/1113 -> auth_or_billing) & UTC+8 reset timestamp parsing
- *   - Cooldown window calculation (resetsAt + 30s capped at 24h, 60m fallback without timestamp,
+ *   - Cooldown window calculation (resetsAt + 30s capped at 24h, 31d for usage_limit,
+ *     60m fallback without timestamp,
  *     Agent-level key for 1308/1310, 2/5/15m ladder for 1302, non-expiring auth_or_billing)
  *   - Hard exclusion of `interruption` and `cancellation`
  */
@@ -21,6 +22,7 @@ import {
 import {
   createCooldownStore,
   MAX_COOLDOWN_TTL_MS,
+  MAX_PROVIDER_RESET_COOLDOWN_TTL_MS,
   PROVIDER_RESETS_AT_JITTER_MS,
   USAGE_LIMIT_FALLBACK_TTL_MS,
 } from '../routing/cooldown-store.ts'
@@ -220,13 +222,14 @@ describe('T2 failure signals: transcript normalization, Zhipu codes, and reset-t
     }
   })
 
-  test('caps 1310 usage_limit cooldown at 24h max and falls back to 60m when timestamp is missing', async () => {
+  test('1310 usage_limit cooldown runs to the provider reset time up to 31 days and falls back to 60m when timestamp is missing', async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-t2-cap-'))
     try {
       let nowMs = BASE_NOW_MS
       const store = createCooldownStore({ dataDir: tmpDir, now: () => nowMs })
 
-      // 1310 weekly limit (> 24h in future) -> capped at now + 24h, Agent-level key
+      // 1310 weekly limit with reset ~6d3h out -> cooldown runs to reset + 30s (no 24h truncation), Agent-level key
+      const weeklyResetMs = Date.parse('2026-12-20T00:40:45+08:00')
       const weeklyRes = await store.setCooldown({
         agent: 'claude',
         model: 'claude-opus-4-7',
@@ -241,7 +244,42 @@ describe('T2 failure signals: transcript normalization, Zhipu codes, and reset-t
       assert.equal(weeklyRes.entry?.scope, 'agent')
       assert.equal(weeklyRes.entry?.key, 'agent:claude')
       assert.equal(weeklyRes.entry?.resetsAtSource, 'provider')
-      assert.equal(weeklyRes.entry?.expiresAt, nowMs + MAX_COOLDOWN_TTL_MS)
+      assert.equal(weeklyRes.entry?.expiresAt, weeklyResetMs + PROVIDER_RESETS_AT_JITTER_MS)
+
+      // 1310 reset ~40d3h out -> capped at now + 31 days
+      await store.clearCooldown({ all: true })
+      const farResetMs = Date.parse('2027-01-23T00:40:45+08:00')
+      assert.ok(farResetMs - BASE_NOW_MS > MAX_PROVIDER_RESET_COOLDOWN_TTL_MS)
+      const farRes = await store.setCooldown({
+        agent: 'claude',
+        model: 'claude-opus-4-7',
+        failureKind: 'providerFrame',
+        tone: 'error',
+        detailText:
+          'API Error: Request rejected (429) · [1310][您已达到每月使用上限，您的限额将在 2027-01-23 00:40:45 重置][req_monthly]',
+        dispatchId: 'disp-1310-far',
+      })
+      assert.equal(farRes.applied, true)
+      assert.equal(farRes.entry?.reasonKind, 'usage_limit')
+      assert.equal(farRes.entry?.resetsAtSource, 'provider')
+      assert.equal(farRes.entry?.expiresAt, nowMs + MAX_PROVIDER_RESET_COOLDOWN_TTL_MS)
+
+      // 1310 reset ~2h out -> unchanged, still reset + 30s (under the 24h cap)
+      await store.clearCooldown({ all: true })
+      const shortResetMs = Date.parse('2026-12-13T23:40:45+08:00')
+      const shortRes = await store.setCooldown({
+        agent: 'claude',
+        model: 'claude-opus-4-7',
+        failureKind: 'providerFrame',
+        tone: 'error',
+        detailText:
+          'API Error: Request rejected (429) · [1310][您已达到 5 小时的使用上限，您的限额将在 2026-12-13 23:40:45 重置][req_1310_short]',
+        dispatchId: 'disp-1310-short',
+      })
+      assert.equal(shortRes.applied, true)
+      assert.equal(shortRes.entry?.resetsAtSource, 'provider')
+      assert.equal(shortRes.entry?.expiresAt, shortResetMs + PROVIDER_RESETS_AT_JITTER_MS)
+      assert.ok(shortRes.entry && shortRes.entry.expiresAt !== null && shortRes.entry.expiresAt < nowMs + MAX_COOLDOWN_TTL_MS)
 
       // 1308 without reset timestamp -> 60 minutes fallback
       await store.clearCooldown({ all: true })
