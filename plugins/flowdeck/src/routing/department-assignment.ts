@@ -88,18 +88,22 @@ export function normalizeDepartmentIndex(raw: unknown): DepartmentIndex {
       seenDeptIds.add(id)
 
       const roleKey = isNonEmptyString(d.roleKey) ? d.roleKey.trim() : `dept/${id}`
-      const scopeTerms: string[] = []
-      const seenTerms = new Set<string>()
-      if (Array.isArray(d.scopeTerms)) {
-        for (const t of d.scopeTerms) {
+      const parseScopeTerms = (raw: unknown): string[] => {
+        const terms: string[] = []
+        const seenTerms = new Set<string>()
+        if (!Array.isArray(raw)) return terms
+        for (const t of raw) {
           if (!isNonEmptyString(t)) continue
           const clean = t.trim()
           const low = clean.toLowerCase()
           if (seenTerms.has(low)) continue
           seenTerms.add(low)
-          scopeTerms.push(clean)
+          terms.push(clean)
         }
+        return terms
       }
+      const scopeTerms = parseScopeTerms(d.scopeTerms)
+      const scopeTermsEn = parseScopeTerms(d.scopeTermsEn)
 
       const members: DepartmentMemberEntry[] = []
       if (Array.isArray(d.members)) {
@@ -116,6 +120,7 @@ export function normalizeDepartmentIndex(raw: unknown): DepartmentIndex {
         roleKey,
         name,
         scopeTerms,
+        ...(scopeTermsEn.length > 0 ? { scopeTermsEn } : {}),
         members,
       })
     }
@@ -387,7 +392,8 @@ function findMemberSkill(
  *   1. Explicit specification (`roleKey` / `role:*` label) -> highest priority
  *      (can pin a department `dept/<id>`, `'default'` / a Track Default Role, or a specific Member Skill)
  *   2. Department scope intersection against ticket text (title + optional body + optional labels):
- *      - At least one scope term must intersect
+ *      - At least one scope term must intersect (`scopeTerms` zh and optional `scopeTermsEn` en;
+ *        matching rules identical per term, either group hitting counts as a hit)
  *      - Multiple departments hit -> highest distinct matched term count wins (tie-break: `dept.id` ASCII)
  *      - Zero departments -> always default
  *   3. Default -> Track Default Role (`deep -> builtin/architect`, `balanced -> builtin/researcher`, `execution -> builtin/implementer`)
@@ -517,7 +523,10 @@ export function matchTicketAssignment(input: {
       const hits: Array<{ dept: DepartmentDefinition; matchedTerms: string[] }> = []
       for (const dept of departments) {
         const matchedTerms: string[] = []
-        for (const term of dept.scopeTerms) {
+        // zh scope terms first, then the optional English group — matching rules are
+        // identical per term and either group hitting counts as a department hit.
+        const allTerms = [...dept.scopeTerms, ...(dept.scopeTermsEn ?? [])]
+        for (const term of allTerms) {
           const hitTitleOrLabel = scopeTermMatchesText(term, titleAndLabels, titleAndLabelsLower)
           const hitBody =
             !isShortAsciiScopeTerm(term) &&
@@ -745,6 +754,73 @@ export function dissolveDepartmentInIndex(
 /**
  * Move a member skill between departments or into 「其他」 (`targetDepartmentId === null | '' | 'other'`).
  */
+export const DEPARTMENT_SCOPE_TERM_MAX_LENGTH = 40
+
+/**
+ * Set both scope-term groups (`scopeTerms` zh + `scopeTermsEn` en) of an existing department
+ * in `departments.json` without modifying any user role files. Each group must be an array of
+ * non-empty strings (max 40 chars each), deduplicated case-insensitively; an empty array clears
+ * the group. Generic engineering words (`build` / `test` / `fix` …) are NOT blacklisted here —
+ * the role-classification skill docs forbid them at generation time (deliberate: a manually set
+ * term is an explicit user decision).
+ */
+export function setDepartmentScopeInIndex(
+  index: DepartmentIndex,
+  departmentId: string,
+  scopeTerms: readonly unknown[],
+  scopeTermsEn: readonly unknown[],
+): DepartmentIndexMutationResult {
+  const cleanId = String(departmentId ?? '').trim().toLowerCase()
+  if (!cleanId) return { ok: false, error: 'departmentId is required' }
+  if (!Array.isArray(scopeTerms)) return { ok: false, error: 'scopeTerms 必须是字符串数组' }
+  if (!Array.isArray(scopeTermsEn)) return { ok: false, error: 'scopeTermsEn 必须是字符串数组' }
+
+  const parse = (raw: readonly unknown[], label: string): { ok: true; terms: string[] } | { ok: false; error: string } => {
+    const terms: string[] = []
+    const seen = new Set<string>()
+    for (const t of raw) {
+      if (typeof t !== 'string' || t.trim().length === 0) {
+        return { ok: false, error: `${label} 不能包含空字符串项` }
+      }
+      const clean = t.trim()
+      if (clean.length > DEPARTMENT_SCOPE_TERM_MAX_LENGTH) {
+        return { ok: false, error: `${label} 单项不能超过 ${DEPARTMENT_SCOPE_TERM_MAX_LENGTH} 个字符：${clean}` }
+      }
+      const low = clean.toLowerCase()
+      if (seen.has(low)) continue
+      seen.add(low)
+      terms.push(clean)
+    }
+    return { ok: true, terms }
+  }
+
+  const zh = parse(scopeTerms, 'scopeTerms')
+  if (!zh.ok) return zh
+  const en = parse(scopeTermsEn, 'scopeTermsEn')
+  if (!en.ok) return en
+
+  const normalized = normalizeDepartmentIndex(index)
+  const found = normalized.departments.some((d) => d.id.toLowerCase() === cleanId)
+  if (!found) return { ok: false, error: `未找到部门：${cleanId}` }
+
+  return {
+    ok: true,
+    index: {
+      schemaVersion: 1,
+      departments: normalized.departments.map((d) => {
+        if (d.id.toLowerCase() !== cleanId) return d
+        const { scopeTermsEn: _prevEn, ...rest } = d
+        return {
+          ...rest,
+          scopeTerms: zh.terms,
+          ...(en.terms.length > 0 ? { scopeTermsEn: en.terms } : {}),
+        }
+      }),
+      other: [...normalized.other],
+    },
+  }
+}
+
 export function moveMemberInDepartmentIndex(
   index: DepartmentIndex,
   memberKey: string,

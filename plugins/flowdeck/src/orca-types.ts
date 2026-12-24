@@ -494,6 +494,8 @@ export interface DepartmentDefinition {
   roleKey: string
   name: string
   scopeTerms: readonly string[]
+  /** English scope terms matched in addition to `scopeTerms` (either group hitting counts as a hit). */
+  scopeTermsEn?: readonly string[]
   members: readonly DepartmentMemberEntry[]
 }
 
@@ -2301,6 +2303,7 @@ export interface RosterManageRequest {
     | 'rename_department'
     | 'dissolve_department'
     | 'move_member'
+    | 'set_department_scope'
     | 'classify_roles'
   path?: string
   mode?: 'link' | 'snapshot'
@@ -2314,6 +2317,8 @@ export interface RosterManageRequest {
   name?: string
   memberKey?: string
   targetDepartmentId?: string | null
+  scopeTerms?: string[]
+  scopeTermsEn?: string[]
 }
 
 export interface RosterManageResult {

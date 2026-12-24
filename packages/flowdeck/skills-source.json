@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-12-23",
+  "updatedAt": "2026-12-24",
   "core": {
     "id": "mattpocock",
     "upstreamRepo": "https://github.com/mattpocock/skills",
@@ -16,7 +16,7 @@
           "VERSION"
         ],
         "fileCount": 85,
-        "treeSha256": "5385923962c1369a2c69ecb1e2d496ac32dca7cda6a57b224fd66976b556635d",
+        "treeSha256": "4a2f2f39f2e6a8f818f194c391f2755d1f6b49cb1fc3106c05018f7c57b0d581",
         "skills": {
           "ask-matt": {
             "fileCount": 3,
@@ -84,7 +84,7 @@
           },
           "role-classification": {
             "fileCount": 1,
-            "sha256": "2954a7e05de61603f3c393f2f192ab84735496b976a2f94cf5539be072b794eb"
+            "sha256": "b444112422422cad8c4ec1552903b095d0e2e4fb39e4a90620aabd8c292c2432"
           },
           "role-selection": {
             "fileCount": 1,
@@ -143,7 +143,7 @@
           "README.md"
         ],
         "fileCount": 54,
-        "treeSha256": "00f2bce64111c3cd1f7875c2d4264c37aa95be2f3344348948d2a535be5c9153",
+        "treeSha256": "1d979fe39b0504c8d394f8c9f59a66361cd142e06512c91de8a7b494b1b4357c",
         "skills": {
           "ask-matt": {
             "fileCount": 2,
@@ -211,7 +211,7 @@
           },
           "role-classification": {
             "fileCount": 1,
-            "sha256": "00c072f0bbe40d1d3580988f6b1916acfd6ea5b9ee271f5649bcf827e2045e65"
+            "sha256": "3c9a6190c9840c12b547fbde54729e65a818881a5e1efdf9c8e7b9131c2b4717"
           },
           "role-selection": {
             "fileCount": 1,
@@ -264,7 +264,7 @@
         }
       }
     },
-    "combinedSha256": "b88e9122f1f78f093c76cce1719fc93ce0babcbcc29c116aaa433ba681de7b64"
+    "combinedSha256": "b49b2f569f3a9b845b0fe9c8a71677b2df4849b7a81f0998f255cde59ae37ff2"
   },
   "optionalPacks": [
     {

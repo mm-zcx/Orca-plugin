@@ -30,7 +30,9 @@ disable-model-invocation: true
        - **禁用宽泛工程词**：严禁放入 `卡片`、`构建`、`测试`、`修复`、`操作`、`同步`、`门禁`、`验收`、`矩阵`、`导航`、`build`、`test`、`fix`。
        - **禁用裸露的二字泛化词**：不要单独使用 `视觉`、`交互`、`原型`、`样式`、`布局`（这些词频繁出现在「运行态视觉映射表」「交互操作闭环」等普通工程正文中），应写成明确领域复合词（如 `视觉设计`、`视觉令牌`、`视觉贴合`、`交互原型`、`界面设计`、`配色`、`排版`）。
        - 匹配器约定说明：长度 `<= 2` 的纯 ASCII 缩写（如 `UI`、`UX`）只在标题和标签里生效；正文匹配聚焦工单目标段（`## 目标` / `## What to build` / `## Question`），自动跳过 `## Parent`、`## Acceptance criteria` / `## 验收标准`、`## 进度` 及 URL/文件路径。
-       - **已知语言边界**：管辖用词（`scopeTerms`）跟角色文件的语言走。设计部的词表是中文，英文写的票（例如 `## Goal` 里写 `visual design system`）不会命中，仍用默认角色；要匹配英文票，部门需要一组英文的管辖用词。
+       - **双语匹配**：每个部门携带两组管辖用词——中文 `scopeTerms` 与英文 `scopeTermsEn`。匹配对**两组用词执行同一套规则**，任一组命中即算该部门命中，英文写的票（例如 `## Goal` 里写 `visual design system`）不再落到默认角色。
+       - **英文 `scopeTermsEn` 用词规则**：从成员适用范围归纳出 3–8 个英文领域复合词（如设计部可用 `visual design system`、`visual tokens`、`typography`、`color tokens`、`interface design`、`interaction prototype`、`brand visuals`）。与中文清单同样禁用工程泛词（`build`、`test`、`fix`、`sync`、`pipeline`、`gate`、`acceptance`、`navigation`）与过宽的裸词（如单独的 `design`），必须写成复合词。确定性匹配器对英文用词与中文用词一视同仁（`<= 2` 字符的纯 ASCII 缩写仍只在标题和标签里生效）。
+     - `scopeTermsEn`：上文所述的英文用词组；向后兼容的可选字段——只有归纳不出有意义的英文用词时才可省略。
      - `members`：`{ "key", "name", "scope", "path" }` 列表
    - 其余角色全部写入 `other` 数组，每项包含 `{ "key", "name", "scope", "path" }`。
 5. 将结果写入 `<数据目录>/prompts/departments.json`，格式如下：
@@ -44,6 +46,7 @@ disable-model-invocation: true
       "roleKey": "dept/design",
       "name": "设计部",
       "scopeTerms": ["视觉设计", "视觉令牌", "视觉贴合", "视觉升级", "界面设计", "交互设计", "交互原型", "UI设计", "UX设计", "设计系统", "设计稿", "配色", "排版", "品牌视觉", "Surface Tier", "UI", "UX"],
+      "scopeTermsEn": ["visual design system", "visual tokens", "visual upgrade", "interface design", "interaction prototype", "design system", "typography", "color tokens"],
       "members": [
         {
           "key": "design/design-ui-designer",

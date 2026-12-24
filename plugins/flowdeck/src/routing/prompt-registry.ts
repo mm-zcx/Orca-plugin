@@ -36,6 +36,7 @@ import {
   moveMemberInDepartmentIndex,
   normalizeDepartmentIndex,
   renameDepartmentInIndex,
+  setDepartmentScopeInIndex,
 } from './department-assignment.ts'
 import { normalizeTrack, normalizeWorktreeMode } from './fallback-router.ts'
 import { buildRosterIndex, type RosterIndex } from './roster-index.ts'
@@ -420,6 +421,13 @@ export interface PromptRegistry {
     config?: FlowDeckConfigV1 | null
     workspaceDir?: string | null
   }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }>
+  setDepartmentScope(options: {
+    departmentId: string
+    scopeTerms: readonly unknown[]
+    scopeTermsEn: readonly unknown[]
+    config?: FlowDeckConfigV1 | null
+    workspaceDir?: string | null
+  }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }>
   readPersonaMarkdown(member: Pick<RosterMemberRecord, 'personaPath' | 'name' | 'key'>): Promise<{
     markdown: string
     personaPath: string
@@ -632,6 +640,29 @@ export function createPromptRegistry(options: {
       opts.memberKey,
       opts.targetDepartmentId,
       fallbackMember,
+    )
+    if (!res.ok) return { ok: false, error: res.error }
+    const saved = await writeDepartmentIndex(res.index)
+    return { ok: true, departmentIndex: saved }
+  }
+
+  async function setDepartmentScope(opts: {
+    departmentId: string
+    scopeTerms: readonly unknown[]
+    scopeTermsEn: readonly unknown[]
+    config?: FlowDeckConfigV1 | null
+    workspaceDir?: string | null
+  }): Promise<{ ok: boolean; departmentIndex?: DepartmentIndex; error?: string }> {
+    const loaded = await loadRoster({
+      config: opts.config,
+      workspaceDir: opts.workspaceDir,
+      forceReload: true,
+    })
+    const res = setDepartmentScopeInIndex(
+      loaded.departmentIndex,
+      opts.departmentId,
+      opts.scopeTerms,
+      opts.scopeTermsEn,
     )
     if (!res.ok) return { ok: false, error: res.error }
     const saved = await writeDepartmentIndex(res.index)
@@ -963,6 +994,7 @@ export function createPromptRegistry(options: {
     renameDepartment,
     dissolveDepartment,
     moveMemberSkill,
+    setDepartmentScope,
     readPersonaMarkdown,
     toMemberSummary,
     toMemberSkillSummaries,

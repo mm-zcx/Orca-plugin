@@ -326,6 +326,12 @@ export interface ManualBreakFormState {
   readonly durationMin: number
 }
 
+export interface DepartmentScopeDraftState {
+  readonly deptId: string | null
+  readonly zh: string
+  readonly en: string
+}
+
 export interface RoutingSlice {
   readonly config: FlowDeckConfigV1
   readonly catalog: OrcaAgentCatalog | null
@@ -343,6 +349,7 @@ export interface RoutingSlice {
   readonly fidelityBannerExpanded: boolean
   readonly rosterExpanded: boolean
   readonly rosterQuery: string
+  readonly scopeDraft: DepartmentScopeDraftState
 }
 
 export interface DemandFormState {
@@ -957,6 +964,7 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
       fidelityBannerExpanded: false,
       rosterExpanded,
       rosterQuery: '',
+      scopeDraft: { deptId: null, zh: '', en: '' },
     },
     ui: {
       theme: 'dark',
