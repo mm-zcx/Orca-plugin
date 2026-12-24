@@ -431,7 +431,7 @@ describe('Acceptance v1.1 Matrix (B1–B10)', () => {
         panels: Array<{ id: string }>
       }
     }
-    assert.equal(manifest.version, '1.1.2')
+    assert.equal(manifest.version, '1.1.3')
     assert.equal(manifest.capabilities.length, 8)
     assert.equal(manifest.capabilities.some((c) => c.kind === 'history:read'), false)
     assert.equal(manifest.contributes.hooks.length, 1)

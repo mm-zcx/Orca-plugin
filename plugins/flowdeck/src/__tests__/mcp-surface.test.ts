@@ -23,7 +23,7 @@ const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const BUNDLE_PATH = path.join(PLUGIN_ROOT, 'bundle', MCP_SERVER_FILENAME)
 
 const EXPECTED_SERVER_NAME = 'orca-flowdeck'
-const EXPECTED_VERSION = '1.1.2'
+const EXPECTED_VERSION = '1.1.3'
 const OLD_HOST_RE = /antigravity|mattpocock/i
 
 interface RpcMessage {
