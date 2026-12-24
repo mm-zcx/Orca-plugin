@@ -564,11 +564,17 @@ function buildTicketReopenPrompt(ticketKey: string, title?: string): string {
   ].join('\n')
 }
 
-const RESUMABLE_AGENTS: ReadonlySet<string> = new Set([
+const RESUMABLE_AGENT_IDS = [
   'claude', 'codebuddy', 'codex', 'qoder', 'qoder-cn', 'qwen-code', 'gemini', 'antigravity',
   'opencode', 'opencode2', 'pi', 'mimo-code', 'droid', 'grok', 'devin', 'omp', 'prime-agent',
   'copilot', 'cursor', 'kimi', 'muse', 'zcode', 'dsh', 'jcode', 'kiro', 'hermes',
-])
+] as const
+type ResumableAgentId = (typeof RESUMABLE_AGENT_IDS)[number]
+const RESUMABLE_AGENTS: ReadonlySet<string> = new Set(RESUMABLE_AGENT_IDS)
+
+function isResumableAgent(agent: string): agent is ResumableAgentId {
+  return RESUMABLE_AGENTS.has(agent)
+}
 
 function extractTicketKeyFromChatTitle(title: string): string | undefined {
   if (!title) return undefined
@@ -1143,10 +1149,10 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
         // Update linked PR/Issue metadata from `worktree ps`
         if (wtPsRes.ok) {
           for (const wt of wtPsRes.worktrees) {
-            const alignedId = alignWorkspaceId(wt.id, wt.path, alignment)
+            const alignedId = alignWorkspaceId(wt.worktreeId, wt.path, alignment)
             const pr = parseLinkedRef(wt.linkedPR, 'pr')
             const issue = parseLinkedRef(wt.linkedIssue, 'issue')
-            const ticketKey = extractTicketKeyFromWorktree(wt.name, wt.branch) || undefined
+            const ticketKey = extractTicketKeyFromWorktree(wt.displayName, wt.branch) || undefined
             const entry = { pr, issue, ...(ticketKey ? { ticketKey } : {}) }
             if (alignedId) linkedByWorkspace.set(alignedId, entry)
             if (wt.path) {
@@ -1684,7 +1690,8 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
     if (!resumable) {
       return { ok: false, ticketKey, status: 'unresumable', message: `工单 #${ticketKey} 无可恢复的历史终端会话` }
     }
-    if (!RESUMABLE_AGENTS.has(resumable.agent.toLowerCase())) {
+    const resumeAgent = resumable.agent.toLowerCase()
+    if (!isResumableAgent(resumeAgent)) {
       chatRegistry?.markSessionUnresumable(ticketKey, resumable.sessionId)
       return { ok: false, ticketKey, status: 'unresumable', message: `Agent ${resumable.agent} 不支持会话恢复` }
     }
@@ -1705,7 +1712,7 @@ export function createWorkRouteRuntime(deps: WorkRouteRuntimeDeps): WorkRouteRun
     try {
       const resumed = await orca.host.call('agent.resume', {
         workspaceId: wsId,
-        agent: resumable.agent,
+        agent: resumeAgent,
         sessionId: resumable.sessionId,
       })
       const terminalId = resumed.terminalId

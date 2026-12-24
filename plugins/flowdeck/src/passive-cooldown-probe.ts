@@ -323,7 +323,9 @@ export async function runPassiveStructuredChatProbe(
   }
 
   // Gate 3: Verify pane exists in local `orca agent list --json` and has `kind === 'chat'` (NEVER Terminal PTY)
-  const localSnap = await options.listLocalAgents({ timeoutMs }).catch(() => ({ ok: false, agents: [] }))
+  const localSnap: { ok: boolean; agents: readonly PassiveProbeLocalAgentRow[] } = await options
+    .listLocalAgents({ timeoutMs })
+    .catch(() => ({ ok: false, agents: [] }))
   if (!localSnap.ok || !Array.isArray(localSnap.agents) || localSnap.agents.length === 0) {
     return { probed: false, applied: false, skippedReason: 'local_agent_snapshot_unavailable', source: null, entry: null }
   }
@@ -379,11 +381,13 @@ export async function runPassiveStructuredChatProbe(
 
   if (matchedWorker?.dispatchId) {
     probeSource = 'worker-read'
-    const workerRes = await options.readWorkerTranscript({
-      dispatchId: matchedWorker.dispatchId,
-      limit: DEFAULT_PASSIVE_PROBE_LIMIT,
-      timeoutMs,
-    }).catch(() => ({ ok: false, entries: [] }))
+    const workerRes: Awaited<ReturnType<RunPassiveStructuredChatProbeOptions['readWorkerTranscript']>> = await options
+      .readWorkerTranscript({
+        dispatchId: matchedWorker.dispatchId,
+        limit: DEFAULT_PASSIVE_PROBE_LIMIT,
+        timeoutMs,
+      })
+      .catch(() => ({ ok: false, entries: [] }))
     if (!workerRes.ok) {
       return {
         probed: true,
@@ -400,11 +404,13 @@ export async function runPassiveStructuredChatProbe(
       : (Array.isArray(workerRes.messages) ? workerRes.messages : [])
   } else {
     probeSource = 'agent-read'
-    const chatRes = await options.readChatTranscript({
-      sessionId: orcaSessionId,
-      limit: DEFAULT_PASSIVE_PROBE_LIMIT,
-      timeoutMs,
-    }).catch(() => ({ ok: false, messages: [] }))
+    const chatRes: Awaited<ReturnType<RunPassiveStructuredChatProbeOptions['readChatTranscript']>> = await options
+      .readChatTranscript({
+        sessionId: orcaSessionId,
+        limit: DEFAULT_PASSIVE_PROBE_LIMIT,
+        timeoutMs,
+      })
+      .catch(() => ({ ok: false, messages: [] }))
     if (!chatRes.ok) {
       return {
         probed: true,

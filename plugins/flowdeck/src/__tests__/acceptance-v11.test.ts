@@ -9,6 +9,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import type { HookContinue, OrcaWorkerApi } from 'orca/worker'
+import { createChatRegistry } from '../chat-registry.ts'
+import type { DeckWorkRouteEngine } from '../core-facade.ts'
 import { createHygieneService, createTestStateTracker, readExternalBandSummary } from '../hygiene/index.ts'
 import { detectExternalPonytailCoexistence } from '../migration/coexistence-guard.ts'
 import {
@@ -44,6 +47,7 @@ import {
   utf8ByteLength,
 } from '../routing/index.ts'
 import { createWorkRouteRuntime } from '../work-route-runtime.ts'
+import type { WorkspaceSyncController } from '../workspace-sync.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN_ROOT = path.resolve(__dirname, '..', '..')
@@ -141,7 +145,7 @@ describe('Acceptance v1.1 Matrix (B1–B10)', () => {
         lang: 'en',
         config: cfgGlobalOff,
         workspacePresets: [wsA],
-        detectedAgents: ['claude'],
+        installedAgents: ['claude'],
       })
       assert.equal(projected.ok, true)
       assert.equal(projected.projected, true)
@@ -156,7 +160,7 @@ describe('Acceptance v1.1 Matrix (B1–B10)', () => {
         lang: 'en',
         config: cfgGlobalOff,
         workspacePresets: [],
-        detectedAgents: ['claude'],
+        installedAgents: ['claude'],
       })
       assert.equal(cleaned.ok, true)
       assert.equal(cleaned.removedSkills.length, 3)
@@ -378,11 +382,26 @@ describe('Acceptance v1.1 Matrix (B1–B10)', () => {
     }
 
     const rt = createWorkRouteRuntime({
+      orca: {
+        host: { has: () => false, call: async () => ({}) },
+        panels: { post: () => undefined },
+      } as unknown as OrcaWorkerApi,
+      engine: {
+        bind: () => false,
+        bindFromToolOutput: () => 0,
+        flushBindings: async () => 0,
+      } as unknown as DeckWorkRouteEngine,
+      workspaceSync: {
+        getWorkspaces: () => [],
+        getSnapshot: () => ({ workspaces: [], focusedCwd: null, changed: false }),
+      } as unknown as WorkspaceSyncController,
+      chatRegistry: createChatRegistry({ dataDir: os.tmpdir() }),
+      refreshStatusBar: async () => undefined,
+      setEnvHint: () => undefined,
       dataDir: os.tmpdir(),
-      getWorkspaces: () => [],
-      onSnapshot: () => {},
       onHygieneToolEvent: () => {},
     })
+    const continueToken = {} as HookContinue
     rt.setLeanCodingWorkspaces(['/tmp/ws-b7'])
     const t0 = performance.now()
     for (let i = 0; i < 50; i += 1) {
@@ -394,7 +413,7 @@ describe('Acceptance v1.1 Matrix (B1–B10)', () => {
           input: { command: 'npm test' },
           output: 'x'.repeat(65_536),
         },
-        (e) => e,
+        () => continueToken,
       )
     }
     const avgMs = (performance.now() - t0) / 50

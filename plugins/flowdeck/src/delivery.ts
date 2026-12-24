@@ -432,7 +432,7 @@ export async function writeOverflowPrompt(
   const dir = path.join(dataDir, PROMPTS_SUBDIR)
   const rand8 = crypto.randomBytes(4).toString('hex')
   const filePath = path.join(dir, `${Math.floor(now)}-${rand8}.md`)
-  await atomicWriteText(filePath, text, { dirMode: 0o700, fileMode: 0o600 })
+  await atomicWriteText(filePath, text, { dirMode: 0o700, mode: 0o600 })
   const guidance = `请先完整阅读 ${filePath} 中的任务说明，并严格按其中要求执行。`
   return { filePath, guidance }
 }
@@ -1283,18 +1283,32 @@ export async function executeDelivery(
       })
     : null
 
+  const fallbackAgent = resolvedDispatch.agent || opts.defaultAgent || 'claude'
+  const fallbackModel = resolvedDispatch.model || 'auto'
+  const fallbackEffort = resolvedDispatch.effort || 'auto'
   const hops: CompiledFallbackHop[] = compiledChain && compiledChain.hops.length > 0
     ? (bypassAutoFailover ? [compiledChain.hops[0]!] : compiledChain.hops)
     : [{
         hopIndex: 0,
         sourceLayer: 'primary',
-        agent: resolvedDispatch.agent || opts.defaultAgent || 'claude',
-        model: resolvedDispatch.model || 'auto',
-        effort: resolvedDispatch.effort || 'auto',
+        requested: {
+          agent: fallbackAgent,
+          model: fallbackModel,
+          effort: fallbackEffort,
+        },
+        agent: fallbackAgent,
+        model: fallbackModel,
+        effort: fallbackEffort,
         effectiveCliModel: resolvedDispatch.model || null,
         effectiveCliEffort: resolvedDispatch.effort || null,
         recommendedSurface: resolvedDispatch.launchSurface === 'terminal' ? 'terminal' : 'chat',
         effortSurface: null,
+        effortAdjusted: false,
+        available: true,
+        eligibility: 'eligible',
+        createsWorktree: useWorktree,
+        availabilityWarning: null,
+        worktreeReuseHint: null,
         fidelityAdjustments: [],
       }]
 

@@ -21,6 +21,7 @@ import type {
   FlowDeckMigrationState,
   FlowDeckMigrationStatusData,
   LaunchSurface,
+  LegacyCoexistenceStatus,
   LegacySourceMigrationReport,
   OverflowPolicy,
   PromptSource,
@@ -136,6 +137,7 @@ export interface GetMigrationStatusOptions {
   flowdeckDataDir: string
   homeDir?: string
   env?: EnvLookup | null
+  coexistence?: LegacyCoexistenceStatus
   coexistenceOptions?: DetectCoexistenceOptions
   confirmationDismissed?: boolean
 }
@@ -1057,12 +1059,14 @@ export async function getFlowDeckMigrationStatus(
   const homeDir = path.resolve(opts.homeDir || resolveRealHomeDir(opts.env))
   const [migrationState, coexistence] = await Promise.all([
     readMigrationState(opts.flowdeckDataDir),
-    detectLegacyCoexistence({
-      ...opts.coexistenceOptions,
-      homeDir,
-      env: opts.env,
-      flowdeckDataDir: opts.flowdeckDataDir,
-    }),
+    opts.coexistence
+      ? Promise.resolve(opts.coexistence)
+      : detectLegacyCoexistence({
+          ...opts.coexistenceOptions,
+          homeDir,
+          env: opts.env,
+          flowdeckDataDir: opts.flowdeckDataDir,
+        }),
   ])
 
   const migratedAnyLegacy = Boolean(

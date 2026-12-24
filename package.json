@@ -14,6 +14,7 @@
     "gen:contract": "node packages/flowdeck/scripts/gen-contract.mjs",
     "skills:verify": "node packages/flowdeck/scripts/skills-manifest.mjs --verify",
     "inspect": "node packages/flowdeck/scripts/inspect-gate.mjs",
+    "typecheck:plugin": "node packages/flowdeck/scripts/typecheck-plugin.mjs",
     "check": "orca plugin check plugins/flowdeck",
     "test": "npm run test:scripts && orca plugin test plugins/flowdeck",
     "test:scripts": "node --test packages/flowdeck/tests/scripts/*.test.mjs",

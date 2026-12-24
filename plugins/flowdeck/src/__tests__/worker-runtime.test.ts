@@ -397,6 +397,10 @@ describe('worker-runtime: static boundary, logging, chunking, navigation & chat-
       assert.equal(reg1.getResumableSession('118')?.sessionId, 'sess-term-1')
       reg1.markSessionUnresumable('118', 'sess-term-1')
       await reg1.flushPersistence()
+      if (process.platform !== 'win32') {
+        const persistedStat = await fs.stat(path.join(tmpDir, 'work-route', 'resumable-sessions.json'))
+        assert.equal(persistedStat.mode & 0o777, 0o600, 'resumable-sessions.json must enforce 0600 permissions')
+      }
 
       // Restart registry from disk: tombstone must prevent resurrection
       const reg2 = createChatRegistry({ dataDir: tmpDir })
@@ -1327,8 +1331,8 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 96 flowdeck.*
     const quotaHandles: ReturnType<typeof setInterval>[] = []
     const clearedHandles = new Set<ReturnType<typeof setInterval>>()
 
-    globalThis.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
-      const handle = origSetInterval(handler, timeout, ...args)
+    globalThis.setInterval = ((handler: Parameters<typeof origSetInterval>[0], timeout?: number, ...args: unknown[]) => {
+      const handle = origSetInterval(handler, timeout, ...(args as []))
       if (timeout === DEFAULT_QUOTA_POLL_INTERVAL_MS) quotaHandles.push(handle)
       return handle
     }) as typeof setInterval

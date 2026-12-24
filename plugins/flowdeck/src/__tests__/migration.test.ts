@@ -596,6 +596,48 @@ describe('migration: coexistence detection, banner & .flowdeck-skills.lock write
       })
       assert.equal(migStatus.coexistence.legacyDeckInstalled, true)
       assert.equal(migStatus.coexistence.legacyTarInstalled, true)
+      assert.equal(migStatus.needsPostMigrationConfirmation, false)
+
+      // Injected coexistence & confirmationDismissed short-circuit live probing and toggle confirmation banner
+      await fs.writeFile(
+        path.join(flowdeckDataDir, 'migration-state.json'),
+        JSON.stringify({
+          schemaVersion: 1,
+          completedAt: '2026-12-24T00:00:00.000Z',
+          sources: {
+            mattpocockDeck: { detected: true },
+            teamAgentRouter: { detected: false },
+            skillsManifest: { mergedFromDeck: false, mergedFromTar: false, preservedUserEdits: [] },
+          },
+        }),
+        'utf8',
+      )
+      const injectedCoex = {
+        legacyDeckInstalled: false,
+        legacyTarInstalled: false,
+        detectedPlugins: [],
+        uninstallCommands: [],
+        dismissedForSession: false,
+        canCleanLegacySkillManifests: false,
+        legacySkillManifestPaths: [],
+      }
+      const pendingConfirmStatus = await getFlowDeckMigrationStatus({
+        flowdeckDataDir,
+        homeDir,
+        coexistence: injectedCoex,
+        confirmationDismissed: false,
+      })
+      assert.deepEqual(pendingConfirmStatus.coexistence, injectedCoex)
+      assert.equal(pendingConfirmStatus.needsPostMigrationConfirmation, true)
+
+      const injectedMigStatus = await getFlowDeckMigrationStatus({
+        flowdeckDataDir,
+        homeDir,
+        coexistence: injectedCoex,
+        confirmationDismissed: true,
+      })
+      assert.deepEqual(injectedMigStatus.coexistence, injectedCoex)
+      assert.equal(injectedMigStatus.needsPostMigrationConfirmation, false)
     } finally {
       await fs.rm(tmp, { recursive: true, force: true })
     }

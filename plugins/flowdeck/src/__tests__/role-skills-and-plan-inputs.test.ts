@@ -338,8 +338,10 @@ describe('T5 Role Classification & Role Selection Skills + Plan Input Completion
         id: 'ws_local_1',
         name: 'Orca-plugin',
         path: tmpWs,
+        branch: 'main',
+        projectId: null,
         hostId: 'local',
-        kind: 'git',
+        kind: 'worktree',
       }
       const chatRegistry = createChatRegistry({ dataDir: tmpData })
       const service = createOrchestrationService({

@@ -349,8 +349,8 @@ describe('work-route: 5-source fusion, agent.resume & urgency ranking', () => {
                   result: {
                     worktrees: [
                       {
-                        id: 'ws-118',
-                        name: 'ticket-118-worker',
+                        worktreeId: 'ws-118',
+                        displayName: 'ticket-118-worker',
                         branch: 'ticket-118-worker',
                         path: wsDir,
                         linkedPR: { number: 201, url: 'https://github.com/mm-zcx/Orca-plugin/pull/201' },

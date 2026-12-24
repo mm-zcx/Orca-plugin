@@ -593,6 +593,11 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       : [{
           hopIndex: 0,
           sourceLayer: 'primary',
+          requested: {
+            agent: config.dispatch.agent || 'claude',
+            model: config.dispatch.model || 'auto',
+            effort: config.dispatch.effort || 'auto',
+          },
           agent: config.dispatch.agent || 'claude',
           model: config.dispatch.model || 'auto',
           effort: config.dispatch.effort || 'auto',
@@ -600,6 +605,12 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           effectiveCliEffort: config.dispatch.effort && config.dispatch.effort !== 'auto' ? config.dispatch.effort : null,
           recommendedSurface: 'chat',
           effortSurface: null,
+          effortAdjusted: false,
+          available: true,
+          eligibility: 'eligible',
+          createsWorktree: false,
+          availabilityWarning: null,
+          worktreeReuseHint: null,
           fidelityAdjustments: [],
         }]
     const seen = new Set<string>()
@@ -817,13 +828,7 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
         : Promise.resolve(null),
     ])
 
-    const concurrencySnapshot = concurrencyReport
-      ? {
-          probedAt: concurrencyReport.probedAt,
-          byAgent: concurrencyReport.byAgent,
-          omittedHostIds: concurrencyReport.omittedHostIds,
-        }
-      : undefined
+    const concurrencySnapshot = concurrencyReport ?? undefined
 
     const plan = await planDemandExecution(
       {
@@ -1034,6 +1039,11 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
       : [{
           hopIndex: 0,
           sourceLayer: 'primary',
+          requested: {
+            agent: coordCandidate?.agent || req.agent || config.dispatch.agent || 'claude',
+            model: coordCandidate?.model || req.model || config.dispatch.model || 'auto',
+            effort: coordCandidate?.effort || req.effort || config.dispatch.effort || 'auto',
+          },
           agent: coordCandidate?.agent || req.agent || config.dispatch.agent || 'claude',
           model: coordCandidate?.model || req.model || config.dispatch.model || 'auto',
           effort: coordCandidate?.effort || req.effort || config.dispatch.effort || 'auto',
@@ -1041,6 +1051,12 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
           effectiveCliEffort: (coordCandidate?.effort && coordCandidate.effort !== 'auto') ? coordCandidate.effort : null,
           recommendedSurface: 'chat',
           effortSurface: null,
+          effortAdjusted: false,
+          available: true,
+          eligibility: 'eligible',
+          createsWorktree: false,
+          availabilityWarning: null,
+          worktreeReuseHint: null,
           fidelityAdjustments: [],
         }]
 

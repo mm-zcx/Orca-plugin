@@ -594,7 +594,7 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
     const targetCwd = (typeof cwd === 'string' && cwd.trim()) || workspaceSync.getFocusedCwd()
     const preset = readWorkspaceDispatchPreset(prefs, targetCwd)
     const res = resolveEffectiveSmartRouting(config, preset)
-    return { enabled: res.enabled, scope: res.source === 'workspace' ? 'workspace' : 'global' }
+    return { enabled: res.enabled, scope: res.scope === 'workspace' ? 'workspace' : 'global' }
   }
 
   function resolveWorkspacePathFromReq(
@@ -822,7 +822,7 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
       flowdeckDataDir: deps.dataDir,
       homeDir: deps.realHomeDir,
       coexistence,
-      postMigrationConfirmed: confirmed,
+      confirmationDismissed: confirmed,
     })
   }
 
@@ -1133,7 +1133,7 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         pluginVersion: deps.pluginVersion,
         coreVersion: deps.coreVersion,
         ipcReady: runtime.ipcServer !== null,
-        sqliteAvailable: assembly.runtime?.sqlite?.available !== false,
+        sqliteAvailable: assembly.runtime?.sqliteAvailable !== false,
         dataDir: deps.dataDir,
         workspaces: [...workspaceSync.getWorkspaces()],
         focusedCwd,
@@ -1576,13 +1576,13 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
         summary: res.message,
       }
     }
-    const summary = summarizeVmEnvDoctor(res.raw)
+    const summary = summarizeVmEnvDoctor(res.result)
     return {
       ok: true,
       status: summary.status,
       summary: summary.summary,
       checks: summary.checks,
-      raw: res.raw,
+      raw: res.result,
     }
   })
 
