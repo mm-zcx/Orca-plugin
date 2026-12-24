@@ -537,18 +537,22 @@
         if (!id || !name || seenDeptIds.has(id)) continue;
         seenDeptIds.add(id);
         const roleKey = isNonEmptyString(d.roleKey) ? d.roleKey.trim() : `dept/${id}`;
-        const scopeTerms = [];
-        const seenTerms = /* @__PURE__ */ new Set();
-        if (Array.isArray(d.scopeTerms)) {
-          for (const t of d.scopeTerms) {
+        const parseScopeTerms = (raw2) => {
+          const terms = [];
+          const seenTerms = /* @__PURE__ */ new Set();
+          if (!Array.isArray(raw2)) return terms;
+          for (const t of raw2) {
             if (!isNonEmptyString(t)) continue;
             const clean = t.trim();
             const low = clean.toLowerCase();
             if (seenTerms.has(low)) continue;
             seenTerms.add(low);
-            scopeTerms.push(clean);
+            terms.push(clean);
           }
-        }
+          return terms;
+        };
+        const scopeTerms = parseScopeTerms(d.scopeTerms);
+        const scopeTermsEn = parseScopeTerms(d.scopeTermsEn);
         const members = [];
         if (Array.isArray(d.members)) {
           for (const m of d.members) {
@@ -563,6 +567,7 @@
           roleKey,
           name,
           scopeTerms,
+          ...scopeTermsEn.length > 0 ? { scopeTermsEn } : {},
           members
         });
       }
@@ -797,7 +802,8 @@
         const hits = [];
         for (const dept of departments) {
           const matchedTerms = [];
-          for (const term of dept.scopeTerms) {
+          const allTerms = [...dept.scopeTerms, ...dept.scopeTermsEn ?? []];
+          for (const term of allTerms) {
             const hitTitleOrLabel = scopeTermMatchesText(term, titleAndLabels, titleAndLabelsLower);
             const hitBody = !isShortAsciiScopeTerm(term) && scopeTermMatchesText(term, bodyFocus, bodyFocusLower);
             if (hitTitleOrLabel || hitBody) {
@@ -952,6 +958,54 @@
         schemaVersion: 1,
         departments: remainingDepts,
         other: nextOther
+      }
+    };
+  }
+  var DEPARTMENT_SCOPE_TERM_MAX_LENGTH = 40;
+  function setDepartmentScopeInIndex(index, departmentId, scopeTerms, scopeTermsEn) {
+    const cleanId = String(departmentId ?? "").trim().toLowerCase();
+    if (!cleanId) return { ok: false, error: "departmentId is required" };
+    if (!Array.isArray(scopeTerms)) return { ok: false, error: "scopeTerms 必须是字符串数组" };
+    if (!Array.isArray(scopeTermsEn)) return { ok: false, error: "scopeTermsEn 必须是字符串数组" };
+    const parse = (raw, label) => {
+      const terms = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const t of raw) {
+        if (typeof t !== "string" || t.trim().length === 0) {
+          return { ok: false, error: `${label} 不能包含空字符串项` };
+        }
+        const clean = t.trim();
+        if (clean.length > DEPARTMENT_SCOPE_TERM_MAX_LENGTH) {
+          return { ok: false, error: `${label} 单项不能超过 ${DEPARTMENT_SCOPE_TERM_MAX_LENGTH} 个字符：${clean}` };
+        }
+        const low = clean.toLowerCase();
+        if (seen.has(low)) continue;
+        seen.add(low);
+        terms.push(clean);
+      }
+      return { ok: true, terms };
+    };
+    const zh = parse(scopeTerms, "scopeTerms");
+    if (!zh.ok) return zh;
+    const en = parse(scopeTermsEn, "scopeTermsEn");
+    if (!en.ok) return en;
+    const normalized = normalizeDepartmentIndex(index);
+    const found = normalized.departments.some((d) => d.id.toLowerCase() === cleanId);
+    if (!found) return { ok: false, error: `未找到部门：${cleanId}` };
+    return {
+      ok: true,
+      index: {
+        schemaVersion: 1,
+        departments: normalized.departments.map((d) => {
+          if (d.id.toLowerCase() !== cleanId) return d;
+          const { scopeTermsEn: _prevEn, ...rest } = d;
+          return {
+            ...rest,
+            scopeTerms: zh.terms,
+            ...en.terms.length > 0 ? { scopeTermsEn: en.terms } : {}
+          };
+        }),
+        other: [...normalized.other]
       }
     };
   }
@@ -3075,7 +3129,8 @@ ${body}`;
         capsExpanded: false,
         fidelityBannerExpanded: false,
         rosterExpanded,
-        rosterQuery: ""
+        rosterQuery: "",
+        scopeDraft: { deptId: null, zh: "", en: "" }
       },
       ui: {
         theme: "dark",
@@ -9841,7 +9896,7 @@ ${body}`;
             "div",
             { className: "fd-row-between" },
             h("span", { className: "fd-label" }, `部门管理 (${state.routing.departmentIndex.departments.length})`),
-            h("span", { className: "fd-muted" }, "可改名、解散或下方挪动成员")
+            h("span", { className: "fd-muted" }, "可改名、编辑管辖用词、解散或挪动成员")
           ),
           ...state.routing.departmentIndex.departments.map(
             (dept) => h(
@@ -9873,13 +9928,75 @@ ${body}`;
                   {
                     type: "button",
                     className: "fd-btn is-sm is-ghost",
+                    "data-testid": `dept-scope-edit-btn-${dept.id}`,
+                    onClick: () => state.routing.scopeDraft.deptId === dept.id ? actions.closeDepartmentScopeEditor() : actions.openDepartmentScopeEditor(dept.id)
+                  },
+                  "编辑管辖用词"
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "fd-btn is-sm is-ghost",
                     "data-testid": `dept-dissolve-btn-${dept.id}`,
                     onClick: () => actions.dissolveDepartment(dept.id)
                   },
                   "解散"
                 )
               ),
-              dept.scopeTerms.length > 0 ? h("div", { className: "fd-muted" }, `管辖词：${dept.scopeTerms.join("、")}`) : null
+              state.routing.scopeDraft.deptId === dept.id ? h(
+                "div",
+                { className: "fd-mt-2", "data-testid": `dept-scope-editor-${dept.id}` },
+                h("div", { className: "fd-label" }, "中文管辖词（用「、」或换行分隔）"),
+                h("textarea", {
+                  className: "fd-input",
+                  rows: 2,
+                  "aria-label": `中文管辖词 ${dept.name}`,
+                  "data-testid": `dept-scope-zh-${dept.id}`,
+                  value: state.routing.scopeDraft.zh,
+                  onChange: (ev) => actions.updateDepartmentScopeDraft({ zh: ev.target.value })
+                }),
+                h("div", { className: "fd-label fd-mt-2" }, "英文管辖词（用逗号或换行分隔）"),
+                h("textarea", {
+                  className: "fd-input",
+                  rows: 2,
+                  "aria-label": `英文管辖词 ${dept.name}`,
+                  "data-testid": `dept-scope-en-${dept.id}`,
+                  value: state.routing.scopeDraft.en,
+                  onChange: (ev) => actions.updateDepartmentScopeDraft({ en: ev.target.value })
+                }),
+                h(
+                  "div",
+                  { className: "fd-row fd-gap-4 fd-mt-2" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "fd-btn is-sm",
+                      "data-testid": `dept-scope-save-btn-${dept.id}`,
+                      onClick: () => {
+                        const zh = state.routing.scopeDraft.zh.split(/[、\n,;；]/).map((t) => t.trim()).filter((t) => t.length > 0);
+                        const en = state.routing.scopeDraft.en.split(/[\n,;；]/).map((t) => t.trim()).filter((t) => t.length > 0);
+                        actions.setDepartmentScope(dept.id, zh, en);
+                        actions.closeDepartmentScopeEditor();
+                      }
+                    },
+                    "保存"
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "fd-btn is-sm is-ghost",
+                      "data-testid": `dept-scope-cancel-btn-${dept.id}`,
+                      onClick: () => actions.closeDepartmentScopeEditor()
+                    },
+                    "取消"
+                  )
+                )
+              ) : null,
+              dept.scopeTerms.length > 0 ? h("div", { className: "fd-muted" }, `管辖词：${dept.scopeTerms.join("、")}`) : null,
+              (dept.scopeTermsEn?.length ?? 0) > 0 ? h("div", { className: "fd-muted" }, `管辖词（EN）：${dept.scopeTermsEn?.join(", ")}`) : null
             )
           )
         ) : null,
@@ -13422,6 +13539,69 @@ ${body}`;
         } else {
           pushAutoToast(`部门已改名为「${cleanName}」`, "success");
         }
+      },
+      setDepartmentScope(departmentId, scopeTerms, scopeTermsEn) {
+        const cleanZh = scopeTerms.map((t) => t.trim()).filter((t) => t.length > 0);
+        const cleanEn = scopeTermsEn.map((t) => t.trim()).filter((t) => t.length > 0);
+        const prevRouting = store.getState().routing;
+        const mutated = setDepartmentScopeInIndex(prevRouting.departmentIndex, departmentId, cleanZh, cleanEn);
+        if (!mutated.ok) {
+          pushAutoToast(mutated.error, "warning");
+          return;
+        }
+        store.setSlice("routing", {
+          departmentIndex: mutated.index,
+          memberSkills: listMemberSkillsWithDepartment(mutated.index, prevRouting.memberSkills)
+        });
+        const applyServerResult = (res) => {
+          if (res?.ok && res.departmentIndex) {
+            store.setSlice("routing", {
+              departmentIndex: res.departmentIndex,
+              memberSkills: Array.isArray(res.memberSkills) ? res.memberSkills : listMemberSkillsWithDepartment(res.departmentIndex, prevRouting.memberSkills)
+            });
+            pushAutoToast(`部门管辖用词已更新`, "success");
+          } else if (res && !res.ok) {
+            store.setSlice("routing", {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills
+            });
+            pushAutoToast(`管辖用词保存失败：${res.error || "未知错误"}`, "danger");
+          }
+        };
+        if (rpc?.isConnected) {
+          void rpc.invoke("flowdeck.roster.manage", {
+            action: "set_department_scope",
+            departmentId,
+            scopeTerms: cleanZh,
+            scopeTermsEn: cleanEn
+          }).then(applyServerResult).catch(() => {
+            store.setSlice("routing", {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills
+            });
+            pushAutoToast("管辖用词保存请求异常", "danger");
+          });
+        } else {
+          pushAutoToast(`部门管辖用词已更新`, "success");
+        }
+      },
+      openDepartmentScopeEditor(departmentId) {
+        const prevRouting = store.getState().routing;
+        const dept = prevRouting.departmentIndex.departments.find((d) => d.id === departmentId);
+        if (!dept) return;
+        store.setSlice("routing", {
+          scopeDraft: { deptId, zh: dept.scopeTerms.join("、"), en: (dept.scopeTermsEn ?? []).join(", ") }
+        });
+      },
+      updateDepartmentScopeDraft(patch) {
+        const prevRouting = store.getState().routing;
+        if (!prevRouting.scopeDraft.deptId) return;
+        store.setSlice("routing", {
+          scopeDraft: { ...prevRouting.scopeDraft, ...patch }
+        });
+      },
+      closeDepartmentScopeEditor() {
+        store.setSlice("routing", { scopeDraft: { deptId: null, zh: "", en: "" } });
       },
       dissolveDepartment(departmentId) {
         const prevRouting = store.getState().routing;
