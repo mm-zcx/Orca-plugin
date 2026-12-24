@@ -146,7 +146,7 @@ export const KNOWN_RETIRED_SKILL_HASHES: Readonly<Record<string, ReadonlySet<str
 
 const SKILL_FILE = 'SKILL.md'
 const SKILL_LANGS: readonly SkillLang[] = ['en', 'zh']
-const DEFAULT_PLUGIN_VERSION = '1.1.1'
+const DEFAULT_PLUGIN_VERSION = '1.1.2'
 
 interface SkillTargetDescriptor {
   id: SkillTargetId

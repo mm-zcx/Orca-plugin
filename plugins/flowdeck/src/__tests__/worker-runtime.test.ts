@@ -471,7 +471,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 96 flowdeck.*
         focusedCwd: string
         config: { modules: { smartRouting: boolean; leanCoding?: boolean } }
       }
-      assert.equal(boot.pluginVersion, '1.1.1')
+      assert.equal(boot.pluginVersion, '1.1.2')
       assert.equal(boot.config.modules.smartRouting, true)
       assert.equal(boot.config.modules.leanCoding, false)
 
