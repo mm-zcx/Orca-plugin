@@ -238,7 +238,7 @@
 
 | 错误码 | 类别 | 时长 |
 | --- | --- | --- |
-| 1308、1310 | `usage_limit` | 到真正的重置时间，加 30 秒，最长 24 小时；没有时间戳就 60 分钟后再探一次 |
+| 1308、1310 | `usage_limit` | 到真正的重置时间，加 30 秒，最长 31 天；没有时间戳就 60 分钟后再探一次 |
 | 1302、1305 | `rate_limit_429` | 现有的 2、5、15 分钟阶梯 |
 | 1309、1316、1317、1113 | `auth_or_billing` | 需要维护者处理，不自动过期 |
 
@@ -248,6 +248,7 @@
 
 - 探针只读 `role: "system"` 的条目（`plugins/flowdeck/src/passive-cooldown-probe.ts:106-119`、`:305-308`；`plugins/flowdeck/src/routing/failover-classifier.ts:442-480`），而真实记录里错误文本落在 `kind: "error"` 的条目和助手消息上。要归一成同一种形状。
 - 加入智谱错误码和重置时间的解析，放在 `plugins/flowdeck/src/routing/failover-classifier.ts:335-361` 的 `providerframe` 分支里、`RATE_LIMIT_429_RE` 之前。
+- 1310 周期限额的重置时间可能在几天以后，提供方给出重置时间的 `usage_limit` 冷却不再被 24 小时截断，封顶放宽到 31 天（`MAX_PROVIDER_RESET_COOLDOWN_TTL_MS`，#177）；其余条目（1302/1305 阶梯、没有时间戳的 60 分钟、`auth_or_billing`）不变。
 
 ### 5.7 上线门槛
 

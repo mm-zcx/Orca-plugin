@@ -26,6 +26,8 @@ export const COOLDOWN_FILE_NAME = 'cooldowns.json'
 
 export const PROVIDER_RESETS_AT_JITTER_MS = 30 * 1000
 export const MAX_COOLDOWN_TTL_MS = 24 * 60 * 60 * 1000
+// usage_limit (1310) 周期限额的重置时间可能在几天以后，provider 重置冷却放宽到 31 天封顶
+export const MAX_PROVIDER_RESET_COOLDOWN_TTL_MS = 31 * MAX_COOLDOWN_TTL_MS
 export const MIN_EXPLICIT_TTL_MS = 60 * 1000
 export const IDEMPOTENT_DEDUP_WINDOW_MS = 15 * 1000
 export const MIN_QUIET_WINDOW_MS = 30 * 60 * 1000
@@ -329,9 +331,14 @@ export function checkHopCooldownFromSnapshot(
   return { cooled: false, status: 'eligible', entry: null, remainingMs: null }
 }
 
-function computeProviderExpiresAt(resetsAtMs: number | null, currentNow: number): number | null {
+function computeProviderExpiresAt(
+  resetsAtMs: number | null,
+  currentNow: number,
+  reasonKind: CooldownReasonKind | string,
+): number | null {
   if (resetsAtMs === null || !Number.isFinite(resetsAtMs) || resetsAtMs <= currentNow) return null
-  return Math.min(resetsAtMs + PROVIDER_RESETS_AT_JITTER_MS, currentNow + MAX_COOLDOWN_TTL_MS)
+  const maxTtlMs = reasonKind === 'usage_limit' ? MAX_PROVIDER_RESET_COOLDOWN_TTL_MS : MAX_COOLDOWN_TTL_MS
+  return Math.min(resetsAtMs + PROVIDER_RESETS_AT_JITTER_MS, currentNow + maxTtlMs)
 }
 
 function clampExplicitTtl(ttlMs: number): number {
@@ -360,7 +367,7 @@ function computeCooldownWindow(params: {
     return { expiresAt: null, lastTtlMs: null, resetsAtSource: 'fixed' }
   }
 
-  const providerExpiresAt = computeProviderExpiresAt(resetsAtMs, currentNow)
+  const providerExpiresAt = computeProviderExpiresAt(resetsAtMs, currentNow, reasonKind)
   if (providerExpiresAt !== null) {
     return {
       expiresAt: providerExpiresAt,
@@ -720,7 +727,7 @@ export function createCooldownStore(options: { dataDir: string; now?: () => numb
         const providerExpiresAt =
           resolvedReasonKind === 'auth_or_billing'
             ? null
-            : computeProviderExpiresAt(resolvedResetsAtMs, currentNow)
+            : computeProviderExpiresAt(resolvedResetsAtMs, currentNow, resolvedReasonKind)
         if (activeExisting && providerExpiresAt !== null && providerExpiresAt !== activeExisting.expiresAt) {
           activeExisting.expiresAt = providerExpiresAt
           activeExisting.lastTtlMs = providerExpiresAt - currentNow
