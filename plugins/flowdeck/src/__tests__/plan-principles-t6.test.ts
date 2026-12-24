@@ -160,9 +160,9 @@ describe('T6 (#167): 7 Plan Principles self-check (0 LLM calls)', () => {
     assert.equal(res.hasBlocking, false)
     assert.equal(res.blockingCount, 0)
     assert.equal(res.warningCount, 0)
-    assert.equal(res.passedCount, 7)
-    assert.equal(res.summaryLine, '计划自检 7 项通过')
-    for (const id of ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7'] as const) {
+    assert.equal(res.passedCount, 8)
+    assert.equal(res.summaryLine, '计划自检 8 项通过')
+    for (const id of ['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8'] as const) {
       assert.equal(getPrincipleItem(res, id)?.status, 'pass', `${id} must pass`)
     }
   })
@@ -661,7 +661,7 @@ describe('T6 (#167): launch gate, pack sections 1 & 2, blocking edges, run.json 
       assert.equal(launched.integrationBranch, integrationBranch)
       assert.equal(launched.baseCommit, repoHead)
       assert.equal(launched.principleChecklist?.passed, true)
-      assert.equal(launched.principleChecklist?.summaryLine, '计划自检 7 项通过')
+      assert.equal(launched.principleChecklist?.summaryLine, '计划自检 8 项通过')
       assert.equal(runShowCalled, false, 'launch must NOT call run-show --full to find coordinatorSessionId')
 
       // Check run.json written immediately with coordinatorSessionId from result.outcome.sessionId

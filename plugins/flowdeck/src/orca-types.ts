@@ -524,7 +524,7 @@ export interface WorkspaceManifestSummary {
   reason?: string
 }
 
-export type PlanPrincipleId = 'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'P7'
+export type PlanPrincipleId = 'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'P7' | 'P8'
 export type PlanPrincipleSeverity = 'blocking' | 'warning'
 export type PlanPrincipleStatus = 'pass' | 'warning' | 'blocking'
 
