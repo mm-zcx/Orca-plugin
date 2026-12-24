@@ -2143,6 +2143,32 @@ export function registerFlowDeckRpcHandlers(deps: RpcRouterDeps): Disposable[] {
           memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
         }
       }
+      if (req.action === 'set_department_scope') {
+        if (!req.departmentId) {
+          return { ok: false, error: 'departmentId is required' }
+        }
+        if (!Array.isArray(req.scopeTerms) || !Array.isArray(req.scopeTermsEn)) {
+          return { ok: false, error: 'scopeTerms and scopeTermsEn are required' }
+        }
+        const cwd = workspaceSync.getFocusedCwd()
+        const scoped = await promptRegistry.setDepartmentScope({
+          departmentId: req.departmentId,
+          scopeTerms: req.scopeTerms,
+          scopeTermsEn: req.scopeTermsEn,
+          config,
+          workspaceDir: cwd,
+        })
+        if (!scoped.ok) return { ok: false, error: scoped.error || 'set_department_scope failed' }
+        const loaded = await promptRegistry.loadRoster({ config, workspaceDir: cwd, forceReload: true })
+        await Promise.resolve(deps.onRoutingUpdated?.('department_scope_updated')).catch(() => {})
+        return {
+          ok: true,
+          sources: config.prompts.sources,
+          totalMembers: loaded.members.length,
+          departmentIndex: loaded.departmentIndex,
+          memberSkills: promptRegistry.toMemberSkillSummaries(loaded),
+        }
+      }
       if (req.action === 'move_member') {
         if (!req.memberKey) {
           return { ok: false, error: 'memberKey is required' }

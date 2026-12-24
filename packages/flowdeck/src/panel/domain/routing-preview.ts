@@ -33,6 +33,7 @@ import {
   matchTicketAssignment,
   moveMemberInDepartmentIndex,
   renameDepartmentInIndex,
+  setDepartmentScopeInIndex,
   type TicketAssignmentResult,
 } from '../../../../../plugins/flowdeck/src/routing/department-assignment.ts'
 import {
@@ -56,6 +57,7 @@ export {
   matchTicketAssignment,
   moveMemberInDepartmentIndex,
   renameDepartmentInIndex,
+  setDepartmentScopeInIndex,
   type PlanPrincipleChecklistResult,
   type TicketAssignmentResult,
 }

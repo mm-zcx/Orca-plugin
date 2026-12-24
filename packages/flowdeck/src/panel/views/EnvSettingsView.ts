@@ -200,7 +200,7 @@ function RoleRosterCard(props: {
                   'div',
                   { className: 'fd-row-between' },
                   h('span', { className: 'fd-label' }, `部门管理 (${state.routing.departmentIndex.departments.length})`),
-                  h('span', { className: 'fd-muted' }, '可改名、解散或下方挪动成员'),
+                  h('span', { className: 'fd-muted' }, '可改名、编辑管辖用词、解散或挪动成员'),
                 ),
                 ...state.routing.departmentIndex.departments.map((dept) =>
                   h(
@@ -232,14 +232,91 @@ function RoleRosterCard(props: {
                         {
                           type: 'button',
                           className: 'fd-btn is-sm is-ghost',
+                          'data-testid': `dept-scope-edit-btn-${dept.id}`,
+                          onClick: () =>
+                            state.routing.scopeDraft.deptId === dept.id
+                              ? actions.closeDepartmentScopeEditor()
+                              : actions.openDepartmentScopeEditor(dept.id),
+                        },
+                        '编辑管辖用词',
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'fd-btn is-sm is-ghost',
                           'data-testid': `dept-dissolve-btn-${dept.id}`,
                           onClick: () => actions.dissolveDepartment(dept.id),
                         },
                         '解散',
                       ),
                     ),
+                    state.routing.scopeDraft.deptId === dept.id
+                      ? h(
+                          'div',
+                          { className: 'fd-mt-2', 'data-testid': `dept-scope-editor-${dept.id}` },
+                          h('div', { className: 'fd-label' }, '中文管辖词（用「、」或换行分隔）'),
+                          h('textarea', {
+                            className: 'fd-input',
+                            rows: 2,
+                            'aria-label': `中文管辖词 ${dept.name}`,
+                            'data-testid': `dept-scope-zh-${dept.id}`,
+                            value: state.routing.scopeDraft.zh,
+                            onChange: (ev: Event) =>
+                              actions.updateDepartmentScopeDraft({ zh: (ev.target as HTMLTextAreaElement).value }),
+                          }),
+                          h('div', { className: 'fd-label fd-mt-2' }, '英文管辖词（用逗号或换行分隔）'),
+                          h('textarea', {
+                            className: 'fd-input',
+                            rows: 2,
+                            'aria-label': `英文管辖词 ${dept.name}`,
+                            'data-testid': `dept-scope-en-${dept.id}`,
+                            value: state.routing.scopeDraft.en,
+                            onChange: (ev: Event) =>
+                              actions.updateDepartmentScopeDraft({ en: (ev.target as HTMLTextAreaElement).value }),
+                          }),
+                          h(
+                            'div',
+                            { className: 'fd-row fd-gap-4 fd-mt-2' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'fd-btn is-sm',
+                                'data-testid': `dept-scope-save-btn-${dept.id}`,
+                                onClick: () => {
+                                  const zh = state.routing.scopeDraft.zh
+                                    .split(/[、\n,;；]/)
+                                    .map((t) => t.trim())
+                                    .filter((t) => t.length > 0)
+                                  const en = state.routing.scopeDraft.en
+                                    .split(/[\n,;；]/)
+                                    .map((t) => t.trim())
+                                    .filter((t) => t.length > 0)
+                                  actions.setDepartmentScope(dept.id, zh, en)
+                                  actions.closeDepartmentScopeEditor()
+                                },
+                              },
+                              '保存',
+                            ),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'fd-btn is-sm is-ghost',
+                                'data-testid': `dept-scope-cancel-btn-${dept.id}`,
+                                onClick: () => actions.closeDepartmentScopeEditor(),
+                              },
+                              '取消',
+                            ),
+                          ),
+                        )
+                      : null,
                     dept.scopeTerms.length > 0
                       ? h('div', { className: 'fd-muted' }, `管辖词：${dept.scopeTerms.join('、')}`)
+                      : null,
+                    (dept.scopeTermsEn?.length ?? 0) > 0
+                      ? h('div', { className: 'fd-muted' }, `管辖词（EN）：${dept.scopeTermsEn?.join(', ')}`)
                       : null,
                   ),
                 ),

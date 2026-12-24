@@ -149,6 +149,10 @@ export interface FlowDeckPanelActions {
   setRosterQuery(query: string): void
   setRoleTrack(roleKey: string, track: TrackId): void
   renameDepartment(departmentId: string, name: string): void
+  setDepartmentScope(departmentId: string, scopeTerms: string[], scopeTermsEn: string[]): void
+  openDepartmentScopeEditor(departmentId: string): void
+  updateDepartmentScopeDraft(patch: { zh?: string; en?: string }): void
+  closeDepartmentScopeEditor(): void
   dissolveDepartment(departmentId: string): void
   moveMemberSkill(memberKey: string, targetDepartmentId: string | null): void
 

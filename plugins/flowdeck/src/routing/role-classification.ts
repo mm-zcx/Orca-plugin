@@ -145,6 +145,7 @@ export function buildRoleClassificationTaskPrompt(input: {
     `- 部门索引文件：\`${input.departmentsIndexPath}\``,
     `- 现有部门：${existingDeptSummary}`,
     `- 成部门槛：${ROLE_CLASSIFICATION_MIN_DEPARTMENT_MEMBERS} 个以上同类且功能不同的角色成一个部门，其余留在 \`other\`（「其他」）。`,
+    '- 每个部门须同时产出中文 `scopeTerms` 与英文 `scopeTermsEn`（英文用 3–8 个领域复合词，禁用 build/test/fix 等工程泛词；详见技能文档）。',
     '- 红线：绝不修改、重命名或删除任何用户角色 `.md` 文件，只写部门索引 JSON。',
     '',
     `## 本次未归类角色（共 ${input.unclassifiedSkills.length} 个）`,

@@ -31,6 +31,7 @@ import {
   precomputeMapOrchestration,
   renameDepartmentInIndex,
   resolveSingleTicketDispatch,
+  setDepartmentScopeInIndex,
   TRACK_META,
 } from './domain/routing-preview.ts'
 import {
@@ -3125,6 +3126,77 @@ export function createPanelActions(
       } else {
         pushAutoToast(`部门已改名为「${cleanName}」`, 'success')
       }
+    },
+
+    setDepartmentScope(departmentId: string, scopeTerms: string[], scopeTermsEn: string[]) {
+      const cleanZh = scopeTerms.map((t) => t.trim()).filter((t) => t.length > 0)
+      const cleanEn = scopeTermsEn.map((t) => t.trim()).filter((t) => t.length > 0)
+      const prevRouting = store.getState().routing
+      const mutated = setDepartmentScopeInIndex(prevRouting.departmentIndex, departmentId, cleanZh, cleanEn)
+      if (!mutated.ok) {
+        pushAutoToast(mutated.error, 'warning')
+        return
+      }
+      store.setSlice('routing', {
+        departmentIndex: mutated.index,
+        memberSkills: listMemberSkillsWithDepartment(mutated.index, prevRouting.memberSkills),
+      })
+      const applyServerResult = (res: RosterManageResult | null | undefined) => {
+        if (res?.ok && res.departmentIndex) {
+          store.setSlice('routing', {
+            departmentIndex: res.departmentIndex,
+            memberSkills: Array.isArray(res.memberSkills)
+              ? res.memberSkills
+              : listMemberSkillsWithDepartment(res.departmentIndex, prevRouting.memberSkills),
+          })
+          pushAutoToast(`部门管辖用词已更新`, 'success')
+        } else if (res && !res.ok) {
+          store.setSlice('routing', {
+            departmentIndex: prevRouting.departmentIndex,
+            memberSkills: prevRouting.memberSkills,
+          })
+          pushAutoToast(`管辖用词保存失败：${res.error || '未知错误'}`, 'danger')
+        }
+      }
+      if (rpc?.isConnected) {
+        void rpc.invoke<RosterManageResult>('flowdeck.roster.manage', {
+          action: 'set_department_scope',
+          departmentId,
+          scopeTerms: cleanZh,
+          scopeTermsEn: cleanEn,
+        })
+          .then(applyServerResult)
+          .catch(() => {
+            store.setSlice('routing', {
+              departmentIndex: prevRouting.departmentIndex,
+              memberSkills: prevRouting.memberSkills,
+            })
+            pushAutoToast('管辖用词保存请求异常', 'danger')
+          })
+      } else {
+        pushAutoToast(`部门管辖用词已更新`, 'success')
+      }
+    },
+
+    openDepartmentScopeEditor(departmentId: string) {
+      const prevRouting = store.getState().routing
+      const dept = prevRouting.departmentIndex.departments.find((d) => d.id === departmentId)
+      if (!dept) return
+      store.setSlice('routing', {
+        scopeDraft: { deptId, zh: dept.scopeTerms.join('、'), en: (dept.scopeTermsEn ?? []).join(', ') },
+      })
+    },
+
+    updateDepartmentScopeDraft(patch: { zh?: string; en?: string }) {
+      const prevRouting = store.getState().routing
+      if (!prevRouting.scopeDraft.deptId) return
+      store.setSlice('routing', {
+        scopeDraft: { ...prevRouting.scopeDraft, ...patch },
+      })
+    },
+
+    closeDepartmentScopeEditor() {
+      store.setSlice('routing', { scopeDraft: { deptId: null, zh: '', en: '' } })
     },
 
     dissolveDepartment(departmentId: string) {
