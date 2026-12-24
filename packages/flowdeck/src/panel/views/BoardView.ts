@@ -21,6 +21,7 @@ import {
 } from '../domain/work-route-takeover.ts'
 import { Icon } from '../components/Icons.ts'
 import { CoexistenceBanner, OnboardingCard } from '../components/Banners.ts'
+import { CoordinatorAttentionCards } from '../components/CoordinatorAttentionCards.ts'
 
 interface AnomalyPill {
   readonly key: string
@@ -193,6 +194,7 @@ export function BoardView(props: {
           h('div', null, state.board.error),
         )
       : null,
+    h(CoordinatorAttentionCards, { state, actions }),
     state.board.loading && allTickets.length === 0
       ? renderSkeletonCards()
       : (list.length === 0

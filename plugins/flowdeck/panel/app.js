@@ -2069,6 +2069,16 @@ ${body}`;
   }
 
   // plugins/flowdeck/src/work-route-urgency.ts
+  var COORDINATOR_ATTENTION_STATES = Object.freeze([
+    "uncertain_attention",
+    "chain_exhausted",
+    "pinned_blocked",
+    "successor_start_failed"
+  ]);
+  var COORDINATOR_ATTENTION_STATE_SET = new Set(COORDINATOR_ATTENTION_STATES);
+  function isCoordinatorFailoverAttentionState(state) {
+    return typeof state === "string" && COORDINATOR_ATTENTION_STATE_SET.has(state);
+  }
   var SEVERITY_RANK = Object.freeze({
     blocked: 3,
     waiting: 2,
@@ -2115,6 +2125,7 @@ ${body}`;
     let keylessWaiting = 0;
     let keylessWorking = 0;
     let pendingGates = 0;
+    let coordinatorAttention = 0;
     const tickets = Array.isArray(workRoute?.tickets) ? workRoute.tickets : [];
     for (const ticket of tickets) {
       if (!isActiveWorkRouteTicket(ticket)) continue;
@@ -2136,6 +2147,9 @@ ${body}`;
       if (!run || run.legacy === true) continue;
       const runId = typeof run.runId === "string" ? run.runId : "";
       if (runId.startsWith(PENDING_COORDINATOR_PREFIX)) continue;
+      if (isCoordinatorFailoverAttentionState(run.coordinatorFailover?.state)) {
+        coordinatorAttention += 1;
+      }
       const gates = Array.isArray(run.gates) ? run.gates : [];
       for (const gate of gates) {
         if (gate && gate.status === "pending") pendingGates += 1;
@@ -2164,9 +2178,10 @@ ${body}`;
       else if (severity === "waiting") waiting += 1;
       else working += 1;
     }
-    const totalAttention = pendingGates + blocked + waiting;
+    const totalAttention = pendingGates + coordinatorAttention + blocked + waiting;
     return {
       pendingGates,
+      coordinatorAttention,
       blocked,
       waiting,
       working,
@@ -2891,6 +2906,7 @@ ${body}`;
       urgencyRuns.push({
         runId: run.id,
         legacy: run.legacy,
+        coordinatorFailover: run.coordinatorFailover,
         gates: gatesByRunId.get(run.id) ?? [],
         workers: run.workers ?? []
       });
@@ -2934,6 +2950,15 @@ ${body}`;
         tooltip: `待裁决 Decision Gate: ${urgency.pendingGates}${extra}（点击直达 workroute#gates）`,
         target: "workroute#gates"
       };
+    } else if (urgency.coordinatorAttention > 0) {
+      const extra = input.smart && activeCooldowns.length > 0 ? ` · 活跃冷却: ${activeCooldowns.length} (${activeCooldowns[0].agent} 剩余 ${minRemain})` : "";
+      work = {
+        priority: "P0a",
+        tone: "is-p0a",
+        label: `协调者待处理(${urgency.coordinatorAttention})`,
+        tooltip: `协调者需人工处理: ${urgency.coordinatorAttention}${extra}（点击直达 workroute#gates）`,
+        target: "workroute#gates"
+      };
     } else if (input.smart && activeCooldowns.length > 0) {
       work = {
         priority: "P0b",
@@ -2973,6 +2998,7 @@ ${body}`;
       env,
       counts: {
         pendingGates: urgency.pendingGates,
+        coordinatorAttention: urgency.coordinatorAttention,
         activeCooldowns: activeCooldowns.length,
         blocked: urgency.blocked,
         waiting: urgency.waiting,
@@ -3134,6 +3160,9 @@ ${body}`;
       }
     }
     return out;
+  }
+  function formatCoordinatorFailoverHeading(cf) {
+    return cf.state === "succeeded" ? `协调者已故障转移（第 ${cf.generation} 代${cf.fromAgent && cf.toAgent ? `：${cf.fromAgent} → ${cf.toAgent}` : ""}）` : cf.state === "chain_exhausted" ? "协调者备用链已用尽" : cf.state === "successor_start_failed" ? "接替者没有启动" : cf.state === "pinned_blocked" ? "协调者引擎已钉住（未自动转移）" : "协调者上一轮异常（原因未确认，未自动转移）";
   }
 
   // packages/flowdeck/src/panel/store.ts
@@ -5785,11 +5814,12 @@ ${body}`;
   // packages/flowdeck/src/panel/components/PrimaryTabs.ts
   function PrimaryTabs(props) {
     const { state, summary, actions } = props;
-    const { pendingGates, blocked, waiting, working, totalAttention } = summary.counts;
-    const badgeTone = pendingGates > 0 || blocked > 0 ? "is-danger" : waiting > 0 ? "is-warning" : "is-working";
-    const dotTone = pendingGates > 0 || blocked > 0 ? "is-danger" : waiting > 0 ? "is-warning" : "is-info";
+    const { pendingGates, coordinatorAttention, blocked, waiting, working, totalAttention } = summary.counts;
+    const badgeTone = pendingGates > 0 || blocked > 0 || coordinatorAttention > 0 ? "is-danger" : waiting > 0 ? "is-warning" : "is-working";
+    const dotTone = pendingGates > 0 || blocked > 0 || coordinatorAttention > 0 ? "is-danger" : waiting > 0 ? "is-warning" : "is-info";
     const tooltipParts = [];
     if (pendingGates > 0) tooltipParts.push(`待裁决 ${pendingGates}`);
+    if (coordinatorAttention > 0) tooltipParts.push(`协调者待处理 ${coordinatorAttention}`);
     if (blocked > 0) tooltipParts.push(`阻塞 ${blocked}`);
     if (waiting > 0) tooltipParts.push(`待输入 ${waiting}`);
     if (working > 0) tooltipParts.push(`运行中 ${working}`);
@@ -6455,6 +6485,58 @@ ${body}`;
     );
   }
 
+  // packages/flowdeck/src/panel/components/CoordinatorAttentionCards.ts
+  function selectCoordinatorAttentionRuns(runs) {
+    return runs.filter(
+      (r) => r && r.legacy !== true && !r.id.startsWith("pending-coordinator:") && isCoordinatorFailoverAttentionState(r.coordinatorFailover?.state)
+    );
+  }
+  function CoordinatorAttentionCards(props) {
+    const { state, actions } = props;
+    const attentionRuns = selectCoordinatorAttentionRuns(state.workroute.runs);
+    if (attentionRuns.length === 0) return null;
+    return h(
+      Fragment,
+      null,
+      attentionRuns.map((r) => {
+        const cf = r.coordinatorFailover;
+        const isDanger = cf.state === "chain_exhausted" || cf.state === "successor_start_failed";
+        const pillLabel = cf.state === "chain_exhausted" ? "备用耗尽" : cf.state === "successor_start_failed" ? "启动失败" : cf.state === "pinned_blocked" ? "已钉住" : "未确认";
+        return h(
+          "section",
+          {
+            key: `coord-attn-${r.id}`,
+            className: `fd-callout ${isDanger ? "is-danger" : "is-warning"}`,
+            "data-testid": `coord-attention-card-${r.id}`,
+            "data-failover-state": cf.state
+          },
+          h(
+            "div",
+            { className: "fd-callout-head" },
+            h("span", null, "协调者需要处理"),
+            h("span", { className: `fd-pill ${isDanger ? "is-danger" : "is-warning"}` }, pillLabel)
+          ),
+          h("div", null, h("strong", null, r.title)),
+          h("div", null, formatCoordinatorFailoverHeading(cf)),
+          h(
+            "div",
+            { className: "fd-wrap" },
+            h(
+              "button",
+              {
+                type: "button",
+                className: "fd-btn is-sm is-primary",
+                "data-testid": `coord-attention-view-${r.id}`,
+                onClick: () => actions.locateCoordinatorRun(r.id)
+              },
+              "查看"
+            )
+          )
+        );
+      })
+    );
+  }
+
   // packages/flowdeck/src/panel/views/BoardView.ts
   function renderSegCount(count) {
     return h(
@@ -6608,6 +6690,7 @@ ${body}`;
         ),
         h("div", null, state.board.error)
       ) : null,
+      h(CoordinatorAttentionCards, { state, actions }),
       state.board.loading && allTickets.length === 0 ? renderSkeletonCards() : list.length === 0 ? !state.board.error ? h(
         "section",
         { className: "fd-card fd-empty-state", "data-testid": "board-empty-state" },
@@ -7886,6 +7969,7 @@ ${body}`;
       0
     );
     const pendingGates = wr.gates.filter((g) => isNonLegacyPendingGate(g, wr.runs));
+    const coordAttentionRuns = selectCoordinatorAttentionRuns(wr.runs);
     const nonLegacyRuns = wr.runs.filter((r) => r.legacy !== true);
     const legacyRuns = wr.runs.filter((r) => r.legacy === true);
     const filter = wr.filter;
@@ -8376,7 +8460,7 @@ ${body}`;
       if (!cf || cf.state === "active") return null;
       const coordBusy = Boolean(wr.pendingActions[`coord:${r.id}`]);
       const toneClass = cf.state === "succeeded" ? "is-info" : cf.state === "chain_exhausted" || cf.state === "successor_start_failed" ? "is-danger" : "is-warning";
-      const heading = cf.state === "succeeded" ? `协调者已故障转移（第 ${cf.generation} 代${cf.fromAgent && cf.toAgent ? `：${cf.fromAgent} → ${cf.toAgent}` : ""}）` : cf.state === "chain_exhausted" ? "协调者备用链已用尽" : cf.state === "successor_start_failed" ? "接替者没有启动" : cf.state === "pinned_blocked" ? "协调者引擎已钉住（未自动转移）" : "协调者上一轮异常（原因未确认，未自动转移）";
+      const heading = formatCoordinatorFailoverHeading(cf);
       const detail = cf.message || (cf.state === "succeeded" ? `原协调者已标为「已故障转移」，新对话已启动并接续运行${cf.reasonCode ? `（${cf.reasonCode}）` : ""}。` : cf.state === "chain_exhausted" ? "备用链无可用引擎，运行保持原样（Worker 照常运行，结果排在邮箱中），请选一个引擎接替。" : cf.state === "successor_start_failed" ? `接替协调者 ${cf.coordinatorAgent} 头一轮未能启动且已停止自动补发，可点击「补发交接提示词」重试或点击「立即接替」。` : cf.state === "pinned_blocked" ? `当前引擎 ${cf.coordinatorAgent} 已钉住，如需切换请点击「立即接替」。` : `未能确认错误类别${cf.reasonCode ? `（${cf.reasonCode}）` : ""}，如需切换请点击「立即接替」。`);
       const engines = cf.availableEngines ?? [];
       return h(
@@ -8437,9 +8521,15 @@ ${body}`;
       const agentLabel = r.coordinatorAgent || r.coordinatorFailover?.coordinatorAgent;
       const gen = r.coordinatorGeneration ?? r.coordinatorFailover?.generation;
       const showCoordControls = !r.legacy && !isPendingPlaceholder && (r.status === "running" || Boolean(r.coordinatorFailover));
+      const isLocated = wr.locatedTarget?.kind === "run" && wr.locatedTarget.key === r.id;
       return h(
         "article",
-        { key: r.id, className: "fd-card", "data-testid": `wr-run-${r.id}` },
+        {
+          key: r.id,
+          className: `fd-card${isLocated ? " fd-is-located is-located" : ""}`,
+          "data-testid": `wr-run-${r.id}`,
+          "data-located": isLocated ? "true" : void 0
+        },
         h(
           "div",
           { className: "fd-row-between" },
@@ -8627,7 +8717,7 @@ ${body}`;
         );
       }
       if (filter === "all") {
-        const hasAny = pendingGates.length > 0 || activeTickets.length > 0 || finishedTickets.length > 0 || nonLegacyRuns.length > 0 || legacyRuns.length > 0;
+        const hasAny = pendingGates.length > 0 || coordAttentionRuns.length > 0 || activeTickets.length > 0 || finishedTickets.length > 0 || nonLegacyRuns.length > 0 || legacyRuns.length > 0;
         if (!hasAny) {
           nodes.push(
             h(
@@ -8649,6 +8739,9 @@ ${body}`;
             )
           );
           return nodes;
+        }
+        if (coordAttentionRuns.length > 0) {
+          nodes.push(h(CoordinatorAttentionCards, { key: "wr-coord-attention-all", state, actions }));
         }
         for (const g of pendingGates) nodes.push(renderGateCard(g));
         for (const t of activeTickets) nodes.push(renderTicketCard(t));
@@ -8713,7 +8806,7 @@ ${body}`;
         return nodes;
       }
       if (filter === "attention") {
-        const hasAttention = pendingGates.length > 0 || attentionTickets.length > 0 || attentionWorkers.length > 0;
+        const hasAttention = pendingGates.length > 0 || coordAttentionRuns.length > 0 || attentionTickets.length > 0 || attentionWorkers.length > 0;
         if (!hasAttention) {
           nodes.push(
             h(
@@ -8725,6 +8818,9 @@ ${body}`;
             )
           );
           return nodes;
+        }
+        if (coordAttentionRuns.length > 0) {
+          nodes.push(h(CoordinatorAttentionCards, { key: "wr-coord-attention-att", state, actions }));
         }
         for (const g of pendingGates) nodes.push(renderGateCard(g));
         for (const t of attentionTickets) nodes.push(renderTicketCard(t));
@@ -8798,7 +8894,7 @@ ${body}`;
         }
         return nodes;
       }
-      const hasOrch = pendingGates.length > 0 || nonLegacyRuns.length > 0 || orchestrationTickets.length > 0 || legacyRuns.length > 0;
+      const hasOrch = pendingGates.length > 0 || coordAttentionRuns.length > 0 || nonLegacyRuns.length > 0 || orchestrationTickets.length > 0 || legacyRuns.length > 0;
       if (!hasOrch) {
         nodes.push(
           h(
@@ -8820,6 +8916,9 @@ ${body}`;
           )
         );
         return nodes;
+      }
+      if (coordAttentionRuns.length > 0) {
+        nodes.push(h(CoordinatorAttentionCards, { key: "wr-coord-attention-orch", state, actions }));
       }
       for (const g of pendingGates) nodes.push(renderGateCard(g));
       for (const r of nonLegacyRuns) nodes.push(renderRunCard(r));
@@ -13875,6 +13974,23 @@ ${body}`;
       },
       toggleLegacyRuns() {
         store.setSlice("workroute", (prev) => ({ ...prev, legacyRunsExpanded: !prev.legacyRunsExpanded }));
+      },
+      locateCoordinatorRun(runId) {
+        if (!runId) return;
+        store.batch(() => {
+          store.setSlice("ui", {
+            activeTab: "workroute",
+            subviewStack: [],
+            subview: null,
+            popover: null
+          });
+          store.setSlice("workroute", {
+            filter: "orchestration",
+            openMenuKey: null,
+            locatedTarget: { kind: "run", key: runId, locatedAt: Date.now() }
+          });
+        });
+        scrollLocatedIntoView(`wr-run-${runId}`);
       },
       clearLocatedTarget() {
         if (store.getState().workroute.locatedTarget) {

@@ -2808,6 +2808,24 @@ export function createPanelActions(
       store.setSlice('workroute', (prev) => ({ ...prev, legacyRunsExpanded: !prev.legacyRunsExpanded }))
     },
 
+    locateCoordinatorRun(runId: string) {
+      if (!runId) return
+      store.batch(() => {
+        store.setSlice('ui', {
+          activeTab: 'workroute',
+          subviewStack: [],
+          subview: null,
+          popover: null,
+        })
+        store.setSlice('workroute', {
+          filter: 'orchestration',
+          openMenuKey: null,
+          locatedTarget: { kind: 'run', key: runId, locatedAt: Date.now() },
+        })
+      })
+      scrollLocatedIntoView(`wr-run-${runId}`)
+    },
+
     clearLocatedTarget() {
       if (store.getState().workroute.locatedTarget) {
         store.setSlice('workroute', { locatedTarget: null })

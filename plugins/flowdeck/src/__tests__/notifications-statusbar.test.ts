@@ -541,6 +541,7 @@ describe('work-route-urgency: shared single source of truth for Worker status-ba
     )
     assert.deepEqual(counts, {
       pendingGates: 1,
+      coordinatorAttention: 0,
       blocked: 2, // #101 escalated to blocked + #105 failed unreleased
       waiting: 1, // #104 waitingOnHuman
       working: 1, // #107 live worker

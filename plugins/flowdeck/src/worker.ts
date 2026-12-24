@@ -168,7 +168,12 @@ export function computeOrchestrationSignature(
       .map((w) => `${w.dispatchId}:${w.taskId}:${w.ticketKey ?? ''}:${w.state}:${w.liveness}:${w.terminalState}:${w.waitingOnHuman ?? ''}`)
       .join(',')
     const c = run.counts
-    return `${run.runId}|${run.legacy ? 'L' : 'A'}|${run.coordinatorState ?? ''}|${c.totalTasks}/${c.completedTasks}/${c.failedTasks}/${c.activeWorkers}/${c.pendingGates}|G[${gates}]|W[${workers}]`
+    const cf = run.coordinatorFailover
+    const cfSig = cf
+      ? `${cf.state}:${cf.generation}:${cf.reasonCode ?? ''}:${cf.resendCount ?? ''}:${cf.pinned ? 1 : 0}`
+      : ''
+    const pinnedSig = run.coordinatorPinned === true ? 'P' : 'U'
+    return `${run.runId}|${run.legacy ? 'L' : 'A'}|${run.coordinatorState ?? ''}|${pinnedSig}|CF[${cfSig}]|${c.totalTasks}/${c.completedTasks}/${c.failedTasks}/${c.activeWorkers}/${c.pendingGates}|G[${gates}]|W[${workers}]`
   })
   return `${snap.available ? '1' : '0'}|${runSigs.join(';')}`
 }
@@ -755,7 +760,9 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
     },
     onCooldownMutated: () => onCooldownChangedRef('orchestration_prelaunch'),
     onCoordinatorFailoverChanged: async () => {
+      orchestrationWatcherRef?.recordSnapshot(orchestration.getCachedSnapshot())
       workRouteRuntimeRef?.notifyOrchestrationChanged()
+      void refreshStatusBar()
       await onCooldownChangedRef('coordinator_failover')
     },
   })

@@ -188,12 +188,12 @@ export function computeStatusBarTarget(options: {
 }): { priority: FlowDeckWorkPriority; view: NavigationIntentView; urgency: WorkRouteUrgencyCounts; effectiveCooldowns: number } {
   const urgency = options.hasWorkspace
     ? computeWorkRouteUrgencyCounts(options.workRoute, options.orchestration)
-    : { pendingGates: 0, blocked: 0, waiting: 0, working: 0, totalAttention: 0, totalActive: 0 }
+    : { pendingGates: 0, coordinatorAttention: 0, blocked: 0, waiting: 0, working: 0, totalAttention: 0, totalActive: 0 }
   const effectiveCooldowns = options.smartRoutingEffective === false
     ? 0
     : toCount(options.activeCooldownCount)
 
-  if (options.hasWorkspace && urgency.pendingGates > 0) {
+  if (options.hasWorkspace && (urgency.pendingGates > 0 || urgency.coordinatorAttention > 0)) {
     return { priority: 'P0a', view: 'workroute#gates', urgency, effectiveCooldowns }
   }
   if (effectiveCooldowns > 0) {
@@ -223,6 +223,13 @@ function buildWorkTooltip(
   const parts: string[] = [hasWorkspace ? (workspaceName || 'FlowDeck') : 'Orca FlowDeck']
   if (urgency.pendingGates > 0) {
     parts.push(zh ? `待裁决 ${formatCount(urgency.pendingGates)}` : `Pending gates ${formatCount(urgency.pendingGates)}`)
+  }
+  if (urgency.coordinatorAttention > 0) {
+    parts.push(
+      zh
+        ? `协调者待处理 ${formatCount(urgency.coordinatorAttention)}`
+        : `Coordinator attention ${formatCount(urgency.coordinatorAttention)}`,
+    )
   }
   if (effectiveCooldowns > 0) {
     parts.push(zh ? `冷却 ${formatCount(effectiveCooldowns)}` : `Cooldowns ${formatCount(effectiveCooldowns)}`)
@@ -376,19 +383,36 @@ export function formatStatusBarItems(
   } else if (target.priority === 'P0a') {
     wrIcon = 'warning'
     wrTone = 'danger'
-    const extraActive = urgency.totalActive - urgency.pendingGates
-    if (effectiveCooldowns > 0) {
-      wrText = zh
-        ? `FlowDeck ${formatCount(urgency.pendingGates)} 待裁决 · ${formatCount(effectiveCooldowns)}冷却`
-        : `FlowDeck ${formatCount(urgency.pendingGates)} ${urgency.pendingGates === 1 ? 'gate' : 'gates'} · ${formatCount(effectiveCooldowns)} cooled`
-    } else if (extraActive > 0) {
-      wrText = zh
-        ? `FlowDeck ${formatCount(urgency.pendingGates)} 待裁决 · ${formatCount(urgency.totalActive)}活跃`
-        : `FlowDeck ${formatCount(urgency.pendingGates)} ${urgency.pendingGates === 1 ? 'gate' : 'gates'} · ${formatCount(urgency.totalActive)} active`
+    if (urgency.pendingGates > 0) {
+      const extraActive = urgency.totalActive - urgency.pendingGates
+      if (effectiveCooldowns > 0) {
+        wrText = zh
+          ? `FlowDeck ${formatCount(urgency.pendingGates)} 待裁决 · ${formatCount(effectiveCooldowns)}冷却`
+          : `FlowDeck ${formatCount(urgency.pendingGates)} ${urgency.pendingGates === 1 ? 'gate' : 'gates'} · ${formatCount(effectiveCooldowns)} cooled`
+      } else if (extraActive > 0) {
+        wrText = zh
+          ? `FlowDeck ${formatCount(urgency.pendingGates)} 待裁决 · ${formatCount(urgency.totalActive)}活跃`
+          : `FlowDeck ${formatCount(urgency.pendingGates)} ${urgency.pendingGates === 1 ? 'gate' : 'gates'} · ${formatCount(urgency.totalActive)} active`
+      } else {
+        wrText = zh
+          ? `FlowDeck ${formatCount(urgency.pendingGates)} 待裁决`
+          : `FlowDeck ${formatCount(urgency.pendingGates)} ${urgency.pendingGates === 1 ? 'gate' : 'gates'}`
+      }
     } else {
-      wrText = zh
-        ? `FlowDeck ${formatCount(urgency.pendingGates)} 待裁决`
-        : `FlowDeck ${formatCount(urgency.pendingGates)} ${urgency.pendingGates === 1 ? 'gate' : 'gates'}`
+      const extraActive = urgency.totalActive - urgency.coordinatorAttention
+      if (effectiveCooldowns > 0) {
+        wrText = zh
+          ? `FlowDeck 协调者待处理(${formatCount(urgency.coordinatorAttention)}) · ${formatCount(effectiveCooldowns)}冷却`
+          : `FlowDeck ${formatCount(urgency.coordinatorAttention)} coord attention · ${formatCount(effectiveCooldowns)} cooled`
+      } else if (extraActive > 0) {
+        wrText = zh
+          ? `FlowDeck 协调者待处理(${formatCount(urgency.coordinatorAttention)}) · ${formatCount(urgency.totalActive)}活跃`
+          : `FlowDeck ${formatCount(urgency.coordinatorAttention)} coord attention · ${formatCount(urgency.totalActive)} active`
+      } else {
+        wrText = zh
+          ? `FlowDeck 协调者待处理(${formatCount(urgency.coordinatorAttention)})`
+          : `FlowDeck ${formatCount(urgency.coordinatorAttention)} coord attention`
+      }
     }
     wrTooltip = buildWorkTooltip(zh, hasWorkspace, workspaceName, ready, bugs, diagnostics, workRoute, urgent, urgency, effectiveCooldowns)
   } else if (target.priority === 'P0b') {

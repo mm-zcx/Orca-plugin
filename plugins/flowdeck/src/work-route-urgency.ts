@@ -9,8 +9,26 @@
  *     keeping highest severity (`blocked > waiting > working`).
  *   - Every `status === 'pending'` Decision Gate in non-legacy, non-pending-coordinator runs is counted
  *     independently in `pendingGates`.
- *   - `totalAttention = pendingGates + blocked + waiting`; `totalActive = totalAttention + working`.
+ *   - Every non-legacy, non-pending-coordinator run whose `coordinatorFailover.state` is in
+ *     `COORDINATOR_ATTENTION_STATES` is counted in `coordinatorAttention`.
+ *   - `totalAttention = pendingGates + coordinatorAttention + blocked + waiting`; `totalActive = totalAttention + working`.
  */
+
+export const COORDINATOR_ATTENTION_STATES = Object.freeze([
+  'uncertain_attention',
+  'chain_exhausted',
+  'pinned_blocked',
+  'successor_start_failed',
+] as const)
+
+export type CoordinatorAttentionState = (typeof COORDINATOR_ATTENTION_STATES)[number]
+
+const COORDINATOR_ATTENTION_STATE_SET: ReadonlySet<string> = new Set(COORDINATOR_ATTENTION_STATES)
+
+/** Returns true strictly for the 4 coordinator failover states requiring human intervention. */
+export function isCoordinatorFailoverAttentionState(state: unknown): state is CoordinatorAttentionState {
+  return typeof state === 'string' && COORDINATOR_ATTENTION_STATE_SET.has(state)
+}
 
 export type ActiveWorkRouteSeverity = 'blocked' | 'waiting' | 'working'
 
@@ -39,6 +57,7 @@ export interface OrchestrationUrgencyWorkerLike {
 export interface OrchestrationUrgencyRunLike {
   readonly runId?: string | null
   readonly legacy?: boolean
+  readonly coordinatorFailover?: { readonly state?: string | null } | null
   readonly gates?: ReadonlyArray<OrchestrationUrgencyGateLike> | null
   readonly workers?: ReadonlyArray<OrchestrationUrgencyWorkerLike> | null
 }
@@ -50,6 +69,7 @@ export interface OrchestrationUrgencySnapshotLike {
 
 export interface WorkRouteUrgencyCounts {
   pendingGates: number
+  coordinatorAttention: number
   blocked: number
   waiting: number
   working: number
@@ -126,6 +146,7 @@ export function computeWorkRouteUrgencyCounts(
   let keylessWaiting = 0
   let keylessWorking = 0
   let pendingGates = 0
+  let coordinatorAttention = 0
 
   const tickets = Array.isArray(workRoute?.tickets) ? workRoute.tickets : []
   for (const ticket of tickets) {
@@ -151,6 +172,10 @@ export function computeWorkRouteUrgencyCounts(
     if (!run || run.legacy === true) continue
     const runId = typeof run.runId === 'string' ? run.runId : ''
     if (runId.startsWith(PENDING_COORDINATOR_PREFIX)) continue
+
+    if (isCoordinatorFailoverAttentionState(run.coordinatorFailover?.state)) {
+      coordinatorAttention += 1
+    }
 
     const gates = Array.isArray(run.gates) ? run.gates : []
     for (const gate of gates) {
@@ -183,9 +208,10 @@ export function computeWorkRouteUrgencyCounts(
     else working += 1
   }
 
-  const totalAttention = pendingGates + blocked + waiting
+  const totalAttention = pendingGates + coordinatorAttention + blocked + waiting
   return {
     pendingGates,
+    coordinatorAttention,
     blocked,
     waiting,
     working,

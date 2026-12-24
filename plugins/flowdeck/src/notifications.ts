@@ -137,20 +137,20 @@ export function formatCoordinatorFailoverAttentionNotification(input: {
     return {
       kind: 'coordinator_failover_attention',
       title: '协调者备用链已用尽',
-      body: `${scopePrefix}${input.agent} 不可用且无可用备用引擎，运行保持原样，请在面板选一个引擎接替`.slice(0, 240),
+      body: `${scopePrefix}${input.agent} 不可用且无可用备用引擎，运行保持原样，请在面板「运行态」选一个引擎接替`.slice(0, 240),
     }
   }
   if (input.kind === 'pinned_blocked') {
     return {
       kind: 'coordinator_failover_attention',
       title: '协调者引擎已钉住，未自动接替',
-      body: `${scopePrefix}${input.agent} 触发 ${detail || '额度/不可用'}，可在面板点击「立即接替」`.slice(0, 240),
+      body: `${scopePrefix}${input.agent} 触发 ${detail || '额度/不可用'}，可在面板「运行态」点击「立即接替」`.slice(0, 240),
     }
   }
   return {
     kind: 'coordinator_failover_attention',
     title: '协调者上一轮异常（未自动转移）',
-    body: `${scopePrefix}${input.agent} 原因未确认（${detail || 'uncertain'}），如需切换请在面板点击「立即接替」`.slice(0, 240),
+    body: `${scopePrefix}${input.agent} 原因未确认（${detail || 'uncertain'}），如需切换请在面板「运行态」点击「立即接替」`.slice(0, 240),
   }
 }
 

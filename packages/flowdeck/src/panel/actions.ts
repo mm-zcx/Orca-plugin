@@ -126,6 +126,7 @@ export interface FlowDeckPanelActions {
   confirmPendingDanger(): void
   toggleFinishedTickets(): void
   toggleLegacyRuns(): void
+  locateCoordinatorRun(runId: string): void
   clearLocatedTarget(): void
 
   // Routing, Cooldowns, Concurrency & Role Roster

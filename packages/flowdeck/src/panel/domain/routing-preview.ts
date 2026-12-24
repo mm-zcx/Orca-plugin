@@ -1173,6 +1173,7 @@ export interface StatusBarSummary {
   }
   readonly counts: {
     readonly pendingGates: number
+    readonly coordinatorAttention: number
     readonly activeCooldowns: number
     readonly blocked: number
     readonly waiting: number
@@ -1206,6 +1207,7 @@ export function computeStatusBarSummary(input: {
     urgencyRuns.push({
       runId: run.id,
       legacy: run.legacy,
+      coordinatorFailover: run.coordinatorFailover,
       gates: gatesByRunId.get(run.id) ?? [],
       workers: run.workers ?? [],
     })
@@ -1255,6 +1257,17 @@ export function computeStatusBarSummary(input: {
       tooltip: `待裁决 Decision Gate: ${urgency.pendingGates}${extra}（点击直达 workroute#gates）`,
       target: 'workroute#gates',
     }
+  } else if (urgency.coordinatorAttention > 0) {
+    const extra = input.smart && activeCooldowns.length > 0
+      ? ` · 活跃冷却: ${activeCooldowns.length} (${activeCooldowns[0]!.agent} 剩余 ${minRemain})`
+      : ''
+    work = {
+      priority: 'P0a',
+      tone: 'is-p0a',
+      label: `协调者待处理(${urgency.coordinatorAttention})`,
+      tooltip: `协调者需人工处理: ${urgency.coordinatorAttention}${extra}（点击直达 workroute#gates）`,
+      target: 'workroute#gates',
+    }
   } else if (input.smart && activeCooldowns.length > 0) {
     work = {
       priority: 'P0b',
@@ -1298,6 +1311,7 @@ export function computeStatusBarSummary(input: {
     env,
     counts: {
       pendingGates: urgency.pendingGates,
+      coordinatorAttention: urgency.coordinatorAttention,
       activeCooldowns: activeCooldowns.length,
       blocked: urgency.blocked,
       waiting: urgency.waiting,

@@ -15,15 +15,16 @@ export function PrimaryTabs(props: {
   readonly actions: FlowDeckPanelActions
 }): VNode {
   const { state, summary, actions } = props
-  const { pendingGates, blocked, waiting, working, totalAttention } = summary.counts
-  const badgeTone = (pendingGates > 0 || blocked > 0)
+  const { pendingGates, coordinatorAttention, blocked, waiting, working, totalAttention } = summary.counts
+  const badgeTone = (pendingGates > 0 || blocked > 0 || coordinatorAttention > 0)
     ? 'is-danger'
     : (waiting > 0 ? 'is-warning' : 'is-working')
-  const dotTone = (pendingGates > 0 || blocked > 0)
+  const dotTone = (pendingGates > 0 || blocked > 0 || coordinatorAttention > 0)
     ? 'is-danger'
     : (waiting > 0 ? 'is-warning' : 'is-info')
   const tooltipParts: string[] = []
   if (pendingGates > 0) tooltipParts.push(`待裁决 ${pendingGates}`)
+  if (coordinatorAttention > 0) tooltipParts.push(`协调者待处理 ${coordinatorAttention}`)
   if (blocked > 0) tooltipParts.push(`阻塞 ${blocked}`)
   if (waiting > 0) tooltipParts.push(`待输入 ${waiting}`)
   if (working > 0) tooltipParts.push(`运行中 ${working}`)
