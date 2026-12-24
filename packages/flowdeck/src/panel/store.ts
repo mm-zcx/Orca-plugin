@@ -367,7 +367,7 @@ export interface ConfirmDraftState {
   readonly hopIndex: number | null
   readonly agentOverride: string
   readonly surface: 'auto' | 'chat' | 'terminal'
-  readonly isolation: WorkspaceIsolation
+  readonly isolation: WorkspaceIsolation | ''
   readonly roleKey: string
   readonly leanCodingLevel: LeanCodingLevel | ''
 }
@@ -989,7 +989,7 @@ export function createPresetState(preset: DemoPresetId = 'routing_normal', now =
         hopIndex: null,
         agentOverride: '',
         surface: 'auto',
-        isolation: 'current',
+        isolation: '',
         roleKey: '',
         leanCodingLevel: '',
       },

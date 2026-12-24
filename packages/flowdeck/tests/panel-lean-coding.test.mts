@@ -334,9 +334,10 @@ test('v1.1 Worker RPC wiring invokes hygiene.{get,refresh}, rules.leanCoding.{sy
   assert.ok(routes.includes('flowdeck.hygiene.refresh'))
   assert.ok(routes.includes('flowdeck.rules.leanCoding.sync'))
   assert.ok(routes.includes('flowdeck.rules.leanCoding.remove'))
-  const deliverCall = calls.find((c) => c.route === 'flowdeck.deliver.send')
-  assert.ok(deliverCall)
-  assert.equal((deliverCall.input as { leanCodingLevel?: string }).leanCodingLevel, 'ultra')
+  const dispatchCall = calls.find((c) => c.route === 'flowdeck.demand.dispatch')
+  assert.ok(dispatchCall)
+  assert.equal((dispatchCall.input as { leanCodingLevel?: string }).leanCodingLevel, 'ultra')
+  assert.equal((dispatchCall.input as { bypassAutoFailover?: boolean }).bypassAutoFailover, true)
 
   // Verify live push event flowdeck.hygiene.changed updates store
   listeners.get('flowdeck.hygiene.changed')?.({

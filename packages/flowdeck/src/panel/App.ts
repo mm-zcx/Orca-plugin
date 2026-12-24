@@ -54,7 +54,6 @@ import { EnvSettingsView } from './views/EnvSettingsView.ts'
 import type {
   ActiveLeanCodingLevel,
   CooldownEntry,
-  DeliverSendResult,
   DemandDispatchResult,
   HygieneGetResult,
   HygieneRefreshResult,
@@ -652,7 +651,7 @@ export function createPanelActions(
     hopIndex: null,
     agentOverride: '',
     surface: 'auto' as const,
-    isolation: 'current' as const,
+    isolation: '' as WorkspaceIsolation | '',
     roleKey: '',
     leanCodingLevel: '' as const,
   })
@@ -1163,6 +1162,20 @@ export function createPanelActions(
         return
       }
 
+      const cachedDetail = st.ui.ticketDetailCache[ticket.key]
+      const ticketBody =
+        typeof ticket.body === 'string' && ticket.body.trim().length > 0
+          ? ticket.body
+          : cachedDetail?.body?.trim()
+            ? cachedDetail.body
+            : ticket.body
+      const ticketLabels =
+        Array.isArray(ticket.labels) && ticket.labels.length > 0
+          ? [...ticket.labels]
+          : Array.isArray(cachedDetail?.labels) && cachedDetail.labels.length > 0
+            ? [...cachedDetail.labels]
+            : []
+
       setTicketDispatchBusy(ticketKey, true)
       const run = async (): Promise<void> => {
         let res: DemandDispatchResult | null = null
@@ -1172,7 +1185,16 @@ export function createPanelActions(
           res = await rpc.invoke<DemandDispatchResult>('flowdeck.demand.dispatch', {
             cwd,
             objective: ticket.title,
-            tickets: [{ ticketKey: ticket.key, title: ticket.title, body: ticket.body, labels: [...(ticket.labels || [])] }],
+            tickets: [{
+              ticketKey: ticket.key,
+              title: ticket.title,
+              body: ticketBody,
+              labels: ticketLabels,
+              ...(ticket.url || cachedDetail?.url ? { url: ticket.url || cachedDetail?.url } : {}),
+              ...(Array.isArray(ticket.writeTargets) && ticket.writeTargets.length > 0
+                ? { files: [...ticket.writeTargets] }
+                : {}),
+            }],
             autoFocus: true,
           })
         } catch (err) {
@@ -1421,33 +1443,70 @@ export function createPanelActions(
         hopIndex: draft.hopIndex !== null ? draft.hopIndex : undefined,
         agent: draft.agentOverride || undefined,
         surface: draft.surface !== 'auto' ? draft.surface : undefined,
-        isolation: draft.isolation,
+        isolation: draft.isolation || undefined,
         roleKey: draft.roleKey || undefined,
       })
       const effectiveAgent = draft.agentOverride || plan.selectedAgent
+      const effectiveModel = !draft.agentOverride && plan.selectedModel && plan.selectedModel !== 'auto'
+        ? plan.selectedModel
+        : undefined
+      const effectiveEffort = !draft.agentOverride && plan.selectedEffort && plan.selectedEffort !== 'auto'
+        ? plan.selectedEffort
+        : undefined
       const effectiveLean = getEffectiveLeanCoding(st.routing.config, st.workspace.preset)
       const resolvedLean = effectiveLean
         ? resolveEffectiveLeanCodingLevel(st.routing.config, st.workspace.preset, draft.leanCodingLevel || null)
         : null
+      const cachedDetail = st.ui.ticketDetailCache[ticket.key]
+      const ticketBody =
+        typeof ticket.body === 'string' && ticket.body.trim().length > 0
+          ? ticket.body
+          : cachedDetail?.body?.trim()
+            ? cachedDetail.body
+            : ticket.body
+      const ticketLabels =
+        Array.isArray(ticket.labels) && ticket.labels.length > 0
+          ? [...ticket.labels]
+          : Array.isArray(cachedDetail?.labels) && cachedDetail.labels.length > 0
+            ? [...cachedDetail.labels]
+            : []
+      const ticketUrl =
+        ('url' in ticket && typeof ticket.url === 'string' && ticket.url.trim()
+          ? ticket.url
+          : undefined)
+        || (cachedDetail?.url?.trim() ? cachedDetail.url : undefined)
+      const ticketFiles = 'writeTargets' in ticket && Array.isArray(ticket.writeTargets) && ticket.writeTargets.length > 0
+        ? [...ticket.writeTargets]
+        : undefined
 
       store.setSlice('ui', { busyAction: 'confirm-dispatch' })
       setTicketDispatchBusy(ticket.key, true)
       const run = async (): Promise<void> => {
-        let res: DeliverSendResult | null = null
+        let res: DemandDispatchResult | null = null
         let timedOut = false
         let errMsg = ''
         try {
-          res = await rpc.invoke<DeliverSendResult>('flowdeck.deliver.send', {
+          res = await rpc.invoke<DemandDispatchResult>('flowdeck.demand.dispatch', {
             cwd,
-            ticketKey: ticket.key,
-            text: ticket.title,
-            agent: effectiveAgent,
-            model: plan.selectedModel,
-            surface: plan.surface,
-            roleKey: draft.roleKey || plan.roleMatch?.role.roleKey,
+            objective: ticket.title,
+            tickets: [{
+              ticketKey: ticket.key,
+              title: ticket.title,
+              body: ticketBody,
+              labels: ticketLabels,
+              ...(ticketUrl ? { url: ticketUrl } : {}),
+              ...(ticketFiles ? { files: ticketFiles } : {}),
+              ...(draft.roleKey ? { roleKey: draft.roleKey } : {}),
+              agent: effectiveAgent,
+              ...(effectiveModel ? { model: effectiveModel } : {}),
+              ...(effectiveEffort ? { effort: effectiveEffort } : {}),
+              ...(draft.isolation ? { workspaceIsolation: draft.isolation } : {}),
+            }],
+            ...(draft.isolation ? { workspaceIsolation: draft.isolation } : {}),
+            ...(draft.surface !== 'auto' ? { surface: draft.surface } : (plan.surface ? { surface: plan.surface } : {})),
             ...(effectiveLean && draft.leanCodingLevel ? { leanCodingLevel: draft.leanCodingLevel } : {}),
+            autoFocus: true,
             bypassAutoFailover: true,
-            strategy: plan.isolation === 'new-child' ? 'ticket-worktree' : 'confirm',
           })
         } catch (err) {
           timedOut = isTimeoutLikeError(err)
@@ -1492,7 +1551,7 @@ export function createPanelActions(
           return
         }
 
-        const deliverDetail = res?.detail || ''
+        const deliverDetail = res?.message || ''
         if (status === 'confirm_required' || status === 'setup_decision_needed' || status === 'requires_confirmation') {
           store.setSlice('ui', {
             dispatchBanner: {

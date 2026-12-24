@@ -23,8 +23,9 @@ import {
   textOfVNode,
   triggerEvent,
 } from '../src/panel/ui-runtime.ts'
-import { createEmptyLiveState, createFlowDeckStore, createPresetState } from '../src/panel/store.ts'
+import { createEmptyLiveState, createFlowDeckStore, createPresetState, previewContextFromState } from '../src/panel/store.ts'
 import { createPanelActions, FlowDeckApp } from '../src/panel/App.ts'
+import { resolveSingleTicketDispatch } from '../src/panel/domain/routing-preview.ts'
 import { FlowDeckRpcError } from '../src/panel/rpc/client.ts'
 
 function renderApp(store: ReturnType<typeof createFlowDeckStore>, actions: ReturnType<typeof createPanelActions>) {
@@ -71,7 +72,7 @@ test('U3-B1/B2: Detail stack enforces depth-3 replace+hint, cycle truncation, ca
       return { ok: true, data: {} }
     },
     invoke: async (route: string) => {
-      if (route === 'flowdeck.deliver.send') return confirmGate.promise
+      if (route === 'flowdeck.demand.dispatch') return confirmGate.promise
       return { ok: true }
     },
   } as unknown as Parameters<typeof createPanelActions>[1]
@@ -142,7 +143,7 @@ test('U3-B1/B2: Detail stack enforces depth-3 replace+hint, cycle truncation, ca
   assert.equal(findByTestId(tree, 'confirm-dispatch-submit-btn')?.props.disabled, true)
   actions.closeSubview()
   assert.equal(store.getState().ui.subview?.kind, 'confirm-dispatch', 'closeSubview must be ignored while submitting')
-  confirmGate.resolve({ ok: true, status: 'sent' })
+  confirmGate.resolve({ ok: true, status: 'dispatched' })
   await new Promise((r) => setTimeout(r, 15))
   assert.equal(store.getState().ui.subview?.kind, 'ticket-detail', 'confirm success must pop back to originating detail view')
 
@@ -270,8 +271,11 @@ test('U3-B3/B5: quickDispatch & submitConfirmDispatch do zero optimistic writes,
     },
     invoke: async (route: string, payload?: unknown) => {
       calls.push({ route, payload })
-      if (route === 'flowdeck.demand.dispatch') return dispatchGate.promise
-      if (route === 'flowdeck.deliver.send') return { ok: true, status: 'sent', mode: 'launch' }
+      if (route === 'flowdeck.demand.dispatch') {
+        const req = payload as { bypassAutoFailover?: boolean } | undefined
+        if (req?.bypassAutoFailover) return { ok: true, status: 'dispatched', executionPath: 'path_b' }
+        return dispatchGate.promise
+      }
       if (route === 'flowdeck.orchestration.snapshot') return { available: true, runs: [], pendingGates: [], fetchedAt: '' }
       if (route === 'flowdeck.workroute.snapshot') return { tickets: [], updatedAt: Date.now() }
       return { ok: true }
@@ -305,32 +309,72 @@ test('U3-B3/B5: quickDispatch & submitConfirmDispatch do zero optimistic writes,
   tree = renderApp(store, actions)
   assert.ok(findByTestId(tree, 'dispatch-banner-dispatched'), 'DispatchBanner must be visible inside TicketDetailView')
 
-  // submitConfirmDispatch passes agentOverride
+  // submitConfirmDispatch routes through flowdeck.demand.dispatch with full overrides & bypassAutoFailover
+  store.setSlice('routing', (prev) => ({
+    ...prev,
+    config: { ...prev.config, modules: { ...prev.config.modules, leanCoding: true } },
+  }))
   actions.openConfirmDispatch('108')
-  actions.setConfirmDraft({ agentOverride: 'dsh' })
+  actions.setConfirmDraft({
+    agentOverride: 'dsh',
+    roleKey: 'builtin/architect',
+    isolation: 'new-child',
+    surface: 'chat',
+    leanCodingLevel: 'lite',
+  })
   actions.submitConfirmDispatch()
   await new Promise((r) => setTimeout(r, 20))
-  const deliverCall = calls.find((c) => c.route === 'flowdeck.deliver.send')
-  assert.ok(deliverCall)
-  assert.equal((deliverCall!.payload as { agent?: string }).agent, 'dsh', 'submitConfirmDispatch must forward draft.agentOverride')
+  assert.equal(
+    calls.some((c) => c.route === 'flowdeck.deliver.send'),
+    false,
+    'submitConfirmDispatch must route through flowdeck.demand.dispatch, never raw flowdeck.deliver.send',
+  )
+  const confirmCall = calls
+    .filter((c) => c.route === 'flowdeck.demand.dispatch')
+    .find((c) => (c.payload as { bypassAutoFailover?: boolean })?.bypassAutoFailover === true)
+  assert.ok(confirmCall, 'submitConfirmDispatch must invoke flowdeck.demand.dispatch with bypassAutoFailover: true')
+  const confirmPayload = confirmCall!.payload as {
+    objective?: string
+    surface?: string
+    workspaceIsolation?: string
+    leanCodingLevel?: string
+    bypassAutoFailover?: boolean
+    tickets?: Array<{
+      ticketKey?: string
+      title?: string
+      body?: string
+      agent?: string
+      roleKey?: string
+      workspaceIsolation?: string
+    }>
+  }
+  assert.equal(confirmPayload.bypassAutoFailover, true)
+  assert.equal(confirmPayload.surface, 'chat')
+  assert.equal(confirmPayload.workspaceIsolation, 'new-child')
+  assert.equal(confirmPayload.leanCodingLevel, 'lite')
+  assert.equal(confirmPayload.tickets?.[0]?.ticketKey, '108')
+  assert.ok(confirmPayload.tickets?.[0]?.title, 'submitConfirmDispatch must always send ticket title')
+  assert.equal(confirmPayload.tickets?.[0]?.agent, 'dsh', 'submitConfirmDispatch must forward draft.agentOverride')
+  assert.equal(confirmPayload.tickets?.[0]?.roleKey, 'builtin/architect', 'submitConfirmDispatch must forward draft.roleKey')
+  assert.equal(confirmPayload.tickets?.[0]?.workspaceIsolation, 'new-child', 'submitConfirmDispatch must forward draft.isolation')
 
   // submitConfirmDispatch with missing draft ticket must NOT fall back to tickets[0] and must NOT send RPC
-  const deliverCountBefore = calls.filter((c) => c.route === 'flowdeck.deliver.send').length
+  const dispatchCountBefore = calls.filter((c) => c.route === 'flowdeck.demand.dispatch').length
   store.setSlice('ui', {
     confirmDraft: {
       ticketKey: '99999',
       hopIndex: null,
       agentOverride: '',
       surface: 'auto',
-      isolation: 'current',
+      isolation: '',
       roleKey: '',
       leanCodingLevel: '',
     },
   })
   actions.submitConfirmDispatch()
   assert.equal(
-    calls.filter((c) => c.route === 'flowdeck.deliver.send').length,
-    deliverCountBefore,
+    calls.filter((c) => c.route === 'flowdeck.demand.dispatch').length,
+    dispatchCountBefore,
     'missing draft ticket must never send RPC or fall back to tickets[0]',
   )
 
@@ -622,4 +666,101 @@ test('U3-B7: Closed-only or archived Map containers disable orchestration with e
   assert.ok(textOfVNode(findByTestId(tree, 'map-orch-disabled-reason')).includes('已归档'))
   actions.launchMapCoordinator()
   assert.equal(launchCalled, false, 'launchMapCoordinator must refuse on archived container')
+})
+
+test('W3-1: resolveSingleTicketDispatch & ConfirmDispatch honor track workspaceIsolation and enrich thin-row body from cache', async () => {
+  const store = createFlowDeckStore(createPresetState('routing_normal'))
+  store.setSlice('routing', (prev) => ({
+    ...prev,
+    config: {
+      ...prev.config,
+      dispatch: { ...prev.config.dispatch, workspaceIsolation: 'current' },
+      routing: {
+        ...prev.config.routing,
+        tracks: {
+          ...prev.config.routing.tracks,
+          execution: { ...prev.config.routing.tracks.execution, workspaceIsolation: 'new-child' },
+          balanced: { ...prev.config.routing.tracks.balanced, workspaceIsolation: 'current' },
+          deep: { ...prev.config.routing.tracks.deep, workspaceIsolation: 'current' },
+        },
+      },
+    },
+  }))
+  store.setSlice('workroute', { tickets: [] })
+  store.setSlice('workspace', (prev) => ({
+    ...prev,
+    isGit: true,
+    preset: { ...prev.preset, workspaceIsolation: undefined },
+  }))
+
+  const ctx = previewContextFromState(store.getState())
+  const execTicket = { key: '184', title: 'Implement login fix', body: '', labels: ['wayfinder:impl'], state: 'open' }
+  const balancedTicket = { key: '185', title: 'Research cache options', body: '', labels: ['wayfinder:research'], state: 'open' }
+  const deepTicket = { key: '186', title: 'Diagnose deadlock architecture', body: '', labels: ['architecture'], state: 'open' }
+
+  // No collision: execution -> new-child, balanced/deep -> current
+  assert.equal(resolveSingleTicketDispatch(ctx, execTicket).isolation, 'new-child')
+  assert.equal(resolveSingleTicketDispatch(ctx, execTicket).autoEscalateWT, false)
+  assert.equal(resolveSingleTicketDispatch(ctx, balancedTicket).isolation, 'current')
+  assert.equal(resolveSingleTicketDispatch(ctx, deepTicket).isolation, 'current')
+
+  // Precedence: explicit override and workspace preset win over track isolation
+  assert.equal(resolveSingleTicketDispatch(ctx, execTicket, { isolation: 'current' }).isolation, 'current')
+  const presetCtx = { ...ctx, workspacePreset: { ...ctx.workspacePreset, workspaceIsolation: 'current' as const } }
+  assert.equal(resolveSingleTicketDispatch(presetCtx, execTicket).isolation, 'current')
+
+  // Thin board row + cached detail body/labels + untouched ConfirmDispatch isolation dropdown
+  store.setSlice('board', { tickets: [execTicket] })
+  store.setSlice('ui', (prev) => ({
+    ...prev,
+    ticketDetailCache: {
+      '184': {
+        ticketKey: '184',
+        title: 'Implement login fix',
+        state: 'open',
+        body: 'Cached full specification for ticket 184.',
+        labels: ['wayfinder:impl'],
+        blockedBy: [],
+        url: 'https://github.com/mm-zcx/Orca-plugin/issues/184',
+        loading: false,
+        error: null,
+        sourceTab: 'board',
+      },
+    },
+  }))
+
+  const calls: Array<{ route: string; payload: unknown }> = []
+  const mockRpc = {
+    isConnected: true,
+    request: async () => ({ ok: true, data: {} }),
+    invoke: async (route: string, payload?: unknown) => {
+      calls.push({ route, payload })
+      if (route === 'flowdeck.demand.dispatch') return { ok: true, status: 'dispatched', executionPath: 'path_b' }
+      if (route === 'flowdeck.orchestration.snapshot') return { available: true, runs: [], pendingGates: [], fetchedAt: '' }
+      if (route === 'flowdeck.workroute.snapshot') return { tickets: [], updatedAt: Date.now() }
+      return { ok: true }
+    },
+  } as unknown as Parameters<typeof createPanelActions>[1]
+
+  const actions = createPanelActions(store, mockRpc)
+  actions.openConfirmDispatch('184')
+  const tree = renderApp(store, actions)
+  assert.equal(findByTestId(tree, 'confirm-isolation-select')?.props.value, 'new-child')
+
+  actions.submitConfirmDispatch()
+  await new Promise((r) => setTimeout(r, 20))
+  const dispatchCall = calls.find((c) => c.route === 'flowdeck.demand.dispatch')
+  assert.ok(dispatchCall)
+  const payload = dispatchCall!.payload as {
+    workspaceIsolation?: string
+    bypassAutoFailover?: boolean
+    tickets?: Array<{ title?: string; body?: string; labels?: string[]; workspaceIsolation?: string; url?: string }>
+  }
+  assert.equal(payload.bypassAutoFailover, true)
+  assert.equal(payload.workspaceIsolation, undefined, 'untouched isolation must not clobber track workspaceIsolation')
+  assert.equal(payload.tickets?.[0]?.workspaceIsolation, undefined)
+  assert.equal(payload.tickets?.[0]?.title, 'Implement login fix')
+  assert.equal(payload.tickets?.[0]?.body, 'Cached full specification for ticket 184.')
+  assert.deepEqual(payload.tickets?.[0]?.labels, ['wayfinder:impl'])
+  assert.equal(payload.tickets?.[0]?.url, 'https://github.com/mm-zcx/Orca-plugin/issues/184')
 })

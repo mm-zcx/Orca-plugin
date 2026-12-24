@@ -736,6 +736,10 @@ export async function planDemandExecution(
         ? (cfg.routing.tracks[single.trackResult.track].workspaceIsolation as WorkspaceIsolation)
         : cfg.dispatch.workspaceIsolation)
 
+    if (baseIso === 'new-child' && isGitRepo) {
+      dagResult.decisions[single.ticketKey].recommendedIsolation = 'new-child'
+    }
+
     const collision = evaluateWorktreeCollision({
       ticketKey: single.ticketKey,
       activeTicketKeysInWorkspace: deps.activeTicketKeysInWorkspace ?? [],
