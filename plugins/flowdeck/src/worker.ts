@@ -1038,7 +1038,9 @@ export async function activate(orca: OrcaWorkerApi): Promise<void> {
         await runtime.workRoute.recordDispatch({
           cwd: input.cwd,
           workspaceId: input.workspaceId,
-          terminalId: input.terminalId,
+          ...(input.terminalId ? { terminalId: input.terminalId } : {}),
+          ...(input.orcaSessionId ? { orcaSessionId: input.orcaSessionId } : {}),
+          ...(input.sessionKey ? { sessionKey: input.sessionKey } : {}),
           ticketKey: input.ticketKey,
           agent: input.agent,
           title: input.title,

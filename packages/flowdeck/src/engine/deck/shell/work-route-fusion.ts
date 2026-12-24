@@ -123,20 +123,33 @@ export interface FusedTicket {
 
 export const WORK_ROUTE_DISMISS_SESSION_KEY = 'orca-dismiss:ticket'
 
-/** 同一 (sessionKey, ticketKey) 只留最新一行；最新一行是 release / dismiss 就整对消失。 */
+/** 同一 (sessionKey, ticketKey) 按时间顺序归并；最新一行是 release / dismiss 就整对消失，后续非空字段缺失时保留前序值（避免 report 覆盖 dispatch 的 title 等元数据）。 */
 export function activeRecordPairs(records: readonly WorkRouteLedgerRecord[]): WorkRouteLedgerRecord[] {
+  const ordered = records
+    .map((row, idx) => ({ row, idx }))
+    .sort((a, b) => a.row.ts - b.row.ts || a.idx - b.idx)
   const latest = new Map<string, WorkRouteLedgerRecord>()
-  for (const row of records) {
+  for (const { row } of ordered) {
     const id = row.sessionKey + '\u0000' + row.ticketKey
+    if (row.kind === 'release' || row.kind === 'dismiss') {
+      latest.delete(id)
+      continue
+    }
     const prev = latest.get(id)
-    if (!prev || row.ts >= prev.ts) latest.set(id, row)
+    if (!prev) {
+      latest.set(id, row)
+      continue
+    }
+    const merged: WorkRouteLedgerRecord = { ...row }
+    if (!merged.title && prev.title) merged.title = prev.title
+    if (!merged.effortId && prev.effortId) merged.effortId = prev.effortId
+    if (!merged.sessionLabel && prev.sessionLabel) merged.sessionLabel = prev.sessionLabel
+    if (!merged.agent && prev.agent) merged.agent = prev.agent
+    if (!merged.workspaceId && prev.workspaceId) merged.workspaceId = prev.workspaceId
+    if (!merged.terminalId && prev.terminalId) merged.terminalId = prev.terminalId
+    latest.set(id, merged)
   }
-  const out: WorkRouteLedgerRecord[] = []
-  for (const row of latest.values()) {
-    if (row.kind === 'release' || row.kind === 'dismiss') continue
-    out.push(row)
-  }
-  return out
+  return [...latest.values()]
 }
 
 function uniq(values: readonly (string | null | undefined)[]): string[] {

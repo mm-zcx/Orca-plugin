@@ -221,6 +221,8 @@ export interface DeckWorkRouteEngine {
     cwd?: string | null
     workspaceId?: string | null
     terminalId?: string | null
+    orcaSessionId?: string | null
+    sessionKey?: string | null
     ticketKey?: string | null
     agent?: string | null
     title?: string | null
