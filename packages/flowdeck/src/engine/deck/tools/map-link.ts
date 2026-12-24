@@ -18,6 +18,7 @@ import { withKeyLock } from '../shell/write-mutex.js'
 // 超时住中央 YAML，调时间改 config/timeouts.yaml。
 import { DECK_SANDBOX_TIMEOUT_MS } from '../../../shared/time-config/src/values.js'
 import { withCap } from '../shell/capped-wait.js'
+import { normalizeIssueKey } from '../rules/issue-key.js'
 
 /** 数字型参数的统一收口：正的有限数才要（取整），其余一律当「没给」，由调用方退自己的默认。 */
 function numOpt(v: unknown): number | undefined { return (typeof v === 'number' && isFinite(v) && v > 0) ? Math.floor(v) : undefined }
@@ -62,9 +63,9 @@ export const definition = {
   },
 }
 
-/** 把一处边目标列出来：不是数组就当空表，逐项转成字符串并丢掉空值（读的是运行时真值，形状不细究）。 */
+/** 把一处边目标列出来：不是数组就当空表，逐项归一前导 `#` 并丢掉空值（保留本地 Markdown 非数字 slug）。 */
 function asList(v: unknown) {
-  return Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : []
+  return Array.isArray(v) ? v.map((x) => normalizeIssueKey(x)).filter(Boolean) : []
 }
 
 /**
@@ -123,8 +124,16 @@ export function createDeckMapLink(deps?: DeckMapLinkDeps) {
     // 会话没解析出来时回的是「为什么」那一支。编译器分不出两支（ok 在会话壳里是运行时布尔，
     // 那一层还没标类型，见 #1040），所以这里按形状取 reason —— 取到的值与老写法逐字相同。
     if (!s.ok) return shell.unsupported('deck_map_link', (s as { reason: string }).reason, s.text, { cost: { estimated: est } })
-    const jobs = Array.isArray(a.edges) && a.edges.length ? a.edges : (a.key ? [a] : [])
-    if (!jobs.length) return shell.unsupported('deck_map_link', REFUSAL_REASONS.BAD_ARGS, '要改哪张票的边：给 key（可带 parentKey / blockedBy），或者给 edges 清单。', { cost: { estimated: est } })
+    const singleKey = normalizeIssueKey(a.key)
+    const rawJobs = Array.isArray(a.edges) && a.edges.length ? a.edges : (singleKey ? [a] : [])
+    if (!rawJobs.length) return shell.unsupported('deck_map_link', REFUSAL_REASONS.BAD_ARGS, '要改哪张票的边：给 key（可带 parentKey / blockedBy），或者给 edges 清单。', { cost: { estimated: est } })
+    const jobs = rawJobs.map((raw) => {
+      const job = (raw && typeof raw === 'object') ? raw as Record<string, unknown> : {}
+      const normalized: Record<string, unknown> = { ...job, key: normalizeIssueKey(job.key) }
+      if (job.parentKey !== undefined && job.parentKey !== null) normalized.parentKey = normalizeIssueKey(job.parentKey)
+      if (Array.isArray(job.blockedBy)) normalized.blockedBy = asList(job.blockedBy)
+      return normalized
+    })
     const pick = await openDeckSession({ deps: d, exec: exec, session: s, estimate: est, tool: 'deck_map_link', kind: 'write' })
     if (!pick.ok) return shell.unsupported('deck_map_link', pick.reason, pick.text, { workspace: { root: s.cwd, key: s.workspaceKey }, cost: { estimated: est } })
     const repo = shell.repoOf(pick, s)
@@ -151,7 +160,7 @@ export function createDeckMapLink(deps?: DeckMapLinkDeps) {
       const mergedBlocked = new Map()
       for (const job of jobs) {
         if (job.blockedBy !== undefined && job.blockedBy !== null) {
-          const k = String((job && job.key) || '').trim()
+          const k = normalizeIssueKey(job && job.key)
           if (!k) continue
           if (!mergedBlocked.has(k)) mergedBlocked.set(k, [])
           const arr = mergedBlocked.get(k)
@@ -162,7 +171,7 @@ export function createDeckMapLink(deps?: DeckMapLinkDeps) {
       const keyOrder = []
       const jobsByKey = new Map()
       for (const job of jobs) {
-        const k = String((job && job.key) || '').trim()
+        const k = normalizeIssueKey(job && job.key)
         if (!k) { items.push(Object.assign({ key: '', status: 'failed', reason: 'edges 里有一项没写 key。' }, failureFields(null, 'write', 'input'))); continue }
         if (!jobsByKey.has(k)) { jobsByKey.set(k, []); keyOrder.push(k) }
         jobsByKey.get(k).push(job)

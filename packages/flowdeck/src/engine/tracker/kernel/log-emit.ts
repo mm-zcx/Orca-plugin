@@ -128,3 +128,52 @@ export function outcomeOf(r: unknown): { ok: boolean; errKind: string } {
 export function failReason(errKind: string): string {
   return 'fail:' + errKind
 }
+
+/** `preflight.gate` 正常通过日志（`reason: 'ok'`）的默认去重冷却窗口：5 分钟。 */
+export const PREFLIGHT_GATE_LOG_COOLDOWN_MS = 5 * 60 * 1000
+
+const lastPreflightGateOkAt = new Map<string, number>()
+
+function preflightGateScopePrefix(room: string, ctx: LogEmitCtx | null | undefined): string {
+  const cwd = (ctx && typeof (ctx as { cwd?: unknown }).cwd === 'string')
+    ? (ctx as { cwd: string }).cwd.trim()
+    : ''
+  return `${room}\0${cwd}\0`
+}
+
+/**
+ * 节流判断：同一房间 + 工作区 + 门禁编号在冷却窗口内重复通过时返回 false，
+ * 首放、冷却过期、时钟回拨或经失败重置后放行并更新时间戳。
+ */
+export function shouldEmitPreflightGatePass(
+  room: string,
+  ctx: LogEmitCtx | null | undefined,
+  gate: number,
+  nowMs: number = Date.now(),
+  cooldownMs: number = PREFLIGHT_GATE_LOG_COOLDOWN_MS,
+): boolean {
+  const key = `${preflightGateScopePrefix(room, ctx)}${gate}`
+  const prev = lastPreflightGateOkAt.get(key)
+  if (prev !== undefined && nowMs >= prev && nowMs - prev < cooldownMs) return false
+  lastPreflightGateOkAt.set(key, nowMs)
+  return true
+}
+
+/**
+ * `preflight` 失败时（`emitReadDegraded` 且 `op === 'preflight'`）清空该房间+工作区的冷却记录，
+ * 确保恢复后的下一次门禁通过能立即重新落一条 `info` 级 `preflight.gate`。
+ */
+export function resetPreflightGateCooldown(
+  room: string,
+  ctx: LogEmitCtx | null | undefined,
+  gate?: number,
+): void {
+  const prefix = preflightGateScopePrefix(room, ctx)
+  if (gate !== undefined) {
+    lastPreflightGateOkAt.delete(`${prefix}${gate}`)
+    return
+  }
+  for (const key of lastPreflightGateOkAt.keys()) {
+    if (key.startsWith(prefix)) lastPreflightGateOkAt.delete(key)
+  }
+}

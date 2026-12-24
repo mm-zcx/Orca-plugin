@@ -5522,8 +5522,32 @@ function outcomeOf(r) {
 function failReason(errKind) {
   return "fail:" + errKind;
 }
+function preflightGateScopePrefix(room, ctx) {
+  const cwd = ctx && typeof ctx.cwd === "string" ? ctx.cwd.trim() : "";
+  return `${room}\0${cwd}\0`;
+}
+function shouldEmitPreflightGatePass(room, ctx, gate, nowMs = Date.now(), cooldownMs = PREFLIGHT_GATE_LOG_COOLDOWN_MS) {
+  const key = `${preflightGateScopePrefix(room, ctx)}${gate}`;
+  const prev = lastPreflightGateOkAt.get(key);
+  if (prev !== void 0 && nowMs >= prev && nowMs - prev < cooldownMs) return false;
+  lastPreflightGateOkAt.set(key, nowMs);
+  return true;
+}
+function resetPreflightGateCooldown(room, ctx, gate) {
+  const prefix = preflightGateScopePrefix(room, ctx);
+  if (gate !== void 0) {
+    lastPreflightGateOkAt.delete(`${prefix}${gate}`);
+    return;
+  }
+  for (const key of lastPreflightGateOkAt.keys()) {
+    if (key.startsWith(prefix)) lastPreflightGateOkAt.delete(key);
+  }
+}
+var PREFLIGHT_GATE_LOG_COOLDOWN_MS, lastPreflightGateOkAt;
 var init_log_emit = __esm({
   "packages/flowdeck/src/engine/tracker/kernel/log-emit.ts"() {
+    PREFLIGHT_GATE_LOG_COOLDOWN_MS = 5 * 60 * 1e3;
+    lastPreflightGateOkAt = /* @__PURE__ */ new Map();
   }
 });
 
@@ -7095,6 +7119,7 @@ function isPreflightGate(gate) {
   return PREFLIGHT_GATES.indexOf(gate) >= 0;
 }
 function emitReadDegraded(ctx, op, reason4, latencyMs, extra) {
+  if (op === "preflight") resetPreflightGateCooldown("github", ctx);
   guardEmit(ctx, (c) => {
     c.logEvent("warn", "read.degraded", {
       op: String(op || ""),
@@ -7113,8 +7138,8 @@ function count0(v) {
 }
 function emitPreflightGatePass(ctx, gate, latencyMs) {
   guardEmit(ctx, (c) => {
-    c.logEvent("warn", "preflight.gate", { gate, reason: "ok", latencyMs: ms(latencyMs), opId: String(c.opId || "") });
-  }, () => isPreflightGate(gate));
+    c.logEvent("info", "preflight.gate", { gate, reason: "ok", latencyMs: ms(latencyMs), opId: String(c.opId || "") });
+  }, () => isPreflightGate(gate) && shouldEmitPreflightGatePass("github", ctx, gate));
 }
 var READ_DEGRADED_OPS, READ_DEGRADED_REASONS, PREFLIGHT_GATES, PREFLIGHT_GATE_REASONS;
 var init_read_log = __esm({
@@ -12872,6 +12897,7 @@ var init_preflight3 = __esm({
 
 // packages/flowdeck/src/engine/tracker/rooms/gitlab/support/read-log.ts
 function emitReadDegraded2(ctx, op, reason4, latencyMs) {
+  if (op === "preflight") resetPreflightGateCooldown("gitlab", ctx);
   guardEmit(ctx, (c) => {
     c.logEvent("warn", "read.degraded", {
       op: String(op || ""),
@@ -16662,6 +16688,7 @@ function isPreflightGate2(gate) {
   return PREFLIGHT_GATES3.indexOf(gate) >= 0;
 }
 function emitReadDegraded3(ctx, op, reason4, latencyMs) {
+  if (op === "preflight") resetPreflightGateCooldown("gitea", ctx);
   guardEmit(ctx, (c) => {
     c.logEvent("warn", "read.degraded", {
       op: String(op || ""),
@@ -16675,14 +16702,14 @@ function emitPreflightGatePass2(ctx, gate, latencyMs) {
   guardEmit(
     ctx,
     (c) => {
-      c.logEvent("warn", "preflight.gate", {
+      c.logEvent("info", "preflight.gate", {
         gate,
         reason: "ok",
         latencyMs: ms(latencyMs),
         opId: String(c.opId || "")
       });
     },
-    () => isPreflightGate2(gate)
+    () => isPreflightGate2(gate) && shouldEmitPreflightGatePass("gitea", ctx, gate)
   );
 }
 function emitRepoTier3(ctx, tier, ok, startedAt) {
@@ -45785,7 +45812,15 @@ var LOG_EVENT_LIST = {
     //   落后太多）各自独立。它回答「这次为什么走了整份」，是这一票验收里唯一的那一行；
     //   只在进入一段退化时写一行，不是心跳（版本轮询每五秒一拍，但退化行只在进段那一刻记）。
     "snapshot.read": { level: "info", kind: "resident", fields: ["phone", "source", "cwdHash", "version", "rows", "bytes", "elapsedMs", "projectionMs", "full"] },
-    "snapshot.degrade": { level: "info", kind: "resident", fields: ["side", "phone", "reason", "cwdHash", "version"] }
+    "snapshot.degrade": { level: "info", kind: "resident", fields: ["side", "phone", "reason", "cwdHash", "version"] },
+    // #183：探测门禁正常通过（reason='ok'）从告警级降为信息级常驻，并按房间/工作区/门禁 5 分钟冷却去重；
+    //   失败路径仍走告警级 read.degraded（不在此登记，始终落盘）。
+    "preflight.gate": {
+      level: "info",
+      kind: "resident",
+      fields: ["gate", "reason", "latencyMs", "opId"],
+      guard: "\u4EC5 reason=ok \u7684\u6B63\u5E38\u901A\u8FC7\u964D\u4E3A info\uFF1B\u6309\u623F\u95F4/\u5DE5\u4F5C\u533A/\u95E8\u7981 5 \u5206\u949F\u51B7\u5374\u53BB\u91CD\uFF0C\u9996\u653E\u3001\u51B7\u5374\u8FC7\u671F\u6216 preflight \u5931\u8D25\u91CD\u7F6E\u540E\u7ACB\u5373\u518D\u8BB0"
+    }
   }
 };
 
@@ -58682,6 +58717,12 @@ function chunkBody(body, size = BODY_CHUNK_SIZE) {
   return out;
 }
 
+// packages/flowdeck/src/engine/deck/rules/issue-key.ts
+function normalizeIssueKey(raw) {
+  if (raw === void 0 || raw === null) return "";
+  return String(raw).trim().replace(/^#+/, "").trim();
+}
+
 // packages/flowdeck/src/engine/deck/tools/issue-get.ts
 function numOpt2(v) {
   return typeof v === "number" && isFinite(v) && v > 0 ? Math.floor(v) : void 0;
@@ -58825,7 +58866,7 @@ function createDeckIssueGet(deps) {
   async function run(exec, args) {
     const toolEntryAt = typeof d.now === "function" ? d.now() : Date.now();
     const a = args || {};
-    const key = String(a.key === void 0 || a.key === null ? "" : a.key).trim();
+    const key = normalizeIssueKey(a.key);
     const est = shell.estimateFor("deck_issue_get", a);
     const s = await sessionContextOfAsync(exec, { canonicalKey: d.canonicalKey, workspaceKeyOf: d.workspaceKeyOf });
     if (!s.ok) return shell.unsupported("deck_issue_get", s.reason, s.text, { cost: { estimated: est } });
@@ -59088,7 +59129,7 @@ function createDeckMapSnapshot(deps) {
   async function run(exec, args) {
     const toolEntryAt = typeof d.now === "function" ? d.now() : Date.now();
     const a = args || {};
-    const key = String(a.key === void 0 || a.key === null ? "" : a.key).trim();
+    const key = normalizeIssueKey(a.key);
     const est = shell.estimateFor("deck_map_snapshot", a);
     const s = await sessionContextOfAsync(exec, { canonicalKey: d.canonicalKey, workspaceKeyOf: d.workspaceKeyOf });
     if (!s.ok) return shell.unsupported("deck_map_snapshot", s.reason, s.text, { cost: { estimated: est } });
@@ -61111,7 +61152,7 @@ var definition7 = {
   }
 };
 function asList(v) {
-  return Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : [];
+  return Array.isArray(v) ? v.map((x) => normalizeIssueKey(x)).filter(Boolean) : [];
 }
 function createDeckMapLink(deps) {
   const d = deps || {};
@@ -61126,8 +61167,16 @@ function createDeckMapLink(deps) {
     if (Object.prototype.hasOwnProperty.call(a, "workRouteDetail") && a.workRouteDetail !== void 0) return shell.unsupported("deck_map_link", REFUSAL_REASONS.BAD_ARGS, "workRouteDetail \u53C2\u6570\u5DF2\u9000\u5F79\uFF08#1561\uFF09\uFF1A\u5728\u529E\u8868\u4E0D\u518D\u8DDF\u5728\u5199\u56DE\u6267\u91CC\uFF0C\u8981\u770B\u5C31\u8C03 deck_work_route\uFF08\u9ED8\u8BA4\u53EA\u770B\u8FD1 24 \u5C0F\u65F6\u5728\u529E\uFF0C\u5E26 includeStale:true \u770B\u8FD1 30 \u5929\uFF09\u3002\u8FD9\u6B21\u4EC0\u4E48\u90FD\u6CA1\u505A\uFF1A\u6CA1\u9009\u540E\u7AEF\u3001\u6CA1\u82B1\u70B9\u6570\u3001\u6CA1\u5199\u76D8\u3002", { cost: { estimated: est } });
     const s = await sessionContextOfAsync(exec, { canonicalKey: d.canonicalKey, workspaceKeyOf: d.workspaceKeyOf });
     if (!s.ok) return shell.unsupported("deck_map_link", s.reason, s.text, { cost: { estimated: est } });
-    const jobs = Array.isArray(a.edges) && a.edges.length ? a.edges : a.key ? [a] : [];
-    if (!jobs.length) return shell.unsupported("deck_map_link", REFUSAL_REASONS.BAD_ARGS, "\u8981\u6539\u54EA\u5F20\u7968\u7684\u8FB9\uFF1A\u7ED9 key\uFF08\u53EF\u5E26 parentKey / blockedBy\uFF09\uFF0C\u6216\u8005\u7ED9 edges \u6E05\u5355\u3002", { cost: { estimated: est } });
+    const singleKey = normalizeIssueKey(a.key);
+    const rawJobs = Array.isArray(a.edges) && a.edges.length ? a.edges : singleKey ? [a] : [];
+    if (!rawJobs.length) return shell.unsupported("deck_map_link", REFUSAL_REASONS.BAD_ARGS, "\u8981\u6539\u54EA\u5F20\u7968\u7684\u8FB9\uFF1A\u7ED9 key\uFF08\u53EF\u5E26 parentKey / blockedBy\uFF09\uFF0C\u6216\u8005\u7ED9 edges \u6E05\u5355\u3002", { cost: { estimated: est } });
+    const jobs = rawJobs.map((raw) => {
+      const job = raw && typeof raw === "object" ? raw : {};
+      const normalized = { ...job, key: normalizeIssueKey(job.key) };
+      if (job.parentKey !== void 0 && job.parentKey !== null) normalized.parentKey = normalizeIssueKey(job.parentKey);
+      if (Array.isArray(job.blockedBy)) normalized.blockedBy = asList(job.blockedBy);
+      return normalized;
+    });
     const pick2 = await openDeckSession({ deps: d, exec, session: s, estimate: est, tool: "deck_map_link", kind: "write" });
     if (!pick2.ok) return shell.unsupported("deck_map_link", pick2.reason, pick2.text, { workspace: { root: s.cwd, key: s.workspaceKey }, cost: { estimated: est } });
     const repo = shell.repoOf(pick2, s);
@@ -61153,7 +61202,7 @@ function createDeckMapLink(deps) {
       const mergedBlocked = /* @__PURE__ */ new Map();
       for (const job of jobs) {
         if (job.blockedBy !== void 0 && job.blockedBy !== null) {
-          const k = String(job && job.key || "").trim();
+          const k = normalizeIssueKey(job && job.key);
           if (!k) continue;
           if (!mergedBlocked.has(k)) mergedBlocked.set(k, []);
           const arr = mergedBlocked.get(k);
@@ -61163,7 +61212,7 @@ function createDeckMapLink(deps) {
       const keyOrder = [];
       const jobsByKey = /* @__PURE__ */ new Map();
       for (const job of jobs) {
-        const k = String(job && job.key || "").trim();
+        const k = normalizeIssueKey(job && job.key);
         if (!k) {
           items.push(Object.assign({ key: "", status: "failed", reason: "edges \u91CC\u6709\u4E00\u9879\u6CA1\u5199 key\u3002" }, failureFields(null, "write", "input")));
           continue;
@@ -61734,7 +61783,7 @@ function createDeckIssuePatch(deps) {
   async function run(exec, args) {
     const toolEntryAt = typeof d.now === "function" ? d.now() : Date.now();
     const a = args || {};
-    const key = String(a.key === void 0 || a.key === null ? "" : a.key).trim();
+    const key = normalizeIssueKey(a.key);
     const est = shell.estimateFor("deck_issue_patch", a);
     if (Object.prototype.hasOwnProperty.call(a, "workRouteDetail") && a.workRouteDetail !== void 0) return shell.unsupported("deck_issue_patch", REFUSAL_REASONS.BAD_ARGS, "workRouteDetail \u53C2\u6570\u5DF2\u9000\u5F79\uFF08#1561\uFF09\uFF1A\u5728\u529E\u8868\u4E0D\u518D\u8DDF\u5728\u5199\u56DE\u6267\u91CC\uFF0C\u8981\u770B\u5C31\u8C03 deck_work_route\uFF08\u9ED8\u8BA4\u53EA\u770B\u8FD1 24 \u5C0F\u65F6\u5728\u529E\uFF0C\u5E26 includeStale:true \u770B\u8FD1 30 \u5929\uFF09\u3002\u8FD9\u6B21\u4EC0\u4E48\u90FD\u6CA1\u505A\uFF1A\u6CA1\u9009\u540E\u7AEF\u3001\u6CA1\u82B1\u70B9\u6570\u3001\u6CA1\u5199\u76D8\u3002", { cost: { estimated: est } });
     const s = await sessionContextOfAsync(exec, { canonicalKey: d.canonicalKey, workspaceKeyOf: d.workspaceKeyOf });

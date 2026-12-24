@@ -14,9 +14,9 @@
  *    `kind` 是判档结果（network / unsupported / ……，没判出档就为空串），`limitBefore`/`limitAfter` 是这一趟
  *    因「一次要多了」换页大小时的前后单页条数（与页大小无关的分支一律记 0）。
  *    写成警告级的理由：warning 始终落盘，查「这张地图怎么空了」的人不会先打开调试开关。
- *  - `preflight.gate`（警告级，常驻）：探测那三项门禁每过一项各落一行，第三项过了也落一行。
- *    字段 `{gate, reason, latencyMs}`。为什么过了也记：不然「探测全过」在日志里只剩三行长得一样的 gh.exec，
- *    读的人看不出这三行就是探测那三关，也看不出「走到第三关、过了」。失败那一路不落这个，落上面的 read.degraded。
+ *  - `preflight.gate`（信息级，常驻，5 分钟去重冷却）：探测那三项门禁每过一项各落一行，第三项过了也落一行。
+ *    字段 `{gate, reason, latencyMs, opId}`。为什么过了也记：不然「探测全过」在日志里只剩三行长得一样的 gh.exec，
+ *    读的人看不出这三行就是探测那三关，也看不出「走到第三关、过了」。失败那一路不落这个，落上面的 read.degraded（并重置冷却）。
  *
  * 字段只有短枚举、毫秒数与单页条数，三样东西一个字都不记：**票号、命令原文、上游报错原文**。
  * 改 `reason` 的取值含义就当改事件，照 #489 附录的规矩另立一条，不要就地改意思。
@@ -27,7 +27,7 @@
  */
 
 import type { OpContext } from '../../../contract/contexts.js'
-import { guardEmit, ms } from '../../../kernel/log-emit.js'
+import { guardEmit, ms, resetPreflightGateCooldown, shouldEmitPreflightGatePass } from '../../../kernel/log-emit.js'
 
 /** 出问题的读操作。只列读路径这一片真会报降级的几条；写路径与关系边那两片不在本片范围。 */
 export const READ_DEGRADED_OPS = Object.freeze([
@@ -167,6 +167,7 @@ type LoggerCtx = Pick<OpContext, 'isEnabled' | 'logEvent'>
  * @param extra 可选：这一趟的判档（kind）与换了页大小时的前后条数（#1418）
  */
 export function emitReadDegraded(ctx: OpContext | null | undefined, op: string, reason: string, latencyMs: unknown, extra?: { kind?: unknown; limitBefore?: unknown; limitAfter?: unknown }): void {
+  if (op === 'preflight') resetPreflightGateCooldown('github', ctx)
   guardEmit(ctx, (c) => {
     // #1418：三格仍是短枚举与数字（不记任何原文）。不降级的分支也把键写出来（kind 空串、条数 0）——
     //   日志门禁按对象字面量的键集合比对，缺键会红；读日志的人也不必猜「这行怎么少两格」。
@@ -200,8 +201,8 @@ function count0(v: unknown): number {
  */
 export function emitPreflightGatePass(ctx: OpContext | null | undefined, gate: number, latencyMs: unknown): void {
   guardEmit(ctx, (c) => {
-    c.logEvent('warn', 'preflight.gate', { gate: gate, reason: 'ok', latencyMs: ms(latencyMs), opId: String(c.opId || '') })
-  }, () => isPreflightGate(gate))
+    c.logEvent('info', 'preflight.gate', { gate: gate, reason: 'ok', latencyMs: ms(latencyMs), opId: String(c.opId || '') })
+  }, () => isPreflightGate(gate) && shouldEmitPreflightGatePass('github', ctx, gate))
 }
 
 export default { emitReadDegraded, emitPreflightGatePass, READ_DEGRADED_OPS, READ_DEGRADED_REASONS, PREFLIGHT_GATE_REASONS }

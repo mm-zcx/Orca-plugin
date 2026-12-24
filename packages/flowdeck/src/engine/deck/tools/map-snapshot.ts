@@ -18,6 +18,7 @@ import { readCallTimeoutOf, withCallScope } from '../../refresh/rooms/host/tool-
 // 超时住中央 YAML，调时间改 config/timeouts.yaml。
 import { DECK_SANDBOX_TIMEOUT_MS } from '../../../shared/time-config/src/values.js'
 import { withCap } from '../shell/capped-wait.js'
+import { normalizeIssueKey } from '../rules/issue-key.js'
 
 /** 失败回执里的「下一步做什么」：reason 已经回答了下一步，text 要跟它指向同一件事。
  *  只给本工具判断得了的几种码补一句；其余（后端说做不到等）保持原话，不替后端发明退路。 */
@@ -147,7 +148,7 @@ export function createDeckMapSnapshot(deps?: DeckMapSnapshotDeps) {
     // 预算起算点：入口前耗时（会话归一、选后端、探沙箱）也要算进预算（#1195）。
     const toolEntryAt = (typeof d.now === 'function') ? d.now() : Date.now()
     const a: Record<string, unknown> = args || {}
-    const key = String(a.key === undefined || a.key === null ? '' : a.key).trim()
+    const key = normalizeIssueKey(a.key)
     const est = shell.estimateFor('deck_map_snapshot', a)
     const s = await sessionContextOfAsync(exec, { canonicalKey: d.canonicalKey, workspaceKeyOf: d.workspaceKeyOf })
     // 会话没解析出来时回的是「为什么」那一支。编译器分不出两支（ok 在会话壳里是运行时布尔，
