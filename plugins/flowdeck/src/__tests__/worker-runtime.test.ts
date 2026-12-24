@@ -1,7 +1,7 @@
 /**
  * plugins/flowdeck/src/__tests__/worker-runtime.test.ts — Single Worker runtime fusion tests:
  *   - Static zero `node:child_process` boundary across all 15 S6 runtime modules
- *   - Full `activate()` / `deactivate()` lifecycle (94 RPCs, 8 commands, 4 events, 1 hook)
+ *   - Full `activate()` / `deactivate()` lifecycle (96 RPCs, 8 commands, 4 events, 1 hook)
  *   - `flowdeck.bootstrap`, `flowdeck.config.get/set`, `flowdeck.roster.*`, `flowdeck.migration.*`,
  *     `flowdeck.rules.optIn`, `flowdeck.rules.leanCoding.{status,sync,remove}`,
  *     `flowdeck.hygiene.{get,refresh}`, `flowdeck.skills.{list,readDoc}` (27 core + 4 ponytail),
@@ -43,6 +43,7 @@ import {
 } from '../rpc-chunk.ts'
 import { createInFlightTracker, FLOWDECK_RPC_HANDLER_COUNT, registerFlowDeckRpcHandlers } from '../rpc-router.ts'
 import { createDefaultFlowDeckConfigV1 } from '../routing/index.ts'
+import { DEFAULT_QUOTA_POLL_INTERVAL_MS } from '../usage-quota.ts'
 import {
   activate,
   computeOrchestrationSignature,
@@ -413,8 +414,8 @@ describe('worker-runtime: static boundary, logging, chunking, navigation & chat-
   })
 })
 
-describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.* RPCs', () => {
-  test('registers all 94 RPCs, 8 commands, 4 events, 1 hook and handles config/roster/rules/hygiene/skills/bootstrap', async () => {
+describe('worker-runtime: full activate()/deactivate() lifecycle & 96 flowdeck.* RPCs', () => {
+  test('registers all 96 RPCs, 8 commands, 4 events, 1 hook and handles config/roster/rules/hygiene/skills/bootstrap', async () => {
     const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-worker-e2e-'))
     const dataDir = path.join(tmpRoot, 'data')
     const homeDir = path.join(tmpRoot, 'home')
@@ -442,7 +443,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
     try {
       await activate(mock.orca)
 
-      assert.equal(FLOWDECK_RPC_HANDLER_COUNT, 94)
+      assert.equal(FLOWDECK_RPC_HANDLER_COUNT, 96)
       assert.equal(mock.rpcHandlers.size, FLOWDECK_RPC_HANDLER_COUNT)
       assert.ok(mock.rpcHandlers.has('flowdeck.workspace.preset.get'))
       assert.ok(mock.rpcHandlers.has('flowdeck.workspace.preset.set'))
@@ -948,7 +949,7 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
         testStateTracker: tracker,
       })
 
-      assert.equal(handlers.size, 94)
+      assert.equal(handlers.size, 96)
 
       // Disabled: workerRead does NOT ingest into TestStateTracker, hygiene.get/refresh invoke 0 git calls
       await handlers.get('flowdeck.orchestration.workerRead')!({ dispatchId: 'disp-1' }, {})
@@ -1289,6 +1290,70 @@ describe('worker-runtime: full activate()/deactivate() lifecycle & 94 flowdeck.*
       assert.equal(readAfterClear.preset, null)
     } finally {
       await deactivate()
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+      await fs.rm(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  test('stops usageQuotaPoller 5-minute interval on re-activate and deactivate', async () => {
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'fd-worker-quota-stop-'))
+    const dataDir = path.join(tmpRoot, 'data')
+    const homeDir = path.join(tmpRoot, 'home')
+    const wsDir = path.join(tmpRoot, 'repo')
+    await fs.mkdir(dataDir, { recursive: true })
+    await fs.mkdir(homeDir, { recursive: true })
+    await fs.mkdir(wsDir, { recursive: true })
+
+    const prevEnv = {
+      ORCA_FLOWDECK_DATA_DIR: process.env.ORCA_FLOWDECK_DATA_DIR,
+      ORCA_FLOWDECK_REAL_HOME: process.env.ORCA_FLOWDECK_REAL_HOME,
+      ORCA_FLOWDECK_DISABLE_IPC: process.env.ORCA_FLOWDECK_DISABLE_IPC,
+      ORCA_FLOWDECK_DISABLE_OS_OPEN: process.env.ORCA_FLOWDECK_DISABLE_OS_OPEN,
+      ORCA_FLOWDECK_DISABLE_CLI_POLL: process.env.ORCA_FLOWDECK_DISABLE_CLI_POLL,
+      ORCA_FLOWDECK_DISABLE_CLI_LAUNCH: process.env.ORCA_FLOWDECK_DISABLE_CLI_LAUNCH,
+    }
+    process.env.ORCA_FLOWDECK_DATA_DIR = dataDir
+    process.env.ORCA_FLOWDECK_REAL_HOME = homeDir
+    process.env.ORCA_FLOWDECK_DISABLE_IPC = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_OS_OPEN = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_CLI_POLL = '1'
+    process.env.ORCA_FLOWDECK_DISABLE_CLI_LAUNCH = '1'
+
+    const origSetInterval = globalThis.setInterval
+    const origClearInterval = globalThis.clearInterval
+    const quotaHandles: ReturnType<typeof setInterval>[] = []
+    const clearedHandles = new Set<ReturnType<typeof setInterval>>()
+
+    globalThis.setInterval = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+      const handle = origSetInterval(handler, timeout, ...args)
+      if (timeout === DEFAULT_QUOTA_POLL_INTERVAL_MS) quotaHandles.push(handle)
+      return handle
+    }) as typeof setInterval
+    globalThis.clearInterval = ((id?: ReturnType<typeof setInterval>) => {
+      if (id !== undefined) clearedHandles.add(id)
+      return origClearInterval(id)
+    }) as typeof clearInterval
+
+    const mock = createMockOrcaWorker({ workspacePath: wsDir })
+    try {
+      await activate(mock.orca)
+      assert.equal(quotaHandles.length, 1)
+      assert.equal(clearedHandles.has(quotaHandles[0]!), false)
+
+      await activate(mock.orca)
+      assert.equal(quotaHandles.length, 2)
+      assert.equal(clearedHandles.has(quotaHandles[0]!), true)
+      assert.equal(clearedHandles.has(quotaHandles[1]!), false)
+
+      await deactivate()
+      assert.equal(clearedHandles.has(quotaHandles[1]!), true)
+    } finally {
+      await deactivate()
+      globalThis.setInterval = origSetInterval
+      globalThis.clearInterval = origClearInterval
       for (const [k, v] of Object.entries(prevEnv)) {
         if (v === undefined) delete process.env[k]
         else process.env[k] = v

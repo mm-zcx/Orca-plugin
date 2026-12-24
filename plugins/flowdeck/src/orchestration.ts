@@ -43,6 +43,7 @@ import {
   type SendAndWaitChatMessageResult,
   type SessionActionDeps,
 } from './orca-compat/session-actions.ts'
+import type { UsageQuotaWatchRun } from './usage-quota.ts'
 import type {
   CandidateHopStatus,
   ConcurrencyReport,
@@ -304,6 +305,12 @@ export interface OrchestrationService {
     payload: PassiveProbeEventPayload,
   ): Promise<CoordinatorFailoverHandleResult>
   observeCoordinatorTurnSuccess(payload: PassiveProbeEventPayload): void
+  listQuotaWatchRuns(): Promise<readonly UsageQuotaWatchRun[]>
+  handleQuotaUsageHandoff(params: {
+    readonly runId: string
+    readonly percentage: number
+    readonly resetsAtMs: number | null
+  }): Promise<CoordinatorFailoverHandleResult>
   sendCoordinatorInstruction(params: {
     readonly runId: string
     readonly text: string
@@ -2484,6 +2491,121 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     )
   }
 
+  // W2-6 (#180): 用量轮询的观察名单 —— 仅保留协调者在 claude/GLM 上、未钉住、仍有未完成工作的运行。
+  // 已切到反重力或其他引擎的运行会因 coordinatorAgent 不再是 'claude' 而自然退出轮询。
+  async function listQuotaWatchRuns(): Promise<readonly UsageQuotaWatchRun[]> {
+    const snap = await snapshot().catch(() => null)
+    if (!snap?.available) return []
+    const runs: UsageQuotaWatchRun[] = []
+    for (const run of snap.runs) {
+      const agent = typeof run.coordinatorAgent === 'string' ? run.coordinatorAgent.trim().toLowerCase() : ''
+      if (agent !== 'claude') continue
+      if (run.coordinatorPinned === true) continue
+      if (!run.runId) continue
+      const counts = run.counts
+      const openTasks = counts.totalTasks - counts.completedTasks - counts.failedTasks
+      if (!(openTasks > 0 || counts.activeWorkers > 0 || counts.pendingGates > 0)) continue
+      runs.push({ runId: run.runId, coordinatorAgent: agent })
+    }
+    return runs
+  }
+
+  // W2-6 (#180): 主动用量触发 —— 先写 Agent 级冷却（nextResetTime 优先），再复用 §5.1 的协调者交接流程。
+  async function handleQuotaUsageHandoff(params: {
+    readonly runId: string
+    readonly percentage: number
+    readonly resetsAtMs: number | null
+  }): Promise<CoordinatorFailoverHandleResult> {
+    const runId = typeof params.runId === 'string' ? params.runId.trim() : ''
+    if (!runId) return { handled: false, action: 'skipped', skippedReason: 'missing_run_id' }
+    const indexed = await findRunRecordByRunId(runId)
+    if (!indexed) return { handled: false, action: 'skipped', runId, skippedReason: 'not_registered_coordinator' }
+    const { planDir, record } = indexed
+    if (!record.runId) {
+      return { handled: false, action: 'skipped', runId, skippedReason: 'run_id_unreconciled' }
+    }
+    const existingChat =
+      (record.coordinatorSessionId ? deps.chatRegistry.resolveChatByHandle(record.coordinatorSessionId) : null)
+      || deps.chatRegistry.resolveChatByRun(runId)
+    if (existingChat?.failedOver) {
+      return { handled: false, action: 'skipped', runId, skippedReason: 'already_failed_over' }
+    }
+    const openCheck = await inspectRunOpenWork(record.runId)
+    if (!openCheck.ok) {
+      return { handled: false, action: 'skipped', runId, skippedReason: 'run_status_unavailable' }
+    }
+    if (!openCheck.hasOpenWork) {
+      return { handled: false, action: 'skipped', runId, skippedReason: 'no_open_work' }
+    }
+
+    const reasonCode = 'glm_quota_80'
+    const detailText = `GLM 用量轮询：token 额度达到 ${params.percentage}%（≥80%），提前交接给反重力协调者`
+
+    // 先冷却再交接（Spec §5.1, ADR-0014 #2）；resetsAt 以接口 nextResetTime 为准，缺省交给冷却库默认 TTL。
+    // failureKind 用 usageLimitReached：分类矩阵把它直接判为 agent 级 usage_limit，不依赖错误文本匹配。
+    if (deps.cooldownStore) {
+      await deps.cooldownStore.setCooldown({
+        agent: record.coordinatorAgent || 'claude',
+        failureKind: 'usageLimitReached',
+        detailText,
+        resetsAt: params.resetsAtMs ?? null,
+        orcaSessionId: record.coordinatorSessionId || undefined,
+        source: 'auto_quota_poll',
+      }).catch(() => {})
+      await Promise.resolve(deps.onCooldownMutated?.()).catch(() => {})
+    }
+
+    if (record.pinned === true) {
+      const planMeta = await readPlanMetaBestEffort(planDir)
+      const workspace = resolveTargetWorkspace(existingChat?.workspaceId, planMeta.workspaceDir)
+      const { availableEngines } = await compileCoordinatorFallbackHops(workspace?.path)
+      const failedOverChats = buildFailedOverChatSummaries(record.runId)
+      failoverStateByRunId.set(record.runId, {
+        state: 'pinned_blocked',
+        generation: record.generation,
+        coordinatorAgent: record.coordinatorAgent,
+        hopIndex: record.hopIndex,
+        pinned: true,
+        reasonCode,
+        resetsAt: params.resetsAtMs ? new Date(params.resetsAtMs).toISOString() : null,
+        message: `当前引擎 ${record.coordinatorAgent} 已钉住，未自动故障转移（${reasonCode}）`,
+        availableEngines,
+        ...(failedOverChats.length > 0 ? { failedOverChats } : {}),
+        updatedAt: new Date(now()).toISOString(),
+      })
+      if (deps.notifications) {
+        await deps.notifications.notifyCoordinatorFailoverAttention({
+          runId: record.runId,
+          kind: 'pinned_blocked',
+          agent: record.coordinatorAgent,
+          reasonCode,
+          detail: detailText,
+          objective: planMeta.objective || record.planId,
+        }).catch(() => {})
+      }
+      await Promise.resolve(deps.onCoordinatorFailoverChanged?.(record.runId)).catch(() => {})
+      return {
+        handled: true,
+        action: 'pinned_blocked',
+        runId: record.runId,
+        reasonCode,
+        availableEngines,
+        message: `当前引擎 ${record.coordinatorAgent} 已钉住，未自动故障转移（${reasonCode}）`,
+      }
+    }
+
+    return performCoordinatorFailover({
+      runId: record.runId,
+      planDir,
+      runRecord: record,
+      reasonCode,
+      resetsAtMs: params.resetsAtMs ?? null,
+      tasksSummary: openCheck.tasksSummary,
+      openGates: openCheck.openGates,
+      trigger: 'auto',
+    })
+  }
+
   async function sendCoordinatorInstruction(params: {
     readonly runId: string
     readonly text: string
@@ -3316,6 +3438,8 @@ export function createOrchestrationService(deps: OrchestrationServiceDeps): Orch
     handleCoordinatorProbeResult,
     handleCoordinatorUncertainOutcome,
     observeCoordinatorTurnSuccess,
+    listQuotaWatchRuns,
+    handleQuotaUsageHandoff,
     sendCoordinatorInstruction,
     hasBackgroundWatchNeed,
   }

@@ -2172,6 +2172,27 @@ export interface FlowDeckConfigSetResult {
   error?: string
 }
 
+// W2-6 (#180): 智谱用量 API Key 只经专用 RPC 存取，绝不进入 config.get/set 的回显。
+export interface UsageKeyGetRequest {
+  /** 无参数；仅返回 hasKey 布尔，永不回传密钥明文。 */
+}
+
+export interface UsageKeyGetResult {
+  ok: boolean
+  hasKey: boolean
+  error?: string
+}
+
+export interface UsageKeySetRequest {
+  key: string | null
+}
+
+export interface UsageKeySetResult {
+  ok: boolean
+  hasKey: boolean
+  error?: string
+}
+
 export interface RoutingProbeRequest {
   forceRefresh?: boolean
 }
