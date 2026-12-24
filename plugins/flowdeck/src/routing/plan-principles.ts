@@ -1,5 +1,5 @@
 /**
- * Plan Principle Checklist (P1–P7), Integration Branch naming, Declared Checks &
+ * Plan Principle Checklist (P1–P8), Integration Branch naming, Declared Checks &
  * Readonly Waypoint extractors (Spec §4.1, §4.2, §4.4, §4.5, §6.4; ADR-0015).
  *
  * Strictly ZERO Node built-in imports and ZERO LLM calls so both the Worker planner
@@ -14,6 +14,12 @@ import type {
   PlanPrincipleItem,
   TrackId,
 } from '../orca-types.ts'
+import { maxCoordinatorPackChars } from './budgets.ts'
+import {
+  buildCoordinatorPack,
+  type BuildCoordinatorPackInput,
+  type BuiltCoordinatorPack,
+} from './coordinator-pack.ts'
 import {
   extractTicketBodyForMatching,
   inferTicketWriteTools,
@@ -299,6 +305,15 @@ export interface EvaluatePlanPrinciplesInput {
   readonly memberSkills?: readonly DepartmentMemberEntry[]
   /** Active (non-completed/non-failed/non-cancelled) task count per ticket key (for P7). */
   readonly activeTasksByTicket?: Readonly<Record<string, number>>
+  /**
+   * Prebuilt coordinator-pack material (P8, #179): when present, P8 renders a probe
+   * pack with the 7 self-check items above plus P8 passing, so the measured pack is
+   * byte-identical to the one launched later. Absent in browser-side preview, where
+   * launch gates on the real pack anyway.
+   */
+  readonly coordinatorPackInput?: BuildCoordinatorPackInput | null
+  /** Test seam: override the pack builder for boundary tests. */
+  readonly coordinatorPackBuilder?: (input: BuildCoordinatorPackInput) => BuiltCoordinatorPack
 }
 
 function extractBaseBranchesFromCommand(command: string): string[] {
@@ -633,6 +648,77 @@ export function evaluatePlanPrinciples(
     })
   }
 
+  // -------------------------------------------------------------------------
+  // P8 (blocking, #179): 协调者包必须塞进硬性字数预算：超限包会溢出协调者的
+  // 启动上下文。用「P1–P7 结果 + P8 通过」渲染一次探测包来测量——探测包与
+  // 启动时真正发出的包逐字节一致，测量才自洽。
+  // -------------------------------------------------------------------------
+  {
+    const packInput = input.coordinatorPackInput
+    const maxChars = maxCoordinatorPackChars(
+      packInput && Array.isArray(packInput.tasks) ? packInput.tasks.length : tickets.length,
+    )
+    const builder = input.coordinatorPackBuilder ?? buildCoordinatorPack
+    const usable =
+      packInput &&
+      isNonEmptyString(packInput.planId) &&
+      isNonEmptyString(packInput.runCreateCommand)
+    if (!usable) {
+      // 浏览器侧预览没有真实命令材料，无法渲染探测包；启动时由插件构建后硬校验。
+      items.push({
+        id: 'P8',
+        name: '协调者包在上限内',
+        severity: 'blocking',
+        status: 'pass',
+        summary: `协调者包预算启动时校验（上限约 ${maxChars} 字）`,
+        details: [`此处无协调者包材料，仅标注预算；启动时协调者包会按 ${maxChars} 字上限完整校验`],
+        ticketKeys: [],
+        quickFixHint: null,
+      })
+    } else {
+      const probeItems: PlanPrincipleItem[] = [
+        ...items,
+        {
+          id: 'P8',
+          name: '协调者包在上限内',
+          severity: 'blocking',
+          status: 'pass',
+          summary: '',
+          details: [],
+          ticketKeys: [],
+          quickFixHint: null,
+        },
+      ]
+      const probeChecklist: PlanPrincipleChecklistResult = {
+        passed: true,
+        hasBlocking: false,
+        blockingCount: 0,
+        warningCount: 0,
+        passedCount: probeItems.length,
+        summaryLine: `计划自检 ${probeItems.length} 项通过`,
+        items: probeItems,
+      }
+      const built = builder({ ...packInput, principleChecklist: probeChecklist })
+      const overflow = built.chars - maxChars
+      items.push({
+        id: 'P8',
+        name: '协调者包在上限内',
+        severity: 'blocking',
+        status: overflow > 0 ? 'blocking' : 'pass',
+        summary:
+          overflow > 0
+            ? `协调者包超出上限 ${overflow} 字（${built.chars}/${maxChars}）`
+            : `协调者包在上限内（${built.chars}/${maxChars}）`,
+        details:
+          overflow > 0
+            ? [`协调者包渲染结果 ${built.chars} 字，超出上限 ${maxChars} 字 ${overflow} 字（裁剪到第 ${built.trimStageApplied} 级仍超）`]
+            : [],
+        ticketKeys: [],
+        quickFixHint: overflow > 0 ? '把地图拆小，或减少票数，再重新自动派发' : null,
+      })
+    }
+  }
+
   let blockingCount = 0
   let warningCount = 0
   let passedCount = 0
@@ -647,8 +733,8 @@ export function evaluatePlanPrinciples(
   const summaryLine = hasBlocking
     ? `计划自检未通过（${blockingCount} 项阻止，${warningCount} 项提示，禁止启动）`
     : warningCount > 0
-      ? `计划自检通过（${passedCount}/7 通过，${warningCount} 项提示）`
-      : '计划自检 7 项通过'
+      ? `计划自检通过（${passedCount}/${items.length} 通过，${warningCount} 项提示）`
+      : `计划自检 ${items.length} 项通过`
 
   return {
     passed,

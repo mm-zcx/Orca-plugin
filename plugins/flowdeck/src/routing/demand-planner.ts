@@ -1249,7 +1249,45 @@ export async function planDemandExecution(
     ...(request.activeTasksByTicket ?? {}),
   }
 
-  // Spec §4.1 & §4.2: Run deterministic 7-principle self-check AFTER plan generation and BEFORE writing pack!
+  // Built before the gate: P8 needs the real command material to render a probe
+  // coordinator pack that is byte-identical to the one launched after the gate.
+  const runCreateCommand = commandBuilders.buildRunCreateCommand({
+    objective: request.objective,
+    environment: 'local',
+    targetServer,
+  })
+
+  const decisionTaskCreateCommand = (
+    commandBuilders.buildDecisionTaskCreateCommand ??
+    createDefaultCommandBuilders().buildDecisionTaskCreateCommand!
+  )({
+    title: DECISION_WAIT_TASK_TITLE,
+    environment,
+    targetServer,
+  })
+
+  const coordinatorPackBase = {
+    planId,
+    objective: request.objective,
+    workspaceDir: workspaceDir || '(workspace)',
+    hostKind,
+    smartRoutingEffective,
+    planJsonPath,
+    runJsonPath,
+    integrationBranch,
+    baseCommit,
+    concurrencyCeiling,
+    runCreateCommand,
+    decisionTaskTitle: DECISION_WAIT_TASK_TITLE,
+    decisionTaskCreateCommand,
+    dependencyEdges: allDependencyEdges,
+    tasks: packEntries,
+    disclosures,
+    writeConflictEdgeCount: dagResult.writeConflictSerializationEdges.length,
+    concurrencyEdgeCount: concurrencyApplied.concurrencySerializationEdges.length,
+  }
+
+  // Spec §4.1 & §4.2: Run deterministic principle self-check AFTER plan generation and BEFORE writing pack!
   const principleChecklist: PlanPrincipleChecklistResult = evaluatePlanPrinciples({
     tickets: principleTicketEntries,
     integrationBranch,
@@ -1258,6 +1296,7 @@ export async function planDemandExecution(
     concurrencyCeiling,
     departmentIndex: roster?.departmentIndex ?? deps.departmentIndex ?? null,
     activeTasksByTicket: mergedActiveTasks,
+    coordinatorPackInput: coordinatorPackBase,
   })
 
   const writeConflictEdgesOut = dagResult.writeConflictSerializationEdges.map((e) => ({
@@ -1273,9 +1312,12 @@ export async function planDemandExecution(
 
   // Blocking gate: if any blocking principle failed and enforcement is active, NEVER write pack or artifacts!
   if (deps.blockOnPrincipleViolation && principleChecklist.hasBlocking) {
-    const blockingDetails = principleChecklist.items
-      .filter((i) => i.status === 'blocking')
-      .map((i) => `${i.id}(${i.details.join('；') || i.summary})`)
+    const blockingItems = principleChecklist.items.filter((i) => i.status === 'blocking')
+    const blockingDetails = blockingItems.map(
+      (i) => `${i.id}(${i.details.join('；') || i.summary})`,
+    )
+    const p8Item = blockingItems.find((i) => i.id === 'P8')
+    const p8Hint = p8Item?.quickFixHint ? `（建议：${p8Item.quickFixHint}）` : ''
     return {
       ok: false,
       status: 'plan_blocked',
@@ -1296,45 +1338,13 @@ export async function planDemandExecution(
       writeConflictSerializationEdges: writeConflictEdgesOut,
       concurrencySerializationEdges: concurrencyEdgesOut,
       requiresConfirmation: anyTaskRequiresConfirmation,
-      message: `${principleChecklist.summaryLine}：${blockingDetails.join('；')}`,
+      message: `${principleChecklist.summaryLine}：${blockingDetails.join('；')}${p8Hint}`,
     }
   }
 
-  const runCreateCommand = commandBuilders.buildRunCreateCommand({
-    objective: request.objective,
-    environment: 'local',
-    targetServer,
-  })
-
-  const decisionTaskCreateCommand = (
-    commandBuilders.buildDecisionTaskCreateCommand ??
-    createDefaultCommandBuilders().buildDecisionTaskCreateCommand!
-  )({
-    title: DECISION_WAIT_TASK_TITLE,
-    environment,
-    targetServer,
-  })
-
   const packBuilt = buildCoordinatorPack({
-    planId,
-    objective: request.objective,
-    workspaceDir: workspaceDir || '(workspace)',
-    hostKind,
-    smartRoutingEffective,
-    planJsonPath,
-    runJsonPath,
-    integrationBranch,
-    baseCommit,
-    concurrencyCeiling,
-    runCreateCommand,
-    decisionTaskTitle: DECISION_WAIT_TASK_TITLE,
-    decisionTaskCreateCommand,
+    ...coordinatorPackBase,
     principleChecklist,
-    dependencyEdges: allDependencyEdges,
-    tasks: packEntries,
-    disclosures,
-    writeConflictEdgeCount: dagResult.writeConflictSerializationEdges.length,
-    concurrencyEdgeCount: concurrencyApplied.concurrencySerializationEdges.length,
   })
 
   const promptBuilt = buildCoordinatorPrompt({

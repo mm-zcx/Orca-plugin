@@ -26,7 +26,7 @@ export interface RenderPlanPrincipleChecklistOptions {
 
 /**
  * Reusable Plan Principle Checklist renderer (Spec §4.1 & §4.2; shared for T6 & T8):
- * - All 7 pass -> single green line ("计划自检 7 项通过").
+ * - All pass -> single green line with the dynamic `N/N 通过` pill.
  * - Warnings only -> yellow callout with reasons and one-click P4 fix to default.
  * - Any blocking item -> red danger callout listing missing requirements.
  */
@@ -48,7 +48,7 @@ export function renderPlanPrincipleChecklist(
         'div',
         { className: 'fd-row-between' },
         h('span', { className: 'fd-card-title' }, checklist.summaryLine),
-        h('span', { className: 'fd-pill is-success' }, '7/7 通过'),
+        h('span', { className: 'fd-pill is-success' }, `${checklist.passedCount}/${checklist.items.length} 通过`),
       ),
     )
   }
@@ -93,6 +93,9 @@ export function renderPlanPrincipleChecklist(
             `${item.id} [${item.status === 'blocking' ? '阻止' : '提示'}] ${item.name}：`,
           ),
           item.details.length > 0 ? item.details.join('；') : item.summary,
+          item.quickFixHint
+            ? h('div', { className: 'fd-muted' }, `建议：${item.quickFixHint}`)
+            : null,
         ),
         item.id === 'P4' && item.status === 'warning' && options.onFixP4ToDefault && item.ticketKeys.length > 0
           ? h(

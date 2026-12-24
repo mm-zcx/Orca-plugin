@@ -25,6 +25,8 @@ import { createEmptyLiveState, createFlowDeckStore, createPresetState } from '..
 import { createPanelActions, FlowDeckApp } from '../src/panel/App.ts'
 import { listMemberSkillsWithDepartment } from '../src/panel/domain/routing-preview.ts'
 import { createMapTickets } from '../src/engine/host/mapTickets.ts'
+import { renderPlanPrincipleChecklist } from '../src/panel/views/MapOrchestrationView.ts'
+import type { PlanPrincipleChecklistResult, PlanPrincipleItem } from '../../../plugins/flowdeck/src/orca-types.ts'
 import type { DepartmentIndex } from '../../../plugins/flowdeck/src/orca-types.ts'
 
 const TEST_DEPARTMENT_INDEX: DepartmentIndex = {
@@ -1256,7 +1258,7 @@ test('T6: MapOrchestrationView renders 7-principle self-check (pass, P4 warning 
   const passBox = findByTestId(tree, 'plan-principles-checklist')
   assert.ok(passBox)
   assert.equal(passBox?.props['data-status'], 'pass')
-  assert.ok(textOfVNode(passBox).includes('计划自检 7 项通过'))
+  assert.ok(textOfVNode(passBox).includes('计划自检 8 项通过'))
   assert.equal(findByTestId(tree, 'launch-coordinator-btn')?.props.disabled, false)
 
   // 2) P4 warning (explicit dept/design with zero scope intersection) -> yellow warning + one-click fix, launch stays enabled
@@ -1323,7 +1325,7 @@ test('T8: MapOrchestrationView supports assignment re-dispatch (single roleKey, 
               blockingCount: 0,
               warningCount: 0,
               passedCount: 7,
-              summaryLine: '计划自检 7 项通过',
+              summaryLine: '计划自检 8 项通过',
               items: [
                 { id: 'P1', name: '改代码的票必须拿到可写权限', severity: 'blocking', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
                 { id: 'P2', name: '依赖票建立在集成分支与起点提交之上', severity: 'blocking', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
@@ -1334,7 +1336,7 @@ test('T8: MapOrchestrationView supports assignment re-dispatch (single roleKey, 
                 { id: 'P7', name: '一张票同时只有一条活动任务', severity: 'blocking', status: 'pass', summary: '通过', details: [], ticketKeys: [] },
               ],
             },
-            message: '已发起 #801 改归属重派（default；旧任务取消，新建任务，计划自检 7 项通过）',
+            message: '已发起 #801 改归属重派（default；旧任务取消，新建任务，计划自检 8 项通过）',
           }
         }
         if (req.kind === 'skill_followup') {
@@ -1488,11 +1490,11 @@ test('T8: MapOrchestrationView supports assignment re-dispatch (single roleKey, 
   assert.equal(steerCalls[0]!.dispatchId, 'ctx_old_801')
   assert.equal('departmentId' in steerCalls[0]!, false, 'must use single roleKey path only')
 
-  // Post-redispatch checklist rendered via reused renderPlanPrincipleChecklist -> 7/7 pass
+  // Post-redispatch checklist rendered via reused renderPlanPrincipleChecklist -> 8/8 pass
   const postChecklist = findByTestId(tree, 'redispatch-principles-checklist')
   assert.ok(postChecklist, 're-dispatch must reuse renderPlanPrincipleChecklist for result display')
   assert.equal(postChecklist?.props['data-status'], 'pass')
-  assert.ok(textOfVNode(postChecklist).includes('计划自检 7 项通过'))
+  assert.ok(textOfVNode(postChecklist).includes('计划自检 8 项通过'))
 
   // 2) Readonly ticket #802 re-dispatch must pass enableWriteTools: false (never relax write permission)
   actions.setMapTicketAssignment('802', 'default')
@@ -1523,4 +1525,56 @@ test('T8: MapOrchestrationView supports assignment re-dispatch (single roleKey, 
   const fb = findByTestId(tree, 'map-redispatch-feedback')
   assert.equal(fb?.props['data-mode'], 'skill_followup_same_worker')
   assert.ok(textOfVNode(fb).includes('send --to dispatch:ctx_new_801'))
+})
+test('P8 (#179): checklist pill is dynamic (N/N) and flagged items render the quick-fix hint line', () => {
+  const item = (over: Partial<PlanPrincipleItem>): PlanPrincipleItem => ({
+    id: 'P8',
+    name: '协调者包在上限内',
+    severity: 'blocking',
+    status: 'pass',
+    summary: '',
+    details: [],
+    ticketKeys: [],
+    quickFixHint: null,
+    ...over,
+  })
+
+  // All pass -> dynamic pill must say 8/8, never a hardcoded 7/7
+  const passChecklist: PlanPrincipleChecklistResult = {
+    passed: true,
+    hasBlocking: false,
+    blockingCount: 0,
+    warningCount: 0,
+    passedCount: 8,
+    summaryLine: '计划自检 8 项通过',
+    items: Array.from({ length: 8 }, (_, i) => item({ id: `P${i + 1}` })),
+  }
+  const passBox = renderPlanPrincipleChecklist(passChecklist)
+  assert.equal(passBox.props['data-status'], 'pass')
+  assert.ok(textOfVNode(passBox).includes('8/8 通过'))
+
+  // P8 blocking -> danger callout, item testid, and the 拆小 hint line
+  const p8Blocking: PlanPrincipleChecklistResult = {
+    passed: false,
+    hasBlocking: true,
+    blockingCount: 1,
+    warningCount: 0,
+    passedCount: 7,
+    summaryLine: '计划自检未通过（1 项阻止，0 项提示，禁止启动）',
+    items: [
+      ...passChecklist.items.slice(0, 7),
+      item({
+        status: 'blocking',
+        summary: '协调者包超出上限 40 字（16040/16000）',
+        details: ['协调者包渲染结果 16040 字，超出上限 16000 字 40 字（裁剪到第 3 级仍超）'],
+        quickFixHint: '把地图拆小，或减少票数，再重新自动派发',
+      }),
+    ],
+  }
+  const blockBox = renderPlanPrincipleChecklist(p8Blocking)
+  assert.equal(blockBox.props['data-status'], 'blocking')
+  assert.ok(findByTestId(blockBox, 'plan-principle-item-p8'), 'P8 item must be addressable')
+  const text = textOfVNode(blockBox)
+  assert.ok(text.includes('P8 [阻止] 协调者包在上限内：'))
+  assert.ok(text.includes('建议：把地图拆小，或减少票数，再重新自动派发'))
 })
